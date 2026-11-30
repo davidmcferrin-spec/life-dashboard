@@ -980,6 +980,17 @@ final class ExtendedApi
             'wakehub:read'
         ));
         $r->get('/api/v1/wakehub/devices', fn () => $this->run(fn (int $u) => $hub()->devices($u)));
+        $r->get('/api/v1/wakehub/salvos', fn () => $this->run(fn (int $u) => $hub()->salvos($u)));
+        $r->post('/api/v1/wakehub/salvos/{slug}/run', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $body = $this->runner->body();
+            $confirm = $body['confirm'] ?? false;
+            if (!is_bool($confirm)) {
+                throw ValidationException::withFields(['confirm' => 'confirm must be true or false.']);
+            }
+            $actor = $this->runner->actor();
+
+            return $hub()->runSalvo($u, rawurldecode((string) ($p['slug'] ?? '')), $confirm, $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
         $r->get('/api/v1/wakehub/devices/{id}/status', fn (array $p) => $this->run(
             fn (int $u) => $hub()->status($u, self::wakeTarget($p))
         ));

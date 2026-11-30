@@ -49,6 +49,27 @@ final class WakeHubClient
     }
 
     /**
+     * @return list<array<string, mixed>>
+     */
+    public function salvos(): array
+    {
+        return $this->list('/api/v1/salvos');
+    }
+
+    /**
+     * A salvo can wake a host, so the wait matches a single wake.
+     *
+     * @return array<string, mixed>
+     */
+    public function runSalvo(string $slug): array
+    {
+        return $this->object($this->call('POST', '/api/v1/salvos/' . rawurlencode($slug) . '/run', [
+            'confirm' => true,
+            'dry_run' => false,
+        ], self::TIMEOUT_WAKE), 'salvo');
+    }
+
+    /**
      * @param array{since?: string, until?: string, limit: int, offset: int} $query
      * @return array<string, mixed>
      */

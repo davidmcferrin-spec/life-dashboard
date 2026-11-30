@@ -10,6 +10,8 @@ def test_wakehub_tools_are_registered():
         "wake_hub_wake",
         "wake_hub_power_action",
         "wake_hub_plug_power_log",
+        "wake_hub_list_salvos",
+        "wake_hub_run_salvo",
     ]
     for name in expected:
         assert name in names
@@ -22,6 +24,9 @@ def test_wakehub_tools_are_registered():
     assert "since" in described["wake_hub_plug_power_log"]
     assert "30000" in described["wake_hub_plug_power_log"]
     assert "does not keep a copy" in described["wake_hub_plug_power_log"]
+    assert "wakehub:read" in described["wake_hub_list_salvos"]
+    assert "confirm is true" in described["wake_hub_run_salvo"]
+    assert "wakehub:write" in described["wake_hub_run_salvo"]
     assert "wakehub:read" in oauth_scopes()
     assert "wakehub:write" in oauth_scopes()
 
@@ -97,6 +102,28 @@ def test_plug_power_log_uses_the_hub_window():
     ):
         try:
             resolve("wake_hub_plug_power_log", args)
+        except ValueError:
+            continue
+        raise AssertionError(args)
+
+
+def test_salvo_tools_list_and_run():
+    assert resolve("wake_hub_list_salvos", {}) == ("GET", "/api/v1/wakehub/salvos", None)
+    assert resolve("wake_hub_run_salvo", {"salvo": "evening", "confirm": True}) == (
+        "POST",
+        "/api/v1/wakehub/salvos/evening/run",
+        {"confirm": True},
+    )
+    for args in (
+        {"salvo": "evening", "confirm": False},
+        {"salvo": "evening"},
+        {"salvo": "../evening", "confirm": True},
+        {"salvo": "-evening", "confirm": True},
+        {"salvo": "evening", "confirm": True, "dry_run": True},
+        {},
+    ):
+        try:
+            resolve("wake_hub_run_salvo", args)
         except ValueError:
             continue
         raise AssertionError(args)

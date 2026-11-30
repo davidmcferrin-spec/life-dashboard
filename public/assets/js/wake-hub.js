@@ -40,6 +40,49 @@
         return Object.prototype.hasOwnProperty.call(DESTRUCTIVE, String(action || '').toLowerCase());
     }
 
+    var SALVO_HOLD = { off: 1, cycle: 1, shutdown: 1 };
+
+    function salvoNeedsConfirm(salvo) {
+        var steps = salvo && salvo.steps;
+        if (!Array.isArray(steps)) {
+            return false;
+        }
+        return steps.some(function (step) {
+            return Object.prototype.hasOwnProperty.call(SALVO_HOLD, String(step && step.action || '').toLowerCase());
+        });
+    }
+
+    function salvoRunPath(slug) {
+        return '/api/v1/wakehub/salvos/' + encodeURIComponent(slug) + '/run';
+    }
+
+    function salvoLine(payload) {
+        var rows = payload && payload.results;
+        if (!Array.isArray(rows) || !rows.length) {
+            return payload && payload.stopped ? 'Stopped.' : 'Ran.';
+        }
+        return rows.map(function (row) {
+            var label = row.name || row.kind || 'step';
+            var action = row.action ? ' ' + row.action : '';
+            if (row.ok === false) {
+                return label + action + ' failed' + (row.detail ? ': ' + row.detail : '');
+            }
+            return label + action + ' ok';
+        }).join(' · ');
+    }
+
+    function salvoConfirmCopy(name) {
+        var label = name && String(name).trim() ? String(name).trim() : 'this salvo';
+        return 'Run ' + label + '? It can turn machines off or cycle their power.';
+    }
+
+    function salvoEditUrl(url) {
+        if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || url.indexOf('@') !== -1) {
+            return '';
+        }
+        return url.replace(/\/+$/, '') + '#/salvos';
+    }
+
     function confirmCopy(name, action) {
         var machine = name && String(name).trim() ? String(name).trim() : 'this machine';
         if (action === 'off' || action === 'shutdown') {
@@ -284,6 +327,11 @@
         wattsAge: wattsAge,
         firmwareText: firmwareText,
         plugFace: plugFace,
+        salvoNeedsConfirm: salvoNeedsConfirm,
+        salvoRunPath: salvoRunPath,
+        salvoLine: salvoLine,
+        salvoConfirmCopy: salvoConfirmCopy,
+        salvoEditUrl: salvoEditUrl,
         powerLogQuery: powerLogQuery,
         logPageContinues: logPageContinues,
         chartBuckets: chartBuckets,
@@ -350,6 +398,62 @@
             throw error;
         }
         return payload;
+    }
+
+    async function runSalvo(slug) {
+        return post(salvoRunPath(slug), { confirm: true });
+    }
+
+    root.WakeHubCard.runSalvo = runSalvo;
+
+    function paintSalvos(host, payload) {
+        var row = host.querySelector('[data-wake-salvos]');
+        if (!row) {
+            return;
+        }
+        var salvos = payload && payload.salvos || [];
+        if (!salvos.length) {
+            row.hidden = true;
+            row.innerHTML = '';
+            return;
+        }
+        var buttons = salvos.map(function (salvo) {
+            var ask = salvoNeedsConfirm(salvo) ? ' data-ask="1"' : '';
+            var label = salvo.name || salvo.slug;
+            return '<button type="button" class="btn text-xs wake-hub-btn wake-salvo-btn" data-salvo="' + esc(salvo.slug) + '" data-name="' + esc(label) + '"' + ask + '>'
+                + icon('play') + '<span>' + esc(label) + '</span></button>';
+        }).join('');
+        var edit = salvoEditUrl(payload.hub_url);
+        if (edit) {
+            buttons += '<a class="nav-link mono text-xs wake-salvo-edit" href="' + esc(edit) + '" target="_blank" rel="noopener">Edit salvos</a>';
+        }
+        row.innerHTML = buttons;
+        row.hidden = false;
+    }
+
+    async function loadSalvos(host) {
+        var row = host.querySelector('[data-wake-salvos]');
+        if (!row) {
+            return;
+        }
+        try {
+            var res = await fetch('/api/v1/wakehub/salvos', { headers: { 'Accept': 'application/json' } });
+            var payload = {};
+            try {
+                payload = await res.json();
+            } catch (err) {
+                payload = {};
+            }
+            if (!res.ok) {
+                row.hidden = true;
+                row.innerHTML = '';
+                return;
+            }
+            paintSalvos(host, payload);
+        } catch (err) {
+            row.hidden = true;
+            row.innerHTML = '';
+        }
     }
 
     function paint(host, devices, note) {
@@ -860,13 +964,64 @@
         }
     }
 
+    async function onSalvo(host, button) {
+        if (button.disabled || button.dataset.busy === '1') {
+            return;
+        }
+        var status = host.querySelector('[data-wake-status]');
+        if (button.dataset.ask === '1') {
+            var ask = root.AppModal && root.AppModal.confirm;
+            if (!ask) {
+                if (status) {
+                    status.textContent = 'Confirmation is not available.';
+                }
+                return;
+            }
+            var ok = await ask({
+                title: 'Run salvo',
+                message: salvoConfirmCopy(button.dataset.name),
+                confirmLabel: 'Run',
+                danger: true
+            });
+            if (!ok) {
+                if (status) {
+                    status.textContent = 'Not sent.';
+                }
+                return;
+            }
+        }
+        button.dataset.busy = '1';
+        try {
+            if (status) {
+                status.textContent = 'Running ' + (button.dataset.name || 'salvo') + '…';
+            }
+            var result = await runSalvo(button.dataset.salvo);
+            if (status) {
+                status.textContent = salvoLine(result);
+            }
+        } catch (err) {
+            if (status) {
+                status.textContent = err && err.message ? err.message : 'Wake Hub did not answer.';
+            }
+        } finally {
+            if (button.isConnected !== false) {
+                button.dataset.busy = '';
+            }
+        }
+    }
+
     async function onClick(event) {
         var wake = event.target.closest('[data-wake]');
         var power = event.target.closest('[data-power]');
         var history = event.target.closest('[data-power-log]');
+        var salvo = event.target.closest('[data-salvo]');
         var host = event.target.closest('[data-wake-hub]');
         if (history && host) {
             openLog(host, history.dataset.powerLog, history.dataset.name);
+            return;
+        }
+        if (salvo && host) {
+            await onSalvo(host, salvo);
             return;
         }
         if (!host || (!wake && !power)) {
@@ -935,7 +1090,10 @@
         if (!hosts.length) {
             return;
         }
-        hosts.forEach(function (host) { load(host); });
+        hosts.forEach(function (host) {
+            load(host);
+            loadSalvos(host);
+        });
         document.addEventListener('click', onClick);
     }
 
