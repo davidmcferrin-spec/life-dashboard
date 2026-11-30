@@ -309,6 +309,7 @@ final class WakeHubTest extends TestCase
             ['POST', '/api/v1/wakehub/devices/pdu:1:3/power', 'pdu:1:3'],
             ['POST', '/api/v1/wakehub/devices/device:4/wake', 'device:4'],
             ['GET', '/api/v1/wakehub/devices/2/status', '2'],
+            ['GET', '/api/v1/wakehub/devices/plug:2/power-log', 'plug:2'],
         ];
         try {
             foreach ($cases as [$method, $uri, $id]) {
@@ -317,6 +318,9 @@ final class WakeHubTest extends TestCase
                 $seen = null;
                 $router = new Router();
                 $router->get('/api/v1/wakehub/devices/{id}/status', function (array $params) use (&$seen): void {
+                    $seen = $params['id'];
+                });
+                $router->get('/api/v1/wakehub/devices/{id}/power-log', function (array $params) use (&$seen): void {
                     $seen = $params['id'];
                 });
                 $router->post('/api/v1/wakehub/devices/{id}/power', function (array $params) use (&$seen): void {
@@ -387,6 +391,172 @@ final class WakeHubTest extends TestCase
         ]);
         self::assertNotNull($row);
         self::assertSame('Wake Hub', $row['area']);
+        self::assertSame('wakehub:read', Scope::forPath('/api/v1/wakehub/devices/plug:2/power-log', false));
+    }
+
+    public function testPlugPowerLogReadsTheHubSeries(): void
+    {
+        $token = 'wake-token-not-in-the-clear-99';
+        $calls = [];
+        $body = json_encode([
+            'source_kind' => 'plug',
+            'source_id' => 2,
+            'timezone' => 'UTC',
+            'since' => '2026-11-29T00:00:00Z',
+            'until' => '2026-11-30T00:00:00Z',
+            'minutes' => 5,
+            'days' => 90,
+            'hours' => 3,
+            'points' => [['at' => '2026-11-29T00:00:00+00:00', 'mean_w' => 12.5, 'high_w' => 18]],
+            'rollups' => [['at' => '2020-01-01T00:00:00+00:00', 'mean_w' => 40, 'high_w' => 40, 'hours' => 3]],
+            'points_total' => 1,
+            'rollups_total' => 1,
+            'has_more' => false,
+        ], JSON_THROW_ON_ERROR);
+        $client = new WakeHubClient('http://hub.lan:9000', $token, function (string $method, string $url) use (&$calls, $body): array {
+            $calls[] = [$method, $url];
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            if ($path === '/api/v1/plugs/2/status') {
+                return ['status' => 200, 'body' => '{"on":true,"power_w":12.5,"firmware":"1.2.3","firmware_id":"build-1","firmware_status":"reported","name":"Lamp"}'];
+            }
+            if ($path === '/api/v1/plugs/2/power-log') {
+                return ['status' => 200, 'body' => $body];
+            }
+
+            return ['status' => 404, 'body' => '{"error":{"message":"missing"}}'];
+        });
+        $status = $client->statusOf(WakeHubTarget::parse('plug:2'));
+        self::assertSame(12.5, $status['power_w']);
+        self::assertSame('reported', $status['firmware_status']);
+        $log = $client->powerLog(2, [
+            'since' => '2026-11-29T00:00:00Z',
+            'until' => '2026-11-30T00:00:00Z',
+            'limit' => 500,
+            'offset' => 0,
+        ]);
+        self::assertSame(12.5, $log['points'][0]['mean_w']);
+        self::assertSame(3, $log['rollups'][0]['hours']);
+        self::assertFalse($log['has_more']);
+        self::assertSame(1, $log['points_total']);
+        self::assertSame(1, $log['rollups_total']);
+        $query = (string) parse_url($calls[1][1], PHP_URL_QUERY);
+        self::assertStringContainsString('since=2026-11-29T00%3A00%3A00Z', $query);
+        self::assertStringContainsString('until=2026-11-30T00%3A00%3A00Z', $query);
+        self::assertStringContainsString('limit=500', $query);
+        self::assertStringContainsString('offset=0', $query);
+        self::assertStringNotContainsString($token, $query);
+
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => $token]);
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, function (string $method, string $url) use ($body): array {
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            if ($path === '/api/v1/plugs') {
+                return ['status' => 200, 'body' => json_encode([[
+                    'id' => 2,
+                    'name' => 'Lamp',
+                    'host' => '10.0.0.20',
+                    'kind' => 'shelly',
+                    'firmware' => '1.2.3',
+                    'firmware_id' => 'build-1',
+                    'firmware_status' => 'reported',
+                    'power_w' => 12.5,
+                    'username' => 'secret-user',
+                    'power_log' => ['points' => [['mean_w' => 1]]],
+                ]], JSON_THROW_ON_ERROR)];
+            }
+            if (str_starts_with($path, '/api/v1/plugs/2/power-log')) {
+                return ['status' => 200, 'body' => $body];
+            }
+
+            return ['status' => 200, 'body' => '[]'];
+        });
+        $plug = null;
+        foreach ($hub->devices(1)['devices'] as $row) {
+            if ($row['id'] === 'plug:2') {
+                $plug = $row;
+            }
+        }
+        self::assertIsArray($plug);
+        self::assertSame('shelly', $plug['plug_kind']);
+        self::assertSame('1.2.3', $plug['firmware']);
+        self::assertSame(12.5, $plug['power_w']);
+        self::assertArrayNotHasKey('power_log', $plug);
+        self::assertArrayNotHasKey('username', $plug);
+        $page = $hub->powerLog(1, 'plug:2', [
+            'since' => '2026-11-29T18:00:00-06:00',
+            'until' => '2026-11-30T00:00:00Z',
+            'limit' => '500',
+            'offset' => '0',
+        ]);
+        self::assertSame('plug:2', $page['device_id']);
+        self::assertSame(2, $page['hub_id']);
+        self::assertSame('UTC', $page['timezone']);
+        self::assertSame(40, $page['rollups'][0]['high_w']);
+        self::assertArrayNotHasKey(0, $db->audits);
+
+        try {
+            $hub->powerLog(1, 'device:2', []);
+            self::fail('a computer has no plug power log');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('device_id', $e->fields());
+        }
+        try {
+            $hub->powerLog(1, 'plug:2', ['limit' => 30001]);
+            self::fail('limit stops at 30000');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('limit', $e->fields());
+        }
+        try {
+            $hub->powerLog(1, 'plug:2', ['since' => 'tomorrow']);
+            self::fail('since must be a timestamp');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('since', $e->fields());
+        }
+    }
+
+    public function testPowerLogQueryIsOnTheRequestLine(): void
+    {
+        $script = <<<'PHP'
+$server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+fwrite(STDOUT, stream_socket_get_name($server, false) . "\n");
+fflush(STDOUT);
+$conn = stream_socket_accept($server, 5);
+$raw = '';
+$deadline = microtime(true) + 3;
+while (microtime(true) < $deadline && !str_contains($raw, "\r\n\r\n")) {
+    $chunk = fread($conn, 8192);
+    if ($chunk === false || $chunk === '') {
+        break;
+    }
+    $raw .= $chunk;
+}
+fwrite(STDOUT, "REQUEST\n" . $raw);
+fflush(STDOUT);
+$body = '{"timezone":"UTC","points":[],"rollups":[]}';
+fwrite($conn, "HTTP/1.1 200 OK\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
+fclose($conn);
+PHP;
+        $proc = proc_open([PHP_BINARY, '-r', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($proc);
+        $name = trim((string) fgets($pipes[1]));
+        $client = new WakeHubClient('http://' . $name, 'wake-token-not-in-the-clear-99');
+        $client->powerLog(2, [
+            'since' => '2026-11-29T00:00:00Z',
+            'until' => '2026-11-30T00:00:00Z',
+            'limit' => 50,
+            'offset' => 4,
+        ]);
+        $rest = stream_get_contents($pipes[1]);
+        $error = stream_get_contents($pipes[2]);
+        proc_close($proc);
+        self::assertSame('', trim($error));
+        self::assertStringContainsString('GET /api/v1/plugs/2/power-log?since=2026-11-29T00%3A00%3A00Z', $rest);
+        self::assertStringContainsString('offset=4', $rest);
+        $line = strstr($rest, 'GET ', false);
+        self::assertIsString($line);
+        self::assertStringNotContainsString('wake-token-not-in-the-clear-99', strtok($line, "\r"));
     }
 }
 

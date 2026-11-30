@@ -9,6 +9,7 @@ def test_wakehub_tools_are_registered():
         "wake_hub_device_status",
         "wake_hub_wake",
         "wake_hub_power_action",
+        "wake_hub_plug_power_log",
     ]
     for name in expected:
         assert name in names
@@ -17,6 +18,10 @@ def test_wakehub_tools_are_registered():
     assert "wakehub:read" in described["wake_hub_device_status"]
     assert "wakehub:write" in described["wake_hub_wake"]
     assert "confirm is true" in described["wake_hub_power_action"]
+    assert "power_w" in described["wake_hub_device_status"]
+    assert "since" in described["wake_hub_plug_power_log"]
+    assert "30000" in described["wake_hub_plug_power_log"]
+    assert "does not keep a copy" in described["wake_hub_plug_power_log"]
     assert "wakehub:read" in oauth_scopes()
     assert "wakehub:write" in oauth_scopes()
 
@@ -58,3 +63,35 @@ def test_destructive_power_is_refused_without_confirm():
     assert path == "/api/v1/wakehub/devices/4/power"
     assert body["confirm"] is True
     assert body["action"] == "shutdown"
+
+
+def test_plug_power_log_uses_the_hub_window():
+    method, path, body = resolve("wake_hub_plug_power_log", {
+        "device_id": "plug:2",
+        "since": "2026-11-29T00:00:00Z",
+        "until": "2026-11-30T00:00:00Z",
+        "limit": 500,
+        "offset": 4,
+    })
+    assert method == "GET"
+    assert body is None
+    assert path.startswith("/api/v1/wakehub/devices/plug%3A2/power-log?")
+    assert "since=2026-11-29T00%3A00%3A00Z" in path
+    assert "until=2026-11-30T00%3A00%3A00Z" in path
+    assert "limit=500" in path
+    assert "offset=4" in path
+    bare = resolve("wake_hub_plug_power_log", {"device_id": "plug:2"})
+    assert "limit=2000" in bare[1]
+    assert "offset=0" in bare[1]
+    for args in (
+        {"device_id": 2},
+        {"device_id": "device:2"},
+        {"device_id": "plug:2", "limit": 30001},
+        {"device_id": "plug:2", "offset": -1},
+        {"device_id": "plug:2", "extra": 1},
+    ):
+        try:
+            resolve("wake_hub_plug_power_log", args)
+        except ValueError:
+            continue
+        raise AssertionError(args)

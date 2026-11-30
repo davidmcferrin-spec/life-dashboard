@@ -7,7 +7,7 @@ and is not an argument of these tools.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 _EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
 _ACTIONS = ("on", "off", "cycle", "reboot", "shutdown")
@@ -30,7 +30,9 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Read status for one Wake Hub target. device_id may be a number (a Wake-on-LAN device) or a composite id "
             "such as amt:4, pdu:1, pdu:1:3, plug:2, jetkvm:1, ups:1, or roku:5. "
-            "Requires wakehub:read. The result includes sent, reachable, and elapsed_s when the hub sends them."
+            "Requires wakehub:read. The result includes sent, reachable, and elapsed_s when the hub sends them. "
+            "A plug's result.power_w is the live watts when the plug reports them. "
+            "A Shelly also returns firmware, firmware_id, and firmware_status."
         ),
         "inputSchema": {
             "type": "object",
@@ -77,6 +79,30 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "wake_hub_plug_power_log",
+        "description": (
+            "Read one plug's power history from Wake Hub. The dashboard does not keep a copy. "
+            "device_id is plug:2. Stamps are UTC. since is inclusive and until is exclusive. "
+            "limit pages each series, default 2000, maximum 30000. offset walks further into that window. "
+            "A page of 2000 rows is not the whole log; pass since, until, limit, and offset for the range you want. "
+            "points are 5-minute rows with mean_w and high_w. rollups are longer windows with mean_w, high_w, and hours. "
+            "When Wake Hub sends them, points_total and rollups_total count that window and has_more is true while either series still has rows past this page. "
+            "The payload timezone is UTC. Requires wakehub:read. The token is not returned."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "since": {"type": "string"},
+                "until": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 30000},
+                "offset": {"type": "integer", "minimum": 0},
+            },
+            "required": ["device_id"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -109,7 +135,42 @@ def resolve_wakehub(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
                 raise ValueError("method must be auto, wol, pdu, amt, jetkvm, plug, or ups.")
             body["method"] = method
         return "POST", "/api/v1/wakehub/devices/" + _target_path(device_id) + "/power", body
+    if name == "wake_hub_plug_power_log":
+        return _plug_power_log(args)
     return None
+
+
+def _plug_power_log(args: dict[str, Any]) -> tuple[str, str, None]:
+    unknown = set(args) - {"device_id", "since", "until", "limit", "offset"}
+    if unknown:
+        raise ValueError("wake_hub_plug_power_log accepts only device_id, since, until, limit, and offset.")
+    device_id = args.get("device_id")
+    if not isinstance(device_id, str) or not device_id.startswith("plug:") or "/" in device_id or " " in device_id:
+        raise ValueError("device_id must be a plug such as plug:2.")
+    target = device_id.strip()
+    if target != device_id or not target[5:].isdigit() or target[5:].startswith("0"):
+        raise ValueError("device_id must be a plug such as plug:2.")
+    query: dict[str, Any] = {}
+    for key in ("since", "until"):
+        if key not in args or args[key] in (None, ""):
+            continue
+        if not isinstance(args[key], str):
+            raise ValueError(f"{key} must be a UTC time.")
+        query[key] = args[key]
+    query["limit"] = _page_count(args.get("limit", 2000), "limit", 1, 30000)
+    query["offset"] = _page_count(args.get("offset", 0), "offset", 0, 1000000)
+    path = "/api/v1/wakehub/devices/" + _target_path(target) + "/power-log?" + urlencode(query)
+    return "GET", path, None
+
+
+def _page_count(value: Any, name: str, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be a whole number.")
+    if value < low or value > high:
+        if name == "limit":
+            raise ValueError("limit must be from 1 to 30000.")
+        raise ValueError("offset must be from 0 to 1000000.")
+    return value
 
 
 def _target_path(device_id: str) -> str:

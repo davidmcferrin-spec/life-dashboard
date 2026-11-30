@@ -61,4 +61,64 @@ test('errors name an unconfigured or unreachable hub', () => {
     assert.equal(script.includes('window.confirm'), false);
     assert.equal(script.includes('AppModal'), true);
     assert.equal(script.includes('Bearer'), false);
+    assert.equal(script.includes('<svg'), false);
+});
+
+test('plug watts and the power log window follow the hub', () => {
+    const card = load();
+    assert.equal(card.wattsText(12.5), '12.5 W');
+    assert.equal(card.wattsText(12), '12 W');
+    assert.equal(card.wattsText(0), '0 W');
+    assert.equal(card.wattsText(null), '');
+    const face = card.plugFace({
+        result: { on: true, power_w: 12.5, firmware: '1.2.3', firmware_status: 'reported' }
+    });
+    assert.equal(face.watts, '12.5 W');
+    assert.equal(face.reach, 'On');
+    assert.equal(face.firmware, 'Firmware 1.2.3');
+    assert.equal(card.firmwareText({ firmware_status: 'missing' }), 'Firmware not reported');
+    assert.equal(card.firmwareText({ firmware_status: '' }), '');
+    assert.equal(card.plugFace({ result: { on: false, power_w: null } }).watts, '');
+
+    const now = new Date('2026-11-30T03:00:00Z');
+    const day = card.powerLogQuery('day', now);
+    assert.equal(day.since, '2026-11-29T03:00:00Z');
+    assert.equal(day.until, '2026-11-30T03:00:00Z');
+    assert.equal(day.limit, 2000);
+    assert.equal(day.offset, 0);
+    const week = card.powerLogQuery('week', now);
+    assert.equal(week.since, '2026-11-23T03:00:00Z');
+    assert.equal(week.limit, 2000);
+    const quarter = card.powerLogQuery('quarter', now);
+    assert.equal(quarter.limit, 2000);
+    assert.equal(quarter.since, '2026-09-01T03:00:00Z');
+    const older = card.powerLogQuery('older', now);
+    assert.equal(older.since, '2000-01-01T00:00:00Z');
+    assert.equal(older.until, '2026-09-01T03:00:00Z');
+    const custom = card.powerLogQuery('custom', now, { since: '2026-11-01T00:00:00Z', until: '2026-11-02T00:00:00Z' });
+    assert.equal(custom.since, '2026-11-01T00:00:00Z');
+    assert.equal(custom.until, '2026-11-02T00:00:00Z');
+
+    const query = card.encodeQuery(day);
+    assert.match(query, /since=/);
+    assert.match(query, /until=/);
+    assert.match(query, /limit=2000/);
+    assert.match(query, /offset=0/);
+    assert.equal(card.logPageContinues({ points: new Array(2000), rollups: [], has_more: true }, 2000, 0), true);
+    assert.equal(card.logPageContinues({ points: new Array(12), rollups: [], has_more: false }, 2000, 0), false);
+    assert.equal(card.logPageContinues({ points: new Array(2000), rollups: [], points_total: 2500, rollups_total: 0 }, 2000, 0), true);
+    assert.equal(card.logPageContinues({ points: new Array(500), rollups: [], points_total: 500, rollups_total: 0 }, 2000, 0), false);
+    assert.equal(card.logPageContinues({ points: new Array(10), rollups: [] }, 2000, 0), false);
+
+    const buckets = card.chartBuckets([
+        { at: '2026-11-29T00:00:00Z', mean_w: 10, high_w: 12 },
+        { at: '2026-11-29T00:05:00Z', mean_w: 30, high_w: 30 }
+    ], 1);
+    assert.equal(buckets.length, 1);
+    assert.equal(buckets[0].mean_w, 20);
+    assert.equal(buckets[0].high_w, 30);
+    assert.equal(card.rollupLine({
+        hours: 3,
+        rollups: [{ at: '2020-01-01T00:00:00Z', mean_w: 40, high_w: 40, hours: 3 }]
+    }), '3 h mean 40 W · high 40 W');
 });

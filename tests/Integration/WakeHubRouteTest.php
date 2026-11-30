@@ -50,6 +50,9 @@ final class WakeHubRouteTest extends PgsqlTestCase
         $numeric = $this->dispatch('GET', '/api/v1/wakehub/devices/2/status');
         $this->assertJsonWakeError($numeric);
 
+        $log = $this->dispatch('GET', '/api/v1/wakehub/devices/plug:2/power-log?since=2026-11-29T00:00:00Z&limit=50&offset=0');
+        $this->assertJsonWakeError($log);
+
         $wake = $this->dispatch('POST', '/api/v1/wakehub/devices/device:4/wake');
         $this->assertJsonWakeError($wake);
 

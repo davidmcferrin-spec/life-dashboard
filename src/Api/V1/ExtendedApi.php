@@ -983,6 +983,9 @@ final class ExtendedApi
         $r->get('/api/v1/wakehub/devices/{id}/status', fn (array $p) => $this->run(
             fn (int $u) => $hub()->status($u, self::wakeTarget($p))
         ));
+        $r->get('/api/v1/wakehub/devices/{id}/power-log', fn (array $p) => $this->run(
+            fn (int $u) => $hub()->powerLog($u, self::wakeTarget($p), $_GET)
+        ));
         $r->get('/api/v1/wakehub/devices/{id}/metrics', fn (array $p) => $this->run(
             fn (int $u) => $hub()->metrics($u, self::id($p))
         ));

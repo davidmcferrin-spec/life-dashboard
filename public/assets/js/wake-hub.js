@@ -83,13 +83,171 @@
         return { device_id: deviceId, body: body };
     }
 
+    function wattsText(value) {
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+            return '';
+        }
+        var n = value;
+        var rounded = Math.round(n * 10) / 10;
+        var text = Math.abs(rounded - Math.round(rounded)) < 0.05 ? String(Math.round(rounded)) : String(rounded);
+        return text + ' W';
+    }
+
+    function firmwareText(source) {
+        if (!source || !source.firmware_status) {
+            return '';
+        }
+        if (source.firmware_status === 'reported') {
+            var text = source.firmware || source.firmware_id;
+            return text ? 'Firmware ' + text : 'Firmware not reported';
+        }
+        if (source.firmware_status === 'missing') {
+            return 'Firmware not reported';
+        }
+        if (source.firmware_status === 'error') {
+            return 'Firmware could not be read';
+        }
+        return 'Firmware not read yet';
+    }
+
+    function plugFace(status) {
+        var result = status && status.result ? status.result : (status || {});
+        var face = { watts: '', reach: '', firmware: '' };
+        if (result && typeof result.power_w === 'number' && Number.isFinite(result.power_w)) {
+            face.watts = wattsText(result.power_w);
+        }
+        if (result && result.on === true) {
+            face.reach = 'On';
+        } else if (result && result.on === false) {
+            face.reach = 'Off';
+        }
+        face.firmware = firmwareText(result);
+        return face;
+    }
+
+    function stamp(date) {
+        return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+    }
+
+    function powerLogQuery(range, now, custom) {
+        var end = now && typeof now.getTime === 'function' ? new Date(now.getTime()) : new Date();
+        var day = 86400000;
+        var mode = range === 'week' || range === 'quarter' || range === 'older' || range === 'custom' ? range : 'day';
+        if (mode === 'older') {
+            return {
+                since: '2000-01-01T00:00:00Z',
+                until: stamp(new Date(end.getTime() - 90 * day)),
+                limit: 2000,
+                offset: 0,
+                range: 'older'
+            };
+        }
+        if (mode === 'custom') {
+            return {
+                since: custom && custom.since ? custom.since : '',
+                until: custom && custom.until ? custom.until : '',
+                limit: 2000,
+                offset: 0,
+                range: 'custom'
+            };
+        }
+        var start = new Date(end.getTime());
+        if (mode === 'week') {
+            start = new Date(end.getTime() - 7 * day);
+        } else if (mode === 'quarter') {
+            start = new Date(end.getTime() - 90 * day);
+        } else {
+            start = new Date(end.getTime() - day);
+        }
+        return { since: stamp(start), until: stamp(end), limit: 2000, offset: 0, range: mode };
+    }
+
+    function logPageContinues(log, limit, offset) {
+        if (!log) {
+            return false;
+        }
+        if (typeof log.has_more === 'boolean') {
+            return log.has_more;
+        }
+        var points = Array.isArray(log.points) ? log.points.length : 0;
+        var rollups = Array.isArray(log.rollups) ? log.rollups.length : 0;
+        var start = typeof offset === 'number' ? offset : 0;
+        if (typeof log.points_total === 'number' || typeof log.rollups_total === 'number') {
+            var morePoints = typeof log.points_total === 'number' && start + points < log.points_total;
+            var moreRollups = typeof log.rollups_total === 'number' && start + rollups < log.rollups_total;
+            return morePoints || moreRollups;
+        }
+        return points === limit || rollups === limit;
+    }
+
+    function chartBuckets(rows, maxBars) {
+        var series = (rows || []).filter(function (point) {
+            return point && Number.isFinite(Number(point.mean_w));
+        });
+        var cap = maxBars > 0 ? maxBars : 96;
+        if (!series.length) {
+            return [];
+        }
+        var size = Math.ceil(series.length / cap);
+        var out = [];
+        var index = 0;
+        while (index < series.length) {
+            var slice = series.slice(index, index + size);
+            var mean = 0;
+            var high = null;
+            slice.forEach(function (point) {
+                var value = Number(point.mean_w);
+                mean += value;
+                var peak = point.high_w == null ? value : Number(point.high_w);
+                if (Number.isFinite(peak)) {
+                    high = high == null ? peak : Math.max(high, peak);
+                }
+            });
+            out.push({
+                mean_w: mean / slice.length,
+                high_w: high,
+                at: slice[0].at || '',
+                until: slice[slice.length - 1].at || ''
+            });
+            index += size;
+        }
+        return out;
+    }
+
+    function rollupLine(log) {
+        var rollups = log && Array.isArray(log.rollups) ? log.rollups : [];
+        if (!rollups.length) {
+            return '';
+        }
+        var last = rollups[rollups.length - 1];
+        var hours = last.hours || (log && log.hours) || 3;
+        var mean = last.mean_w != null ? last.mean_w : '';
+        return hours + ' h mean ' + mean + ' W · high ' + last.high_w + ' W';
+    }
+
+    function encodeQuery(query) {
+        return ['since', 'until', 'limit', 'offset'].filter(function (key) {
+            return query[key] != null && query[key] !== '';
+        }).map(function (key) {
+            return encodeURIComponent(key) + '=' + encodeURIComponent(String(query[key]));
+        }).join('&');
+    }
+
     root.WakeHubCard = {
         destructive: destructive,
         confirmCopy: confirmCopy,
         errorText: errorText,
         powerBody: powerBody,
         actionsFor: actionsFor,
-        canWake: canWake
+        canWake: canWake,
+        wattsText: wattsText,
+        firmwareText: firmwareText,
+        plugFace: plugFace,
+        powerLogQuery: powerLogQuery,
+        logPageContinues: logPageContinues,
+        chartBuckets: chartBuckets,
+        rollupLine: rollupLine,
+        encodeQuery: encodeQuery
     };
 
     if (typeof document === 'undefined') {
@@ -176,11 +334,20 @@
                 buttons += '<button type="button" class="btn text-xs wake-hub-btn" data-power="' + item.action + '" data-device="' + esc(device.id) + '" data-name="' + esc(device.name) + '"' + disabled + '>'
                     + icon(item.action) + '<span>' + item.label + '</span></button>';
             });
-            return '<li class="wake-hub-row" data-target="' + esc(target) + '">'
-                + '<span class="wake-dot ' + reach.cls + '" title="' + reach.text + '"></span>'
+            if (device.type === 'plug') {
+                buttons += '<button type="button" class="btn text-xs wake-hub-btn" data-power-log="' + esc(device.id) + '" data-name="' + esc(device.name) + '">'
+                    + icon('log') + '<span>Power log</span></button>';
+            }
+            var firmware = device.type === 'plug' ? firmwareText(device) : '';
+            var initialWatts = device.type === 'plug' && typeof device.power_w === 'number' ? wattsText(device.power_w) : '';
+            return '<li class="wake-hub-row" data-id="' + esc(device.id) + '" data-target="' + esc(target) + '">'
+                + '<span class="wake-dot ' + reach.cls + '" data-wake-dot title="' + reach.text + '"></span>'
                 + '<span class="wake-hub-name"><span class="wake-hub-title">' + esc(device.name) + '</span>'
-                + '<span class="wake-hub-host mono text-xs">' + esc(device.type || 'device') + (device.host ? ' · ' + esc(device.host) : '') + '</span></span>'
-                + '<span class="wake-hub-reach mono text-xs">' + reach.text + '</span>'
+                + '<span class="wake-hub-host mono text-xs">' + esc(device.type || 'device') + (device.host ? ' · ' + esc(device.host) : '') + '</span>'
+                + (firmware ? '<span class="wake-hub-firmware mono text-xs" data-wake-firmware>' + esc(firmware) + '</span>' : '<span class="wake-hub-firmware mono text-xs" data-wake-firmware hidden></span>')
+                + '</span>'
+                + '<span class="wake-hub-watts mono text-xs" data-wake-watts>' + esc(initialWatts) + '</span>'
+                + '<span class="wake-hub-reach mono text-xs" data-wake-reach>' + reach.text + '</span>'
                 + '<span class="wake-hub-actions">' + buttons + '</span>'
                 + '</li>';
         }).join('');
@@ -201,8 +368,11 @@
                 return;
             }
             var devices = payload.devices || [];
+            listed.set(host, devices);
             var count = devices.length ? devices.length + (devices.length === 1 ? ' device' : ' devices') : 'No devices yet.';
             paint(host, devices, note || count);
+            refreshPlugs(host);
+            armPoll(host);
         } catch (err) {
             if (status) {
                 status.textContent = 'Wake Hub is unreachable.';
@@ -210,10 +380,398 @@
         }
     }
 
+    var listed = new WeakMap();
+    var polling = new WeakMap();
+    var logModal = null;
+    var logView = null;
+    var logToken = 0;
+    var LOG_RANGES = [
+        { id: 'day', label: '24 hours' },
+        { id: 'week', label: '7 days' },
+        { id: 'quarter', label: '90 days' },
+        { id: 'older', label: 'Older than 90 days' }
+    ];
+
+    function cssAttr(value) {
+        if (typeof CSS !== 'undefined' && CSS.escape) {
+            return CSS.escape(String(value));
+        }
+        return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    }
+
+    function applyFace(row, face) {
+        var watts = row.querySelector('[data-wake-watts]');
+        if (watts && face.watts) {
+            watts.textContent = face.watts;
+        }
+        var firmware = row.querySelector('[data-wake-firmware]');
+        if (firmware && face.firmware) {
+            firmware.hidden = false;
+            firmware.textContent = face.firmware;
+        }
+        if (!face.reach) {
+            return;
+        }
+        var reach = row.querySelector('[data-wake-reach]');
+        if (reach) {
+            reach.textContent = face.reach;
+        }
+        var dot = row.querySelector('[data-wake-dot]');
+        if (!dot) {
+            return;
+        }
+        dot.classList.remove('is-up', 'is-down', 'is-unknown');
+        dot.classList.add(face.reach === 'On' ? 'is-up' : 'is-down');
+        dot.title = face.reach;
+    }
+
+    async function readPlug(host, device) {
+        try {
+            var payload = await getJson('/api/v1/wakehub/devices/' + encodeURIComponent(device.id) + '/status');
+            var row = host.querySelector('[data-id="' + cssAttr(device.id) + '"]');
+            if (!row || !row.isConnected) {
+                return;
+            }
+            applyFace(row, plugFace(payload));
+            var result = payload.result || {};
+            if (result.firmware_status) {
+                device.firmware = result.firmware || device.firmware || '';
+                device.firmware_id = result.firmware_id || device.firmware_id || '';
+                device.firmware_status = result.firmware_status;
+            }
+            if (typeof result.power_w === 'number') {
+                device.power_w = result.power_w;
+            }
+        } catch (err) {
+            // A missed status read leaves the last watts on the row.
+        }
+    }
+
+    function refreshPlugs(host) {
+        var devices = listed.get(host) || [];
+        devices.forEach(function (device) {
+            if (device.type === 'plug') {
+                readPlug(host, device);
+            }
+        });
+    }
+
+    function armPoll(host) {
+        if (polling.has(host)) {
+            return;
+        }
+        polling.set(host, setInterval(function () {
+            if (document.hidden) {
+                return;
+            }
+            refreshPlugs(host);
+        }, 10000));
+    }
+
+    async function getJson(url) {
+        var res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        var payload = {};
+        try {
+            payload = await res.json();
+        } catch (err) {
+            payload = {};
+        }
+        if (!res.ok) {
+            throw new Error(errorText(payload));
+        }
+        return payload;
+    }
+
+    async function readLog(id, query) {
+        var pageQuery = {
+            since: query.since,
+            until: query.until,
+            limit: query.limit,
+            offset: query.offset || 0
+        };
+        return getJson('/api/v1/wakehub/devices/' + encodeURIComponent(id) + '/power-log?' + encodeQuery(pageQuery));
+    }
+
+    function ensureLog() {
+        if (logModal) {
+            return logModal;
+        }
+        var titleId = 'wake-log-title';
+        logModal = document.createElement('div');
+        logModal.className = 'app-modal hidden';
+        logModal.setAttribute('role', 'dialog');
+        logModal.setAttribute('aria-modal', 'true');
+        logModal.setAttribute('aria-labelledby', titleId);
+        logModal.innerHTML = '<div class="app-modal-backdrop" data-close aria-hidden="true"></div>'
+            + '<div class="app-modal-panel surface ld-modal-wide">'
+            + '<div class="flex items-center justify-between gap-2 mb-3">'
+            + '<h3 id="' + titleId + '" class="section-title text-sm" data-log-title>Power log</h3>'
+            + '<button type="button" class="app-modal-close" data-close aria-label="Close">×</button>'
+            + '</div>'
+            + '<p class="mono text-xs" data-log-live></p>'
+            + '<p class="mono text-xs wake-hub-firmware" data-log-firmware></p>'
+            + '<div class="wake-log-ranges" data-log-ranges></div>'
+            + '<div class="wake-log-custom" data-log-custom hidden>'
+            + '<label class="mono text-xs">From <input class="input" type="datetime-local" data-log-since></label>'
+            + '<label class="mono text-xs">Until <input class="input" type="datetime-local" data-log-until></label>'
+            + '<button type="button" class="btn text-xs" data-log-apply>Show range</button>'
+            + '</div>'
+            + '<p class="mono text-xs" data-log-status></p>'
+            + '<p class="mono text-xs" data-log-caption></p>'
+            + '<p class="mono text-xs" data-log-count></p>'
+            + '<div class="wake-log-chart" data-log-chart></div>'
+            + '<div class="wake-log-table-wrap"><table class="wake-log-table"><thead><tr><th>Time (UTC)</th><th>Mean</th><th>High</th><th>Window</th></tr></thead><tbody data-log-rows></tbody></table></div>'
+            + '<button type="button" class="btn text-xs" data-log-more hidden>More</button>'
+            + '</div>';
+        var ranges = logModal.querySelector('[data-log-ranges]');
+        LOG_RANGES.forEach(function (item) {
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'btn text-xs';
+            button.dataset.logRange = item.id;
+            button.textContent = item.label;
+            ranges.appendChild(button);
+        });
+        var custom = document.createElement('button');
+        custom.type = 'button';
+        custom.className = 'btn text-xs';
+        custom.dataset.logRange = 'custom';
+        custom.textContent = 'Custom';
+        ranges.appendChild(custom);
+        logModal.addEventListener('click', onLogClick);
+        document.body.appendChild(logModal);
+        return logModal;
+    }
+
+    function closeLog() {
+        if (!logModal) {
+            return;
+        }
+        logModal.classList.add('hidden');
+        if (!document.querySelector('.app-modal:not(.hidden)')) {
+            document.body.classList.remove('app-modal-open');
+        }
+    }
+
+    function markRange(range) {
+        logModal.querySelectorAll('[data-log-range]').forEach(function (button) {
+            button.classList.toggle('is-on', button.dataset.logRange === range);
+        });
+    }
+
+    function paintBars(chart, rows) {
+        chart.textContent = '';
+        var buckets = chartBuckets(rows, 96);
+        if (!buckets.length) {
+            var empty = document.createElement('p');
+            empty.className = 'wake-log-empty text-xs';
+            empty.textContent = 'No power log yet.';
+            chart.appendChild(empty);
+            return;
+        }
+        var max = 0;
+        buckets.forEach(function (bucket) {
+            if (bucket.mean_w > max) {
+                max = bucket.mean_w;
+            }
+        });
+        buckets.forEach(function (bucket) {
+            var bar = document.createElement('div');
+            bar.className = 'wake-log-bar';
+            var pct = max > 0 ? Math.max(4, (bucket.mean_w / max) * 100) : 4;
+            bar.style.height = pct + '%';
+            var high = bucket.high_w == null ? '' : ' · high ' + wattsText(bucket.high_w);
+            bar.title = wattsText(bucket.mean_w) + high + (bucket.at ? ' · ' + bucket.at : '');
+            chart.appendChild(bar);
+        });
+    }
+
+    function historyRows(log) {
+        var minutes = log.minutes || 5;
+        var hours = log.hours || 3;
+        var rows = (log.points || []).map(function (point) {
+            return { at: point.at, mean_w: point.mean_w, high_w: point.high_w, window: minutes + ' min' };
+        });
+        (log.rollups || []).forEach(function (point) {
+            rows.push({
+                at: point.at,
+                mean_w: point.mean_w,
+                high_w: point.high_w,
+                window: (point.hours || hours) + ' h'
+            });
+        });
+        rows.sort(function (a, b) {
+            return String(a.at).localeCompare(String(b.at));
+        });
+        return rows;
+    }
+
+    function paintLog(log, query, append) {
+        var rows = historyRows(log);
+        logView.rows = append ? (logView.rows || []).concat(rows) : rows;
+        logView.rows.sort(function (a, b) {
+            return String(a.at).localeCompare(String(b.at));
+        });
+        var newest = logView.rows.length ? logView.rows[logView.rows.length - 1] : null;
+        var liveWatts = typeof logView.device.power_w === 'number' ? wattsText(logView.device.power_w) : '';
+        logModal.querySelector('[data-log-live]').textContent = liveWatts || (newest && newest.mean_w != null ? 'Power log ' + wattsText(newest.mean_w) : '');
+        logModal.querySelector('[data-log-firmware]').textContent = firmwareText(logView.device);
+        logModal.querySelector('[data-log-caption]').textContent = (log.timezone || 'UTC') + ' · ' + (log.minutes || 5) + ' min, then ' + (log.hours || 3) + ' h windows';
+        logModal.querySelector('[data-log-custom]').hidden = query.range !== 'custom';
+        var shownPoints = (query.offset || 0) + (log.points || []).length;
+        var shownRollups = (query.offset || 0) + (log.rollups || []).length;
+        if (typeof log.points_total === 'number') {
+            shownPoints = Math.min(shownPoints, log.points_total);
+        }
+        if (typeof log.rollups_total === 'number') {
+            shownRollups = Math.min(shownRollups, log.rollups_total);
+        }
+        var count = logModal.querySelector('[data-log-count]');
+        if (typeof log.points_total === 'number' || typeof log.rollups_total === 'number') {
+            count.textContent = shownPoints + ' of ' + (log.points_total == null ? '?' : log.points_total)
+                + ' five-minute points · ' + shownRollups + ' of ' + (log.rollups_total == null ? '?' : log.rollups_total)
+                + ' longer windows';
+        } else {
+            count.textContent = logView.rows.length ? logView.rows.length + ' rows in this page' : '';
+        }
+        paintBars(logModal.querySelector('[data-log-chart]'), logView.rows);
+        var body = logModal.querySelector('[data-log-rows]');
+        body.textContent = '';
+        if (!logView.rows.length) {
+            var empty = document.createElement('tr');
+            var cell = document.createElement('td');
+            cell.colSpan = 4;
+            cell.textContent = 'No samples in this range.';
+            empty.appendChild(cell);
+            body.appendChild(empty);
+        } else {
+            logView.rows.forEach(function (row) {
+                var tr = document.createElement('tr');
+                [row.at, row.mean_w, row.high_w, row.window].forEach(function (value) {
+                    var td = document.createElement('td');
+                    td.textContent = value == null ? '' : String(value);
+                    tr.appendChild(td);
+                });
+                body.appendChild(tr);
+            });
+        }
+        var more = logModal.querySelector('[data-log-more]');
+        more.hidden = !logPageContinues(log, query.limit, query.offset || 0);
+        logView.page = log;
+    }
+
+    function customBounds() {
+        var sinceInput = logModal.querySelector('[data-log-since]');
+        var untilInput = logModal.querySelector('[data-log-until]');
+        function bound(input) {
+            if (!input || !input.value) {
+                return '';
+            }
+            var when = new Date(input.value);
+            return Number.isNaN(when.getTime()) ? '' : stamp(when);
+        }
+        return powerLogQuery('custom', new Date(), { since: bound(sinceInput), until: bound(untilInput) });
+    }
+
+    async function showRange(range, append) {
+        if (!logView) {
+            return;
+        }
+        var token = ++logToken;
+        var query;
+        if (append && logView.query) {
+            query = {
+                since: logView.query.since,
+                until: logView.query.until,
+                limit: logView.query.limit,
+                offset: (logView.query.offset || 0) + logView.query.limit,
+                range: logView.query.range
+            };
+        } else if (range === 'custom') {
+            query = customBounds();
+            if (!query.since && !query.until) {
+                markRange('custom');
+                logModal.querySelector('[data-log-custom]').hidden = false;
+                logModal.querySelector('[data-log-status]').textContent = 'Enter a start or an end.';
+                return;
+            }
+        } else {
+            query = powerLogQuery(range, new Date());
+        }
+        logView.range = query.range;
+        logView.query = query;
+        markRange(query.range);
+        var status = logModal.querySelector('[data-log-status]');
+        status.textContent = 'Loading…';
+        try {
+            var log = await readLog(logView.id, query);
+            if (token !== logToken) {
+                return;
+            }
+            paintLog(log, query, append);
+            status.textContent = '';
+        } catch (err) {
+            if (token !== logToken) {
+                return;
+            }
+            status.textContent = err && err.message ? err.message : 'Wake Hub did not answer.';
+        }
+    }
+
+    function openLog(host, id, name) {
+        var modal = ensureLog();
+        var devices = listed.get(host) || [];
+        var device = null;
+        devices.forEach(function (item) {
+            if (item.id === id) {
+                device = item;
+            }
+        });
+        logView = {
+            host: host,
+            id: id,
+            query: null,
+            device: device || { id: id, name: name, type: 'plug' }
+        };
+        modal.querySelector('[data-log-title]').textContent = name || logView.device.name || 'Plug';
+        modal.classList.remove('hidden');
+        document.body.classList.add('app-modal-open');
+        showRange('day');
+    }
+
+    function onLogClick(event) {
+        if (event.target.closest('[data-close]')) {
+            closeLog();
+            return;
+        }
+        var range = event.target.closest('[data-log-range]');
+        if (range && logView) {
+            if (range.dataset.logRange === 'custom') {
+                markRange('custom');
+                logModal.querySelector('[data-log-custom]').hidden = false;
+                return;
+            }
+            showRange(range.dataset.logRange, false);
+            return;
+        }
+        if (event.target.closest('[data-log-apply]')) {
+            showRange('custom', false);
+            return;
+        }
+        if (event.target.closest('[data-log-more]')) {
+            showRange(logView && logView.range, true);
+        }
+    }
+
     async function onClick(event) {
         var wake = event.target.closest('[data-wake]');
         var power = event.target.closest('[data-power]');
+        var history = event.target.closest('[data-power-log]');
         var host = event.target.closest('[data-wake-hub]');
+        if (history && host) {
+            openLog(host, history.dataset.powerLog, history.dataset.name);
+            return;
+        }
         if (!host || (!wake && !power)) {
             return;
         }
