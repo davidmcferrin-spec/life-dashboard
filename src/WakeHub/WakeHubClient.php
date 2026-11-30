@@ -49,6 +49,32 @@ final class WakeHubClient
     }
 
     /**
+     * @param array{since?: string, until?: string, limit: int, offset: int} $query
+     * @return array<string, mixed>
+     */
+    public function powerLog(int $plugId, array $query): array
+    {
+        if ($plugId < 1) {
+            throw new WakeHubException('That Wake Hub plug was not found.', 'not_found', 404);
+        }
+        $params = [];
+        foreach (['since', 'until'] as $key) {
+            if (isset($query[$key]) && $query[$key] !== '') {
+                $params[$key] = $query[$key];
+            }
+        }
+        $params['limit'] = $query['limit'];
+        $params['offset'] = $query['offset'];
+        if (!empty($query['newest'])) {
+            // FastAPI reads the word true. A PHP boolean would be sent as 1.
+            $params['newest'] = 'true';
+        }
+        $path = '/api/v1/plugs/' . $plugId . '/power-log?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
+
+        return $this->object($this->call('GET', $path, null, self::TIMEOUT_READ), 'power log');
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function statusOf(WakeHubTarget $target): array
@@ -237,6 +263,10 @@ final class WakeHubClient
         $path = (string) ($parts['path'] ?? '/');
         if ($path === '') {
             $path = '/';
+        }
+        $query = (string) ($parts['query'] ?? '');
+        if ($query !== '') {
+            $path .= '?' . $query;
         }
         $remote = ($scheme === 'https' ? 'ssl://' : 'tcp://') . $host . ':' . $port;
         $context = stream_context_create([

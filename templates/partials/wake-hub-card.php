@@ -10,7 +10,7 @@ if (empty($wakeIconsReady)) {
             readfile($path);
         }
     };
-    foreach (['play' => 'play', 'on' => 'activity', 'off' => 'wifi-off', 'cycle' => 'refresh-cw', 'reboot' => 'rotate-ccw', 'shutdown' => 'circle-alert', 'server' => 'server'] as $key => $file) {
+    foreach (['play' => 'play', 'on' => 'activity', 'off' => 'wifi-off', 'cycle' => 'refresh-cw', 'reboot' => 'rotate-ccw', 'shutdown' => 'circle-alert', 'server' => 'server', 'log' => 'chart-line'] as $key => $file) {
         echo '<template id="wake-ico-' . e($key) . '">';
         $wakeIcon($file);
         echo '</template>';

@@ -983,6 +983,9 @@ final class ExtendedApi
         $r->get('/api/v1/wakehub/devices/{id}/status', fn (array $p) => $this->run(
             fn (int $u) => $hub()->status($u, self::wakeTarget($p))
         ));
+        $r->get('/api/v1/wakehub/devices/{id}/power-log', fn (array $p) => $this->run(
+            fn (int $u) => $hub()->powerLog($u, self::wakeTarget($p), self::query())
+        ));
         $r->get('/api/v1/wakehub/devices/{id}/metrics', fn (array $p) => $this->run(
             fn (int $u) => $hub()->metrics($u, self::id($p))
         ));
@@ -1434,6 +1437,27 @@ final class ExtendedApi
         } catch (UnauthorizedException $e) {
             jsonResponse(['error' => $e->getMessage()], 401);
         }
+    }
+
+    /**
+     * A previous test can unset the superglobal. A real request always has an array.
+     *
+     * @return array<string, mixed>
+     */
+    private static function query(): array
+    {
+        if (isset($_GET) && is_array($_GET)) {
+            return $_GET;
+        }
+        $uri = (string) ($_SERVER['REQUEST_URI'] ?? '');
+        $cut = strpos($uri, '?');
+        if ($cut === false) {
+            return [];
+        }
+        $parsed = [];
+        parse_str(substr($uri, $cut + 1), $parsed);
+
+        return $parsed;
     }
 
     /** @param array<string, string> $params */
