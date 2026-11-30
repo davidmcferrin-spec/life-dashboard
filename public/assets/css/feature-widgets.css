@@ -428,6 +428,14 @@
 }
 
 .wake-hub { display: flex; flex-direction: column; gap: 0.55rem; min-width: 0; }
+.wake-salvo-row { align-items: center; display: flex; flex-wrap: wrap; gap: 0.4rem; min-width: 0; }
+.wake-salvo-row[hidden] { display: none !important; }
+.wake-salvo-btn { max-width: 100%; min-width: 0; }
+.wake-salvo-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 360px) {
+    .wake-salvo-row { align-items: stretch; flex-direction: column; }
+    .wake-salvo-btn { justify-content: center; }
+}
 .wake-hub-head { align-items: center; display: flex; gap: 0.75rem; }
 .wake-hub-manage { align-self: flex-start; }
 .wake-hub-head .section-title { margin: 0; }

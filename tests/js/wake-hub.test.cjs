@@ -160,6 +160,100 @@ function loadPage() {
     return { card: sandbox.WakeHubCard, calls };
 }
 
+test('salvo buttons run the hub slug and ask before power-off', async () => {
+    const card = load();
+    assert.equal(card.salvoNeedsConfirm({ steps: [{ action: 'wake' }, { action: 'on' }] }), false);
+    assert.equal(card.salvoNeedsConfirm({ steps: [{ action: 'off' }] }), true);
+    assert.equal(card.salvoNeedsConfirm({ steps: [{ action: 'cycle' }] }), true);
+    assert.equal(card.salvoNeedsConfirm({ steps: [{ action: 'shutdown' }] }), true);
+    assert.equal(card.salvoRunPath('evening'), '/api/v1/wakehub/salvos/evening/run');
+    assert.equal(card.salvoEditUrl('http://hub.lan:9000/'), 'http://hub.lan:9000#/salvos');
+    assert.equal(card.salvoEditUrl('http://user:secret@hub.lan:9000'), '');
+
+    const calls = [];
+    const status = { textContent: '' };
+    const row = { hidden: true, innerHTML: '' };
+    const list = { innerHTML: '' };
+    const host = {
+        querySelector(sel) {
+            if (sel === '[data-wake-status]') return status;
+            if (sel === '[data-wake-salvos]') return row;
+            if (sel === '[data-wake-list]') return list;
+            return null;
+        },
+    };
+    const button = {
+        dataset: { salvo: 'evening', name: 'Evening', ask: '1', busy: '' },
+        disabled: false,
+        isConnected: true,
+        closest(sel) {
+            if (sel === '[data-salvo]') return button;
+            if (sel === '[data-wake-hub]') return host;
+            return null;
+        },
+    };
+    let click = null;
+    let asked = 0;
+    const sandbox = {
+        console,
+        document: {
+            readyState: 'complete',
+            hidden: true,
+            querySelectorAll() { return [host]; },
+            addEventListener(type, fn) { if (type === 'click') click = fn; },
+            getElementById() { return { innerHTML: '' }; },
+        },
+        fetch(url, options) {
+            calls.push({
+                url: String(url),
+                method: (options && options.method) || 'GET',
+                body: options && options.body,
+            });
+            const path = String(url);
+            const payload = path.endsWith('/salvos')
+                ? { salvos: [{ slug: 'evening', name: 'Evening', steps: [{ action: 'off' }] }], hub_url: 'http://hub.lan:9000' }
+                : { devices: [] };
+            return Promise.resolve({ ok: true, json: async () => payload });
+        },
+        setInterval() { return 1; },
+        AppModal: { confirm() { asked += 1; return Promise.resolve(false); } },
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(script, sandbox);
+    assert.equal(typeof click, 'function');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(row.hidden, false);
+    assert.match(row.innerHTML, /data-salvo="evening"/);
+    assert.match(row.innerHTML, /data-ask="1"/);
+    assert.match(row.innerHTML, /http:\/\/hub\.lan:9000#\/salvos/);
+    await click({ target: button });
+    assert.equal(asked, 1);
+    assert.equal(calls.some((call) => call.method === 'POST'), false);
+    assert.equal(status.textContent, 'Not sent.');
+
+    sandbox.AppModal.confirm = () => {
+        asked += 1;
+        return Promise.resolve(true);
+    };
+    calls.length = 0;
+    sandbox.fetch = (url, options) => {
+        calls.push({
+            url: String(url),
+            method: (options && options.method) || 'GET',
+            body: options && options.body,
+        });
+        return Promise.resolve({
+            ok: true,
+            json: async () => ({ results: [{ name: 'Lamp', action: 'off', ok: false, detail: 'plug refused' }] }),
+        });
+    };
+    await click({ target: button });
+    const run = calls.find((call) => call.method === 'POST');
+    assert.equal(run.url, '/api/v1/wakehub/salvos/evening/run');
+    assert.equal(JSON.parse(run.body).confirm, true);
+    assert.match(status.textContent, /Lamp off failed: plug refused/);
+});
+
 test('readLog fetches the newest page for history and more', async () => {
     const { card, calls } = loadPage();
     assert.equal(typeof card.readLog, 'function');

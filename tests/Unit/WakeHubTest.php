@@ -567,6 +567,126 @@ PHP;
         self::assertIsString($line);
         self::assertStringNotContainsString('wake-token-not-in-the-clear-99', strtok($line, "\r"));
     }
+
+    public function testSalvosListAndRunUseTheHubContract(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+        $calls = [];
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, function (string $method, string $url, ?string $body, array $headers, int $timeout) use (&$calls): array {
+            $calls[] = [$method, $url, $body, $timeout];
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            if ($method === 'GET' && $path === '/api/v1/salvos') {
+                return ['status' => 200, 'body' => json_encode([
+                    [
+                        'id' => 1,
+                        'name' => 'Evening',
+                        'slug' => 'evening',
+                        'on_error' => 'stop',
+                        'steps' => [
+                            ['target_kind' => 'plug', 'target_id' => 2, 'action' => 'off', 'delay_seconds' => 0, 'method' => 'auto'],
+                            ['target_kind' => 'device', 'target_id' => 4, 'action' => 'wake', 'delay_seconds' => 0, 'method' => 'auto'],
+                        ],
+                    ],
+                    ['id' => 2, 'name' => 'Broken', 'slug' => '../nope', 'steps' => []],
+                ], JSON_THROW_ON_ERROR)];
+            }
+            if ($method === 'POST' && $path === '/api/v1/salvos/morning/run') {
+                return ['status' => 400, 'body' => '{"error":{"code":"invalid","message":"step failed"}}'];
+            }
+            if ($method === 'POST' && $path === '/api/v1/salvos/evening/run') {
+                return ['status' => 200, 'body' => json_encode([
+                    'salvo_id' => 1,
+                    'name' => 'Evening',
+                    'slug' => 'evening',
+                    'dry_run' => false,
+                    'on_error' => 'stop',
+                    'stopped' => false,
+                    'results' => [
+                        ['action' => 'off', 'kind' => 'plug', 'id' => 2, 'name' => 'Lamp', 'ok' => false, 'detail' => 'plug refused'],
+                    ],
+                    'steps' => [],
+                ], JSON_THROW_ON_ERROR)];
+            }
+
+            return ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"no salvos"}}'];
+        });
+
+        $listed = $hub->salvos(1);
+        self::assertSame('http://hub.lan:9000', $listed['hub_url']);
+        self::assertCount(1, $listed['salvos']);
+        self::assertSame('evening', $listed['salvos'][0]['slug']);
+        self::assertSame('Evening', $listed['salvos'][0]['name']);
+        self::assertSame('off', $listed['salvos'][0]['steps'][0]['action']);
+        self::assertSame(2, $listed['salvos'][0]['steps'][0]['target_id']);
+        self::assertSame('wake', $listed['salvos'][0]['steps'][1]['action']);
+        self::assertStringNotContainsString('wake-token-not-in-the-clear-99', json_encode($listed, JSON_THROW_ON_ERROR));
+
+        try {
+            $hub->runSalvo(1, 'evening', false, 'user', null, ['verb' => 'write']);
+            self::fail('a run without confirm must be refused');
+        } catch (WakeHubException $e) {
+            self::assertSame('confirmation_required', $e->codeName);
+            self::assertSame(409, $e->status);
+        }
+        self::assertCount(1, $calls);
+        self::assertSame('wakehub.run', $db->audits[0]['action']);
+        $refused = json_decode($db->audits[0]['detail'], true);
+        self::assertSame('evening', $refused['salvo']);
+        self::assertFalse($refused['ok']);
+
+        $ran = $hub->runSalvo(1, 'evening', true, 'user', null, ['verb' => 'write']);
+        self::assertSame('POST', $calls[1][0]);
+        self::assertSame('http://hub.lan:9000/api/v1/salvos/evening/run', $calls[1][1]);
+        self::assertSame('{"confirm":true,"dry_run":false}', $calls[1][2]);
+        self::assertSame(WakeHubClient::TIMEOUT_WAKE, $calls[1][3]);
+        self::assertFalse($ran['results'][0]['ok']);
+        self::assertSame('plug refused', $ran['results'][0]['detail']);
+        $saved = json_decode($db->audits[1]['detail'], true);
+        self::assertTrue($saved['ok']);
+        self::assertSame('wakehub.run', $db->audits[1]['action']);
+        self::assertSame('wakehub:salvo:evening', $db->audits[1]['resource']);
+        self::assertStringNotContainsString('wake-token-not-in-the-clear-99', $db->audits[1]['detail']);
+
+        try {
+            $hub->runSalvo(1, 'morning', true, 'user', null, ['verb' => 'write']);
+            self::fail('a hub error must surface');
+        } catch (WakeHubException $e) {
+            self::assertSame('step failed', $e->getMessage());
+        }
+        $failed = json_decode($db->audits[2]['detail'], true);
+        self::assertFalse($failed['ok']);
+        self::assertSame('step failed', $failed['detail']);
+
+        self::assertSame('wakehub:read', Scope::forPath('/api/v1/wakehub/salvos', false));
+        self::assertSame('wakehub:write', Scope::forPath('/api/v1/wakehub/salvos/evening/run', true));
+
+        $savedServer = [
+            'REQUEST_METHOD' => $_SERVER['REQUEST_METHOD'] ?? null,
+            'REQUEST_URI' => $_SERVER['REQUEST_URI'] ?? null,
+        ];
+        try {
+            $_SERVER['REQUEST_METHOD'] = 'POST';
+            $_SERVER['REQUEST_URI'] = '/api/v1/wakehub/salvos/evening/run';
+            $seen = null;
+            $router = new Router();
+            $router->post('/api/v1/wakehub/salvos/{slug}/run', function (array $params) use (&$seen): void {
+                $seen = $params['slug'];
+            });
+            $router->dispatch();
+            self::assertSame('evening', $seen);
+        } finally {
+            foreach ($savedServer as $key => $value) {
+                if ($value === null) {
+                    unset($_SERVER[$key]);
+                } else {
+                    $_SERVER[$key] = $value;
+                }
+            }
+        }
+    }
 }
 
 final class WakePrefMemory extends Database
@@ -618,6 +738,7 @@ final class WakePrefMemory extends Database
         if (str_starts_with($sql, 'INSERT INTO audit_events')) {
             $this->audits[] = [
                 'action' => (string) $params[3],
+                'resource' => (string) $params[4],
                 'detail' => (string) $params[5],
             ];
 

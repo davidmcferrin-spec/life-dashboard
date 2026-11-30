@@ -118,6 +118,58 @@ final class WakeHubService
     }
 
     /**
+     * @return array{configured: bool, hub_url: string, salvos: list<array<string, mixed>>}
+     */
+    public function salvos(int $userId): array
+    {
+        $view = $this->settings->view($userId);
+        $rows = $this->rows($this->client($userId), '/api/v1/salvos');
+        $salvos = [];
+        foreach ($rows as $row) {
+            $salvo = $this->salvo($row);
+            if ($salvo !== null) {
+                $salvos[] = $salvo;
+            }
+        }
+
+        return [
+            'configured' => true,
+            'hub_url'    => (string) ($view['base_url'] ?? ''),
+            'salvos'     => $salvos,
+        ];
+    }
+
+    /**
+     * @param array{key_id?: int|null, ip?: string|null, user_agent?: string|null} $stamp
+     * @return array<string, mixed>
+     */
+    public function runSalvo(int $userId, string $slug, bool $confirm, string $actor, ?string $tool, array $stamp): array
+    {
+        if (preg_match('/^[A-Za-z0-9][A-Za-z0-9-]{0,80}$/', $slug) !== 1) {
+            throw ValidationException::withFields(['salvo' => 'salvo must be the slug Wake Hub returned.']);
+        }
+        if ($confirm !== true) {
+            $this->auditSalvo($userId, $actor, $tool, $slug, false, $stamp, 'confirmation_required');
+            throw new WakeHubException(
+                'Running a salvo needs confirm set to true.',
+                'confirmation_required',
+                409,
+                ['salvo' => $slug]
+            );
+        }
+
+        try {
+            $result = $this->client($userId)->runSalvo($slug);
+        } catch (WakeHubException $e) {
+            $this->auditSalvo($userId, $actor, $tool, $slug, false, $stamp, $e->getMessage());
+            throw $e;
+        }
+        $this->auditSalvo($userId, $actor, $tool, $slug, true, $stamp, '');
+
+        return $result;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function status(int $userId, int|string $target): array
@@ -381,8 +433,53 @@ final class WakeHubService
     }
 
     /**
-     * @param array<string, mixed> $stamp
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>|null
      */
+    private function salvo(array $row): ?array
+    {
+        $slug = (string) ($row['slug'] ?? '');
+        if (preg_match('/^[A-Za-z0-9][A-Za-z0-9-]{0,80}$/', $slug) !== 1) {
+            return null;
+        }
+        $steps = [];
+        foreach (is_array($row['steps'] ?? null) ? $row['steps'] : [] as $step) {
+            if (is_array($step)) {
+                $steps[] = $step;
+            }
+        }
+
+        return [
+            'id'         => (int) ($row['id'] ?? 0),
+            'name'       => (string) ($row['name'] ?? $slug),
+            'slug'       => $slug,
+            'steps'      => $steps,
+            'on_error'   => (string) ($row['on_error'] ?? ''),
+            'schedule'   => $row['schedule'] ?? null,
+            'last_run'   => is_array($row['last_run'] ?? null) ? $row['last_run'] : null,
+            'created_at' => isset($row['created_at']) ? (string) $row['created_at'] : null,
+            'updated_at' => isset($row['updated_at']) ? (string) $row['updated_at'] : null,
+        ];
+    }
+
+    /**
+     * @param array{key_id?: int|null, ip?: string|null, user_agent?: string|null} $stamp
+     */
+    private function auditSalvo(int $userId, string $actor, ?string $tool, string $slug, bool $ok, array $stamp, string $detail): void
+    {
+        $extra = $stamp;
+        unset($extra['verb']);
+        $extra['entity'] = 'wake_hub';
+        $extra['salvo'] = $slug;
+        $extra['action'] = 'run';
+        $extra['ok'] = $ok;
+        $note = trim($detail);
+        if ($note !== '' && !str_contains($note, 'Bearer ')) {
+            $extra['detail'] = mb_substr($this->redactNote($note), 0, 160);
+        }
+        $this->audit->record($userId, $actor, $tool, 'wakehub.run', 'wakehub:salvo:' . $slug, $extra);
+    }
+
     private function record(int $userId, string $actor, ?string $tool, WakeHubTarget $target, string $action, bool $ok, array $stamp, string $detail): void
     {
         $extra = $stamp;

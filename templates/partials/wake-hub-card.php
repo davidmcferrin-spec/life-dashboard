@@ -18,6 +18,7 @@ if (empty($wakeIconsReady)) {
 }
 ?>
 <div class="wake-hub" data-wake-hub>
+    <div class="wake-salvo-row" data-wake-salvos hidden></div>
     <div class="wake-hub-head">
         <h2 class="section-title">
             <span class="ld-w-icon" aria-hidden="true"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/server.svg'); ?></span>

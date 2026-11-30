@@ -6,6 +6,7 @@ and is not an argument of these tools.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -106,6 +107,32 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "wake_hub_list_salvos",
+        "description": (
+            "List Wake Hub salvos. Each row has id, name, slug, on_error, and steps. "
+            "A step's action is wake, on, off, cycle, or shutdown. "
+            "Requires wakehub:read. Creating and editing salvos stays in Wake Hub. The token is not returned."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
+        "name": "wake_hub_run_salvo",
+        "description": (
+            "Run one Wake Hub salvo and return each step's result. salvo is the slug from wake_hub_list_salvos. "
+            "Wake Hub refuses a real run unless confirm is true, including a salvo that only wakes machines. "
+            "Requires wakehub:write. The call is written to the audit log. Hub errors keep the hub's message."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "salvo": {"type": "string"},
+                "confirm": {"type": "boolean"},
+            },
+            "required": ["salvo", "confirm"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -140,7 +167,24 @@ def resolve_wakehub(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
         return "POST", "/api/v1/wakehub/devices/" + _target_path(device_id) + "/power", body
     if name == "wake_hub_plug_power_log":
         return _plug_power_log(args)
+    if name == "wake_hub_list_salvos":
+        _empty(name, args)
+        return "GET", "/api/v1/wakehub/salvos", None
+    if name == "wake_hub_run_salvo":
+        return _run_salvo(args)
     return None
+
+
+def _run_salvo(args: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+    unknown = set(args) - {"salvo", "confirm"}
+    if unknown:
+        raise ValueError("wake_hub_run_salvo accepts only salvo and confirm.")
+    slug = args.get("salvo")
+    if not isinstance(slug, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,80}", slug) is None:
+        raise ValueError("salvo must be the slug from wake_hub_list_salvos.")
+    if args.get("confirm") is not True:
+        raise ValueError("Running a salvo needs confirm set to true.")
+    return "POST", "/api/v1/wakehub/salvos/" + quote(slug, safe="") + "/run", {"confirm": True}
 
 
 def _plug_power_log(args: dict[str, Any]) -> tuple[str, str, None]:
