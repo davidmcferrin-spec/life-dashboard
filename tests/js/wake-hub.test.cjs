@@ -130,4 +130,35 @@ test('plug watts and the power log window follow the hub', () => {
         hours: 3,
         rollups: [{ at: '2020-01-01T00:00:00Z', mean_w: 40, high_w: 40, hours: 3 }]
     }), '3 h mean 40 W · high 40 W');
+    assert.equal(card.logHeaderAge({
+        power_w: 12.5,
+        power_w_at: '2026-11-30T03:00:00Z',
+        powerFailed: true
+    }), 'last read failed · as of 2026-11-30 03:00:00 UTC');
+});
+
+test('history and more ask Wake Hub for the newest page', () => {
+    const card = load();
+    const now = new Date('2026-11-30T03:00:00Z');
+    for (const range of ['day', 'week', 'quarter', 'older']) {
+        const firstQuery = card.powerLogQuery(range, now);
+        const first = card.logUrl('plug:2', firstQuery);
+        assert.match(first, /\/power-log\?/);
+        assert.match(first, /newest=true/);
+        assert.match(first, /offset=0/);
+        assert.match(first, /limit=2000/);
+        assert.match(first, new RegExp('since=' + encodeURIComponent(firstQuery.since)));
+        assert.match(first, new RegExp('until=' + encodeURIComponent(firstQuery.until)));
+        assert.equal(first.includes('newest=1'), false);
+        const moreQuery = card.nextLogQuery(firstQuery);
+        const more = card.logUrl('plug:2', moreQuery);
+        assert.equal(moreQuery.since, firstQuery.since);
+        assert.equal(moreQuery.until, firstQuery.until);
+        assert.equal(moreQuery.limit, firstQuery.limit);
+        assert.equal(moreQuery.offset, firstQuery.offset + firstQuery.limit);
+        assert.equal(moreQuery.newest, true);
+        assert.match(more, /newest=true/);
+        assert.match(more, /offset=2000/);
+        assert.equal(more.includes('newest=1'), false);
+    }
 });

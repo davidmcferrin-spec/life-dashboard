@@ -247,6 +247,32 @@
         }).join('&');
     }
 
+    function logUrl(id, query) {
+        return '/api/v1/wakehub/devices/' + encodeURIComponent(id) + '/power-log?' + encodeQuery(query);
+    }
+
+    function nextLogQuery(query) {
+        return {
+            since: query.since,
+            until: query.until,
+            limit: query.limit,
+            offset: (query.offset || 0) + query.limit,
+            newest: true,
+            range: query.range
+        };
+    }
+
+    function logHeaderAge(device) {
+        if (!device) {
+            return '';
+        }
+        var reading = typeof device.power_w === 'number';
+        if (reading || device.powerFailed) {
+            return wattsAge(device.power_w_at, !!device.powerFailed);
+        }
+        return '';
+    }
+
     root.WakeHubCard = {
         destructive: destructive,
         confirmCopy: confirmCopy,
@@ -262,7 +288,10 @@
         logPageContinues: logPageContinues,
         chartBuckets: chartBuckets,
         rollupLine: rollupLine,
-        encodeQuery: encodeQuery
+        encodeQuery: encodeQuery,
+        logUrl: logUrl,
+        nextLogQuery: nextLogQuery,
+        logHeaderAge: logHeaderAge
     };
 
     if (typeof document === 'undefined') {
@@ -545,13 +574,7 @@
     }
 
     async function readLog(id, query) {
-        var pageQuery = {
-            since: query.since,
-            until: query.until,
-            limit: query.limit,
-            offset: query.offset || 0
-        };
-        return getJson('/api/v1/wakehub/devices/' + encodeURIComponent(id) + '/power-log?' + encodeQuery(pageQuery));
+        return getJson(logUrl(id, query));
     }
 
     function ensureLog() {
@@ -734,13 +757,7 @@
             live.textContent = reading ? wattsText(device.power_w) : '';
         }
         if (age) {
-            if (reading) {
-                age.textContent = wattsAge(device.power_w_at, false);
-            } else if (device && device.powerFailed) {
-                age.textContent = wattsAge(device.power_w_at, true);
-            } else {
-                age.textContent = '';
-            }
+            age.textContent = logHeaderAge(device);
         }
     }
 
@@ -764,14 +781,7 @@
         var token = ++logToken;
         var query;
         if (append && logView.query) {
-            query = {
-                since: logView.query.since,
-                until: logView.query.until,
-                limit: logView.query.limit,
-                offset: (logView.query.offset || 0) + logView.query.limit,
-                newest: true,
-                range: logView.query.range
-            };
+            query = nextLogQuery(logView.query);
         } else if (range === 'custom') {
             query = customBounds();
             if (!query.since && !query.until) {
