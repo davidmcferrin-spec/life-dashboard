@@ -277,6 +277,9 @@ final class WakeHubService
             if (isset($row['power_w']) && is_numeric($row['power_w'])) {
                 $item['power_w'] = (float) $row['power_w'];
             }
+            if (isset($row['power_w_at']) && is_string($row['power_w_at']) && $row['power_w_at'] !== '') {
+                $item['power_w_at'] = $row['power_w_at'];
+            }
         }
 
         return $item;
@@ -284,7 +287,7 @@ final class WakeHubService
 
     /**
      * @param array<string, mixed> $query
-     * @return array{since?: string, until?: string, limit: int, offset: int}
+     * @return array{since?: string, until?: string, limit: int, offset: int, newest?: true}
      */
     private function powerWindow(array $query): array
     {
@@ -292,6 +295,9 @@ final class WakeHubService
             'limit'  => $this->countField($query['limit'] ?? 2000, 'limit', 1, 30000),
             'offset' => $this->countField($query['offset'] ?? 0, 'offset', 0, 1000000),
         ];
+        if ($this->flagField($query['newest'] ?? false)) {
+            $window['newest'] = true;
+        }
         foreach (['since', 'until'] as $field) {
             if (!array_key_exists($field, $query) || $query[$field] === '' || $query[$field] === null) {
                 continue;
@@ -315,6 +321,27 @@ final class WakeHubService
         }
 
         return $when->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z');
+    }
+
+    private function flagField(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_int($value) && ($value === 0 || $value === 1)) {
+            return $value === 1;
+        }
+        if (is_string($value)) {
+            $text = strtolower($value);
+            if (in_array($text, ['1', 'true', 'yes'], true)) {
+                return true;
+            }
+            if (in_array($text, ['', '0', 'false', 'no'], true)) {
+                return false;
+            }
+        }
+
+        throw ValidationException::withFields(['newest' => 'newest must be true or false.']);
     }
 
     private function countField(mixed $value, string $field, int $min, int $max): int

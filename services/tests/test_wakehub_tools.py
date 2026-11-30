@@ -72,6 +72,7 @@ def test_plug_power_log_uses_the_hub_window():
         "until": "2026-11-30T00:00:00Z",
         "limit": 500,
         "offset": 4,
+        "newest": True,
     })
     assert method == "GET"
     assert body is None
@@ -80,6 +81,9 @@ def test_plug_power_log_uses_the_hub_window():
     assert "until=2026-11-30T00%3A00%3A00Z" in path
     assert "limit=500" in path
     assert "offset=4" in path
+    assert "newest=true" in path
+    assert "newest=1" not in path
+    assert "newest=True" not in path
     bare = resolve("wake_hub_plug_power_log", {"device_id": "plug:2"})
     assert "limit=2000" in bare[1]
     assert "offset=0" in bare[1]
@@ -89,6 +93,7 @@ def test_plug_power_log_uses_the_hub_window():
         {"device_id": "plug:2", "limit": 30001},
         {"device_id": "plug:2", "offset": -1},
         {"device_id": "plug:2", "extra": 1},
+        {"device_id": "plug:2", "newest": "true"},
     ):
         try:
             resolve("wake_hub_plug_power_log", args)

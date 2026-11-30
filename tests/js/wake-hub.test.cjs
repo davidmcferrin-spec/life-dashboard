@@ -76,6 +76,12 @@ test('plug watts and the power log window follow the hub', () => {
     assert.equal(face.watts, '12.5 W');
     assert.equal(face.reach, 'On');
     assert.equal(face.firmware, 'Firmware 1.2.3');
+    const aged = card.plugFace({
+        result: { power_w: 12.5, power_w_at: '2026-11-30T03:00:00Z' }
+    });
+    assert.equal(aged.age, 'as of 2026-11-30 03:00:00 UTC');
+    assert.equal(card.wattsAge('2026-11-30T03:00:00+00:00', true), 'last read failed · as of 2026-11-30 03:00:00 UTC');
+    assert.equal(card.wattsAge('', true), 'last read failed');
     assert.equal(card.firmwareText({ firmware_status: 'missing' }), 'Firmware not reported');
     assert.equal(card.firmwareText({ firmware_status: '' }), '');
     assert.equal(card.plugFace({ result: { on: false, power_w: null } }).watts, '');
@@ -86,6 +92,7 @@ test('plug watts and the power log window follow the hub', () => {
     assert.equal(day.until, '2026-11-30T03:00:00Z');
     assert.equal(day.limit, 2000);
     assert.equal(day.offset, 0);
+    assert.equal(day.newest, true);
     const week = card.powerLogQuery('week', now);
     assert.equal(week.since, '2026-11-23T03:00:00Z');
     assert.equal(week.limit, 2000);
@@ -104,6 +111,8 @@ test('plug watts and the power log window follow the hub', () => {
     assert.match(query, /until=/);
     assert.match(query, /limit=2000/);
     assert.match(query, /offset=0/);
+    assert.match(query, /newest=true/);
+    assert.equal(query.includes('newest=1'), false);
     assert.equal(card.logPageContinues({ points: new Array(2000), rollups: [], has_more: true }, 2000, 0), true);
     assert.equal(card.logPageContinues({ points: new Array(12), rollups: [], has_more: false }, 2000, 0), false);
     assert.equal(card.logPageContinues({ points: new Array(2000), rollups: [], points_total: 2500, rollups_total: 0 }, 2000, 0), true);

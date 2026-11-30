@@ -31,7 +31,7 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
             "Read status for one Wake Hub target. device_id may be a number (a Wake-on-LAN device) or a composite id "
             "such as amt:4, pdu:1, pdu:1:3, plug:2, jetkvm:1, ups:1, or roku:5. "
             "Requires wakehub:read. The result includes sent, reachable, and elapsed_s when the hub sends them. "
-            "A plug's result.power_w is the live watts when the plug reports them. "
+            "A plug's result.power_w is the live watts when the plug reports them, and result.power_w_at is the UTC time of that reading. "
             "A Shelly also returns firmware, firmware_id, and firmware_status."
         ),
         "inputSchema": {
@@ -84,8 +84,10 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Read one plug's power history from Wake Hub. The dashboard does not keep a copy. "
             "device_id is plug:2. Stamps are UTC. since is inclusive and until is exclusive. "
-            "limit pages each series, default 2000, maximum 30000. offset walks further into that window. "
-            "A page of 2000 rows is not the whole log; pass since, until, limit, and offset for the range you want. "
+            "limit pages each series, default 2000, maximum 30000. "
+            "newest=true returns the newest page of that window; offset then walks older. "
+            "A bounded query without newest starts at the oldest row. "
+            "A page of 2000 rows is not the whole log; pass since, until, limit, offset, and newest for the range you want. "
             "points are 5-minute rows with mean_w and high_w. rollups are longer windows with mean_w, high_w, and hours. "
             "When Wake Hub sends them, points_total and rollups_total count that window and has_more is true while either series still has rows past this page. "
             "The payload timezone is UTC. Requires wakehub:read. The token is not returned."
@@ -98,6 +100,7 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
                 "until": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 30000},
                 "offset": {"type": "integer", "minimum": 0},
+                "newest": {"type": "boolean"},
             },
             "required": ["device_id"],
             "additionalProperties": False,
@@ -141,9 +144,9 @@ def resolve_wakehub(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
 
 
 def _plug_power_log(args: dict[str, Any]) -> tuple[str, str, None]:
-    unknown = set(args) - {"device_id", "since", "until", "limit", "offset"}
+    unknown = set(args) - {"device_id", "since", "until", "limit", "offset", "newest"}
     if unknown:
-        raise ValueError("wake_hub_plug_power_log accepts only device_id, since, until, limit, and offset.")
+        raise ValueError("wake_hub_plug_power_log accepts only device_id, since, until, limit, offset, and newest.")
     device_id = args.get("device_id")
     if not isinstance(device_id, str) or not device_id.startswith("plug:") or "/" in device_id or " " in device_id:
         raise ValueError("device_id must be a plug such as plug:2.")
@@ -159,6 +162,11 @@ def _plug_power_log(args: dict[str, Any]) -> tuple[str, str, None]:
         query[key] = args[key]
     query["limit"] = _page_count(args.get("limit", 2000), "limit", 1, 30000)
     query["offset"] = _page_count(args.get("offset", 0), "offset", 0, 1000000)
+    if "newest" in args and args["newest"] is not None:
+        if not isinstance(args["newest"], bool):
+            raise ValueError("newest must be true or false.")
+        if args["newest"]:
+            query["newest"] = "true"
     path = "/api/v1/wakehub/devices/" + _target_path(target) + "/power-log?" + urlencode(query)
     return "GET", path, None
 

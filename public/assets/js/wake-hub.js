@@ -110,11 +110,23 @@
         return 'Firmware not read yet';
     }
 
+    function wattsAge(at, failed) {
+        var stamp = '';
+        if (at) {
+            stamp = 'as of ' + String(at).replace('T', ' ').replace('+00:00', ' UTC').replace(/Z$/, ' UTC');
+        }
+        if (failed) {
+            return stamp ? 'last read failed · ' + stamp : 'last read failed';
+        }
+        return stamp;
+    }
+
     function plugFace(status) {
         var result = status && status.result ? status.result : (status || {});
-        var face = { watts: '', reach: '', firmware: '' };
+        var face = { watts: '', age: '', failed: false, reach: '', firmware: '' };
         if (result && typeof result.power_w === 'number' && Number.isFinite(result.power_w)) {
             face.watts = wattsText(result.power_w);
+            face.age = wattsAge(result.power_w_at, false);
         }
         if (result && result.on === true) {
             face.reach = 'On';
@@ -139,6 +151,7 @@
                 until: stamp(new Date(end.getTime() - 90 * day)),
                 limit: 2000,
                 offset: 0,
+                newest: true,
                 range: 'older'
             };
         }
@@ -148,6 +161,7 @@
                 until: custom && custom.until ? custom.until : '',
                 limit: 2000,
                 offset: 0,
+                newest: true,
                 range: 'custom'
             };
         }
@@ -159,7 +173,7 @@
         } else {
             start = new Date(end.getTime() - day);
         }
-        return { since: stamp(start), until: stamp(end), limit: 2000, offset: 0, range: mode };
+        return { since: stamp(start), until: stamp(end), limit: 2000, offset: 0, newest: true, range: mode };
     }
 
     function logPageContinues(log, limit, offset) {
@@ -226,7 +240,7 @@
     }
 
     function encodeQuery(query) {
-        return ['since', 'until', 'limit', 'offset'].filter(function (key) {
+        return ['since', 'until', 'limit', 'offset', 'newest'].filter(function (key) {
             return query[key] != null && query[key] !== '';
         }).map(function (key) {
             return encodeURIComponent(key) + '=' + encodeURIComponent(String(query[key]));
@@ -241,6 +255,7 @@
         actionsFor: actionsFor,
         canWake: canWake,
         wattsText: wattsText,
+        wattsAge: wattsAge,
         firmwareText: firmwareText,
         plugFace: plugFace,
         powerLogQuery: powerLogQuery,
@@ -340,13 +355,17 @@
             }
             var firmware = device.type === 'plug' ? firmwareText(device) : '';
             var initialWatts = device.type === 'plug' && typeof device.power_w === 'number' ? wattsText(device.power_w) : '';
+            var initialAge = initialWatts ? wattsAge(device.power_w_at, false) : '';
             return '<li class="wake-hub-row" data-id="' + esc(device.id) + '" data-target="' + esc(target) + '">'
                 + '<span class="wake-dot ' + reach.cls + '" data-wake-dot title="' + reach.text + '"></span>'
                 + '<span class="wake-hub-name"><span class="wake-hub-title">' + esc(device.name) + '</span>'
                 + '<span class="wake-hub-host mono text-xs">' + esc(device.type || 'device') + (device.host ? ' · ' + esc(device.host) : '') + '</span>'
                 + (firmware ? '<span class="wake-hub-firmware mono text-xs" data-wake-firmware>' + esc(firmware) + '</span>' : '<span class="wake-hub-firmware mono text-xs" data-wake-firmware hidden></span>')
                 + '</span>'
-                + '<span class="wake-hub-watts mono text-xs" data-wake-watts>' + esc(initialWatts) + '</span>'
+                + '<span class="wake-hub-meter">'
+                + '<span class="wake-hub-watts mono text-xs" data-wake-watts' + (initialWatts ? '' : ' hidden') + '>' + esc(initialWatts) + '</span>'
+                + '<span class="wake-hub-age mono text-xs" data-wake-age' + (device.power_w_at ? ' data-stamp="' + esc(device.power_w_at) + '"' : '') + (initialAge ? '' : ' hidden') + '>' + esc(initialAge) + '</span>'
+                + '</span>'
                 + '<span class="wake-hub-reach mono text-xs" data-wake-reach>' + reach.text + '</span>'
                 + '<span class="wake-hub-actions">' + buttons + '</span>'
                 + '</li>';
@@ -401,8 +420,35 @@
 
     function applyFace(row, face) {
         var watts = row.querySelector('[data-wake-watts]');
-        if (watts && face.watts) {
-            watts.textContent = face.watts;
+        var age = row.querySelector('[data-wake-age]');
+        if (face.failed) {
+            if (watts && watts.textContent.trim()) {
+                watts.hidden = false;
+            }
+            if (age && (watts && watts.textContent.trim() || age.dataset.stamp)) {
+                age.hidden = false;
+                age.textContent = wattsAge(age.dataset.stamp || '', true);
+            }
+        } else if (watts) {
+            if (face.watts) {
+                watts.hidden = false;
+                watts.textContent = face.watts;
+                if (age) {
+                    age.hidden = !face.age;
+                    age.textContent = face.age;
+                    if (face.stamp) {
+                        age.dataset.stamp = face.stamp;
+                    }
+                }
+            } else {
+                watts.hidden = true;
+                watts.textContent = '';
+                if (age) {
+                    age.hidden = true;
+                    age.textContent = '';
+                    delete age.dataset.stamp;
+                }
+            }
         }
         var firmware = row.querySelector('[data-wake-firmware]');
         if (firmware && face.firmware) {
@@ -432,18 +478,34 @@
             if (!row || !row.isConnected) {
                 return;
             }
-            applyFace(row, plugFace(payload));
+            var face = plugFace(payload);
             var result = payload.result || {};
+            if (typeof result.power_w_at === 'string') {
+                face.stamp = result.power_w_at;
+            }
+            applyFace(row, face);
             if (result.firmware_status) {
                 device.firmware = result.firmware || device.firmware || '';
                 device.firmware_id = result.firmware_id || device.firmware_id || '';
                 device.firmware_status = result.firmware_status;
             }
+            device.powerFailed = false;
             if (typeof result.power_w === 'number') {
                 device.power_w = result.power_w;
+                device.power_w_at = typeof result.power_w_at === 'string' ? result.power_w_at : '';
+            } else {
+                device.power_w = null;
+                device.power_w_at = '';
             }
+            paintLogLive();
         } catch (err) {
-            // A missed status read leaves the last watts on the row.
+            // A missed status read leaves the last watts on the row and the dialog open.
+            device.powerFailed = true;
+            var missed = host.querySelector('[data-id="' + cssAttr(device.id) + '"]');
+            if (missed && missed.isConnected) {
+                applyFace(missed, { failed: true, watts: '', age: '', reach: '', firmware: '' });
+            }
+            paintLogLive();
         }
     }
 
@@ -508,7 +570,8 @@
             + '<h3 id="' + titleId + '" class="section-title text-sm" data-log-title>Power log</h3>'
             + '<button type="button" class="app-modal-close" data-close aria-label="Close">×</button>'
             + '</div>'
-            + '<p class="mono text-xs" data-log-live></p>'
+            + '<p class="mono text-xs" data-log-live hidden></p>'
+            + '<p class="mono text-xs wake-hub-age" data-log-age></p>'
             + '<p class="mono text-xs wake-hub-firmware" data-log-firmware></p>'
             + '<div class="wake-log-ranges" data-log-ranges></div>'
             + '<div class="wake-log-custom" data-log-custom hidden>'
@@ -612,9 +675,7 @@
         logView.rows.sort(function (a, b) {
             return String(a.at).localeCompare(String(b.at));
         });
-        var newest = logView.rows.length ? logView.rows[logView.rows.length - 1] : null;
-        var liveWatts = typeof logView.device.power_w === 'number' ? wattsText(logView.device.power_w) : '';
-        logModal.querySelector('[data-log-live]').textContent = liveWatts || (newest && newest.mean_w != null ? 'Power log ' + wattsText(newest.mean_w) : '');
+        paintLogLive();
         logModal.querySelector('[data-log-firmware]').textContent = firmwareText(logView.device);
         logModal.querySelector('[data-log-caption]').textContent = (log.timezone || 'UTC') + ' · ' + (log.minutes || 5) + ' min, then ' + (log.hours || 3) + ' h windows';
         logModal.querySelector('[data-log-custom]').hidden = query.range !== 'custom';
@@ -660,6 +721,29 @@
         logView.page = log;
     }
 
+    function paintLogLive() {
+        if (!logModal || !logView) {
+            return;
+        }
+        var live = logModal.querySelector('[data-log-live]');
+        var age = logModal.querySelector('[data-log-age]');
+        var device = logView.device;
+        var reading = device && typeof device.power_w === 'number';
+        if (live) {
+            live.hidden = !reading;
+            live.textContent = reading ? wattsText(device.power_w) : '';
+        }
+        if (age) {
+            if (reading) {
+                age.textContent = wattsAge(device.power_w_at, false);
+            } else if (device && device.powerFailed) {
+                age.textContent = wattsAge(device.power_w_at, true);
+            } else {
+                age.textContent = '';
+            }
+        }
+    }
+
     function customBounds() {
         var sinceInput = logModal.querySelector('[data-log-since]');
         var untilInput = logModal.querySelector('[data-log-until]');
@@ -685,6 +769,7 @@
                 until: logView.query.until,
                 limit: logView.query.limit,
                 offset: (logView.query.offset || 0) + logView.query.limit,
+                newest: true,
                 range: logView.query.range
             };
         } else if (range === 'custom') {

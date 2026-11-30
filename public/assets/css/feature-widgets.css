@@ -451,7 +451,12 @@
 .wake-dot.is-down { background: var(--danger, #c4494a); }
 .wake-dot.is-unknown { background: var(--text-faint, var(--text-secondary)); }
 
+.wake-hub-meter { display: flex; flex-direction: column; min-width: 4.5rem; }
 .wake-hub-watts { color: var(--text); font-variant-numeric: tabular-nums; }
+.wake-hub-watts[hidden],
+.wake-hub-age[hidden],
+[data-log-live][hidden] { display: none !important; }
+.wake-hub-age { color: var(--text-secondary); }
 .wake-hub-firmware { color: var(--text-secondary); }
 .wake-log-ranges { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.75rem 0; }
 .wake-log-ranges .is-on { border-color: var(--accent-border); color: var(--accent); }

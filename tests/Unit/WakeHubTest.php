@@ -433,6 +433,7 @@ final class WakeHubTest extends TestCase
             'until' => '2026-11-30T00:00:00Z',
             'limit' => 500,
             'offset' => 0,
+            'newest' => true,
         ]);
         self::assertSame(12.5, $log['points'][0]['mean_w']);
         self::assertSame(3, $log['rollups'][0]['hours']);
@@ -444,6 +445,8 @@ final class WakeHubTest extends TestCase
         self::assertStringContainsString('until=2026-11-30T00%3A00%3A00Z', $query);
         self::assertStringContainsString('limit=500', $query);
         self::assertStringContainsString('offset=0', $query);
+        self::assertStringContainsString('newest=true', $query);
+        self::assertStringNotContainsString('newest=1', $query);
         self::assertStringNotContainsString($token, $query);
 
         Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
@@ -462,6 +465,7 @@ final class WakeHubTest extends TestCase
                     'firmware_id' => 'build-1',
                     'firmware_status' => 'reported',
                     'power_w' => 12.5,
+                    'power_w_at' => '2026-11-30T03:00:00Z',
                     'username' => 'secret-user',
                     'power_log' => ['points' => [['mean_w' => 1]]],
                 ]], JSON_THROW_ON_ERROR)];
@@ -482,6 +486,7 @@ final class WakeHubTest extends TestCase
         self::assertSame('shelly', $plug['plug_kind']);
         self::assertSame('1.2.3', $plug['firmware']);
         self::assertSame(12.5, $plug['power_w']);
+        self::assertSame('2026-11-30T03:00:00Z', $plug['power_w_at']);
         self::assertArrayNotHasKey('power_log', $plug);
         self::assertArrayNotHasKey('username', $plug);
         $page = $hub->powerLog(1, 'plug:2', [
@@ -489,6 +494,7 @@ final class WakeHubTest extends TestCase
             'until' => '2026-11-30T00:00:00Z',
             'limit' => '500',
             'offset' => '0',
+            'newest' => 'true',
         ]);
         self::assertSame('plug:2', $page['device_id']);
         self::assertSame(2, $page['hub_id']);
@@ -547,6 +553,7 @@ PHP;
             'until' => '2026-11-30T00:00:00Z',
             'limit' => 50,
             'offset' => 4,
+            'newest' => true,
         ]);
         $rest = stream_get_contents($pipes[1]);
         $error = stream_get_contents($pipes[2]);
@@ -554,6 +561,8 @@ PHP;
         self::assertSame('', trim($error));
         self::assertStringContainsString('GET /api/v1/plugs/2/power-log?since=2026-11-29T00%3A00%3A00Z', $rest);
         self::assertStringContainsString('offset=4', $rest);
+        self::assertStringContainsString('newest=true', $rest);
+        self::assertStringNotContainsString('newest=1', $rest);
         $line = strstr($rest, 'GET ', false);
         self::assertIsString($line);
         self::assertStringNotContainsString('wake-token-not-in-the-clear-99', strtok($line, "\r"));

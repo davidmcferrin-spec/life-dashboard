@@ -65,6 +65,10 @@ final class WakeHubClient
         }
         $params['limit'] = $query['limit'];
         $params['offset'] = $query['offset'];
+        if (!empty($query['newest'])) {
+            // FastAPI reads the word true. A PHP boolean would be sent as 1.
+            $params['newest'] = 'true';
+        }
         $path = '/api/v1/plugs/' . $plugId . '/power-log?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
 
         return $this->object($this->call('GET', $path, null, self::TIMEOUT_READ), 'power log');
