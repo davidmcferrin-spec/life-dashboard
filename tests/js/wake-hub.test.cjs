@@ -137,12 +137,37 @@ test('plug watts and the power log window follow the hub', () => {
     }), 'last read failed · as of 2026-11-30 03:00:00 UTC');
 });
 
-test('history and more ask Wake Hub for the newest page', () => {
-    const card = load();
+function loadPage() {
+    const calls = [];
+    const sandbox = {
+        console,
+        document: {
+            readyState: 'complete',
+            querySelectorAll() { return []; },
+            addEventListener() {},
+            getElementById() { return null; },
+        },
+        fetch(url) {
+            calls.push(String(url));
+            return Promise.resolve({
+                ok: true,
+                json: async () => ({ points: [], rollups: [], has_more: false }),
+            });
+        },
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(script, sandbox);
+    return { card: sandbox.WakeHubCard, calls };
+}
+
+test('readLog fetches the newest page for history and more', async () => {
+    const { card, calls } = loadPage();
+    assert.equal(typeof card.readLog, 'function');
     const now = new Date('2026-11-30T03:00:00Z');
     for (const range of ['day', 'week', 'quarter', 'older']) {
         const firstQuery = card.powerLogQuery(range, now);
-        const first = card.logUrl('plug:2', firstQuery);
+        await card.readLog('plug:2', firstQuery);
+        const first = calls[calls.length - 1];
         assert.match(first, /\/power-log\?/);
         assert.match(first, /newest=true/);
         assert.match(first, /offset=0/);
@@ -151,12 +176,12 @@ test('history and more ask Wake Hub for the newest page', () => {
         assert.match(first, new RegExp('until=' + encodeURIComponent(firstQuery.until)));
         assert.equal(first.includes('newest=1'), false);
         const moreQuery = card.nextLogQuery(firstQuery);
-        const more = card.logUrl('plug:2', moreQuery);
+        await card.readLog('plug:2', moreQuery);
+        const more = calls[calls.length - 1];
         assert.equal(moreQuery.since, firstQuery.since);
         assert.equal(moreQuery.until, firstQuery.until);
         assert.equal(moreQuery.limit, firstQuery.limit);
         assert.equal(moreQuery.offset, firstQuery.offset + firstQuery.limit);
-        assert.equal(moreQuery.newest, true);
         assert.match(more, /newest=true/);
         assert.match(more, /offset=2000/);
         assert.equal(more.includes('newest=1'), false);

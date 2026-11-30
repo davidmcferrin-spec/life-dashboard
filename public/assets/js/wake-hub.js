@@ -577,6 +577,8 @@
         return getJson(logUrl(id, query));
     }
 
+    root.WakeHubCard.readLog = readLog;
+
     function ensureLog() {
         if (logModal) {
             return logModal;
