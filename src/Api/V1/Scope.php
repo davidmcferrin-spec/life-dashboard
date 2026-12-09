@@ -135,7 +135,7 @@ final class Scope
                 $out[] = $scope;
                 continue;
             }
-            if (self::isHomelab($scope) || self::isGuarded($scope)) {
+            if ($scope === 'health:read' || self::isHomelab($scope) || self::isGuarded($scope)) {
                 $out[] = $scope;
                 continue;
             }

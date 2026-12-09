@@ -176,6 +176,8 @@ final class HealthIngestRulesTest extends TestCase
         self::assertFalse(Scope::allows($write, 'health:write'));
         self::assertFalse(Scope::allows(['*'], Scope::forPath('/api/v1/health/ingest', true)));
         self::assertFalse(Scope::allows($write, Scope::forPath('/api/v1/health/ingest', true)));
+        self::assertSame(['health:read'], Scope::normalize(['health:read']));
+        self::assertSame(['health:write'], Scope::normalize(['health:write']));
         self::assertTrue(Scope::allows(['health:write'], 'health:read'));
         self::assertTrue(Scope::allows(['health:write'], Scope::forPath('/api/v1/health/ingest', true)));
         self::assertFalse(Scope::allows(['*'], 'strava:read'));
