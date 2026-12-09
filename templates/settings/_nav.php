@@ -52,7 +52,7 @@ if (!function_exists('settings_nav_groups')) {
                 'bookmarks'  => ['Bookmarks', '/settings/bookmarks'],
                 'clipboards' => ['Cloud clipboards', '/settings/clipboards'],
                 'agents-link' => ['AI connections', '/settings/agents'],
-                'health'     => ['Open Wearables', '/settings/health'],
+                'health'     => ['Health', '/settings/health'],
                 'home'       => ['Home Assistant', '/settings/home'],
                 'grok'       => ['Grok', '/settings/grok'],
                 'pings'      => ['System status', '/settings/pings'],

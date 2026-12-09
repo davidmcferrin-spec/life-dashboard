@@ -7,8 +7,20 @@ $pageTitle = 'Health';
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main mx-auto py-6 platform-page" id="health-app">
     <?php $pageEyebrow = 'Vitals'; $pageHeading = 'Health'; require __DIR__ . '/partials/page-heading.php'; ?>
-    <p class="platform-lead">Readiness comes from stored sleep, HRV, and steps. Samsung Health and Health Connect arrive through Open Wearables. This page does not talk to Samsung.</p>
+    <p class="platform-lead">Readiness comes from stored sleep, HRV, and steps. The phone bridge writes Health Connect samples here. Strava rides, runs, walks, and hikes land on the same page.</p>
     <p id="health-error" class="ld-error hidden"></p>
+    <div class="health-range" id="health-range">
+        <button type="button" class="btn" data-days="7">7 days</button>
+        <button type="button" class="btn" data-days="30">30 days</button>
+        <button type="button" class="btn" data-days="90">90 days</button>
+    </div>
+    <div class="platform-grid">
+        <section class="platform-card" id="health-steps"></section>
+        <section class="platform-card" id="health-sleep"></section>
+        <section class="platform-card" id="health-hr"></section>
+        <section class="platform-card" id="health-weight"></section>
+    </div>
+    <section class="platform-card" id="health-strava"></section>
     <div class="platform-grid">
         <section class="platform-card" id="health-hero"></section>
         <section class="platform-card" id="health-source"></section>

@@ -162,6 +162,14 @@ final class WidgetTypeRegistry
                 'size' => ['w' => 3, 'h' => 4], 'min' => ['w' => 2, 'h' => 3],
                 'fields' => [],
             ],
+            'health' => [
+                'label' => 'Health', 'category' => 'life', 'singleton' => true,
+                'description' => 'Steps, sleep stages, resting heart rate, weight, and recent Strava activities.',
+                'size' => ['w' => 6, 'h' => 5], 'min' => ['w' => 3, 'h' => 4],
+                'fields' => [
+                    'days' => ['type' => 'enum', 'label' => 'Range', 'options' => ['7' => '7 days', '30' => '30 days', '90' => '90 days'], 'default' => '30'],
+                ],
+            ],
             'vitals' => [
                 'label' => 'System vitals', 'category' => 'life', 'singleton' => true,
                 'description' => 'Habits, pings, and today\'s goals.',
@@ -385,6 +393,7 @@ final class WidgetTypeRegistry
             'gauge' => 'gauge',
             'table' => 'square-pen',
             'life' => 'cloud-sun',
+            'health' => 'activity',
             'vitals' => 'heart-pulse',
             'agenda' => 'calendar-days',
             'quick_actions' => 'sparkles',

@@ -91,6 +91,67 @@
             : '<p class="platform-meta">No upcoming appointments.</p>';
     }
 
+    let rangeDays = 30;
+
+    function lastOf(rows) {
+        return rows && rows.length ? rows[rows.length - 1] : null;
+    }
+
+    function series(rows, pick) {
+        if (!rows || !rows.length) return '';
+        return rows.slice(-14).map(function (row) {
+            return '<div class="platform-row"><span>' + esc(row.day) + '</span><span>' + esc(pick(row)) + '</span></div>';
+        }).join('');
+    }
+
+    function stageBar(night) {
+        if (!night) return '';
+        const parts = [['deep', night.deep], ['light', night.light], ['rem', night.rem], ['awake', night.awake]];
+        const total = parts.reduce(function (sum, part) { return sum + (Number(part[1]) || 0); }, 0);
+        if (!total) return '';
+        return '<div class="health-stage" role="img" aria-label="Sleep stages">' + parts.map(function (part) {
+            return part[1] ? '<i class="' + part[0] + '" style="width:' + ((Number(part[1]) / total) * 100).toFixed(1) + '%"></i>' : '';
+        }).join('') + '</div>';
+    }
+
+    function paintSummary(summary) {
+        const empty = (summary && summary.empty) || {};
+        const steps = (summary && summary.steps) || [];
+        const sleep = (summary && summary.sleep) || [];
+        const hr = (summary && summary.resting_hr) || [];
+        const weight = (summary && summary.weight) || [];
+        const step = lastOf(steps);
+        const night = lastOf(sleep);
+        const beat = lastOf(hr);
+        const mass = lastOf(weight);
+        document.getElementById('health-steps').innerHTML = '<p class="platform-kicker">Steps</p>'
+            + (step ? '<p class="platform-score">' + esc(String(Math.round(step.value))) + '</p>' + series(steps, function (row) { return String(Math.round(row.value)); })
+                : '<p class="platform-meta">' + esc(empty.steps || '') + '</p>');
+        document.getElementById('health-sleep').innerHTML = '<p class="platform-kicker">Sleep</p>'
+            + (night ? '<p class="platform-score">' + esc(String(Math.round(night.minutes))) + '</p><p class="platform-meta">minutes</p>' + stageBar(night) + series(sleep, function (row) { return Math.round(row.minutes) + ' min'; })
+                : '<p class="platform-meta">' + esc(empty.sleep || '') + '</p>');
+        document.getElementById('health-hr').innerHTML = '<p class="platform-kicker">Resting heart rate</p>'
+            + (beat ? '<p class="platform-score">' + esc(String(Math.round(beat.value))) + '</p>' + series(hr, function (row) { return String(Math.round(row.value)); })
+                : '<p class="platform-meta">' + esc(empty.resting_hr || '') + '</p>');
+        document.getElementById('health-weight').innerHTML = '<p class="platform-kicker">Weight</p>'
+            + (mass ? '<p class="platform-score">' + esc(String(mass.lb)) + '</p><p class="platform-meta">pounds</p>' + series(weight, function (row) { return row.lb + ' lb'; })
+                : '<p class="platform-meta">' + esc(empty.weight || '') + '</p>');
+        const week = (summary && summary.week) || {};
+        const activities = (summary && summary.activities) || [];
+        const anyWeek = week.rides || week.runs || week.walks || week.hikes || week.other || week.distance_m;
+        const miles = week.distance_m ? (week.distance_m / 1609.344).toFixed(1) + ' mi' : '';
+        const counts = anyWeek ? [week.rides + ' rides', week.runs + ' runs', week.walks + ' walks', week.hikes + ' hikes', miles].filter(Boolean).join(' · ') : '';
+        const list = activities.length
+            ? activities.map(function (row) {
+                const dist = row.distance_m ? (row.distance_m / 1609.344).toFixed(1) + ' mi' : '';
+                const hrText = row.avg_hr ? Math.round(row.avg_hr) + ' bpm' : '';
+                return '<div class="platform-row"><span>' + esc(row.title) + '</span><span>' + esc([row.sport, dist, hrText].filter(Boolean).join(' · ')) + '</span></div>';
+            }).join('')
+            : '<p class="platform-meta">' + esc(empty.activities || '') + '</p>';
+        document.getElementById('health-strava').innerHTML = '<p class="platform-kicker">Strava this week</p>'
+            + (counts ? '<p class="platform-meta">' + esc(counts) + '</p>' : '') + list;
+    }
+
     function load() {
         return Promise.all([
             window.LD.api.get('/health/status'),
@@ -100,6 +161,7 @@
             window.LD.api.get('/health/blood-pressure'),
             window.LD.api.get('/health/medications?active=1'),
             window.LD.api.get('/health/appointments?upcoming=1'),
+            window.LD.api.get('/health/summary?days=' + rangeDays),
         ]).then(function (parts) {
             error.classList.add('hidden');
             paint(parts[0], parts[1], parts[2]);
@@ -107,8 +169,16 @@
             paintPressure(parts[4]);
             paintMeds(parts[5]);
             paintAppointments(parts[6]);
+            paintSummary(parts[7]);
         }).catch(showError);
     }
+
+    document.getElementById('health-range').addEventListener('click', function (event) {
+        const button = event.target.closest('[data-days]');
+        if (!button) return;
+        rangeDays = Number(button.getAttribute('data-days')) || 30;
+        load();
+    });
 
     document.getElementById('health-sync').addEventListener('click', function () {
         window.LD.api.post('/health/sync', {}).then(load).catch(showError);

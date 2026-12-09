@@ -362,6 +362,93 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "health_summary",
+        "description": (
+            "Steps, sleep with stages, resting heart rate, weight, recent Strava activities, "
+            "and weekly totals. days is 7, 30, or 90. Uses health:read. "
+            "health:read is included in read, write, and *. health:write is not, and neither are the Strava scopes."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"days": {"type": "integer"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "health_trends",
+        "description": (
+            "The same stored series as health_summary for a 7, 30, or 90 day range. Uses health:read."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"days": {"type": "integer"}},
+            "required": ["days"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "health_ingest_status",
+        "description": (
+            "Last Health Connect ingest time and per-type counts. Values are not included. Uses health:read."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
+        "name": "strava_status",
+        "description": (
+            "Whether Strava is connected, the athlete id, last sync, and webhook id. "
+            "The client secret and tokens are not returned. Uses strava:read. "
+            "strava:read and strava:write are not granted by read, write, or *."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
+        "name": "list_strava_activities",
+        "description": (
+            "Stored Strava rides, runs, walks, hikes, and other activities, plus this week's totals. "
+            "days is 7, 30, or 90. Uses strava:read."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"days": {"type": "integer"}, "limit": {"type": "integer"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "strava_sync",
+        "description": (
+            "Pull Strava activities since the last sync. The first connect backfills 90 days. "
+            "Uses strava:write. Stops when Strava's rate limit is close."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
+        "name": "strava_disconnect",
+        "description": (
+            "Deauthorize Strava and forget the tokens. Stored activities stay. "
+            "Refused unless confirm is true. Uses strava:write."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"confirm": {"type": "boolean"}},
+            "required": ["confirm"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "strava_webhook_delete",
+        "description": (
+            "Delete the Strava webhook subscription. Refused unless confirm is true. Uses strava:write. "
+            "A scheduled poll still runs."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"confirm": {"type": "boolean"}},
+            "required": ["confirm"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "home_status",
         "description": "Read Home Assistant when a URL and token are saved. Does not invent states.",
         "inputSchema": _EMPTY,
@@ -536,6 +623,34 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
                 query[key] = _day(args[key], key)
         suffix = ("?" + urlencode(query)) if query else ""
         return "GET", "/api/v1/health/appointments" + suffix, None
+    if name == "health_summary":
+        return _health_range(args, "summary")
+    if name == "health_trends":
+        return _health_range(args, "trends")
+    if name == "health_ingest_status":
+        _empty(name, args)
+        return "GET", "/api/v1/health/ingest", None
+    if name == "strava_status":
+        _empty(name, args)
+        return "GET", "/api/v1/strava/status", None
+    if name == "list_strava_activities":
+        _only(name, args, {"days", "limit"})
+        query: dict[str, Any] = {}
+        if "days" in args and args["days"] is not None:
+            query["days"] = _range_days(args["days"])
+        if "limit" in args and args["limit"] is not None:
+            if not isinstance(args["limit"], int) or isinstance(args["limit"], bool) or not 1 <= args["limit"] <= 50:
+                raise ValueError("limit must be from 1 to 50.")
+            query["limit"] = args["limit"]
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", "/api/v1/strava/activities" + suffix, None
+    if name == "strava_sync":
+        _empty(name, args)
+        return "POST", "/api/v1/strava/sync", {}
+    if name == "strava_disconnect":
+        return _confirmed(args, "strava_disconnect", "/api/v1/strava/disconnect", "Disconnecting Strava deauthorizes the account.")
+    if name == "strava_webhook_delete":
+        return _confirmed(args, "strava_webhook_delete", "/api/v1/strava/subscription/delete", "Deleting the webhook stops push updates.")
     if name == "home_status":
         _empty(name, args)
         return "GET", "/api/v1/home/status", None
@@ -709,3 +824,27 @@ def _days(args: dict[str, Any], keys: tuple[str, ...]) -> str:
         if args.get(key) not in (None, ""):
             query[key] = _day(args[key], key)
     return ("?" + urlencode(query)) if query else ""
+
+
+def _range_days(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value not in (7, 30, 90):
+        raise ValueError("days must be 7, 30, or 90.")
+    return value
+
+
+def _health_range(args: dict[str, Any], path: str) -> tuple[str, str, None]:
+    _only("health_" + path, args, {"days"})
+    if path == "trends" and "days" not in args:
+        raise ValueError("health_trends requires days.")
+    if "days" in args and args["days"] is not None:
+        return "GET", f"/api/v1/health/{path}?days={_range_days(args['days'])}", None
+    return "GET", f"/api/v1/health/{path}", None
+
+
+def _confirmed(args: dict[str, Any], name: str, path: str, why: str) -> tuple[str, str, dict[str, Any]]:
+    _only(name, args, {"confirm"})
+    if not isinstance(args.get("confirm"), bool):
+        raise ValueError("confirm must be true or false.")
+    if args["confirm"] is not True:
+        raise ValueError(why + " Set confirm to true.")
+    return "POST", path, {"confirm": True}

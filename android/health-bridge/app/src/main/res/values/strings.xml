@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Health bridge</string>
+    <string name="privacy_title">Why this app reads Health Connect</string>
+    <string name="privacy_body">This app reads steps, sleep sessions and stages, heart rate, resting heart rate, and weight from Health Connect on this phone. It sends those readings only to the dashboard address you type in the app, with the token you paste there. It does not include a built-in server address. Nothing is shown to anyone else on the phone. You can revoke the Health Connect permission in the system settings.</string>
+</resources>

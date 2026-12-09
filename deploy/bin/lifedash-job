@@ -9,7 +9,7 @@ LOG_DIR="$APP_DIR/storage/logs"
 PHP_BIN="${PHP_BIN:-$(command -v php)}"
 
 usage() {
-    echo "usage: lifedash-job {feeds|flights|packages|pings|stocks|shares|prune|media|reddit|routines|plaid|stocksheet|host}" >&2
+    echo "usage: lifedash-job {feeds|flights|packages|pings|stocks|shares|prune|media|reddit|routines|plaid|stocksheet|host|strava}" >&2
     exit 64
 }
 
@@ -30,6 +30,7 @@ case "$1" in
     plaid)      script=cron/sync_plaid.php;       log=plaid.log ;;
     stocksheet) script=cron/sync_stock_sheet.php; log=stocksheet.log ;;
     host)       script=cron/sample_host.php;      log=host.log ;;
+    strava)     script=cron/sync_strava.php;      log=strava.log ;;
     *) usage ;;
 esac
 

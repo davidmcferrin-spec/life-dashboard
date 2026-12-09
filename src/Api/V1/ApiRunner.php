@@ -18,6 +18,7 @@ use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\UnauthorizedException;
 use Dashboard\Support\ValidationException;
+use Dashboard\Health\StravaException;
 use Dashboard\Homelab\HomelabException;
 use Dashboard\WakeHub\WakeHubException;
 
@@ -135,6 +136,8 @@ final class ApiRunner
             jsonResponse(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
         } catch (HomelabException $e) {
             jsonResponse(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
+        } catch (StravaException $e) {
+            jsonResponse(['error' => $e->getMessage()], $e->status >= 400 && $e->status < 600 ? $e->status : 502);
         }
     }
 
@@ -166,6 +169,8 @@ final class ApiRunner
             jsonResponse(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
         } catch (HomelabException $e) {
             jsonResponse(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
+        } catch (StravaException $e) {
+            jsonResponse(['error' => $e->getMessage()], $e->status >= 400 && $e->status < 600 ? $e->status : 502);
         }
     }
 
@@ -330,6 +335,18 @@ final class ApiRunner
         if ($sector !== null) {
             $extra['sector'] = $sector;
         }
+        if (str_contains($path, '/health/ingest')) {
+            $counts = $payload['counts'] ?? null;
+            if (is_array($counts)) {
+                $safe = [];
+                foreach ($counts as $key => $value) {
+                    if (is_string($key) && preg_match('/^[a-z_]{1,24}$/', $key) === 1 && is_int($value)) {
+                        $safe[$key] = $value;
+                    }
+                }
+                $extra['counts'] = $safe;
+            }
+        }
         $entity = self::entityFromPath($path);
         if ($entity !== null) {
             $extra['entity'] = $entity;
@@ -466,6 +483,7 @@ final class ApiRunner
             '/health/blood-pressure' => 'blood_pressure',
             '/health/medications'   => 'medication',
             '/health/appointments'  => 'appointment',
+            '/strava'               => 'strava',
             '/health'               => 'health_point',
             '/digests'              => 'news_digest',
             '/trips'                => 'trip',
@@ -576,7 +594,7 @@ final class ApiRunner
 
     public static function sectorFromPath(string $path): ?string
     {
-        foreach (['money', 'health', 'home', 'mail', 'agents'] as $sector) {
+        foreach (['money', 'health', 'strava', 'home', 'mail', 'agents'] as $sector) {
             if (str_contains($path, '/api/v1/' . $sector)) {
                 return $sector;
             }

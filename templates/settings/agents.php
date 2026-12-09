@@ -176,7 +176,7 @@ require __DIR__ . '/_shell-top.php';
 
             <section class="settings-block mb-4">
                 <h2 class="section-title">Tokens</h2>
-                <div id="agent-tokens" class="mt-2" data-admin="<?= (int) ($user['is_admin'] ?? 0) === 1 ? '1' : '0' ?>" data-areas="<?= e(json_encode(\Dashboard\Api\V1\Scope::AREAS, JSON_THROW_ON_ERROR)) ?>" data-homelab="<?= e(json_encode(\Dashboard\Api\V1\Scope::HOMELAB, JSON_THROW_ON_ERROR)) ?>"><p class="empty-state mono text-xs">Loading…</p></div>
+                <div id="agent-tokens" class="mt-2" data-admin="<?= (int) ($user['is_admin'] ?? 0) === 1 ? '1' : '0' ?>" data-areas="<?= e(json_encode(\Dashboard\Api\V1\Scope::AREAS, JSON_THROW_ON_ERROR)) ?>" data-homelab="<?= e(json_encode(\Dashboard\Api\V1\Scope::HOMELAB, JSON_THROW_ON_ERROR)) ?>" data-guarded="<?= e(json_encode(\Dashboard\Api\V1\Scope::GUARDED, JSON_THROW_ON_ERROR)) ?>"><p class="empty-state mono text-xs">Loading…</p></div>
             </section>
 
             <section class="settings-block mb-4">

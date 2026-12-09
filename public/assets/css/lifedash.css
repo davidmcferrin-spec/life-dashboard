@@ -667,3 +667,13 @@ button.ld-dot:hover { outline: 1px solid var(--accent); }
 .ld-down { color: var(--warn); }
 .ld-markup { font-family: var(--font-mono); min-height: 8rem; width: 100%; }
 
+.health-stage { display: flex; height: 0.55rem; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--surface-border) 55%, transparent); }
+.health-stage i { display: block; height: 100%; }
+.health-stage .deep { background: var(--accent); }
+.health-stage .light { background: color-mix(in srgb, var(--accent) 45%, var(--text-primary)); }
+.health-stage .rem { background: var(--ok); }
+.health-stage .awake { background: var(--warn); }
+.health-range { display: flex; gap: 0.4rem; margin: 0.4rem 0 0.8rem; }
+.ld-health-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: 0.6rem; margin-bottom: 0.6rem; }
+.ld-health-stats strong { display: block; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+

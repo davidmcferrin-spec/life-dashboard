@@ -1,0 +1,13 @@
+# Strava activity poll. The webhook is the fast path when it is subscribed.
+[Unit]
+Description=life-dashboard schedule: strava (activity poll every 30 min)
+
+[Timer]
+OnCalendar=*:0/30
+Unit=lifedash-job@strava.service
+Persistent=true
+RandomizedDelaySec=60s
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

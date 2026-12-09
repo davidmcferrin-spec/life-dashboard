@@ -98,6 +98,12 @@ class SystemHealthService
             'staleMinutes'  => 20,
             'scheduleHint'  => 'Every 5 min',
         ],
+        'strava' => [
+            'label'         => 'Strava sync',
+            'log'           => 'strava.log',
+            'staleMinutes'  => 90,
+            'scheduleHint'  => 'Every 30 min',
+        ],
     ];
 
     private const TAIL_CHUNK_BYTES = 65536;
