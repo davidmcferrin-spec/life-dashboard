@@ -12,6 +12,7 @@ on:
       - ".github/workflows/health-bridge.yml"
   workflow_dispatch:
 
+# The install step accepts the SDK licenses. The obsolete tools package is not requested.
 jobs:
   apk:
     runs-on: ubuntu-latest
