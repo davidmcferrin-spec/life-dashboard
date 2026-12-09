@@ -124,12 +124,14 @@ class BridgeSync(private val context: Context) {
         records: JSONArray,
         windows: JSONArray,
     ) {
-        val start = days.min().atStartOfDay(zone)
-        val end = days.max().plusDays(1).atStartOfDay(zone)
+        val startLocal = days.min().atStartOfDay()
+        val endLocal = days.max().plusDays(1).atStartOfDay()
+        val start = startLocal.atZone(zone).toInstant()
+        val end = endLocal.atZone(zone).toInstant()
         val grouped = client.aggregateGroupByPeriod(
             AggregateGroupByPeriodRequest(
                 metrics = setOf(StepsRecord.COUNT_TOTAL),
-                timeRangeFilter = TimeRangeFilter.between(start, end),
+                timeRangeFilter = TimeRangeFilter.between(startLocal, endLocal),
                 timeRangeSlicer = Period.ofDays(1),
             )
         )
