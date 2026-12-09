@@ -149,9 +149,9 @@ class BridgeSync(private val context: Context) {
                 .put("zone_offset_minutes", offset(from))
                 .put("count", count))
         }
-        windows.put(window("steps_day", start.toInstant(), end.toInstant()))
-        val hourStart = maxOf(start.toInstant(), Instant.now().minus(Duration.ofDays(7)))
-        val hourEnd = end.toInstant()
+        windows.put(window("steps_day", start, end))
+        val hourStart = maxOf(start, Instant.now().minus(Duration.ofDays(7)))
+        val hourEnd = end
         if (!hourStart.isBefore(hourEnd)) return
         val hours = client.aggregateGroupByDuration(
             AggregateGroupByDurationRequest(
