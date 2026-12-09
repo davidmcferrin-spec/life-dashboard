@@ -8,7 +8,7 @@ val hasReleaseKey = !keystorePath.isNullOrBlank() && file(keystorePath!!).exists
 
 android {
     namespace = "com.lifedash.healthbridge"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.lifedash.healthbridge"
