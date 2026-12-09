@@ -81,6 +81,7 @@ final class WidgetDataService
             'handoffs'  => $this->handoffCard($userId),
             'briefs'    => $this->briefCard($userId, (string) ($c['source'] ?? '')),
             'trips'     => $this->tripCard($userId),
+            'health'    => (new \Dashboard\Health\HealthSummary($this->db, $this->clock))->summary($userId, (int) ($c['days'] ?? 30)),
             'vitals'    => $this->overviewCard($userId, 'vitals'),
             'agenda'    => $this->overviewCard($userId, 'agenda'),
             'quick_actions' => [

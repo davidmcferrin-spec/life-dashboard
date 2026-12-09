@@ -91,6 +91,45 @@ final class PlatformApi
             );
         }));
 
+        $r->get('/api/v1/health/summary', fn () => $this->run(function (int $u): array {
+            $days = (int) (self::str('days') ?? '30');
+
+            return (new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock))->summary($u, $days);
+        }));
+        $r->get('/api/v1/health/trends', fn () => $this->run(function (int $u): array {
+            $days = (int) (self::str('days') ?? '30');
+
+            return (new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock))->summary($u, $days);
+        }));
+        $r->get('/api/v1/health/ingest', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock))->status($u)));
+        $r->post('/api/v1/health/ingest', fn () => $this->run(function (int $u): array {
+            $length = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
+            if ($length > \Dashboard\Health\HealthIngest::MAX_BYTES) {
+                throw \Dashboard\Support\ValidationException::withFields(['body' => 'The batch is larger than 1 MB.']);
+            }
+
+            return (new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock))->ingest($u, $this->runner->body());
+        }, 200, true));
+        $r->get('/api/v1/strava/status', fn () => $this->run(fn () => (new \Dashboard\Health\StravaSettings($this->svc->db))->view()));
+        $r->get('/api/v1/strava/activities', fn () => $this->run(function (int $u): array {
+            $days = \Dashboard\Health\HealthSummary::days((int) (self::str('days') ?? '30'));
+            $from = (new \DateTimeImmutable($this->svc->clock->today()))->modify('-' . ($days - 1) . ' days')->format('Y-m-d');
+            $summary = new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock);
+
+            return $summary->activities($u, $from, (int) (self::str('limit') ?? '12')) + ['week' => $summary->week($u)];
+        }));
+        $r->post('/api/v1/strava/sync', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\StravaService($this->svc->db, $this->svc->clock))->sync($u), 200, true));
+        $r->post('/api/v1/strava/disconnect', fn () => $this->run(function (int $u): array {
+            $confirm = ($this->runner->body()['confirm'] ?? false) === true;
+
+            return (new \Dashboard\Health\StravaService($this->svc->db, $this->svc->clock))->disconnect($u, $confirm);
+        }, 200, true));
+        $r->post('/api/v1/strava/subscription/delete', fn () => $this->run(function (int $u): array {
+            $confirm = ($this->runner->body()['confirm'] ?? false) === true;
+
+            return (new \Dashboard\Health\StravaService($this->svc->db, $this->svc->clock))->deleteSubscription($u, $confirm);
+        }, 200, true));
+
         $r->get('/api/v1/home/status', fn () => $this->run(fn () => (new HomeStatus($this->svc->db))->status()));
         $r->get('/api/v1/mail/status', fn () => $this->run(fn () => [
             'connected' => false,

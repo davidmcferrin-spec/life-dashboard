@@ -82,7 +82,8 @@ final class HealthService
     {
         [$from, $to] = $this->range($from, $to);
         $rows = $this->db->fetchAll(
-            'SELECT id, title, started_at, ended_at, minutes, authority, provenance
+            'SELECT id, title, started_at, ended_at, minutes, authority, provenance,
+                    sport, distance_m, elevation_m, avg_hr, zone_offset_minutes
              FROM health_workouts
              WHERE user_id = ? AND CAST(started_at AS date) >= ? AND CAST(started_at AS date) <= ?
              ORDER BY started_at DESC
@@ -290,11 +291,15 @@ final class HealthService
             }
             foreach ($workouts as $workout) {
                 $this->db->execute(
-                    'INSERT INTO health_workouts (user_id, title, started_at, ended_at, minutes, authority, provenance, dedupe_key)
-                     VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?)
+                    'INSERT INTO health_workouts (
+                        user_id, title, started_at, ended_at, minutes, authority, provenance, dedupe_key,
+                        sport, distance_m, elevation_m, avg_hr, zone_offset_minutes
+                     ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
                      ON CONFLICT (user_id, dedupe_key) DO UPDATE
                      SET title = EXCLUDED.title, started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at,
-                         minutes = EXCLUDED.minutes, authority = EXCLUDED.authority, provenance = EXCLUDED.provenance',
+                         minutes = EXCLUDED.minutes, authority = EXCLUDED.authority, provenance = EXCLUDED.provenance,
+                         sport = EXCLUDED.sport, distance_m = EXCLUDED.distance_m, elevation_m = EXCLUDED.elevation_m,
+                         avg_hr = EXCLUDED.avg_hr, zone_offset_minutes = EXCLUDED.zone_offset_minutes',
                     [
                         $userId,
                         (string) $workout['title'],
@@ -304,6 +309,11 @@ final class HealthService
                         (string) $workout['authority'],
                         json_encode($workout['provenance'] ?? new \stdClass(), JSON_THROW_ON_ERROR),
                         (string) $workout['dedupe_key'],
+                        $workout['sport'] ?? null,
+                        $workout['distance_m'] ?? null,
+                        $workout['elevation_m'] ?? null,
+                        $workout['avg_hr'] ?? null,
+                        $workout['zone_offset_minutes'] ?? null,
                     ]
                 );
             }
@@ -465,7 +475,8 @@ final class HealthService
     {
         $row = $this->db->fetchOne(
             'SELECT day, sleep_minutes, hrv_ms, resting_hr, steps, readiness_score, readiness_confidence,
-                    sleep_authority, hrv_authority, resting_authority, steps_authority
+                    sleep_authority, hrv_authority, resting_authority, steps_authority,
+                    sleep_deep_min, sleep_light_min, sleep_rem_min, sleep_awake_min, weight_kg, weight_authority
              FROM health_daily WHERE user_id = ? ORDER BY day DESC LIMIT 1',
             [$userId]
         );
@@ -480,7 +491,8 @@ final class HealthService
     {
         $row = $this->db->fetchOne(
             'SELECT day, sleep_minutes, hrv_ms, resting_hr, steps, readiness_score, readiness_confidence,
-                    sleep_authority, hrv_authority, resting_authority, steps_authority
+                    sleep_authority, hrv_authority, resting_authority, steps_authority,
+                    sleep_deep_min, sleep_light_min, sleep_rem_min, sleep_awake_min, weight_kg, weight_authority
              FROM health_daily WHERE user_id = ? AND day = ?',
             [$userId, $day]
         );
@@ -506,6 +518,12 @@ final class HealthService
             'hrv_authority'         => $row['hrv_authority'] !== null ? (string) $row['hrv_authority'] : null,
             'resting_authority'     => $row['resting_authority'] !== null ? (string) $row['resting_authority'] : null,
             'steps_authority'       => $row['steps_authority'] !== null ? (string) $row['steps_authority'] : null,
+            'sleep_deep_min'        => isset($row['sleep_deep_min']) && $row['sleep_deep_min'] !== null ? (float) $row['sleep_deep_min'] : null,
+            'sleep_light_min'       => isset($row['sleep_light_min']) && $row['sleep_light_min'] !== null ? (float) $row['sleep_light_min'] : null,
+            'sleep_rem_min'         => isset($row['sleep_rem_min']) && $row['sleep_rem_min'] !== null ? (float) $row['sleep_rem_min'] : null,
+            'sleep_awake_min'       => isset($row['sleep_awake_min']) && $row['sleep_awake_min'] !== null ? (float) $row['sleep_awake_min'] : null,
+            'weight_kg'             => isset($row['weight_kg']) && $row['weight_kg'] !== null ? (float) $row['weight_kg'] : null,
+            'weight_authority'      => isset($row['weight_authority']) && $row['weight_authority'] !== null ? (string) $row['weight_authority'] : null,
         ];
     }
 
@@ -544,6 +562,10 @@ final class HealthService
             'ended_at'   => isset($row['ended_at']) && $row['ended_at'] !== null ? (string) $row['ended_at'] : null,
             'minutes'    => isset($row['minutes']) && $row['minutes'] !== null ? (float) $row['minutes'] : null,
             'authority'  => (string) ($row['authority'] ?? ''),
+            'sport'      => isset($row['sport']) && $row['sport'] !== null ? (string) $row['sport'] : null,
+            'distance_m' => isset($row['distance_m']) && $row['distance_m'] !== null ? (float) $row['distance_m'] : null,
+            'elevation_m'=> isset($row['elevation_m']) && $row['elevation_m'] !== null ? (float) $row['elevation_m'] : null,
+            'avg_hr'     => isset($row['avg_hr']) && $row['avg_hr'] !== null ? (float) $row['avg_hr'] : null,
             'provenance' => is_array($provenance) ? $provenance : [],
         ];
     }

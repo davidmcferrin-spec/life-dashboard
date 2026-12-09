@@ -3790,6 +3790,8 @@ OAUTH_AREAS = (
 )
 # Homelab scopes are explicit. read, write, and * do not grant them.
 HOMELAB_AREAS = ("sonarr", "radarr", "prowlarr", "qbittorrent", "unraid", "jellyfin", "plex")
+# Health and Strava are explicit. read, write, and * do not grant them.
+GUARDED_AREAS = ("health", "strava")
 
 
 class RpcReply(dict[str, Any]):
@@ -3805,6 +3807,9 @@ def oauth_scopes() -> list[str]:
         scopes.append(f"{area}:write")
     scopes.append("spotify:playback")
     for area in HOMELAB_AREAS:
+        scopes.append(f"{area}:read")
+        scopes.append(f"{area}:write")
+    for area in GUARDED_AREAS:
         scopes.append(f"{area}:read")
         scopes.append(f"{area}:write")
     scopes.extend(["system:read", "system:deploy"])

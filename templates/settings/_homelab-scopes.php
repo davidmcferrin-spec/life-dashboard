@@ -13,3 +13,13 @@
         <?php endforeach; ?>
     </div>
 </fieldset>
+<fieldset class="homelab-scopes">
+    <legend class="text-sm text-primary mb-1">Health and Strava</legend>
+    <p class="text-muted text-xs">Not included in Read and write or Read only. Write includes read for that same area.</p>
+    <div class="homelab-scope-grid">
+        <?php foreach (\Dashboard\Api\V1\Scope::GUARDED as $guardedArea): ?>
+        <label class="flex items-center gap-2 text-sm text-primary"><input type="checkbox" name="guarded_scope" value="<?= e($guardedArea) ?>:read"> <span class="mono"><?= e($guardedArea) ?>:read</span></label>
+        <label class="flex items-center gap-2 text-sm text-primary"><input type="checkbox" name="guarded_scope" value="<?= e($guardedArea) ?>:write"> <span class="mono"><?= e($guardedArea) ?>:write</span></label>
+        <?php endforeach; ?>
+    </div>
+</fieldset>

@@ -22,7 +22,7 @@ final class Scope
     public const AREAS = [
         'metrics', 'widgets', 'life', 'pages', 'money', 'invest', 'search', 'reddit',
         'bookmarks', 'todos', 'flights', 'packages', 'stocks', 'clipboards', 'audit', 'shopping', 'calls', 'pantry',
-        'spotify', 'ollama', 'digest', 'agents', 'health', 'home', 'mail', 'handoffs',
+        'spotify', 'ollama', 'digest', 'agents', 'home', 'mail', 'handoffs',
         'trips', 'videos', 'findings', 'wakehub',
     ];
 
@@ -65,6 +65,12 @@ final class Scope
      */
     public const HOMELAB = ['sonarr', 'radarr', 'prowlarr', 'qbittorrent', 'unraid', 'jellyfin', 'plex'];
 
+    /**
+     * Health and Strava. Not implied by read, write, "*", or a full core token.
+     * Write includes read for the same area. An existing key does not gain them.
+     */
+    public const GUARDED = ['health', 'strava'];
+
     /** Privileged scopes. Present only when an admin put them on the token. */
     public const EXPLICIT = ['system:read', 'system:deploy'];
 
@@ -80,6 +86,7 @@ final class Scope
         'spotify',
         'digest',
         'health_point', 'health_workout', 'meal_log', 'blood_pressure', 'medication', 'medication_dose', 'appointment',
+        'strava',
         'brief',
         'handoff',
         'news_digest',
@@ -126,7 +133,7 @@ final class Scope
                 $out[] = $scope;
                 continue;
             }
-            if (self::isHomelab($scope)) {
+            if (self::isHomelab($scope) || self::isGuarded($scope)) {
                 $out[] = $scope;
                 continue;
             }
@@ -142,7 +149,7 @@ final class Scope
         if ($star) {
             $kept = array_values(array_filter(
                 $out,
-                static fn (string $scope): bool => in_array($scope, self::EXPLICIT, true) || self::isHomelab($scope)
+                static fn (string $scope): bool => in_array($scope, self::EXPLICIT, true) || self::isHomelab($scope) || self::isGuarded($scope)
             ));
             return array_values(array_unique(array_merge(['*'], $kept)));
         }
@@ -161,9 +168,18 @@ final class Scope
         return in_array($m[1], self::HOMELAB, true);
     }
 
+    public static function isGuarded(string $scope): bool
+    {
+        if (preg_match('/^([a-z]+):(read|write)$/', $scope, $m) !== 1) {
+            return false;
+        }
+
+        return in_array($m[1], self::GUARDED, true);
+    }
+
     public static function forPath(string $path, bool $write): string
     {
-        foreach (self::HOMELAB as $area) {
+        foreach (array_merge(self::HOMELAB, self::GUARDED) as $area) {
             if (str_contains($path, '/' . $area)) {
                 return $area . ($write ? ':write' : ':read');
             }
@@ -209,7 +225,7 @@ final class Scope
      */
     public static function allows(array $granted, string $required): bool
     {
-        if (self::isHomelab($required)) {
+        if (self::isHomelab($required) || self::isGuarded($required)) {
             if (in_array($required, $granted, true)) {
                 return true;
             }
@@ -291,6 +307,9 @@ final class Scope
         }
         if (self::allows($granted, 'health:read')) {
             $allow = array_merge($allow, self::HEALTH_ENTITIES);
+        }
+        if (self::allows($granted, 'strava:read')) {
+            $allow[] = 'strava';
         }
         if (self::allows($granted, 'handoffs:read')) {
             $allow = array_merge($allow, self::HANDOFF_ENTITIES);

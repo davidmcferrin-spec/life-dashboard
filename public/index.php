@@ -1532,6 +1532,34 @@ $router->post('/api/clock/alarm-sound/delete', function () use ($auth, $clockAla
 // L1: /api/v1 (metrics, datapoints, habits, widgets, layout, realtime)
 // -------------------------------------------------------
 $lifedash = \Dashboard\Tracking\Services::fromDatabase($db);
+
+$router->get('/api/v1/strava/webhook', function () use ($db): void {
+    $settings = new \Dashboard\Health\StravaSettings($db);
+    $connection = $settings->connection();
+    $expected = is_array($connection) ? (string) ($connection['verify_token'] ?? '') : '';
+    $challenge = \Dashboard\Health\StravaWebhook::challenge((string) ($_SERVER['QUERY_STRING'] ?? ''), $expected);
+    if ($challenge === null) {
+        jsonResponse(['error' => 'Verify token did not match.'], 403);
+    }
+    jsonResponse(['hub.challenge' => $challenge]);
+});
+
+$router->post('/api/v1/strava/webhook', function () use ($db): void {
+    $raw = file_get_contents('php://input');
+    $event = is_string($raw) && $raw !== '' ? json_decode($raw, true) : [];
+    if (!is_array($event)) {
+        jsonResponse(['ok' => true]);
+    }
+    try {
+        $result = (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))->applyEvent($event);
+        jsonResponse(['ok' => true] + $result);
+    } catch (\Dashboard\Health\StravaException $e) {
+        jsonResponse(['ok' => false, 'error' => $e->getMessage()]);
+    } catch (\Dashboard\Support\ValidationException $e) {
+        jsonResponse(['ok' => false, 'error' => $e->getMessage()]);
+    }
+});
+
 (new \Dashboard\Api\V1\ApiV1($auth, $lifedash))->register($router);
 
 $router->get('/settings/trackers', function () use ($auth, $lifedash): void {
@@ -1741,21 +1769,121 @@ $router->post('/settings/homelab/{service}/test', function (array $p) use ($auth
 
 $router->get('/settings/health', function () use ($auth, $db): void {
     $user = $auth->requireAdmin();
+    $userId = (int) $user['id'];
     $wearables = (new \Dashboard\Health\HealthSettings($db))->view();
+    $bridge = (new \Dashboard\Health\BridgeToken($db))->view($userId);
+    $strava = (new \Dashboard\Health\StravaSettings($db))->view();
+    $callbackBase = \Dashboard\Health\StravaService::callbackBase();
+    $bridgePlain = $_SESSION['health_bridge_token'] ?? null;
+    unset($_SESSION['health_bridge_token']);
     require VIEWS_DIR . '/settings/health.php';
 });
 
 $router->post('/settings/health', function () use ($auth, $db): void {
     validateCsrf();
     $user = $auth->requireAdmin();
+    $userId = (int) $user['id'];
+    $action = (string) ($_POST['action'] ?? 'wearables');
     try {
-        (new \Dashboard\Health\HealthSettings($db))->save([
-            'api_url'    => (string) ($_POST['api_url'] ?? ''),
-            'user_id'    => (string) ($_POST['user_id'] ?? ''),
-            'api_secret' => (string) ($_POST['api_secret'] ?? ''),
-        ], (int) $user['id']);
-        $_SESSION['settings_flash'] = 'Open Wearables connection saved.';
+        if ($action === 'wearables') {
+            (new \Dashboard\Health\HealthSettings($db))->save([
+                'api_url'    => (string) ($_POST['api_url'] ?? ''),
+                'user_id'    => (string) ($_POST['user_id'] ?? ''),
+                'api_secret' => (string) ($_POST['api_secret'] ?? ''),
+            ], $userId);
+            $_SESSION['settings_flash'] = 'Open Wearables connection saved.';
+        } elseif ($action === 'bridge_mint') {
+            $created = (new \Dashboard\Health\BridgeToken($db))->mint($userId);
+            $_SESSION['health_bridge_token'] = (string) $created['token'];
+            $_SESSION['settings_flash'] = 'Bridge token created. Copy it into the phone app. It is not shown again.';
+        } elseif ($action === 'bridge_revoke') {
+            (new \Dashboard\Health\BridgeToken($db))->revoke($userId);
+            $_SESSION['settings_flash'] = 'Bridge token revoked.';
+        } elseif ($action === 'strava_app') {
+            (new \Dashboard\Health\StravaSettings($db))->saveApp($_POST, $userId);
+            $_SESSION['settings_flash'] = 'Strava app settings saved.';
+        } elseif ($action === 'strava_disconnect') {
+            $confirm = (string) ($_POST['confirm'] ?? '') === '1';
+            (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))->disconnect($userId, $confirm);
+            $_SESSION['settings_flash'] = 'Strava disconnected.';
+        } elseif ($action === 'strava_sync') {
+            $result = (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))->sync($userId);
+            $_SESSION['settings_flash'] = empty($result['connected'])
+                ? 'Strava is not connected.'
+                : ('Strava sync stored ' . (int) ($result['activities'] ?? 0) . ' activities.'
+                    . (!empty($result['error']) ? ' ' . $result['error'] : ''));
+        } elseif ($action === 'strava_webhook_create') {
+            $base = \Dashboard\Health\StravaService::callbackBase();
+            $created = (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))
+                ->createSubscription($userId, $base . '/api/v1/strava/webhook');
+            $_SESSION['settings_flash'] = 'Strava webhook ' . $created['subscription_id'] . ' created.';
+        } elseif ($action === 'strava_webhook_view') {
+            $view = (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))->subscription($userId);
+            $_SESSION['settings_flash'] = $view['subscription_id'] === null
+                ? 'Strava has no webhook subscription.'
+                : ('Strava webhook ' . $view['subscription_id'] . '.');
+        } elseif ($action === 'strava_webhook_delete') {
+            $confirm = (string) ($_POST['confirm'] ?? '') === '1';
+            (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))->deleteSubscription($userId, $confirm);
+            $_SESSION['settings_flash'] = 'Strava webhook deleted.';
+        }
     } catch (\InvalidArgumentException $e) {
+        $_SESSION['settings_flash'] = $e->getMessage();
+    } catch (\Dashboard\Health\StravaException $e) {
+        $_SESSION['settings_flash'] = $e->getMessage();
+    } catch (\Dashboard\Support\ValidationException $e) {
+        $_SESSION['settings_flash'] = $e->getMessage();
+    }
+    redirect('/settings/health');
+});
+
+$router->post('/settings/health/strava/connect', function () use ($auth, $db): void {
+    validateCsrf();
+    $user = $auth->requireAdmin();
+    $base = \Dashboard\Health\StravaService::callbackBase();
+    if ($base === '') {
+        $_SESSION['settings_flash'] = 'Open this page on the dashboard host before connecting Strava.';
+        redirect('/settings/health');
+    }
+    try {
+        $state = bin2hex(random_bytes(16));
+        $_SESSION['strava_oauth_state'] = $state;
+        $url = (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))
+            ->authorizeUrl($base . '/strava/callback', $state);
+    } catch (\Dashboard\Support\ValidationException $e) {
+        $_SESSION['settings_flash'] = $e->getMessage();
+        redirect('/settings/health');
+    }
+    redirect($url);
+});
+
+$router->get('/strava/callback', function () use ($auth, $db): void {
+    $user = $auth->requireAdmin();
+    $expected = (string) ($_SESSION['strava_oauth_state'] ?? '');
+    unset($_SESSION['strava_oauth_state']);
+    $state = (string) ($_GET['state'] ?? '');
+    if ($expected === '' || !hash_equals($expected, $state)) {
+        $_SESSION['settings_flash'] = 'Strava returned a state that did not match. Try Connect again.';
+        redirect('/settings/health');
+    }
+    if (isset($_GET['error'])) {
+        $_SESSION['settings_flash'] = 'Strava did not authorize the connection.';
+        redirect('/settings/health');
+    }
+    $code = (string) ($_GET['code'] ?? '');
+    if ($code === '') {
+        $_SESSION['settings_flash'] = 'Strava did not return a code.';
+        redirect('/settings/health');
+    }
+    try {
+        $result = (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))->connect((int) $user['id'], $code);
+        $_SESSION['settings_flash'] = 'Strava connected. Stored ' . (int) ($result['activities'] ?? 0) . ' activities from the last 90 days.';
+        if (!empty($result['error'])) {
+            $_SESSION['settings_flash'] .= ' ' . $result['error'];
+        }
+    } catch (\Dashboard\Health\StravaException $e) {
+        $_SESSION['settings_flash'] = $e->getMessage();
+    } catch (\Dashboard\Support\ValidationException $e) {
         $_SESSION['settings_flash'] = $e->getMessage();
     }
     redirect('/settings/health');

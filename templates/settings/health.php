@@ -3,7 +3,7 @@
  * @var array<string, mixed> $user
  * @var array{api_url: string, user_id: string, secret_hint: string, configured: bool} $wearables
  */
-$pageTitle = 'Open Wearables';
+$pageTitle = 'Health';
 $active = 'health';
 $flash = $_SESSION['settings_flash'] ?? null;
 unset($_SESSION['settings_flash']);
@@ -11,8 +11,8 @@ $settingsFormId = 'health-connection-form';
 $settingsSubmitLabel = 'Save';
 require __DIR__ . '/_shell-top.php';
 ?>
-            <?php $pageEyebrow = 'Connections'; $pageHeading = 'Open Wearables'; require __DIR__ . '/../partials/page-heading.php'; ?>
-            <p class="platform-lead">Samsung Health and Health Connect sync through Open Wearables. The API key is stored encrypted and is not shown again. Leave the key blank to keep the saved one.</p>
+            <?php $pageEyebrow = 'Connections'; $pageHeading = 'Health'; require __DIR__ . '/../partials/page-heading.php'; ?>
+            <p class="platform-lead">Open Wearables stays available. The phone bridge posts Health Connect samples with a token from this page. Strava uses the client id and secret you paste here.</p>
             <form id="health-connection-form" method="post" action="/settings/health" autocomplete="off">
                 <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
                 <div class="settings-field">
@@ -35,4 +35,107 @@ require __DIR__ . '/_shell-top.php';
                 require __DIR__ . '/../partials/secret-field.php';
                 ?>
             </form>
+
+            <h2 class="settings-label">Health bridge</h2>
+            <p class="platform-lead">Create a token, copy it into the Android app with this dashboard's base URL, and grant Health Connect read access on the phone. The token is stored hashed and shown once. Plain read, write, and * do not include it.</p>
+            <?php if (!empty($bridgePlain)): ?>
+                <div class="settings-field">
+                    <label class="settings-label" for="bridge-token">Bridge token</label>
+                    <input class="input" id="bridge-token" readonly value="<?= e((string) $bridgePlain) ?>">
+                </div>
+            <?php endif; ?>
+            <?php $bridgeToken = is_array($bridge['token'] ?? null) ? $bridge['token'] : null; ?>
+            <?php $ingest = is_array($bridge['ingest'] ?? null) ? $bridge['ingest'] : []; ?>
+            <p class="platform-meta"><?= $bridgeToken ? 'Active token ' . e((string) $bridgeToken['prefix']) . '…' : 'No bridge token.' ?></p>
+            <p class="platform-meta">Last ingest <?= e((string) ($ingest['last_ok_at'] ?? 'never')) ?><?= !empty($ingest['last_error']) ? ' · ' . e((string) $ingest['last_error']) : '' ?></p>
+            <?php if (!empty($ingest['counts']) && is_array($ingest['counts'])): ?>
+                <p class="platform-meta"><?php foreach ($ingest['counts'] as $kind => $count): ?><?= e((string) $kind) ?> <?= e((string) $count) ?> · <?php endforeach; ?></p>
+            <?php endif; ?>
+            <form method="post" action="/settings/health">
+                <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                <input type="hidden" name="action" value="bridge_mint">
+                <button class="btn-primary" type="submit">Create bridge token</button>
+            </form>
+            <?php if ($bridgeToken): ?>
+            <form method="post" action="/settings/health">
+                <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                <input type="hidden" name="action" value="bridge_revoke">
+                <button class="btn" type="submit">Revoke bridge token</button>
+            </form>
+            <?php endif; ?>
+
+            <h2 class="settings-label">Strava</h2>
+            <?php
+            $callback = rtrim((string) ($callbackBase ?? ''), '/');
+            $callbackUrl = $callback !== '' ? $callback . '/strava/callback' : '';
+            $webhookUrl = $callback !== '' ? $callback . '/api/v1/strava/webhook' : '';
+            ?>
+            <p class="platform-lead">Create an API application at strava.com/settings/api. Set the Authorization Callback Domain to the host of the callback URL, with no path. Scopes requested here are read and activity:read_all.</p>
+            <?php if ($callbackUrl !== ''): ?>
+                <p class="platform-meta">Callback <?= e($callbackUrl) ?></p>
+                <p class="platform-meta">Webhook <?= e($webhookUrl) ?></p>
+            <?php endif; ?>
+            <form method="post" action="/settings/health" autocomplete="off">
+                <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                <input type="hidden" name="action" value="strava_app">
+                <div class="settings-field">
+                    <label class="settings-label" for="strava-client">Client id</label>
+                    <input class="input" id="strava-client" name="client_id" inputmode="numeric" autocomplete="off" value="<?= e((string) ($strava['client_id'] ?? '')) ?>">
+                </div>
+                <?php
+                $secretId = 'strava-secret';
+                $secretName = 'client_secret';
+                $secretLabel = 'Client secret';
+                $secretHint = (string) ($strava['secret_hint'] ?? '');
+                $secretValue = '';
+                $secretPlaceholder = '';
+                $secretAutocomplete = 'off';
+                $secretHidden = false;
+                require __DIR__ . '/../partials/secret-field.php';
+                $secretId = 'strava-verify';
+                $secretName = 'verify_token';
+                $secretLabel = 'Webhook verify token';
+                $secretHint = (string) ($strava['verify_hint'] ?? '');
+                require __DIR__ . '/../partials/secret-field.php';
+                ?>
+                <button class="btn-primary" type="submit">Save Strava</button>
+            </form>
+            <p class="platform-meta"><?= !empty($strava['connected']) ? 'Connected' : 'Not connected' ?><?= !empty($strava['athlete_id']) ? ' · athlete ' . e((string) $strava['athlete_id']) : '' ?></p>
+            <p class="platform-meta">Last sync <?= e((string) ($strava['last_ok_at'] ?? 'never')) ?><?= !empty($strava['last_error']) ? ' · ' . e((string) $strava['last_error']) : '' ?></p>
+            <p class="platform-meta">Webhook <?= isset($strava['subscription_id']) && $strava['subscription_id'] !== null ? e((string) $strava['subscription_id']) : 'none' ?></p>
+            <?php if (!empty($strava['configured']) && empty($strava['connected'])): ?>
+            <form method="post" action="/settings/health/strava/connect">
+                <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                <button class="btn-primary" type="submit">Connect Strava</button>
+            </form>
+            <?php endif; ?>
+            <?php if (!empty($strava['connected'])): ?>
+            <form method="post" action="/settings/health">
+                <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                <input type="hidden" name="action" value="strava_sync">
+                <button class="btn" type="submit">Sync Strava</button>
+            </form>
+            <form method="post" action="/settings/health">
+                <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                <input type="hidden" name="action" value="strava_disconnect">
+                <label class="platform-meta"><input type="checkbox" name="confirm" value="1"> Disconnect and deauthorize</label>
+                <button class="btn" type="submit">Disconnect</button>
+            </form>
+            <form method="post" action="/settings/health">
+                <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                <input type="hidden" name="action" value="strava_webhook_create">
+                <button class="btn" type="submit">Create webhook</button>
+            </form>
+            <form method="post" action="/settings/health">
+                <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                <input type="hidden" name="action" value="strava_webhook_view">
+                <button class="btn" type="submit">View webhook</button>
+            </form>
+            <form method="post" action="/settings/health">
+                <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                <input type="hidden" name="action" value="strava_webhook_delete">
+                <label class="platform-meta"><input type="checkbox" name="confirm" value="1"> Delete the webhook</label>
+                <button class="btn" type="submit">Delete webhook</button>
+            </form>
+            <?php endif; ?>
 <?php require __DIR__ . '/_shell-bottom.php'; ?>

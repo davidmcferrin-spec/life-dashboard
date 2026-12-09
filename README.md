@@ -544,6 +544,10 @@ life-dashboard phases use an **L** prefix to avoid confusion with personal-dashb
 - [x] **L6 — Investing observer:** read-only positions and activity (Robinhood CSV), public Polymarket wallet refresh, scorecard widget. No order placement
 - [x] **L7 — Custom widgets:** sandboxed iframe (`sandbox="allow-scripts"`, no parent access), `window.__DATA__` for attached metrics
 
+## Health bridge and Strava
+
+Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
+
 ## Platform API (`/api/v1`)
 
 Session-authenticated JSON (every POST needs the `X-CSRF-Token` header). Errors: `{"error", "fields"}` with 422 / 404 / 400. L2 adds scoped bearer tokens for MCP on the same handlers.

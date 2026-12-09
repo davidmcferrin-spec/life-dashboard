@@ -1530,6 +1530,67 @@
         ctx.body.innerHTML = `<div class="ld-trip-widget"><ul>${items}</ul></div>`;
     }
 
-        window.LD.renderers = { habits, mood, stat, chart, gauge, goal, table, streak, life, shopping, pantry, calls, spending, networth, baby_step: babyStep, debt_snowball: debtSnowball, food_week: foodWeek, budget_actual: budgetActual, sinking_funds: sinkingFunds, bills_due: billsDue, retirement, credit, money_summary: moneySummary, portfolio, pages, youtube: carousel, reddit: carousel, x: carousel, reddit_feed: redditFeed, spotify, digest, handoffs, briefs, trips, vitals, agenda, quick_actions: quickActions, custom };
+    function healthStat(label, value) {
+        return `<div><span class="ld-sub">${esc(label)}</span><strong>${esc(value)}</strong></div>`;
+    }
+
+    function health(ctx) {
+        tools(ctx, '<a href="/health" class="nav-link">Health</a>');
+        const d = ctx.data || {};
+        const steps = d.steps || [];
+        const sleep = d.sleep || [];
+        const hr = d.resting_hr || [];
+        const weight = d.weight || [];
+        const activities = d.activities || [];
+        if (!steps.length && !sleep.length && !hr.length && !weight.length && !activities.length) {
+            ctx.body.innerHTML = emptyPanel(
+                'No health data yet',
+                'Install the Health bridge and connect Strava from Settings.',
+                'Health settings',
+                '/settings/health'
+            );
+            return;
+        }
+        const last = (rows) => rows.length ? rows[rows.length - 1] : null;
+        const step = last(steps);
+        const night = last(sleep);
+        const beat = last(hr);
+        const mass = last(weight);
+        const week = d.week || {};
+        const miles = week.distance_m ? (week.distance_m / 1609.344).toFixed(1) + ' mi this week' : '';
+        const counts = [week.rides ? week.rides + ' rides' : '', week.runs ? week.runs + ' runs' : '', week.walks ? week.walks + ' walks' : '', week.hikes ? week.hikes + ' hikes' : ''].filter(Boolean).join(' · ');
+        const stage = night && (night.deep || night.light || night.rem || night.awake)
+            ? (() => {
+                const parts = [['deep', night.deep], ['light', night.light], ['rem', night.rem], ['awake', night.awake]];
+                const total = parts.reduce((sum, part) => sum + (Number(part[1]) || 0), 0) || 1;
+                return `<div class="health-stage" role="img" aria-label="Sleep stages">${parts.map((part) => part[1] ? `<i class="${part[0]}" style="width:${((Number(part[1]) / total) * 100).toFixed(1)}%"></i>` : '').join('')}</div>`;
+            })()
+            : '';
+        const acts = activities.slice(0, 4).map((row) => {
+            const dist = row.distance_m ? (row.distance_m / 1609.344).toFixed(1) + ' mi' : '';
+            return `<div class="ld-life-row"><span>${esc(row.title)}</span><span class="ld-sub">${esc([row.sport, dist].filter(Boolean).join(' · '))}</span></div>`;
+        }).join('') || `<p class="ld-sub">${esc((d.empty && d.empty.activities) || '')}</p>`;
+        ctx.body.innerHTML = `
+            <div class="ld-health-stats ld-card-wipe">
+                ${healthStat('Steps', step ? fmt.number(step.value, 0) : '—')}
+                ${healthStat('Sleep', night ? Math.round(night.minutes) + ' min' : '—')}
+                ${healthStat('Resting HR', beat ? Math.round(beat.value) : '—')}
+                ${healthStat('Weight', mass ? mass.lb + ' lb' : '—')}
+            </div>
+            ${stage}
+            <div class="ld-plot" data-plot></div>
+            <p class="ld-sub">${esc([counts, miles].filter(Boolean).join(' · '))}</p>
+            ${acts}`;
+        const plot = ctx.body.querySelector('[data-plot]');
+        if (steps.length) {
+            drawLineChart(plot, steps.map((row) => row.day), [{
+                name: 'Steps',
+                color: 'var(--accent)',
+                values: steps.map((row) => row.value),
+            }], { format: (v) => fmt.number(v, 0), compact: true });
+        }
+    }
+
+        window.LD.renderers = { habits, mood, stat, chart, gauge, goal, table, streak, life, shopping, pantry, calls, spending, networth, baby_step: babyStep, debt_snowball: debtSnowball, food_week: foodWeek, budget_actual: budgetActual, sinking_funds: sinkingFunds, bills_due: billsDue, retirement, credit, money_summary: moneySummary, portfolio, pages, youtube: carousel, reddit: carousel, x: carousel, reddit_feed: redditFeed, spotify, digest, handoffs, briefs, trips, health, vitals, agenda, quick_actions: quickActions, custom };
     window.LD.charts = { drawLineChart, drawBarChart, extent };
 })();
