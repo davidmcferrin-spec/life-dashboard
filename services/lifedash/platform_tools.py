@@ -366,7 +366,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Steps, sleep with stages, resting heart rate, weight, recent Strava activities, "
             "and weekly totals. days is 7, 30, or 90. Uses health:read. "
-            "health:read and health:write are not granted by read, write, or *."
+            "health:read is included in read, write, and *. health:write is not, and neither are the Strava scopes."
         ),
         "inputSchema": {
             "type": "object",

@@ -3790,7 +3790,7 @@ OAUTH_AREAS = (
 )
 # Homelab scopes are explicit. read, write, and * do not grant them.
 HOMELAB_AREAS = ("sonarr", "radarr", "prowlarr", "qbittorrent", "unraid", "jellyfin", "plex")
-# Health and Strava are explicit. read, write, and * do not grant them.
+# health:write and Strava are explicit. read, write, and * still grant health:read.
 GUARDED_AREAS = ("health", "strava")
 
 

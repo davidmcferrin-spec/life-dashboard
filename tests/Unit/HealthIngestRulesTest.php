@@ -8,6 +8,7 @@ use Dashboard\Api\V1\Scope;
 use Dashboard\Health\HealthIngest;
 use Dashboard\Health\StravaActivity;
 use Dashboard\Health\StravaClient;
+use Dashboard\Health\StravaService;
 use Dashboard\Health\StravaWebhook;
 use Dashboard\Support\ValidationException;
 use PHPUnit\Framework\TestCase;
@@ -154,22 +155,46 @@ final class HealthIngestRulesTest extends TestCase
         self::assertTrue($windows[0]['start'] < $windows[0]['end']);
     }
 
-    public function testHealthAndStravaAreNotImpliedByStarOrWrite(): void
+    public function testHealthReadStaysOnExistingTokensAndIngestDoesNot(): void
     {
+        $read = Scope::normalize(['read']);
+        $write = Scope::normalize(['write']);
+        self::assertContains('health:read', $read);
+        self::assertNotContains('health:write', $read);
+        self::assertContains('health:read', $write);
+        self::assertNotContains('health:write', $write);
+        self::assertNotContains('strava:read', $read);
+        self::assertNotContains('strava:read', $write);
+        self::assertNotContains('strava:write', $write);
+        self::assertTrue(Scope::allows(['*'], 'health:read'));
+        self::assertTrue(Scope::allows($read, 'health:read'));
+        self::assertTrue(Scope::allows($write, 'health:read'));
+        self::assertTrue(Scope::allows(['*'], Scope::forPath('/api/v1/health/status', false)));
+        self::assertTrue(Scope::allows($read, Scope::forPath('/api/v1/health/sleep', false)));
         self::assertFalse(Scope::allows(['*'], 'health:write'));
-        self::assertFalse(Scope::allows(['*'], 'health:read'));
-        self::assertFalse(Scope::allows(['*'], 'strava:write'));
-        self::assertFalse(Scope::allows(['write'], 'health:write'));
-        $expanded = Scope::normalize(['write']);
-        self::assertNotContains('health:write', $expanded);
-        self::assertNotContains('strava:write', $expanded);
+        self::assertFalse(Scope::allows($read, 'health:write'));
+        self::assertFalse(Scope::allows($write, 'health:write'));
+        self::assertFalse(Scope::allows(['*'], Scope::forPath('/api/v1/health/ingest', true)));
+        self::assertFalse(Scope::allows($write, Scope::forPath('/api/v1/health/ingest', true)));
         self::assertTrue(Scope::allows(['health:write'], 'health:read'));
-        self::assertTrue(Scope::allows(['health:write'], 'health:write'));
-        self::assertTrue(Scope::allows(['strava:write'], 'strava:read'));
-        self::assertFalse(Scope::allows(['health:write'], 'strava:read'));
+        self::assertTrue(Scope::allows(['health:write'], Scope::forPath('/api/v1/health/ingest', true)));
+        self::assertFalse(Scope::allows(['*'], 'strava:read'));
+        self::assertFalse(Scope::allows(['*'], 'strava:write'));
+        self::assertFalse(Scope::allows($write, 'strava:write'));
+        self::assertSame('health:read', Scope::forPath('/api/v1/health/status', false));
         self::assertSame('health:write', Scope::forPath('/api/v1/health/ingest', true));
         self::assertSame('strava:read', Scope::forPath('/api/v1/strava/activities', false));
         self::assertSame('strava:write', Scope::forPath('/api/v1/strava/sync', true));
+    }
+
+    public function testWebhookEventsNeedTheStoredSubscription(): void
+    {
+        self::assertFalse(StravaService::sameSubscription(null, 4));
+        self::assertFalse(StravaService::sameSubscription(4, null));
+        self::assertFalse(StravaService::sameSubscription(4, 5));
+        self::assertFalse(StravaService::sameSubscription(4, 'nope'));
+        self::assertTrue(StravaService::sameSubscription(4, 4));
+        self::assertTrue(StravaService::sameSubscription(4, '4'));
     }
 
     public function testStravaActivityMapsTheFieldsWeStore(): void

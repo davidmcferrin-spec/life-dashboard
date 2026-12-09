@@ -10,7 +10,7 @@ The dashboard address and the ingest token are typed into the app. Neither is in
 2. Download `health-bridge-apk` from the Health bridge workflow, or from the GitHub Release created by running that workflow by hand. The release tag is `health-bridge-<commit>`.
 3. Allow install from unknown sources and open the APK.
 4. Grant the Health Connect reads the app asks for: steps, sleep, heart rate, resting heart rate, and weight.
-5. Enter the dashboard base URL and the bridge token from Settings → Health.
+5. Enter the dashboard base URL (https only) and the bridge token from Settings → Health.
 
 Sync runs about once an hour. Sync now posts immediately. The first run reads 30 days. Later runs use the Health Connect change token and re-read the days that changed.
 

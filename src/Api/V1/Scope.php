@@ -66,8 +66,9 @@ final class Scope
     public const HOMELAB = ['sonarr', 'radarr', 'prowlarr', 'qbittorrent', 'unraid', 'jellyfin', 'plex'];
 
     /**
-     * Health and Strava. Not implied by read, write, "*", or a full core token.
-     * Write includes read for the same area. An existing key does not gain them.
+     * Strava is not implied by read, write, "*", or a full core token.
+     * health:read still is. health:write is not, including ingest.
+     * An explicit health:write still includes health:read.
      */
     public const GUARDED = ['health', 'strava'];
 
@@ -127,6 +128,7 @@ final class Scope
                 foreach (self::AREAS as $area) {
                     $out[] = $area . ':' . $scope;
                 }
+                $out[] = 'health:read';
                 continue;
             }
             if (in_array($scope, self::EXPLICIT, true)) {
@@ -172,6 +174,9 @@ final class Scope
     {
         if (preg_match('/^([a-z]+):(read|write)$/', $scope, $m) !== 1) {
             return false;
+        }
+        if ($m[1] === 'health') {
+            return $m[2] === 'write';
         }
 
         return in_array($m[1], self::GUARDED, true);

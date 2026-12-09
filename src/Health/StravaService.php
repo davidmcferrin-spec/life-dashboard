@@ -175,9 +175,8 @@ final class StravaService
         if (!is_int($owner)) {
             return ['ignored' => true];
         }
-        $subscription = $view['subscription_id'];
-        $incoming = $event['subscription_id'] ?? null;
-        if ($subscription !== null && is_numeric($incoming) && (int) $incoming !== $subscription) {
+        $subscription = $view['subscription_id'] ?? null;
+        if (!self::sameSubscription(is_int($subscription) ? $subscription : null, $event['subscription_id'] ?? null)) {
             return ['ignored' => true];
         }
         if (($event['object_type'] ?? '') !== 'activity' || !is_numeric($event['object_id'] ?? null)) {
@@ -302,6 +301,21 @@ final class StravaService
         );
 
         return ['subscription_id' => null];
+    }
+
+    public static function sameSubscription(?int $stored, mixed $incoming): bool
+    {
+        if ($stored === null || $stored < 1) {
+            return false;
+        }
+        if (is_int($incoming)) {
+            return $incoming === $stored;
+        }
+        if (is_string($incoming) && preg_match('/^\d+$/', $incoming) === 1) {
+            return (int) $incoming === $stored;
+        }
+
+        return false;
     }
 
     public static function callbackBase(): string

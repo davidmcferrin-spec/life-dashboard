@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKeys
+import java.net.URI
 
 class SettingsStore(context: Context) {
     private val prefs: SharedPreferences = EncryptedSharedPreferences.create(
@@ -50,6 +51,22 @@ class SettingsStore(context: Context) {
     }
 
     companion object {
+        fun normalizedHttps(raw: String): String? {
+            val text = raw.trim().trimEnd('/')
+            if (!text.startsWith("https://")) {
+                return null
+            }
+            val host = try {
+                URI(text).host
+            } catch (_: Exception) {
+                return null
+            }
+            if (host.isNullOrBlank()) {
+                return null
+            }
+            return text
+        }
+
         private const val KEY_URL = "base_url"
         private const val KEY_TOKEN = "token"
         private const val KEY_INTERVAL = "interval_minutes"

@@ -33,10 +33,10 @@ class BridgeSync(private val context: Context) {
     private val zone = ZoneId.systemDefault()
 
     suspend fun run() {
-        val base = store.baseUrl
+        val base = SettingsStore.normalizedHttps(store.baseUrl)
         val token = store.token
-        if (!base.startsWith("http://") && !base.startsWith("https://")) {
-            store.remember("Set a dashboard URL first.", "")
+        if (base == null) {
+            store.remember("The dashboard URL must be https.", "")
             return
         }
         if (token.isBlank()) {

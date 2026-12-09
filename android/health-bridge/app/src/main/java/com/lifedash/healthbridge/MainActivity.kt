@@ -36,10 +36,16 @@ class MainActivity : AppCompatActivity() {
         show(store.statusText())
 
         findViewById<Button>(R.id.save).setOnClickListener {
+            val base = SettingsStore.normalizedHttps(url.text.toString())
+            if (base == null) {
+                show("The dashboard URL must start with https://")
+                return@setOnClickListener
+            }
             val minutes = interval.text.toString().toIntOrNull() ?: 60
-            store.baseUrl = url.text.toString()
+            store.baseUrl = base
             store.token = token.text.toString()
             store.intervalMinutes = minutes
+            url.setText(base)
             schedule(store.intervalMinutes.toLong())
             show("Saved.\n" + store.statusText())
         }
