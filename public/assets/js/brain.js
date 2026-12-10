@@ -1676,6 +1676,22 @@
         }, 45000);
     }
 
+    if (window.VaultReplace) {
+        window.VaultReplace.mount({
+            api,
+            esc,
+            page() { return current; },
+            folder() { return activeFolder; },
+            folders: flatFolders,
+            async flush() {
+                if (dirty && current && !viewing) await flushSave();
+            },
+            show,
+            setStatus,
+            closeMenu: closeNoteMenu,
+        });
+    }
+
     const open = Number(shell.dataset.openPage || 0);
     loadList('').then(() => {
         if (open > 0) return openPage(open);

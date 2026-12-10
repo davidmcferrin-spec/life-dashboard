@@ -26,6 +26,7 @@ $openPage      = isset($_GET['page']) ? (int) $_GET['page'] : 0;
             </div>
             <div class="brain-tree-actions">
                 <button type="button" id="brain-drawer-hide" class="brain-icon-btn" title="Hide notes" aria-label="Hide notes" aria-controls="brain-tree-pane" aria-expanded="true"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/panel-left.svg'); ?></button>
+                <button type="button" id="brain-find-vault" class="brain-icon-btn" title="Find and replace" aria-label="Find and replace in the vault"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/square-pen.svg'); ?></button>
                 <button type="button" id="brain-new" class="brain-icon-btn" title="New note" aria-label="New note"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/plus.svg'); ?></button>
             </div>
         </header>
@@ -86,6 +87,7 @@ $openPage      = isset($_GET['page']) ? (int) $_GET['page'] : 0;
                             <select id="brain-move" class="input" aria-label="Move page to folder"></select>
                         </label>
                         <button type="button" id="brain-source" class="brain-menu-item" role="menuitem">Markdown</button>
+                        <button type="button" id="brain-find" class="brain-menu-item" role="menuitem">Find and replace</button>
                         <button type="button" id="brain-archive" class="brain-menu-item is-danger" role="menuitem">Archive</button>
                     </div>
                 </div>
@@ -172,6 +174,7 @@ $openPage      = isset($_GET['page']) ? (int) $_GET['page'] : 0;
 <script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/brain-markdown.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/brain-blocks.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/vault-replace.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/brain.js?v=<?= e($assetVer) ?>"></script>
 <div id="brain-switcher" class="vault-switcher" hidden>
     <div class="vault-switcher-panel" role="dialog" aria-modal="true" aria-label="Quick switcher">

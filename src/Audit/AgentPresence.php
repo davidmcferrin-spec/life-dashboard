@@ -20,7 +20,7 @@ final class AgentPresence
         ['Reddit', ['/reddit', 'reddit']],
         ['Briefs', ['/digests', 'publish_digest']],
         ['Digest', ['/digest', 'digest_']],
-        ['Vault', ['/pages', 'page:', 'folder:', 'search_pages', 'write_page', 'get_page', 'read_page', 'patch_page', 'archive_page', 'unarchive_page', 'list_folder_contents', 'list_changed_pages', 'list_folders', 'move_page', 'move_folder', 'create_folder', 'rename_folder', 'delete_folder']],
+        ['Vault', ['/pages', 'page:', 'folder:', 'search_pages', 'write_page', 'get_page', 'read_page', 'patch_page', 'vault_find_replace', 'page.find_replace', 'archive_page', 'unarchive_page', 'list_folder_contents', 'list_changed_pages', 'list_folders', 'move_page', 'move_folder', 'create_folder', 'rename_folder', 'delete_folder']],
         ['Todos', ['/todos', 'todo']],
         ['Life', ['/life', 'life_']],
         ['Investing', ['/invest', 'invest_']],

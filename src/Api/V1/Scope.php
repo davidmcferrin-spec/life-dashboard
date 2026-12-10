@@ -75,6 +75,12 @@ final class Scope
     /** Privileged scopes. Present only when an admin put them on the token. */
     public const EXPLICIT = ['system:read', 'system:deploy'];
 
+    /**
+     * Vault-wide find and replace. Not implied by read, write, "*", or pages:write.
+     * An existing key stays as it was until someone adds this on AI connections.
+     */
+    public const BULK = 'pages:bulk';
+
     public const SYSTEM_ENTITIES = ['deploy', 'host'];
 
     public const AUDIT_ENTITIES = [
@@ -135,7 +141,7 @@ final class Scope
                 $out[] = $scope;
                 continue;
             }
-            if ($scope === 'health:read' || self::isHomelab($scope) || self::isGuarded($scope)) {
+            if ($scope === 'health:read' || $scope === self::BULK || self::isHomelab($scope) || self::isGuarded($scope)) {
                 $out[] = $scope;
                 continue;
             }
@@ -151,7 +157,7 @@ final class Scope
         if ($star) {
             $kept = array_values(array_filter(
                 $out,
-                static fn (string $scope): bool => in_array($scope, self::EXPLICIT, true) || self::isHomelab($scope) || self::isGuarded($scope)
+                static fn (string $scope): bool => in_array($scope, self::EXPLICIT, true) || $scope === self::BULK || self::isHomelab($scope) || self::isGuarded($scope)
             ));
             return array_values(array_unique(array_merge(['*'], $kept)));
         }
@@ -230,6 +236,9 @@ final class Scope
      */
     public static function allows(array $granted, string $required): bool
     {
+        if ($required === self::BULK) {
+            return in_array(self::BULK, $granted, true);
+        }
         if (self::isHomelab($required) || self::isGuarded($required)) {
             if (in_array($required, $granted, true)) {
                 return true;

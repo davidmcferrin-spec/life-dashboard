@@ -18,6 +18,7 @@ use Dashboard\Ollama\OllamaService;
 use Dashboard\Settings\PreferenceService;
 use Dashboard\Pantry\MealBuilder;
 use Dashboard\Knowledge\PageImageService;
+use Dashboard\Knowledge\PageReplace;
 use Dashboard\Mcp\AgentPrompt;
 use Dashboard\Router\Router;
 use Dashboard\Support\Clock;
@@ -313,8 +314,24 @@ final class ExtendedApi
         }));
         $r->post('/api/v1/pages/patch', fn () => $this->run(function (int $u): array {
             $actor = $this->runner->actor();
-            return ['page' => $this->svc->pages->patch($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName())];
+            $body = $this->runner->body();
+            if (strtolower(trim((string) ($body['mode'] ?? ''))) === 'replace') {
+                return $this->svc->pages->replace($u, $body, $actor->kind, $actor->tool, $this->runner->editorName());
+            }
+            return ['page' => $this->svc->pages->patch($u, $body, $actor->kind, $actor->tool, $this->runner->editorName())];
         }, 200, true));
+        $r->post('/api/v1/pages/find-replace', fn () => $this->run(function (int $u): array {
+            $body = $this->runner->body();
+            $granted = $this->runner->grantedScopes();
+            if ($granted !== null) {
+                $need = PageReplace::requiredScope(PageReplace::scopeName($body));
+                if (!Scope::allows($granted, $need)) {
+                    throw new ForbiddenException('Token is missing the ' . $need . ' scope.');
+                }
+            }
+            $actor = $this->runner->actor();
+            return $this->svc->pages->findReplace($u, $body, $actor->kind, $actor->tool, $this->runner->editorName());
+        }, 200, true, ['pages:write', Scope::BULK]));
         $r->post('/api/v1/pages/append', fn () => $this->run(function (int $u): array {
             $actor = $this->runner->actor();
             return ['page' => $this->svc->pages->append($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName())];

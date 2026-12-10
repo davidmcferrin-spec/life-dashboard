@@ -300,6 +300,22 @@
 .vault-hover-title { color: var(--text-primary); font-weight: 560; margin: 0 0 4px; }
 .vault-hover-copy { color: var(--text-secondary); font-size: var(--fs-xs); margin: 0; }
 .vault-doc.is-locked { opacity: 0.85; }
+.vault-replace-panel { max-width: 36rem; width: min(36rem, calc(100vw - 2rem)); }
+.vault-replace-grid { display: grid; gap: 8px; }
+.vault-replace-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.vault-replace-list { display: grid; gap: 8px; margin-top: 10px; max-height: 40vh; overflow: auto; }
+.vault-replace-hit {
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+    font-size: var(--fs-xs);
+    padding: 8px;
+}
+.vault-replace-hit mark {
+    background: color-mix(in srgb, var(--warn, #e8b84a) 45%, transparent);
+    color: inherit;
+    padding: 0 2px;
+}
+.vault-replace-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 @media (pointer: coarse) {
     .vault-handle,
     .vault-check,

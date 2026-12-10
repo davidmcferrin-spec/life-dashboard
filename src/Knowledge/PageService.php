@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Knowledge;
 
 use Dashboard\Audit\AuditLog;
+use Dashboard\Config;
 use Dashboard\DB\Database;
 use Dashboard\Ollama\OllamaClient;
 use Dashboard\Ollama\OllamaSettings;
@@ -294,7 +295,7 @@ final class PageService
      * @param array<string, mixed> $input
      * @return array{page: array<string, mixed>, changed: bool}
      */
-    private function commitUpdate(int $userId, int $id, array $input, string $actor, ?string $tool, ?string $editor, bool $embed): array
+    private function commitUpdate(int $userId, int $id, array $input, string $actor, ?string $tool, ?string $editor, bool $embed, bool $recordAudit = true): array
     {
         $page = $this->get($userId, $id);
         $oldTitle = (string) $page['title'];
@@ -328,7 +329,9 @@ final class PageService
         if ($embed) {
             $this->maybeEmbed($userId, $id, $title, $body);
         }
-        $this->audit->record($userId, $actor, $tool, 'page.update', 'page:' . $id, ['title' => $title]);
+        if ($recordAudit) {
+            $this->audit->record($userId, $actor, $tool, 'page.update', 'page:' . $id, ['title' => $title]);
+        }
         return ['page' => $this->get($userId, $id), 'changed' => true];
     }
 
@@ -536,6 +539,9 @@ final class PageService
      */
     public function patch(int $userId, array $input, string $actor = 'user', ?string $tool = null, ?string $editor = null): array
     {
+        if (strtolower(trim((string) ($input['mode'] ?? ''))) === 'replace') {
+            return $this->replace($userId, $input, $actor, $tool, $editor)['page'];
+        }
         $page = $this->find(
             $userId,
             $this->optionalPageId($input),
@@ -591,6 +597,360 @@ final class PageService
         }
 
         return $saved['page'];
+    }
+
+    /**
+     * Replace matches in one page while the row is locked, then save a revision.
+     * Zero matches, a count mismatch, and a stale expected_version write nothing.
+     *
+     * @param array<string, mixed> $input
+     * @return array{page: array<string, mixed>, matches: int, version: int, changes: list<array<string, mixed>>}
+     */
+    public function replace(int $userId, array $input, string $actor = 'user', ?string $tool = null, ?string $editor = null, bool $summaryAudit = false): array
+    {
+        $spec = PageReplace::spec($input);
+        $page = $this->find(
+            $userId,
+            $this->optionalPageId($input),
+            $this->optionalString($input, 'title'),
+            $this->optionalString($input, 'slug')
+        );
+        if ($page['archived'] === true) {
+            throw ValidationException::withFields(['page_id' => 'Archived pages are not changed.']);
+        }
+        $id = (int) $page['id'];
+        $checked = $this->expectation($input);
+        $saved = $this->db->transaction(function () use ($userId, $id, $spec, $checked, $actor, $tool, $editor, $summaryAudit): array {
+            $locked = $this->lockPage($userId, $id);
+            if ($locked['archived_at'] !== null && $locked['archived_at'] !== '') {
+                throw ValidationException::withFields(['page_id' => 'Archived pages are not changed.']);
+            }
+            if ($checked !== null) {
+                $this->assertFresh($userId, $id, $checked);
+            }
+            $applied = PageReplace::apply((string) $locked['body'], $spec);
+
+            return [
+                'applied' => $applied,
+                'written' => $this->commitUpdate($userId, $id, ['body' => $applied['body']], $actor, $tool, $editor, false, !$summaryAudit),
+            ];
+        });
+        $written = $saved['written'];
+        if ($written['changed']) {
+            $fresh = $written['page'];
+            $this->maybeEmbed($userId, (int) $fresh['id'], (string) $fresh['title'], (string) $fresh['body']);
+        }
+        if ($summaryAudit) {
+            $pageId = (int) $written['page']['id'];
+            $this->audit->record($userId, $actor, $tool, 'page.find_replace', '/api/v1/pages/find-replace', [
+                'scope'    => 'page',
+                'matches'  => $saved['applied']['count'],
+                'pages'    => 1,
+                'page_ids' => [$pageId],
+                'skipped'  => 0,
+            ]);
+        }
+
+        return [
+            'page'    => $written['page'],
+            'matches' => $saved['applied']['count'],
+            'version' => (int) $written['page']['version'],
+            'changes' => $saved['applied']['changes'],
+        ];
+    }
+
+    /**
+     * Preview or apply a find-and-replace across one page, a folder, or the vault.
+     * Folder and vault applies require the plan_token from a dry run. A page whose
+     * version moved since that preview is skipped.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function findReplace(int $userId, array $input, string $actor = 'user', ?string $tool = null, ?string $editor = null): array
+    {
+        $scope = PageReplace::scopeName($input);
+        $spec = PageReplace::spec($input);
+        $dry = PageReplace::dryRun($input);
+        $pageId = null;
+        $folderId = null;
+        $subfolders = false;
+        if ($scope === 'page') {
+            $pageId = $this->optionalPageId($input);
+            if ($pageId === null) {
+                throw ValidationException::withFields(['page_id' => 'page_id is required for a page scope.']);
+            }
+            if (!$dry) {
+                $input['page_id'] = $pageId;
+                $result = $this->replace($userId, $input, $actor, $tool, $editor, true);
+                return [
+                    'dry_run'  => false,
+                    'scope'    => 'page',
+                    'matches'  => $result['matches'],
+                    'pages'    => 1,
+                    'page_ids' => [(int) $result['page']['id']],
+                    'version'  => $result['version'],
+                    'changes'  => $result['changes'],
+                    'page'     => $result['page'],
+                ];
+            }
+        } elseif ($scope === 'folder') {
+            if (!isset($input['folder_id']) || is_bool($input['folder_id']) || !is_numeric($input['folder_id']) || (int) $input['folder_id'] < 1) {
+                throw ValidationException::withFields(['folder_id' => 'folder_id is required for a folder scope.']);
+            }
+            $folderId = (int) $input['folder_id'];
+            $this->requireFolder($userId, $folderId);
+            $subfolders = PageReplace::includeSubfolders($input);
+        }
+        if (!$dry) {
+            return $this->applyReplacePlan($userId, $input, $scope, $spec, $folderId, $subfolders, $actor, $tool, $editor);
+        }
+
+        $rows = $this->replaceCandidates($userId, $scope, $pageId, $folderId, $subfolders);
+        $preview = [];
+        $warnings = [];
+        $total = 0;
+        foreach ($rows as $row) {
+            try {
+                $applied = PageReplace::apply((string) $row['body'], $spec);
+            } catch (ValidationException $e) {
+                $reason = PageReplace::skipReason($e);
+                if ($reason === null) {
+                    throw $e;
+                }
+                if ($reason === 'ambiguous_heading') {
+                    $warnings[] = [
+                        'page_id' => (int) $row['id'],
+                        'title'   => (string) $row['title'],
+                        'reason'  => $reason,
+                    ];
+                }
+                continue;
+            }
+            $total += $applied['count'];
+            $snippets = [];
+            foreach ($applied['changes'] as $change) {
+                $snippets[] = [
+                    'snippet'  => $change['snippet'],
+                    'match'    => $change['match'],
+                    'inserted' => $change['inserted'],
+                ];
+            }
+            $preview[] = [
+                'page_id'  => (int) $row['id'],
+                'title'    => (string) $row['title'],
+                'version'  => (int) $row['version'],
+                'matches'  => $applied['count'],
+                'snippets' => $snippets,
+            ];
+            PageReplace::assertBudget(count($preview), $total);
+        }
+        if ($preview === []) {
+            throw ValidationException::withFields(['find' => 'No matches. Nothing was written.']);
+        }
+        $planned = [];
+        foreach ($preview as $row) {
+            $planned[] = ['id' => $row['page_id'], 'version' => $row['version'], 'count' => $row['matches']];
+        }
+        $plan = $this->replacePlan($scope, $spec, $pageId, $folderId, $subfolders, $planned);
+
+        return [
+            'dry_run'    => true,
+            'scope'      => $scope,
+            'matches'    => $total,
+            'pages'      => count($preview),
+            'page_ids'   => array_column($preview, 'page_id'),
+            'preview'    => $preview,
+            'warnings'   => $warnings,
+            'plan_token' => PageReplace::sign($plan, $this->planSecret()),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array{find: string, replace: string, regex: bool, occurrence: string, expect_count: ?int, heading: ?string} $spec
+     * @return array<string, mixed>
+     */
+    private function applyReplacePlan(int $userId, array $input, string $scope, array $spec, ?int $folderId, bool $subfolders, string $actor, ?string $tool, ?string $editor): array
+    {
+        if (!PageReplace::confirmed($input)) {
+            throw ValidationException::withFields(['confirm' => 'Applying a folder or vault replace needs confirm set to true.']);
+        }
+        $token = trim((string) ($input['plan_token'] ?? ''));
+        if ($token === '') {
+            throw ValidationException::withFields(['plan_token' => 'plan_token from a dry run is required.']);
+        }
+        $plan = PageReplace::open($token, $this->planSecret());
+        $request = $this->replacePlan($scope, $spec, null, $folderId, $subfolders, []);
+        if (!PageReplace::matchesRequest($plan, $request)) {
+            throw ValidationException::withFields(['plan_token' => 'plan_token does not match this find and replace. Run the dry run again. Nothing was written.']);
+        }
+        $planned = [];
+        $plannedMatches = 0;
+        foreach ($plan['pages'] as $row) {
+            if (!is_array($row) || !isset($row['id'], $row['version'], $row['count'])) {
+                throw ValidationException::withFields(['plan_token' => 'plan_token does not match this find and replace. Run the dry run again. Nothing was written.']);
+            }
+            $planned[] = [
+                'id'      => (int) $row['id'],
+                'version' => (int) $row['version'],
+                'count'   => (int) $row['count'],
+            ];
+            $plannedMatches += (int) $row['count'];
+        }
+        PageReplace::assertBudget(count($planned), $plannedMatches);
+        if ($planned === []) {
+            throw ValidationException::withFields(['plan_token' => 'That plan has no pages. Nothing was written.']);
+        }
+        usort($planned, static fn (array $a, array $b): int => $a['id'] <=> $b['id']);
+
+        $changed = [];
+        $skipped = [];
+        $matches = 0;
+        try {
+            foreach ($planned as $item) {
+                $id = $item['id'];
+                $outcome = $this->db->transaction(function () use ($userId, $id, $item, $spec, $actor, $tool, $editor): array {
+                    try {
+                        $locked = $this->lockPage($userId, $id);
+                    } catch (NotFoundException) {
+                        return ['skip' => 'missing'];
+                    }
+                    if ($locked['archived_at'] !== null && $locked['archived_at'] !== '') {
+                        return ['skip' => 'archived'];
+                    }
+                    $version = $this->currentVersion($id);
+                    if ($version !== $item['version']) {
+                        return ['skip' => 'version_changed', 'version' => $version];
+                    }
+                    try {
+                        $applied = PageReplace::apply((string) $locked['body'], $spec);
+                    } catch (ValidationException $e) {
+                        return ['skip' => PageReplace::skipReason($e) ?? 'match_changed'];
+                    }
+                    if ($applied['count'] !== $item['count']) {
+                        return ['skip' => 'match_changed', 'version' => $version];
+                    }
+                    $written = $this->commitUpdate($userId, $id, ['body' => $applied['body']], $actor, $tool, $editor, false, false);
+
+                    return ['applied' => $applied, 'written' => $written];
+                });
+                if (isset($outcome['skip'])) {
+                    $skipped[] = [
+                        'page_id' => $id,
+                        'reason'  => (string) $outcome['skip'],
+                        'version' => $outcome['version'] ?? null,
+                    ];
+                    continue;
+                }
+                $page = $outcome['written']['page'];
+                if ($outcome['written']['changed']) {
+                    $this->maybeEmbed($userId, (int) $page['id'], (string) $page['title'], (string) $page['body']);
+                }
+                $snippets = [];
+                foreach ($outcome['applied']['changes'] as $change) {
+                    $snippets[] = [
+                        'snippet'  => $change['snippet'],
+                        'match'    => $change['match'],
+                        'inserted' => $change['inserted'],
+                    ];
+                }
+                $matches += $outcome['applied']['count'];
+                $changed[] = [
+                    'page_id'  => $id,
+                    'version'  => (int) $page['version'],
+                    'matches'  => $outcome['applied']['count'],
+                    'snippets' => $snippets,
+                ];
+            }
+        } finally {
+            $ids = array_map(static fn (array $row): int => $row['page_id'], $changed);
+            $detail = [
+                'scope'    => $scope,
+                'matches'  => $matches,
+                'pages'    => count($ids),
+                'page_ids' => $ids,
+                'skipped'  => count($skipped),
+            ];
+            if ($folderId !== null) {
+                $detail['folder_id'] = $folderId;
+            }
+            $this->audit->record($userId, $actor, $tool, 'page.find_replace', '/api/v1/pages/find-replace', $detail);
+        }
+
+        return [
+            'dry_run'  => false,
+            'scope'    => $scope,
+            'matches'  => $matches,
+            'pages'    => count($changed),
+            'page_ids' => array_map(static fn (array $row): int => $row['page_id'], $changed),
+            'skipped'  => $skipped,
+            'changed'  => $changed,
+        ];
+    }
+
+    /**
+     * @param array{find: string, replace: string, regex: bool, occurrence: string, expect_count: ?int, heading: ?string} $spec
+     * @param list<array{id: int, version: int, count: int}> $pages
+     * @return array<string, mixed>
+     */
+    private function replacePlan(string $scope, array $spec, ?int $pageId, ?int $folderId, bool $subfolders, array $pages): array
+    {
+        return [
+            'scope'              => $scope,
+            'page_id'            => $pageId,
+            'folder_id'          => $folderId,
+            'include_subfolders' => $scope === 'folder' && $subfolders,
+            'find'               => $spec['find'],
+            'replace'            => $spec['replace'],
+            'regex'              => $spec['regex'],
+            'occurrence'         => $spec['occurrence'],
+            'heading'            => $spec['heading'],
+            'expect_count'       => $spec['expect_count'],
+            'pages'              => $pages,
+        ];
+    }
+
+    /**
+     * Live pages only. Another user's rows are not visible to this token.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function replaceCandidates(int $userId, string $scope, ?int $pageId, ?int $folderId, bool $subfolders): array
+    {
+        $version = 'COALESCE((SELECT MAX(version) FROM page_revisions r WHERE r.page_id = p.id), 0)';
+        if ($scope === 'page') {
+            $row = $this->db->fetchOne(
+                "SELECT p.id, p.title, p.body, p.archived_at, {$version} AS version
+                 FROM pages p WHERE p.id = ? AND p.user_id = ?",
+                [$pageId, $userId]
+            );
+            if ($row === null) {
+                throw new NotFoundException('Page not found.');
+            }
+            if ($row['archived_at'] !== null && $row['archived_at'] !== '') {
+                throw ValidationException::withFields(['page_id' => 'Archived pages are not changed.']);
+            }
+            return [$row];
+        }
+        $sql = "SELECT p.id, p.title, p.body, {$version} AS version
+                FROM pages p WHERE p.user_id = ? AND p.archived_at IS NULL";
+        $params = [$userId];
+        if ($scope === 'folder') {
+            $ids = $subfolders ? $this->descendantFolderIds($userId, (int) $folderId) : [(int) $folderId];
+            $marks = implode(', ', array_fill(0, count($ids), '?'));
+            $sql .= ' AND p.folder_id IN (' . $marks . ')';
+            foreach ($ids as $folder) {
+                $params[] = $folder;
+            }
+        }
+        $sql .= ' ORDER BY p.id ASC';
+        return $this->db->fetchAll($sql, $params);
+    }
+
+    private function planSecret(): string
+    {
+        return Config::get('APP_SECRET');
     }
 
     /**
