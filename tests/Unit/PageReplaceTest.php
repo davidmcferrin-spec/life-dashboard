@@ -41,6 +41,13 @@ final class PageReplaceTest extends TestCase
 
         $kept = PageReplace::apply('id 12 and 34', $this->spec('(\d+)', 'n$1', true, 'first', 2));
         self::assertSame('id n12 and 34', $kept['body']);
+        self::assertSame(1, $kept['count']);
+        $both = PageReplace::apply('id 12 and 34', $this->spec('(\d+)', 'n${1}', true, 'all'));
+        self::assertSame('id n12 and n34', $both['body']);
+        self::assertSame(2, $both['count']);
+        $slashed = PageReplace::apply('id 12 and 34', $this->spec('(\d+)', 'n\\1', true, '2'));
+        self::assertSame('id 12 and n34', $slashed['body']);
+        self::assertSame(1, $slashed['count']);
 
         try {
             PageReplace::apply($body, $this->spec('a.b', 'Z', true, 'all', 1));
@@ -49,6 +56,63 @@ final class PageReplaceTest extends TestCase
             self::assertStringContainsString('found 3', $e->getMessage());
             self::assertArrayHasKey('expect_count', $e->fields());
         }
+    }
+
+    public function testLookaroundAndWordBoundariesChangeTheBody(): void
+    {
+        $price = 'price: 10 and price: 20';
+        $all = PageReplace::apply($price, $this->spec('(?<=price: )(\d+)', 'n$1', true, 'all'));
+        self::assertSame('price: n10 and price: n20', $all['body']);
+        self::assertSame(2, $all['count']);
+        self::assertSame(2, count($all['changes']));
+        self::assertNotSame($price, $all['body']);
+
+        $first = PageReplace::apply($price, $this->spec('(?<=price: )(\d+)', 'n$1', true, 'first'));
+        self::assertSame('price: n10 and price: 20', $first['body']);
+        self::assertSame(1, $first['count']);
+
+        $second = PageReplace::apply($price, $this->spec('(?<=price: )(\d+)', 'n${1}', true, '2'));
+        self::assertSame('price: 10 and price: n20', $second['body']);
+        self::assertSame(1, $second['count']);
+
+        $ahead = 'foo bar and foo baz';
+        $marked = PageReplace::apply($ahead, $this->spec('foo(?= bar)', 'FOO', true, 'all'));
+        self::assertSame('FOO bar and foo baz', $marked['body']);
+        self::assertSame(1, $marked['count']);
+        self::assertNotSame($ahead, $marked['body']);
+
+        $twice = 'foo bar foo bar';
+        self::assertSame('FOO bar foo bar', PageReplace::apply($twice, $this->spec('foo(?= bar)', 'FOO', true, 'first'))['body']);
+        $indexed = PageReplace::apply($twice, $this->spec('foo(?= bar)', 'FOO', true, '2'));
+        self::assertSame('foo bar FOO bar', $indexed['body']);
+        self::assertSame(1, $indexed['count']);
+
+        $words = 'cat catalog cat';
+        $dogs = PageReplace::apply($words, $this->spec('\bcat\b', 'dog', true, 'all'));
+        self::assertSame('dog catalog dog', $dogs['body']);
+        self::assertSame(2, $dogs['count']);
+        self::assertNotSame($words, $dogs['body']);
+        self::assertSame('dog catalog cat', PageReplace::apply($words, $this->spec('\bcat\b', 'dog', true, 'first'))['body']);
+        $secondCat = PageReplace::apply($words, $this->spec('\bcat\b', 'dog', true, '2'));
+        self::assertSame('cat catalog dog', $secondCat['body']);
+        self::assertSame(1, $secondCat['count']);
+
+        $plan = [
+            'scope' => 'page',
+            'page_id' => 4,
+            'folder_id' => null,
+            'include_subfolders' => false,
+            'find' => '(?<=price: )(\d+)',
+            'replace' => 'n$1',
+            'regex' => true,
+            'occurrence' => 'all',
+            'heading' => null,
+            'expect_count' => null,
+            'pages' => [['id' => 4, 'version' => 1, 'count' => $all['count']]],
+        ];
+        $opened = PageReplace::open(PageReplace::sign($plan, self::SECRET), self::SECRET);
+        self::assertSame($all['count'], $opened['pages'][0]['count']);
+        self::assertSame(2, $opened['pages'][0]['count']);
     }
 
     public function testHeadingLimitsTheMatchAndZeroMatchesThrow(): void

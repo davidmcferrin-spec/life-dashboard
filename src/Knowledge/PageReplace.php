@@ -120,7 +120,23 @@ final class PageReplace
             $start = $range['start'];
             $end = $range['end'];
         }
-        $hits = self::locate(substr($body, $start, $end - $start), $spec['find'], $spec['regex'], $start);
+        if ($spec['regex']) {
+            $hits = self::collectRegex(substr($body, $start, $end - $start), $spec['find']);
+            foreach ($hits as &$hit) {
+                $hit['at'] += $start;
+            }
+            unset($hit);
+        } else {
+            $hits = [];
+            foreach (self::locate(substr($body, $start, $end - $start), $spec['find'], $start) as [$at, $length]) {
+                $hits[] = [
+                    'at'     => $at,
+                    'length' => $length,
+                    'match'  => substr($body, $at, $length),
+                    'groups' => null,
+                ];
+            }
+        }
         $found = count($hits);
         if ($spec['expect_count'] !== null && $spec['expect_count'] !== $found) {
             throw ValidationException::withFields([
@@ -130,23 +146,31 @@ final class PageReplace
         if ($found === 0) {
             throw ValidationException::withFields(['find' => 'No matches. Nothing was written.']);
         }
-        $picked = self::pick($hits, $spec['occurrence']);
-        if ($picked === []) {
+        $indexes = self::indexes($found, $spec['occurrence']);
+        if ($indexes === []) {
             throw ValidationException::withFields([
                 'occurrence' => 'occurrence ' . $spec['occurrence'] . ' is past the last match. Nothing was written.',
             ]);
         }
-        $pattern = $spec['regex'] ? self::compile($spec['find']) : '';
+        $chosen = [];
+        foreach ($indexes as $index) {
+            $hit = $hits[$index - 1];
+            $hit['index'] = $index;
+            $hit['inserted'] = is_array($hit['groups'])
+                ? self::expand($spec['replace'], $hit['groups'])
+                : $spec['replace'];
+            $chosen[] = $hit;
+        }
+        usort($chosen, static fn (array $a, array $b): int => $b['at'] <=> $a['at']);
         $changes = [];
-        for ($i = count($picked) - 1; $i >= 0; $i--) {
-            [$pos, $length, $index] = $picked[$i];
-            $matched = substr($body, $pos, $length);
-            $next = $spec['regex'] ? self::swap($pattern, $spec['replace'], $matched) : $spec['replace'];
-            $body = substr($body, 0, $pos) . $next . substr($body, $pos + $length);
+        foreach ($chosen as $hit) {
+            $pos = $hit['at'];
+            $next = $hit['inserted'];
+            $body = substr($body, 0, $pos) . $next . substr($body, $pos + $hit['length']);
             $changes[] = [
-                'index'    => $index,
+                'index'    => $hit['index'],
                 'snippet'  => self::snippet($body, $pos, strlen($next)),
-                'match'    => $matched,
+                'match'    => $hit['match'],
                 'inserted' => $next,
             ];
         }
@@ -154,7 +178,7 @@ final class PageReplace
 
         return [
             'body'    => $body,
-            'count'   => count($picked),
+            'count'   => count($chosen),
             'found'   => $found,
             'changes' => $changes,
         ];
@@ -324,34 +348,25 @@ final class PageReplace
     }
 
     /**
-     * @param list<array{0: int, 1: int}> $hits
-     * @return list<array{0: int, 1: int, 2: int}>
+     * @return list<int>
      */
-    private static function pick(array $hits, string $occurrence): array
+    private static function indexes(int $found, string $occurrence): array
     {
         if ($occurrence === 'all') {
-            $out = [];
-            foreach ($hits as $i => $hit) {
-                $out[] = [$hit[0], $hit[1], $i + 1];
-            }
-            return $out;
+            return range(1, $found);
         }
         $index = $occurrence === 'first' ? 1 : (int) $occurrence;
-        if (!isset($hits[$index - 1])) {
+        if ($index < 1 || $index > $found) {
             return [];
         }
-        $hit = $hits[$index - 1];
-        return [[$hit[0], $hit[1], $index]];
+        return [$index];
     }
 
     /**
      * @return list<array{0: int, 1: int}>
      */
-    private static function locate(string $haystack, string $find, bool $regex, int $base): array
+    private static function locate(string $haystack, string $find, int $base): array
     {
-        if ($regex) {
-            return self::locateRegex($haystack, $find, $base);
-        }
         $hits = [];
         $offset = 0;
         $needle = strlen($find);
@@ -371,50 +386,125 @@ final class PageReplace
     }
 
     /**
-     * @return list<array{0: int, 1: int}>
+     * One pass over the whole window, so lookbehind, lookahead, and word boundaries see the surrounding text.
+     * Each hit keeps the capture groups from that pass. The replacement is expanded from those groups, not by matching the substring again.
+     *
+     * @return list<array{at: int, length: int, match: string, groups: array<int|string, mixed>}>
      */
-    private static function locateRegex(string $haystack, string $find, int $base): array
+    private static function collectRegex(string $haystack, string $find): array
     {
         $pattern = self::compile($find);
         $hits = [];
-        $offset = 0;
-        $limit = strlen($haystack);
-        $started = hrtime(true);
         $empty = false;
-        while ($offset <= $limit) {
-            if ((hrtime(true) - $started) / 1e6 > self::TIME_MS) {
-                throw ValidationException::withFields(['find' => 'That pattern took too long. Narrow it. Nothing was written.']);
+        $started = hrtime(true);
+        $result = self::withLimits(static function () use ($pattern, $haystack, &$hits, &$empty, $started) {
+            set_error_handler(static fn (): bool => true);
+            try {
+                return preg_replace_callback(
+                    $pattern,
+                    static function (array $groups) use (&$hits, &$empty, $started): string {
+                        if ((hrtime(true) - $started) / 1e6 > self::TIME_MS) {
+                            throw ValidationException::withFields(['find' => 'That pattern took too long. Narrow it. Nothing was written.']);
+                        }
+                        $text = (string) $groups[0][0];
+                        $at = (int) $groups[0][1];
+                        if ($text === '') {
+                            $empty = true;
+                            return '';
+                        }
+                        $hits[] = [
+                            'at'     => $at,
+                            'length' => strlen($text),
+                            'match'  => $text,
+                            'groups' => $groups,
+                        ];
+                        if (count($hits) > self::MAX_MATCHES) {
+                            self::assertBudget(0, count($hits));
+                        }
+                        return $text;
+                    },
+                    $haystack,
+                    -1,
+                    $count,
+                    PREG_OFFSET_CAPTURE
+                );
+            } finally {
+                restore_error_handler();
             }
-            $matched = self::withLimits(static function () use ($pattern, $haystack, &$groups, $offset): int|false {
-                return preg_match($pattern, $haystack, $groups, PREG_OFFSET_CAPTURE, $offset);
-            });
-            if ($matched === false) {
-                self::regexFailure();
-            }
-            if ($matched !== 1) {
-                break;
-            }
-            $pos = (int) $groups[0][1];
-            $piece = (string) $groups[0][0];
-            $length = strlen($piece);
-            if ($length === 0) {
-                $empty = true;
-                $offset = $pos + 1;
-                if ($offset <= $pos) {
-                    break;
-                }
-                continue;
-            }
-            $hits[] = [$base + $pos, $length];
-            if (count($hits) > self::MAX_MATCHES) {
-                self::assertBudget(0, count($hits));
-            }
-            $offset = $pos + $length;
+        });
+        if (!is_string($result)) {
+            self::regexFailure();
         }
         if ($hits === [] && $empty) {
             throw ValidationException::withFields(['find' => 'That pattern matches empty text. Nothing was written.']);
         }
         return $hits;
+    }
+
+    /**
+     * Same replacement forms preg_replace accepts: $1, ${1}, and \1.
+     *
+     * @param array<int|string, mixed> $groups
+     */
+    private static function expand(string $template, array $groups): string
+    {
+        $group = static function (int $number) use ($groups): string {
+            if (!array_key_exists($number, $groups)) {
+                return '';
+            }
+            $value = $groups[$number];
+            if (!is_array($value) || ($value[1] ?? -1) < 0) {
+                return '';
+            }
+            return (string) $value[0];
+        };
+        $out = '';
+        $length = strlen($template);
+        for ($i = 0; $i < $length; $i++) {
+            $char = $template[$i];
+            if ($char === '\\' && $i + 1 < $length) {
+                $next = $template[$i + 1];
+                if ($next === '\\') {
+                    $out .= '\\';
+                    $i++;
+                    continue;
+                }
+                if ($next === '$') {
+                    $out .= '$';
+                    $i++;
+                    continue;
+                }
+                if (ctype_digit($next)) {
+                    $number = $next;
+                    $i++;
+                    if ($i + 1 < $length && ctype_digit($template[$i + 1])) {
+                        $number .= $template[++$i];
+                    }
+                    $out .= $group((int) $number);
+                    continue;
+                }
+                $out .= '\\' . $next;
+                $i++;
+                continue;
+            }
+            if ($char === '$' && $i + 1 < $length && $template[$i + 1] === '{') {
+                if (preg_match('/\A\{(\d+)\}/', substr($template, $i + 1), $braced) === 1) {
+                    $out .= $group((int) $braced[1]);
+                    $i += strlen($braced[0]);
+                    continue;
+                }
+            }
+            if ($char === '$' && $i + 1 < $length && ctype_digit($template[$i + 1])) {
+                $number = $template[++$i];
+                if ($i + 1 < $length && ctype_digit($template[$i + 1])) {
+                    $number .= $template[++$i];
+                }
+                $out .= $group((int) $number);
+                continue;
+            }
+            $out .= $char;
+        }
+        return $out;
     }
 
     private static function compile(string $find): string
@@ -440,22 +530,6 @@ final class PageReplace
             throw ValidationException::withFields(['find' => 'That pattern is not valid.' . $suffix]);
         }
         return $pattern;
-    }
-
-    private static function swap(string $pattern, string $replace, string $matched): string
-    {
-        $next = self::withLimits(static function () use ($pattern, $replace, $matched) {
-            set_error_handler(static fn (): bool => true);
-            try {
-                return preg_replace($pattern, $replace, $matched, 1);
-            } finally {
-                restore_error_handler();
-            }
-        });
-        if (!is_string($next)) {
-            self::regexFailure();
-        }
-        return $next;
     }
 
     private static function regexFailure(): never
