@@ -7,6 +7,7 @@ the client has not been edited.
 from __future__ import annotations
 
 EXPLICIT = ("system:read", "system:deploy")
+BULK = ("pages:bulk",)
 CORE = ("metrics", "widgets", "life", "pages", "money", "invest", "search")
 
 
@@ -17,7 +18,7 @@ class RefreshDenied(Exception):
 def within_allowed(scope: str, allowed: list[str]) -> bool:
     if scope in allowed:
         return True
-    if "*" in allowed and scope not in EXPLICIT:
+    if "*" in allowed and scope not in EXPLICIT and scope not in BULK:
         return True
     if scope.endswith(":read") and (scope[:-5] + ":write") in allowed:
         return True
@@ -52,6 +53,8 @@ def refresh_scopes(token_scopes: list[str], allowed: list[str] | None, requested
 
 def call_allowed(granted: list[str], required: str) -> bool:
     """Whether the next MCP call with these scopes may use required."""
+    if required in BULK:
+        return required in granted
     if required in EXPLICIT:
         if required in granted:
             return True

@@ -31,6 +31,34 @@ final class PagePatch
         if ($mode === 'prepend') {
             return self::join($text, $body);
         }
+        $section = self::findSection($body, $heading);
+        $position = strtolower(trim($position));
+        if ($position !== 'start' && $position !== 'end') {
+            throw ValidationException::withFields(['position' => 'position must be start or end.']);
+        }
+        if ($mode === 'replace_section') {
+            return self::replace($body, $section, $text);
+        }
+        return self::insert($body, $section, $text, $position);
+    }
+
+    /**
+     * Byte range of one markdown section, including its heading line.
+     * Headings inside fenced code are not sections.
+     *
+     * @return array{start: int, end: int}
+     */
+    public static function sectionRange(string $body, string $heading): array
+    {
+        $section = self::findSection($body, $heading);
+        return ['start' => $section['start'], 'end' => $section['end']];
+    }
+
+    /**
+     * @return array{start: int, heading_end: int, end: int, text: string, level: int}
+     */
+    private static function findSection(string $body, ?string $heading): array
+    {
         $wanted = self::cleanHeading($heading);
         $sections = self::sections($body);
         $matches = [];
@@ -47,14 +75,7 @@ final class PagePatch
         if (count($matches) > 1) {
             throw ValidationException::withFields(['heading' => 'Heading "' . $wanted . '" appears more than once.']);
         }
-        $position = strtolower(trim($position));
-        if ($position !== 'start' && $position !== 'end') {
-            throw ValidationException::withFields(['position' => 'position must be start or end.']);
-        }
-        if ($mode === 'replace_section') {
-            return self::replace($body, $matches[0], $text);
-        }
-        return self::insert($body, $matches[0], $text, $position);
+        return $matches[0];
     }
 
     private static function join(string $left, string $right): string

@@ -139,6 +139,8 @@ final class VaultMcpBundleTest extends TestCase
         foreach ([
             'read_page',
             'patch_page',
+            'vault_find_replace',
+            'pages:bulk',
             'append_page',
             'stale_write',
             'archive_page',

@@ -67,7 +67,7 @@
 
     function checksFor(scopes) {
         const set = new Set(scopes || []);
-        const rest = (scopes || []).filter((scope) => scope !== 'system:read' && scope !== 'system:deploy' && scope !== 'spotify:playback' && !homelabScopeNames.has(scope));
+        const rest = (scopes || []).filter((scope) => scope !== 'system:read' && scope !== 'system:deploy' && scope !== 'spotify:playback' && scope !== 'pages:bulk' && !homelabScopeNames.has(scope));
         const checks = {
             all: false,
             read: false,
@@ -78,6 +78,7 @@
             system_read: set.has('system:read'),
             system_deploy: set.has('system:deploy'),
             spotify_playback: set.has('spotify:playback'),
+            pages_bulk: set.has('pages:bulk'),
         };
         if (rest.indexOf('*') !== -1) {
             checks.all = true;
@@ -178,6 +179,7 @@
             if (data.get('spotify_playback')) scopes.push('spotify:playback');
             if (data.get('system_read')) scopes.push('system:read');
             if (data.get('system_deploy')) scopes.push('system:deploy');
+            if (data.get('pages_bulk')) scopes.push('pages:bulk');
             form.querySelectorAll('input[name="homelab_scope"]:checked, input[name="guarded_scope"]:checked').forEach((box) => scopes.push(box.value));
             const res = await api.post('/tokens', { name: String(data.get('name')), scopes });
             const token = res.token && res.token.token;
@@ -226,6 +228,7 @@
         });
         form.elements.system_read.checked = checks.system_read;
         form.elements.system_deploy.checked = checks.system_deploy;
+        if (form.elements.pages_bulk) form.elements.pages_bulk.checked = checks.pages_bulk === true;
         if (form.elements.spotify_playback) form.elements.spotify_playback.checked = checks.spotify_playback === true;
         applyHomelab(form, row.scopes);
         document.getElementById('agent-edit-current').textContent = 'Current scopes: ' + row.scopes.join(' ');
@@ -269,6 +272,7 @@
         if (form.elements.spotify_playback && form.elements.spotify_playback.checked) scopes.push('spotify:playback');
         if (form.elements.system_read.checked) scopes.push('system:read');
         if (form.elements.system_deploy.checked) scopes.push('system:deploy');
+        if (form.elements.pages_bulk && form.elements.pages_bulk.checked) scopes.push('pages:bulk');
         form.querySelectorAll('input[name="homelab_scope"]:checked, input[name="guarded_scope"]:checked').forEach((box) => scopes.push(box.value));
         return scopes;
     }
@@ -369,6 +373,7 @@
         });
         form.elements.system_read.checked = checks.system_read;
         form.elements.system_deploy.checked = checks.system_deploy;
+        if (form.elements.pages_bulk) form.elements.pages_bulk.checked = checks.pages_bulk === true;
         if (form.elements.spotify_playback) form.elements.spotify_playback.checked = checks.spotify_playback === true;
         applyHomelab(form, scopes);
         const current = scopes.length ? scopes.join(' ') : 'none';
@@ -391,7 +396,7 @@
 
     if (oauthModal) {
         bindExclusive(oauthModal);
-        oauthModal.querySelectorAll('[data-access], input[name="spotify_playback"], input[name="system_read"], input[name="system_deploy"], input[name="homelab_scope"], input[name="guarded_scope"]').forEach((box) => {
+        oauthModal.querySelectorAll('[data-access], input[name="spotify_playback"], input[name="system_read"], input[name="system_deploy"], input[name="pages_bulk"], input[name="homelab_scope"], input[name="guarded_scope"]').forEach((box) => {
             box.addEventListener('change', () => {
                 document.getElementById('oauth-edit').dataset.touched = '1';
             });

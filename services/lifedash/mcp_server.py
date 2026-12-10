@@ -588,9 +588,15 @@ TOOLS: list[dict[str, Any]] = [
         "name": "patch_page",
         "description": (
             "Change a vault page without sending the whole body, and save a revision so history and diff still work. "
-            "mode is append, prepend, replace_section, or insert_section. "
+            "mode is append, prepend, replace_section, insert_section, or replace. "
             "heading is the markdown heading text for the section modes (a leading # is optional). "
             "position is start or end and applies to insert_section (default end, under the heading). "
+            "mode replace changes the body only, under the same row lock as append_page, so a concurrent edit is not lost. "
+            "find is required. replace may be an empty string to delete the match. regex defaults to false (literal). "
+            "occurrence is all (default), first, or a 1-based index. expect_count fails with no write when the match count differs. "
+            "heading limits replace to one markdown section. expected_version must match the page you read or the call returns stale_write and writes nothing. "
+            "Zero matches is an error and writes nothing. The result includes the match count, version, and a short snippet per change. "
+            "To add a table row, find the anchor row and replace it with that row plus the new row, for example find '| a | 1 |' and replace with '| a | 1 |\\n| b | 2 |'. "
             "Identify the page with page_id, title, or slug. For a log or changelog line, use append_page instead. The result includes url."
         ),
         "inputSchema": {
@@ -603,8 +609,51 @@ TOOLS: list[dict[str, Any]] = [
                 "text": {"type": "string"},
                 "heading": {"type": "string"},
                 "position": {"type": "string"},
+                "find": {"type": "string"},
+                "replace": {"type": "string"},
+                "regex": {"type": "boolean"},
+                "occurrence": {"type": ["string", "integer"]},
+                "expect_count": {"type": "integer"},
+                "expected_version": {"type": "integer"},
             },
-            "required": ["mode", "text"],
+            "required": ["mode"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "vault_find_replace",
+        "description": (
+            "Find and replace across one vault page, one folder, or every non-archived page. "
+            "The body is searched. Titles are not. Archived pages and another user's pages are left alone. "
+            "scope is page (page_id required), folder (folder_id required, include_subfolders defaults to false), or vault. "
+            "find is required. replace may be an empty string. regex defaults to false. occurrence is all, first, or a 1-based index. "
+            "heading limits matches to one markdown section. expect_count fails the call when a matching page has a different count. "
+            "dry_run defaults to true and returns per-page match counts, snippets, and a plan_token (a signature over the scope, the find and replace, and each matched page version). "
+            "Applying a folder or vault scope needs dry_run false, confirm true, and that plan_token. A page whose version changed since the preview is skipped and reported, not overwritten. "
+            "More than 50 pages or 500 matches is refused. "
+            "Page scope uses pages:write, the same as patch_page mode replace. Folder scope needs pages:write. Vault scope needs pages:bulk, which read, write, *, and pages:write do not grant. "
+            "An apply writes one audit row with the scope, counts, and page ids, and no page text. "
+            "To add a table row, find the anchor row and replace it with that row plus the new row."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string"},
+                "page_id": {"type": "integer"},
+                "folder_id": {"type": "integer"},
+                "include_subfolders": {"type": "boolean"},
+                "find": {"type": "string"},
+                "replace": {"type": "string"},
+                "regex": {"type": "boolean"},
+                "occurrence": {"type": ["string", "integer"]},
+                "expect_count": {"type": "integer"},
+                "heading": {"type": "string"},
+                "dry_run": {"type": "boolean"},
+                "confirm": {"type": "boolean"},
+                "plan_token": {"type": "string"},
+                "expected_version": {"type": "integer"},
+            },
+            "required": ["scope", "find", "replace"],
             "additionalProperties": False,
         },
     },
@@ -2835,8 +2884,10 @@ def _page_body(args: dict[str, Any]) -> dict[str, Any]:
 
 def _patch_body(args: dict[str, Any]) -> dict[str, Any]:
     mode = args.get("mode")
+    if mode == "replace":
+        return _replace_fields(args, _page_body(args))
     if mode not in ("append", "prepend", "replace_section", "insert_section"):
-        raise ValueError("mode must be append, prepend, replace_section, or insert_section.")
+        raise ValueError("mode must be append, prepend, replace_section, insert_section, or replace.")
     text = args.get("text")
     if not isinstance(text, str) or text.strip() == "":
         raise ValueError("text is required.")
@@ -2849,6 +2900,80 @@ def _patch_body(args: dict[str, Any]) -> dict[str, Any]:
         body["position"] = args["position"]
     if mode in ("replace_section", "insert_section") and "heading" not in body:
         raise ValueError("heading is required for replace_section and insert_section.")
+    return body
+
+
+def _strict_bool(value: Any, field: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{field} must be true or false.")
+    return value
+
+
+def _replace_fields(args: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    find = args.get("find")
+    if not isinstance(find, str) or find.strip() == "":
+        raise ValueError("find is required.")
+    if "replace" not in args or not isinstance(args.get("replace"), str):
+        raise ValueError("replace is required. Use an empty string to delete the match.")
+    body["mode"] = "replace"
+    body["find"] = find
+    body["replace"] = args["replace"]
+    if "regex" in args:
+        body["regex"] = _strict_bool(args["regex"], "regex")
+    if "occurrence" in args and args["occurrence"] not in (None, ""):
+        occurrence = args["occurrence"]
+        if occurrence not in ("all", "first") and not (isinstance(occurrence, int) and not isinstance(occurrence, bool) and occurrence >= 1):
+            raise ValueError("occurrence must be all, first, or a match number starting at 1.")
+        body["occurrence"] = occurrence
+    if "expect_count" in args and args["expect_count"] is not None:
+        count = args["expect_count"]
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise ValueError("expect_count must be an integer.")
+        body["expect_count"] = count
+    if isinstance(args.get("heading"), str) and args["heading"].strip() != "":
+        body["heading"] = args["heading"]
+    if "expected_version" in args and args["expected_version"] is not None:
+        version = args["expected_version"]
+        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+            raise ValueError("expected_version must be a positive integer.")
+        body["expected_version"] = version
+    return body
+
+
+def _find_replace_body(args: dict[str, Any]) -> dict[str, Any]:
+    scope = args.get("scope")
+    if scope not in ("page", "folder", "vault"):
+        raise ValueError("scope must be page, folder, or vault.")
+    dry_run = True if "dry_run" not in args else _strict_bool(args["dry_run"], "dry_run")
+    body: dict[str, Any] = {"scope": scope, "dry_run": dry_run}
+    if scope == "page":
+        page_id = args.get("page_id")
+        if isinstance(page_id, bool) or not isinstance(page_id, int) or page_id < 1:
+            raise ValueError("page_id is required for a page scope.")
+        body["page_id"] = page_id
+    elif scope == "folder":
+        folder_id = args.get("folder_id")
+        if isinstance(folder_id, bool) or not isinstance(folder_id, int) or folder_id < 1:
+            raise ValueError("folder_id is required for a folder scope.")
+        body["folder_id"] = folder_id
+        if "include_subfolders" in args:
+            body["include_subfolders"] = _strict_bool(args["include_subfolders"], "include_subfolders")
+    fields = _replace_fields(args, {})
+    for key in ("find", "replace", "regex", "occurrence", "expect_count", "heading", "expected_version"):
+        if key in fields:
+            body[key] = fields[key]
+    if not dry_run and scope != "page":
+        if args.get("confirm") is not True:
+            raise ValueError("Applying a folder or vault replace needs confirm set to true.")
+        token = args.get("plan_token")
+        if not isinstance(token, str) or token.strip() == "":
+            raise ValueError("plan_token from a dry run is required.")
+        body["confirm"] = True
+        body["plan_token"] = token
+    elif "confirm" in args:
+        body["confirm"] = _strict_bool(args["confirm"], "confirm")
+    if dry_run and isinstance(args.get("plan_token"), str) and args["plan_token"].strip() != "":
+        body["plan_token"] = args["plan_token"]
     return body
 
 
@@ -3141,6 +3266,8 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         return "POST", "/api/v1/pages/append", body
     if name == "patch_page":
         return "POST", "/api/v1/pages/patch", _patch_body(args)
+    if name == "vault_find_replace":
+        return "POST", "/api/v1/pages/find-replace", _find_replace_body(args)
     if name == "archive_page":
         return "POST", "/api/v1/pages/archive", _page_body(args)
     if name == "unarchive_page":
@@ -3812,7 +3939,7 @@ def oauth_scopes() -> list[str]:
     for area in GUARDED_AREAS:
         scopes.append(f"{area}:read")
         scopes.append(f"{area}:write")
-    scopes.extend(["system:read", "system:deploy"])
+    scopes.extend(["system:read", "system:deploy", "pages:bulk"])
     return scopes
 
 

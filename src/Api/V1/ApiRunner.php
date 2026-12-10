@@ -111,7 +111,8 @@ final class ApiRunner
                 unset($payload['http_status']);
             }
             $deployRead = $method === 'GET' && str_contains(self::safePath(), '/system/deploy');
-            if ($mutating) {
+            // find-replace writes its own row on apply and none on a dry run.
+            if ($mutating && !str_contains(self::safePath(), '/api/v1/pages/find-replace')) {
                 $this->auditCall($userId, $payload);
             } elseif (($this->actor()->kind === 'ai' && $method === 'GET' && !self::isMetaRead(self::safePath())) || $deployRead) {
                 $this->auditRead($userId);

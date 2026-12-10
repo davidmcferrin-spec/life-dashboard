@@ -12,6 +12,7 @@ VAULT_TOOLS = (
     "upload_page_image",
     "read_page",
     "patch_page",
+    "vault_find_replace",
     "archive_page",
     "unarchive_page",
     "list_folder_contents",
@@ -84,6 +85,46 @@ def test_vault_tools_are_advertised_and_resolve():
     })
     assert body["heading"] == "Log"
     assert body["page_id"] == 9
+
+    method, path, body = resolve("patch_page", {
+        "page_id": 9,
+        "mode": "replace",
+        "find": "| a | 1 |",
+        "replace": "| a | 1 |\n| b | 2 |",
+        "occurrence": "first",
+        "expected_version": 3,
+    })
+    assert (method, path) == ("POST", "/api/v1/pages/patch")
+    assert body["find"] == "| a | 1 |"
+    assert body["replace"].endswith("| b | 2 |")
+    assert body["occurrence"] == "first"
+    assert body["expected_version"] == 3
+    assert "text" not in body
+
+    method, path, body = resolve("vault_find_replace", {
+        "scope": "folder",
+        "folder_id": 4,
+        "find": "alpha",
+        "replace": "beta",
+    })
+    assert (method, path) == ("POST", "/api/v1/pages/find-replace")
+    assert body["dry_run"] is True
+    assert body["folder_id"] == 4
+    assert "confirm" not in body
+
+    method, path, body = resolve("vault_find_replace", {
+        "scope": "vault",
+        "find": "alpha",
+        "replace": "",
+        "dry_run": False,
+        "confirm": True,
+        "plan_token": "plan.sig",
+        "regex": False,
+    })
+    assert body["dry_run"] is False
+    assert body["confirm"] is True
+    assert body["plan_token"] == "plan.sig"
+    assert body["replace"] == ""
 
     assert resolve("archive_page", {"page_id": 9}) == ("POST", "/api/v1/pages/archive", {"page_id": 9})
     assert resolve("unarchive_page", {"slug": "old-note"}) == (
