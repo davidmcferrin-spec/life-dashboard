@@ -24,7 +24,7 @@ $shellCurrent = static function (string $href) use ($shellPath, $shellQuery): bo
     if ($href === '/settings/clipboards?tab=cloudpad' && str_starts_with($shellPath, '/cloudpad/')) {
         return true;
     }
-    foreach (['/money', '/investing', '/stocks', '/feeds'] as $shellPrefix) {
+    foreach (['/money', '/investing', '/stocks', '/feeds', '/projects'] as $shellPrefix) {
         if ($href === $shellPrefix && ($shellPath === $shellPrefix || str_starts_with($shellPath, $shellPrefix . '/'))) {
             return true;
         }
@@ -70,6 +70,7 @@ $shellItems = [
     ['CloudPad', '/settings/clipboards?tab=cloudpad', 'cloud'],
     ['Clock', '/clock', 'clock-3'],
     ['Todos', '/todos', 'list-checks'],
+    ['Projects', '/projects', 'folder'],
     ['Flights', '/flights', 'plane'],
     ['Feeds', '/feeds', 'inbox'],
     ['Grok Digest', '/digest', 'bot'],

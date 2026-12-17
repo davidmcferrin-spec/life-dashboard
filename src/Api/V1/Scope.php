@@ -21,7 +21,7 @@ final class Scope
 
     public const AREAS = [
         'metrics', 'widgets', 'life', 'pages', 'money', 'invest', 'search', 'reddit',
-        'bookmarks', 'todos', 'flights', 'packages', 'stocks', 'clipboards', 'audit', 'shopping', 'calls', 'pantry',
+        'bookmarks', 'todos', 'projects', 'flights', 'packages', 'stocks', 'clipboards', 'audit', 'shopping', 'calls', 'pantry',
         'spotify', 'ollama', 'digest', 'agents', 'home', 'mail', 'handoffs',
         'trips', 'videos', 'findings', 'wakehub',
     ];
@@ -32,6 +32,8 @@ final class Scope
     ];
 
     public const TODO_ENTITIES = ['todo', 'todo_category'];
+
+    public const PROJECT_ENTITIES = ['project'];
 
     public const METRIC_ENTITIES = ['habit'];
 
@@ -86,7 +88,7 @@ final class Scope
     public const AUDIT_ENTITIES = [
         'debt', 'account', 'transaction', 'budget', 'sinking_fund', 'bill', 'envelope', 'payday',
         'payment', 'inflow', 'benefit_pot', 'money_options', 'plaid',
-        'todo', 'todo_category', 'habit',
+        'todo', 'todo_category', 'project', 'habit',
         'shopping_list', 'shopping_item',
         'call', 'contact', 'vetted_agency',
         'pantry_lot', 'product', 'recipe', 'pantry_category', 'meal_component', 'meal_plan_day',
@@ -300,6 +302,9 @@ final class Scope
         }
         if (self::allows($granted, 'todos:read')) {
             $allow = array_merge($allow, self::TODO_ENTITIES);
+        }
+        if (self::allows($granted, 'projects:read')) {
+            $allow = array_merge($allow, self::PROJECT_ENTITIES);
         }
         if (self::allows($granted, 'metrics:read')) {
             $allow = array_merge($allow, self::METRIC_ENTITIES);

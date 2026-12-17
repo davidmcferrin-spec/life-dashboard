@@ -36,6 +36,7 @@ from .log import setup as setup_logging
 from .agent_tools import AGENT_TOOLS, resolve_agent
 from .board_tools import BOARD_TOOLS, resolve_board
 from .handoff_tools import HANDOFF_TOOLS, resolve_handoff
+from .project_tools import PROJECT_TOOLS, resolve_project
 from .platform_tools import PLATFORM_TOOLS, resolve_platform
 from .stock_sheet_tools import STOCK_SHEET_TOOLS, resolve_stock_sheet
 from .host_tools import HOST_TOOLS, resolve_host
@@ -2980,6 +2981,7 @@ TOOLS.extend(OLLAMA_TOOLS)
 TOOLS.extend(AGENT_TOOLS)
 TOOLS.extend(PLATFORM_TOOLS)
 TOOLS.extend(HANDOFF_TOOLS)
+TOOLS.extend(PROJECT_TOOLS)
 TOOLS.extend(BOARD_TOOLS)
 TOOLS.extend(STOCK_SHEET_TOOLS)
 TOOLS.extend(HOST_TOOLS)
@@ -4163,6 +4165,9 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     mapped = resolve_handoff(name, args)
     if mapped is not None:
         return mapped
+    mapped = resolve_project(name, args)
+    if mapped is not None:
+        return mapped
     mapped = resolve_board(name, args)
     if mapped is not None:
         return mapped
@@ -4261,7 +4266,7 @@ class RequestLimiter:
 # connector can read it without a second hop. system:* stays explicit.
 OAUTH_AREAS = (
     "metrics", "widgets", "life", "pages", "money", "invest", "search", "reddit",
-    "bookmarks", "todos", "flights", "packages", "stocks", "clipboards", "audit",
+    "bookmarks", "todos", "projects", "flights", "packages", "stocks", "clipboards", "audit",
     "shopping", "calls", "pantry", "spotify", "ollama", "digest", "agents", "handoffs",
     "trips", "videos", "findings", "wakehub",
 )

@@ -1,0 +1,122 @@
+/* Project hubs and the todo board. */
+.todo-page {
+    max-width: 48rem;
+}
+
+.todo-page.is-board,
+.project-page {
+    max-width: 72rem;
+}
+
+.project-grid,
+.hub-grid {
+    display: grid;
+    gap: var(--sp-3);
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+}
+
+.project-card,
+.hub-section,
+.kanban-column,
+.kanban-card {
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: var(--sp-3);
+}
+
+.project-card h2,
+.hub-section h2,
+.kanban-column h2 {
+    margin: 0 0 var(--sp-2);
+    font-size: 1rem;
+}
+
+.project-card p,
+.hub-section p {
+    margin: 0;
+}
+
+.hub-list,
+.kanban-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.kanban-board {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(14rem, 1fr));
+    gap: var(--sp-3);
+    align-items: start;
+}
+
+.kanban-lanes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+}
+
+.kanban-lane-title {
+    margin: 0 0 var(--sp-2);
+}
+
+.kanban-column.drag-over {
+    outline: 2px solid var(--accent, currentColor);
+    outline-offset: 2px;
+}
+
+.kanban-card {
+    cursor: grab;
+}
+
+.kanban-card:focus-within {
+    outline: 2px solid var(--accent, currentColor);
+    outline-offset: 2px;
+}
+
+.kanban-card h3 {
+    margin: 0 0 var(--sp-1);
+    font-size: 0.95rem;
+}
+
+.kanban-move {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
+}
+
+#todo-view-toggle svg {
+    width: 16px;
+    height: 16px;
+    vertical-align: -3px;
+}
+
+.hub-snippet {
+    white-space: pre-wrap;
+    margin: var(--sp-1) 0 0;
+}
+
+.project-actions,
+.hub-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    align-items: end;
+}
+
+.hub-form .input,
+.hub-form textarea,
+.hub-form select {
+    max-width: 36rem;
+}
+
+@media (max-width: 800px) {
+    .kanban-board {
+        grid-template-columns: 1fr;
+    }
+}

@@ -32,6 +32,7 @@ use Dashboard\Search\SearchService;
 use Dashboard\Shopping\ShoppingService;
 use Dashboard\Stock\StockSheetSync;
 use Dashboard\Support\Clock;
+use Dashboard\Project\ProjectService;
 use Dashboard\Todo\TodoService;
 use Dashboard\Trips\TripService;
 use Dashboard\Videos\VideoSlateService;
@@ -61,6 +62,7 @@ final class Services
     public readonly SearchService $search;
     public readonly RedditService $reddit;
     public readonly TodoService $todos;
+    public readonly ProjectService $projects;
     public readonly ShoppingService $shopping;
     public readonly CallService $calls;
     public readonly PantryService $pantry;
@@ -99,6 +101,7 @@ final class Services
         $this->search  = new SearchService($db);
         $this->reddit  = new RedditService($db);
         $this->todos   = TodoService::fromDatabase($db);
+        $this->projects = new ProjectService($db);
         $this->shopping = new ShoppingService($db, $clock);
         $this->calls = new CallService($db, $clock);
         $this->pantry = new PantryService($db, $clock, $this->shopping);

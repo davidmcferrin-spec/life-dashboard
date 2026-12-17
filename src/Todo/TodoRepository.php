@@ -351,6 +351,61 @@ final class TodoRepository
     }
 
     /**
+     * Owned lists. mode is all, id, name, or none.
+     *
+     * @param array{mode?: string, project_id?: int, name?: string, slug?: string, list_id?: int} $filters
+     * @return list<array<string, mixed>>
+     */
+    public function boardItems(int $userId, array $filters): array
+    {
+        $mode = (string) ($filters['mode'] ?? 'all');
+        if (!in_array($mode, ['all', 'id', 'name', 'none'], true)) {
+            $mode = 'all';
+        }
+        $projectId = (int) ($filters['project_id'] ?? 0);
+        $name = (string) ($filters['name'] ?? '');
+        $slug = (string) ($filters['slug'] ?? '');
+        $listId = max(0, (int) ($filters['list_id'] ?? 0));
+
+        return $this->db->fetchAll(
+            'SELECT i.*, l.name AS list_name
+               FROM user_todo_items i
+               JOIN user_todo_lists l ON l.id = i.list_id
+              WHERE l.user_id = ?
+                AND (? = 0 OR i.list_id = ?)
+                AND (
+                    ? = \'all\'
+                    OR (? = \'id\' AND (
+                        i.project_id = ?
+                        OR (
+                            i.project_id IS NULL
+                            AND (lower(coalesce(i.project, \'\')) = lower(?) OR lower(coalesce(i.project, \'\')) = lower(?))
+                        )
+                    ))
+                    OR (? = \'name\' AND (
+                        lower(coalesce(i.project, \'\')) = lower(?)
+                        OR i.project_id IN (
+                            SELECT id FROM projects
+                             WHERE user_id = ?
+                               AND (lower(name) = lower(?) OR lower(slug) = lower(?))
+                        )
+                    ))
+                    OR (? = \'none\' AND i.project_id IS NULL AND trim(coalesce(i.project, \'\')) = \'\')
+                )
+              ORDER BY i.sort_order ASC, i.id ASC
+              LIMIT 500',
+            [
+                $userId,
+                $listId, $listId,
+                $mode,
+                $mode, $projectId, $name, $slug,
+                $mode, $name, $userId, $name, $slug,
+                $mode,
+            ]
+        );
+    }
+
+    /**
      * @return list<array<string, mixed>>
      */
     public function listAssignedToUser(int $userId, ?string $status = 'open'): array
@@ -372,6 +427,21 @@ final class TodoRepository
         $sql .= ' ORDER BY i.due_date IS NULL, i.due_date ASC, i.sort_order ASC, i.id ASC';
 
         return $this->db->fetchAll($sql, $params);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function userOwnsProject(int $userId, int $projectId): bool
+    {
+        if ($projectId < 1 || !$this->db->tableExists('projects')) {
+            return false;
+        }
+
+        return $this->db->fetchOne(
+            'SELECT id FROM projects WHERE id = ? AND user_id = ?',
+            [$projectId, $userId]
+        ) !== null;
     }
 
     /**

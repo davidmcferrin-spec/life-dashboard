@@ -487,6 +487,8 @@ final class ApiRunner
             '/money/budget'         => 'budget',
             '/todos/categories'     => 'todo_category',
             '/todos/items'          => 'todo',
+            '/todos/board'          => 'todo',
+            '/projects'             => 'project',
             '/habits'               => 'habit',
             '/shopping/clear-bought' => 'shopping_item',
             '/shopping/items'       => 'shopping_item',
@@ -541,7 +543,7 @@ final class ApiRunner
      */
     public static function entityIdFromPayload(array $payload): ?int
     {
-        foreach (['debt', 'account', 'sinking_fund', 'bill', 'envelope', 'payment', 'inflow', 'pot', 'plaid_item', 'todo', 'category', 'transaction', 'habit', 'item', 'list', 'call', 'contact', 'agency', 'product', 'lot', 'component', 'pairing', 'recipe', 'day', 'playlist', 'prompt', 'reading', 'medication', 'dose', 'appointment', 'meal', 'handoff', 'digest', 'trip', 'video', 'finding'] as $key) {
+        foreach (['debt', 'account', 'sinking_fund', 'bill', 'envelope', 'payment', 'inflow', 'pot', 'plaid_item', 'todo', 'category', 'project', 'transaction', 'habit', 'item', 'list', 'call', 'contact', 'agency', 'product', 'lot', 'component', 'pairing', 'recipe', 'day', 'playlist', 'prompt', 'reading', 'medication', 'dose', 'appointment', 'meal', 'handoff', 'digest', 'trip', 'video', 'finding'] as $key) {
             $row = $payload[$key] ?? null;
             if (is_array($row) && isset($row['id']) && is_numeric($row['id']) && (int) $row['id'] > 0) {
                 return (int) $row['id'];
@@ -560,7 +562,7 @@ final class ApiRunner
         if (preg_match('#/wakehub/devices/(\d+)\b#', $path, $m) === 1) {
             return (int) $m[1];
         }
-        if (preg_match('#/(?:debts|accounts|transactions|sinking-funds|bills|envelopes|payments|inflows|benefit-pots|plaid/items|plaid/accounts|items|categories|habits|lists|calls|contacts|lots|products|recipes|components|playlists|prompts|medications|appointments|handoffs|trips|videos|findings|digests)/(\d+)\b#', $path, $m) === 1) {
+        if (preg_match('#/(?:debts|accounts|transactions|sinking-funds|bills|envelopes|payments|inflows|benefit-pots|plaid/items|plaid/accounts|items|categories|habits|lists|calls|contacts|lots|products|recipes|components|playlists|prompts|medications|appointments|handoffs|trips|videos|findings|digests|projects)/(\d+)\b#', $path, $m) === 1) {
             return (int) $m[1];
         }
         return null;

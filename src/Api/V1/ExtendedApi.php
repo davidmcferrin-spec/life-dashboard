@@ -1023,6 +1023,7 @@ final class ExtendedApi
         (new DigestApi($this->runner, $this->svc))->register($r);
         (new PlatformApi($this->runner, $this->svc))->register($r);
         (new HandoffApi($this->runner, $this->svc))->register($r);
+        (new ProjectApi($this->runner, $this->svc))->register($r);
         (new BoardApi($this->runner, $this->svc))->register($r);
     }
 
