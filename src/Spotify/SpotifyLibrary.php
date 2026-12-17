@@ -631,15 +631,29 @@ final class SpotifyLibrary
         }
         $text = trim($since);
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $text) === 1) {
-            $text .= ' 00:00:00';
-        } else {
-            $text = str_replace('T', ' ', $text);
-            $text = preg_replace('/(?:Z|[+-]\d{2}:\d{2})$/', '', $text) ?? $text;
-            if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $text) === 1) {
-                $text .= ':00';
-            }
+            return $text . ' 00:00:00';
         }
-        $parsed = \DateTimeImmutable::createFromFormat('Y-m-d H:i:s', $text);
+        // created_at is a UTC wall time. Z is already that clock. An offset is not.
+        if (preg_match('/(?:Z|[+-]\d{2}:\d{2})$/', $text) === 1) {
+            $iso = str_replace(' ', 'T', $text);
+            if (str_ends_with($iso, 'Z')) {
+                $iso = substr($iso, 0, -1) . '+00:00';
+            }
+            if (preg_match('/T\d{2}:\d{2}[+-]/', $iso) === 1) {
+                $iso = preg_replace('/T(\d{2}:\d{2})([+-])/', 'T$1:00$2', $iso, 1) ?? $iso;
+            }
+            $instant = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:sP', $iso);
+            if ($instant === false) {
+                throw ValidationException::withFields(['since' => 'since must be a timestamp.']);
+            }
+
+            return $instant->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        }
+        $text = str_replace('T', ' ', $text);
+        if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $text) === 1) {
+            $text .= ':00';
+        }
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $text);
         if ($parsed === false || $parsed->format('Y-m-d H:i:s') !== $text) {
             throw ValidationException::withFields(['since' => 'since must be a timestamp.']);
         }

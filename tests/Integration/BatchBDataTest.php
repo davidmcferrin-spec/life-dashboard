@@ -178,6 +178,35 @@ final class BatchBDataTest extends PgsqlTestCase
         self::assertTrue($bundle['agenda'][0]['overdue']);
     }
 
+    public function testTodayContextIncludesTodaysFlightsAndPackagesOnly(): void
+    {
+        $this->db->execute(
+            'INSERT INTO user_flight_watches (user_id, ident, departure_at, origin_display, dest_display)
+             VALUES (?, ?, ?, ?, ?)',
+            [$this->user, 'UA100', '2026-09-25 18:00:00', 'ORD', 'DEN']
+        );
+        $this->db->execute(
+            'INSERT INTO user_flight_watches (user_id, ident, departure_at) VALUES (?, ?, ?)',
+            [$this->user, 'UA200', '2026-09-26 09:00:00']
+        );
+        $this->db->execute(
+            'INSERT INTO user_package_watches (user_id, tracking_number, label, estimated_delivery_at)
+             VALUES (?, ?, ?, ?)',
+            [$this->user, '1ZTODAY', 'Headphones', '2026-09-25 14:00:00']
+        );
+        $this->db->execute(
+            'INSERT INTO user_package_watches (user_id, tracking_number, label, estimated_delivery_at)
+             VALUES (?, ?, ?, ?)',
+            [$this->user, '1ZTOMORROW', 'Later box', '2026-09-26 11:00:00']
+        );
+
+        $titles = array_column($this->svc->habits->todayContext($this->user)['agenda'], 'title');
+        self::assertContains('UA100 ORD–DEN', $titles);
+        self::assertContains('Headphones', $titles);
+        self::assertNotContains('UA200', $titles);
+        self::assertNotContains('Later box', $titles);
+    }
+
     public function testTodoFiltersCombineProjectTagCategoryAndOverdue(): void
     {
         $this->svc->todos->agentCreate($this->user, [
@@ -271,6 +300,17 @@ final class BatchBDataTest extends PgsqlTestCase
         self::assertSame([], $library->ratings($this->user, $id, null, 10, '2099-01-01'));
         self::assertCount(1, $library->ratings($this->user, $id, null, 10, '2026-09-01'));
         self::assertSame('2026-09-01 00:00:00', SpotifyLibrary::sinceStamp('2026-09-01'));
+        $this->db->execute(
+            "INSERT INTO spotify_track_ratings (user_id, track_uri, rating, source, created_at)
+             VALUES (?, 'spotify:track:offset', 'up', 'user', '2026-09-25 20:00:00')",
+            [$this->user]
+        );
+        $later = array_column($library->ratings($this->user, null, null, 10, '2026-09-25T16:00:00-05:00'), 'track_uri');
+        $same = array_column($library->ratings($this->user, null, null, 10, '2026-09-25T15:00:00-05:00'), 'track_uri');
+        $zulu = array_column($library->ratings($this->user, null, null, 10, '2026-09-25T20:00:00Z'), 'track_uri');
+        self::assertNotContains('spotify:track:offset', $later);
+        self::assertContains('spotify:track:offset', $same);
+        self::assertContains('spotify:track:offset', $zulu);
 
         $followed = (int) $this->db->fetchScalar(
             "INSERT INTO spotify_playlists (user_id, spotify_id, name, is_owned, origin, owner_name)
