@@ -29,6 +29,8 @@ Environment=OPENCODE_CONFIG=/etc/lifedash/opencode.json
 Environment=OPENCODE_DISABLE_AUTOUPDATE=1
 EnvironmentFile=/etc/lifedash/opencode-serve.env
 WorkingDirectory=/var/lib/lifedash/opencode
+# An env file with an empty password must not start an open server.
+ExecStartPre=/bin/sh -c 'test -n "${OPENCODE_SERVER_PASSWORD:-}"'
 ExecStart=/var/lib/lifedash/opencode/.opencode/bin/opencode serve --hostname 127.0.0.1 --port 4096
 Restart=on-failure
 RestartSec=5

@@ -69,6 +69,8 @@ grep -q -- '--port 4096' "$unit" || fail "serve unit must use port 4096"
 grep -q '0.0.0.0' "$unit" && fail "serve unit must not publish 0.0.0.0"
 grep -q 'User=lifedash' "$unit" || fail "serve unit must run as lifedash"
 grep -q 'EnvironmentFile=/etc/lifedash/opencode-serve.env' "$unit" || fail "serve unit must require the password file"
+# shellcheck disable=SC2016 # the dollar is the unit line, not a shell expansion
+grep -F -q 'ExecStartPre=/bin/sh -c '"'"'test -n "${OPENCODE_SERVER_PASSWORD:-}"'"'"'' "$unit" || fail "serve unit must refuse an empty password"
 if grep -q -i -E 'cloudflare|opentunnel' "$unit" "$cfg"; then
     # The unit comment names both so an operator does not add them.
     grep -q 'No OpenTunnel, no Cloudflare tunnel' "$unit" || fail "serve unit must refuse a tunnel"

@@ -22,7 +22,7 @@ sudo systemctl enable --now opencode-serve
 
 Reach it from another device with `ssh -L 4096:127.0.0.1:4096`. Do not publish the port with cloudflared or OpenTunnel.
 
-The unit's `EnvironmentFile=` is required, so a start without that file fails closed. Deploy never starts the unit, which is why a missing file does not fail deploy.
+The unit's `EnvironmentFile=` is required, so a start without that file fails closed. `ExecStartPre` also refuses a file whose `OPENCODE_SERVER_PASSWORD` is empty. Deploy never starts the unit, which is why a missing file does not fail deploy.
 
 ## Running preflight
 

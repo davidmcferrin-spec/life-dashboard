@@ -80,7 +80,7 @@ fi
 worktree="$STATE_DIR/worktrees/$run_id"
 git -C "$repo" worktree add -q --detach "$worktree" "$head_sha"
 # Invoked by the EXIT trap, including after a failed check.
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 cleanup() { git -C "$repo" worktree remove --force "$worktree" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
