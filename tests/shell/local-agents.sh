@@ -44,6 +44,9 @@ printf '%s\n' "$opencode" | grep -q "\"$model\"" || fail "opencode model"
 printf '%s\n' "$opencode" | grep -q "\"context\": $context" || fail "opencode context"
 printf '%s\n' "$opencode" | grep -q "ollama/$model" || fail "opencode default model"
 printf '%s\n' "$opencode" | grep -q '0.0.0.0' && fail "opencode config must not publish 0.0.0.0"
+printf '%s\n' "$opencode" | grep -q '"hostname": "127.0.0.1"' || fail "opencode server stays on loopback"
+printf '%s\n' "$opencode" | grep -qi 'opentunnel' && fail "opencode config must not use OpenTunnel"
+printf '%s\n' "$opencode" | grep -qi 'cloudflare' && fail "opencode config must not use Cloudflare"
 
 openclaw=$(lifedash_openclaw_config)
 printf '%s\n' "$openclaw" | python3 -m json.tool >/dev/null || fail "openclaw config must be json"

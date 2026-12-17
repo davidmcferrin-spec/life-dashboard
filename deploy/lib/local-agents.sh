@@ -84,6 +84,10 @@ lifedash_opencode_config() {
     cat <<EOF
 {
   "\$schema": "https://opencode.ai/config.json",
+  "server": {
+    "hostname": "127.0.0.1",
+    "port": 4096
+  },
   "provider": {
     "ollama": {
       "npm": "@ai-sdk/openai-compatible",

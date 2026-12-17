@@ -1600,10 +1600,27 @@ $router->post('/settings/agents/plain-http', function () use ($auth, $db): void 
     redirect('/settings/agents');
 });
 
+$router->post('/settings/agents/opencode', function () use ($auth, $db): void {
+    validateCsrf();
+    $user = $auth->requireAdmin();
+    $userId = (int) $user['id'];
+    try {
+        (new \Dashboard\Agents\OpenCodeSettings($db))->save($_POST, $userId);
+        (new \Dashboard\Audit\AuditLog($db))->record($userId, 'user', null, 'POST', '/settings/agents/opencode', [
+            'entity' => 'opencode',
+        ]);
+        $_SESSION['settings_flash'] = 'OpenCode saved. The web UI stays on 127.0.0.1.';
+    } catch (\Dashboard\Support\ValidationException $e) {
+        $_SESSION['settings_flash'] = $e->getMessage();
+    }
+    redirect('/settings/agents#opencode');
+});
+
 $router->get('/settings/agents', function () use ($auth, $db): void {
     $user = $auth->requireAuth();
     $oauthClients = (new \Dashboard\Auth\OAuthService(new \Dashboard\Auth\PgOAuthStore($db)))->listClients((int) $user['id']);
     $plainHttp = (new \Dashboard\Mcp\PlainHttpSettings($db))->state();
+    $opencode = (new \Dashboard\Agents\OpenCodeSettings($db))->view();
     require VIEWS_DIR . '/settings/agents.php';
 });
 

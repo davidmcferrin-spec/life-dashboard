@@ -222,11 +222,14 @@ final class LocalAgentsTest extends TestCase
         foreach ([
             'hermes_status', 'hermes_list_sessions', 'hermes_start_session', 'hermes_send', 'hermes_poll', 'hermes_stop', 'hermes_thread',
             'opencode_status', 'openclaw_status', 'openclaw_ask',
+            'agents_status', 'agent_activity_list', 'agent_activity_record',
+            'opencode_queue_job', 'opencode_approve_job', 'opencode_reject_job',
         ] as $name) {
             self::assertStringContainsString($name, $prompt);
         }
         self::assertStringNotContainsString('opencode_ask', $prompt);
         self::assertStringNotContainsString('opencode_run', $prompt);
+        self::assertStringContainsString('confirm is true', $prompt);
     }
 
     /**

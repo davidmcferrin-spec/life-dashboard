@@ -7,9 +7,75 @@ $pageTitle = 'Agents';
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main mx-auto py-6 platform-page" id="agents-app">
     <?php $pageEyebrow = 'Fleet'; $pageHeading = 'Agents'; require __DIR__ . '/partials/page-heading.php'; ?>
-    <p class="platform-lead">Hermes, OpenCode, and OpenClaw on this machine. OpenCode stays status-only. A connecting key needs an agents grant before it can send, stop, or ask. Your signed-in session can.</p>
+    <p class="platform-lead">OpenCode, Ollama, and Hermes on this machine. Status and the cost log are read-only. An OpenCode job runs only after you approve it, and the web UI stays on 127.0.0.1. A connecting key needs an agents grant. A run also needs confirm.</p>
     <p id="agents-error" class="ld-error hidden"></p>
-    <div class="platform-grid" id="agents-cards"></div>
+
+    <article class="platform-card" id="agents-unified">
+        <p class="platform-kicker">On this machine</p>
+        <div class="agents-unified-grid">
+            <section>
+                <h2 class="agents-section-title"><span class="agents-mark" aria-hidden="true"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/server.svg'); ?></span>OpenCode</h2>
+                <div id="agents-opencode" class="platform-meta">Loading…</div>
+            </section>
+            <section>
+                <h2 class="agents-section-title"><span class="agents-mark" aria-hidden="true"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/gauge.svg'); ?></span>Ollama</h2>
+                <div id="agents-ollama" class="platform-meta">Loading…</div>
+            </section>
+            <section>
+                <h2 class="agents-section-title"><span class="agents-mark" aria-hidden="true"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/bot.svg'); ?></span>Hermes</h2>
+                <div id="agents-hermes" class="platform-meta">Loading…</div>
+            </section>
+        </div>
+        <p id="agents-access" class="platform-meta agents-access"></p>
+        <p class="platform-meta"><a href="/settings/agents#opencode">OpenCode settings</a></p>
+    </article>
+
+    <section class="platform-card" id="agents-activity">
+        <p class="platform-kicker">Session log</p>
+        <p id="agents-totals" class="platform-meta">Loading usage…</p>
+        <div class="agents-table-wrap">
+            <table class="platform-table">
+                <thead>
+                    <tr>
+                        <th>When</th>
+                        <th>Source</th>
+                        <th>Steps</th>
+                        <th>Duration</th>
+                        <th>Model</th>
+                        <th>Tokens</th>
+                        <th>Cost</th>
+                    </tr>
+                </thead>
+                <tbody id="agents-runs"></tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="platform-card" id="agents-jobs">
+        <p class="platform-kicker">OpenCode jobs</p>
+        <p class="platform-meta">Queue a coding job, a read-only review, or a preflight lint and test. Nothing runs until you check approve and submit. The cap is on the status card.</p>
+        <form class="platform-form" id="agents-queue">
+            <label class="block ld-field">
+                <span>Kind</span>
+                <select class="input" name="kind">
+                    <option value="code">Coding</option>
+                    <option value="review">Read-only review</option>
+                    <option value="preflight">Preflight lint and test</option>
+                </select>
+            </label>
+            <label class="block ld-field">
+                <span>Title</span>
+                <input class="input" name="title" maxlength="200" placeholder="Title">
+            </label>
+            <label class="block ld-field">
+                <span>Prompt</span>
+                <textarea class="input" name="prompt" maxlength="8000" required placeholder="What should OpenCode do?"></textarea>
+            </label>
+            <button class="btn" type="submit"><span class="agents-mark" aria-hidden="true"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/terminal.svg'); ?></span>Queue for approval</button>
+        </form>
+        <div id="agents-job-list" class="agents-job-list"></div>
+    </section>
+
     <form class="platform-card platform-form" id="agents-send">
         <p class="platform-kicker">Hermes</p>
         <textarea class="input" name="message" maxlength="8000" placeholder="Message" required></textarea>

@@ -1,7 +1,8 @@
 """MCP tools for Hermes, OpenCode, and OpenClaw.
 
 The Hermes API key stays in the gateway env file. These tools never take a
-shell command. OpenCode is status only: its CLI is a coding agent.
+shell command. OpenCode runs only after opencode_approve_job with confirm true.
+There is no opencode_run tool. The web UI stays on 127.0.0.1.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import re
 from typing import Any
 
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+_EXTERNAL = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 _CURSOR = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
 _EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
 
@@ -96,9 +98,121 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "name": "opencode_status",
         "description": (
             "OpenCode install: binary path, version, and the loopback Ollama model. "
-            "There is no run tool. The CLI can edit files, so MCP does not start it."
+            "This does not start the CLI. Use opencode_queue_job and opencode_approve_job."
         ),
         "inputSchema": _EMPTY,
+    },
+    {
+        "name": "agents_status",
+        "description": (
+            "OpenCode, Ollama, and Hermes on one card: install, model, loopback URL, "
+            "Ollama models, Hermes sessions, and the local job cap. Does not start a job. "
+            "The OpenCode web UI is 127.0.0.1 only. OpenTunnel and Cloudflare are not used."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
+        "name": "agent_activity_list",
+        "description": (
+            "Recent agent runs with steps, duration, provider, model, tokens, and cost. "
+            "limit is optional, from 1 to 50. Does not start a job."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "agent_activity_record",
+        "description": (
+            "Record one finished agent run: source, kind, status, and any reported tokens or cost. "
+            "This does not start OpenCode or a shell command."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string"},
+                "kind": {"type": "string"},
+                "status": {"type": "string"},
+                "title": {"type": "string"},
+                "provider": {"type": "string"},
+                "model": {"type": "string"},
+                "steps": {"type": "integer", "minimum": 0},
+                "duration_ms": {"type": "integer", "minimum": 0},
+                "prompt_tokens": {"type": "integer", "minimum": 0},
+                "completion_tokens": {"type": "integer", "minimum": 0},
+                "total_tokens": {"type": "integer", "minimum": 0},
+                "cost_usd": {"type": "string"},
+                "detail": {"type": "string"},
+                "external_id": {"type": "string"},
+            },
+            "required": ["source", "kind", "status"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "opencode_list_jobs",
+        "description": "OpenCode jobs and the concurrency cap. Does not start a job.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "opencode_get_job",
+        "description": "One OpenCode job, including its diff and test output. Does not start a job.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"job_id": {"type": "integer", "minimum": 1}},
+            "required": ["job_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "opencode_queue_job",
+        "description": (
+            "Queue an OpenCode coding, review, or preflight job. "
+            "This does not run it. Approve the job afterwards with confirm true."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string"},
+                "title": {"type": "string"},
+                "prompt": {"type": "string"},
+            },
+            "required": ["kind", "prompt"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "opencode_approve_job",
+        "description": (
+            "Run one queued OpenCode job. confirm must be true. "
+            "Review and preflight stay on the read-only plan agent. "
+            "The CLI attaches to 127.0.0.1 only."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "integer", "minimum": 1},
+                "confirm": {"type": "boolean"},
+            },
+            "required": ["job_id", "confirm"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "opencode_reject_job",
+        "description": "Reject an OpenCode job that is still waiting. This does not run it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"job_id": {"type": "integer", "minimum": 1}},
+            "required": ["job_id"],
+            "additionalProperties": False,
+        },
     },
     {
         "name": "openclaw_status",
@@ -194,6 +308,28 @@ def resolve_agent(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, 
     if name == "opencode_status":
         _empty(name, args)
         return "GET", "/api/v1/agents/opencode/status", None
+    if name == "agents_status":
+        _empty(name, args)
+        return "GET", "/api/v1/agents/status", None
+    if name == "agent_activity_list":
+        return "GET", _limit_path(name, "/api/v1/agents/activity", args), None
+    if name == "agent_activity_record":
+        return "POST", "/api/v1/agents/activity", _activity_body(args)
+    if name == "opencode_list_jobs":
+        return "GET", _limit_path(name, "/api/v1/agents/opencode/jobs", args), None
+    if name == "opencode_get_job":
+        job_id = _job_id(name, args, extra=set())
+        return "GET", f"/api/v1/agents/opencode/jobs/{job_id}", None
+    if name == "opencode_queue_job":
+        return "POST", "/api/v1/agents/opencode/jobs", _queue_body(args)
+    if name == "opencode_approve_job":
+        job_id = _job_id(name, args, extra={"confirm"})
+        if args.get("confirm") is not True:
+            raise ValueError("opencode_approve_job requires confirm true and does not run without it.")
+        return "POST", f"/api/v1/agents/opencode/jobs/{job_id}/approve", {"confirm": True}
+    if name == "opencode_reject_job":
+        job_id = _job_id(name, args, extra=set())
+        return "POST", f"/api/v1/agents/opencode/jobs/{job_id}/reject", {}
     if name == "openclaw_status":
         _empty(name, args)
         return "GET", "/api/v1/agents/openclaw/status", None
@@ -214,3 +350,91 @@ def resolve_agent(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, 
 def _empty(name: str, args: dict[str, Any]) -> None:
     if args:
         raise ValueError(f"{name} takes no arguments.")
+
+
+def _limit_path(name: str, path: str, args: dict[str, Any]) -> str:
+    unknown = set(args) - {"limit"}
+    if unknown:
+        raise ValueError(f"{name} accepts only limit.")
+    limit = args.get("limit")
+    if limit is None:
+        return path
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 50:
+        raise ValueError("limit must be from 1 to 50.")
+    return path + "?limit=" + str(limit)
+
+
+def _job_id(name: str, args: dict[str, Any], extra: set[str]) -> int:
+    unknown = set(args) - ({"job_id"} | extra)
+    if unknown:
+        raise ValueError(f"{name} does not take a shell command.")
+    job_id = args.get("job_id")
+    if isinstance(job_id, bool) or not isinstance(job_id, int) or job_id < 1:
+        raise ValueError("job_id must be a positive integer.")
+    return job_id
+
+
+_SOURCES = {"hermes", "opencode", "openclaw", "ollama", "mcp"}
+_KINDS = {"chat", "code", "review", "preflight", "generate"}
+_STATUSES = {"running", "completed", "failed", "cancelled"}
+
+
+def _activity_body(args: dict[str, Any]) -> dict[str, Any]:
+    unknown = set(args) - {
+        "source", "kind", "status", "title", "provider", "model", "steps", "duration_ms",
+        "prompt_tokens", "completion_tokens", "total_tokens", "cost_usd", "detail", "external_id",
+    }
+    if unknown:
+        raise ValueError("agent_activity_record does not take a shell command.")
+    source = args.get("source")
+    kind = args.get("kind")
+    status = args.get("status")
+    if source not in _SOURCES or kind not in _KINDS or status not in _STATUSES:
+        raise ValueError("source, kind, or status is not valid.")
+    body: dict[str, Any] = {"source": source, "kind": kind, "status": status}
+    for key in ("title", "provider", "model", "detail"):
+        value = args.get(key)
+        if value in (None, ""):
+            continue
+        if not isinstance(value, str):
+            raise ValueError(f"{key} must be text.")
+        body[key] = value
+    for key in ("steps", "duration_ms", "prompt_tokens", "completion_tokens", "total_tokens"):
+        value = args.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{key} must be a positive integer.")
+        body[key] = value
+    cost = args.get("cost_usd")
+    if cost not in (None, ""):
+        if not isinstance(cost, str) or not re.fullmatch(r"\d+(\.\d{1,6})?", cost):
+            raise ValueError("cost_usd must be a positive amount.")
+        body["cost_usd"] = cost
+    external = args.get("external_id")
+    if external not in (None, ""):
+        if not isinstance(external, str) or _EXTERNAL.fullmatch(external) is None:
+            raise ValueError("external_id is not valid.")
+        body["external_id"] = external
+    return body
+
+
+def _queue_body(args: dict[str, Any]) -> dict[str, Any]:
+    unknown = set(args) - {"kind", "title", "prompt"}
+    if unknown:
+        raise ValueError("opencode_queue_job accepts only kind, title, and prompt. It does not run the job.")
+    kind = args.get("kind")
+    if kind not in {"code", "review", "preflight"}:
+        raise ValueError("kind must be code, review, or preflight.")
+    prompt = args.get("prompt")
+    if not isinstance(prompt, str) or prompt.strip() == "":
+        raise ValueError("prompt is required.")
+    if len(prompt) > 8000:
+        raise ValueError("prompt must be 8000 characters or less.")
+    body: dict[str, Any] = {"kind": kind, "prompt": prompt}
+    title = args.get("title")
+    if title not in (None, ""):
+        if not isinstance(title, str) or len(title) > 200 or "\n" in title or "\r" in title:
+            raise ValueError("title must be 200 characters or less, on one line.")
+        body["title"] = title
+    return body
