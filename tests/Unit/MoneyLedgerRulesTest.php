@@ -55,8 +55,16 @@ final class MoneyLedgerRulesTest extends TestCase
         self::assertSame('0', (new DateTimeImmutable($start))->format('w'));
         self::assertSame($start, FoodWeek::weekContaining('2026-11-25')[0]);
         self::assertSame('groceries', FoodWeek::bucket('Groceries'));
+        self::assertSame('groceries', FoodWeek::bucket('Food And Drink Groceries'));
         self::assertSame('eating_out', FoodWeek::bucket('Eating out'));
-        self::assertNull(FoodWeek::bucket('Food'));
+        self::assertSame('eating_out', FoodWeek::bucket('Food And Drink Restaurant'));
+        self::assertSame('food', FoodWeek::bucket('Food'));
+        self::assertSame('food', FoodWeek::bucket('Food And Drink'));
+        self::assertSame('food', FoodWeek::bucket('Food & Drink'));
+        self::assertNull(FoodWeek::bucket('Shopping'));
+        [$decStart, $decEnd] = FoodWeek::weekContaining('2026-12-10');
+        self::assertSame('2026-12-06', $decStart);
+        self::assertSame('2026-12-12', $decEnd);
 
         $report = FoodWeek::report('2026-11-22', '2026-11-28', '2026-11-15', [
             'groceries' => 40,
@@ -71,6 +79,20 @@ final class MoneyLedgerRulesTest extends TestCase
         self::assertEqualsWithDelta(50.0, $report['two_week_average']['groceries'], 0.001);
         self::assertEqualsWithDelta(10.0, $report['two_week_average']['eating_out'], 0.001);
         self::assertEqualsWithDelta(60.0, $report['two_week_average']['total'], 0.001);
+
+        $foodOnly = FoodWeek::report('2026-12-06', '2026-12-12', '2026-11-29', [
+            'groceries' => 0,
+            'eating_out' => 0,
+            'food' => 343,
+        ], [
+            'groceries' => 0,
+            'eating_out' => 0,
+            'food' => 0,
+        ], MoneyOptions::DEFAULT_GROCERIES, MoneyOptions::DEFAULT_EATING_OUT);
+        self::assertEqualsWithDelta(0.0, $foodOnly['groceries']['spent'], 0.001);
+        self::assertEqualsWithDelta(0.0, $foodOnly['eating_out']['spent'], 0.001);
+        self::assertEqualsWithDelta(343.0, $foodOnly['food']['spent'], 0.001);
+        self::assertEqualsWithDelta(343.0, $foodOnly['total']['spent'], 0.001);
     }
 
     public function testNewMoneyEntitiesStayOnTheMoneyScope(): void

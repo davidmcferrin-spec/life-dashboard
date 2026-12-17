@@ -18,6 +18,12 @@ final class PlaidRulesTest extends TestCase
         self::assertSame('Food And Drink', PlaidClient::categoryLabel([
             'personal_finance_category' => ['primary' => 'FOOD_AND_DRINK'],
         ]));
+        self::assertSame('Food And Drink Groceries', PlaidClient::categoryLabel([
+            'personal_finance_category' => [
+                'primary' => 'FOOD_AND_DRINK',
+                'detailed' => 'FOOD_AND_DRINK_GROCERIES',
+            ],
+        ]));
         self::assertSame('checking', PlaidClient::dashboardKind('depository', 'checking'));
         self::assertSame('credit', PlaidClient::dashboardKind('credit', 'credit card'));
         self::assertSame('Login required [redacted]', StreamPlaidTransport::safeMessage('ITEM_LOGIN_REQUIRED', 'Login required access-sandbox-abc'));

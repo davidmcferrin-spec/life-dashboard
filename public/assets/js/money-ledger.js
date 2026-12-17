@@ -41,6 +41,7 @@
         const grocery = food.groceries ? fmt.money(food.groceries.spent) + ' / ' + fmt.money(food.groceries.target) : '—';
         const eating = food.eating_out ? fmt.money(food.eating_out.spent) + ' / ' + fmt.money(food.eating_out.target) : '—';
         const avg = food.two_week_average ? fmt.money(food.two_week_average.total) : '—';
+        const unsplit = food.food && Number(food.food.spent) ? ' · Food ' + esc(fmt.money(food.food.spent)) : '';
         const payRows = payments.map((row) =>
             '<div class="fin-bill"><span><strong>' + esc(row.status) + '</strong><small class="fin-bill-meta">'
             + esc(row.due_on || 'no date') + '</small></span><span class="mono">' + esc(fmt.money(row.amount)) + '</span></div>'
@@ -51,7 +52,7 @@
             moneyLine('Debts', fmt.money(summary.debts && summary.debts.total)),
             moneyLine('Utilization', utilText),
             moneyLine('Food this week', foodText),
-            '<p class="fin-note">Groceries ' + esc(grocery) + ' · Eating out ' + esc(eating) + ' · Two-week average ' + esc(avg)
+            '<p class="fin-note">Groceries ' + esc(grocery) + ' · Eating out ' + esc(eating) + unsplit + ' · Two-week average ' + esc(avg)
                 + esc(stale) + '</p>',
             '<p class="fin-note">' + pots.length + ' benefit pot' + (pots.length === 1 ? '' : 's') + ' · '
                 + inflows.length + ' expected inflow' + (inflows.length === 1 ? '' : 's') + '</p>',

@@ -468,6 +468,33 @@ final class MoneyLedgerService
     }
 
     /**
+     * @return array{pending: array<string, mixed>, posted: array<string, mixed>, method: string}
+     */
+    public function replacePending(int $userId, int $pendingId, int $postedId, string $actor, ?string $tool): array
+    {
+        $result = (new TransactionReplacement($this->db))->replace($userId, $pendingId, $postedId, $actor, $tool);
+
+        return [
+            'pending' => $this->money->transaction($userId, $pendingId),
+            'posted'  => $this->money->transaction($userId, $postedId),
+            'method'  => $result['method'],
+        ];
+    }
+
+    /**
+     * @return array{pending: array<string, mixed>, posted_id: int}
+     */
+    public function restorePending(int $userId, int $pendingId, string $actor, ?string $tool): array
+    {
+        $result = (new TransactionReplacement($this->db))->restore($userId, $pendingId, $actor, $tool);
+
+        return [
+            'pending'   => $this->money->transaction($userId, $pendingId),
+            'posted_id' => $result['posted_id'],
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function foodWeekTotals(int $userId, ?string $weekStart): array
@@ -482,11 +509,12 @@ final class MoneyLedgerService
              FROM money_transactions t
              LEFT JOIN money_category_overrides o ON o.transaction_id = t.id AND o.user_id = t.user_id
              WHERE t.user_id = ? AND t.amount < 0
+               AND t.replaced_by_id IS NULL AND t.dropped_at IS NULL
                AND COALESCE(t.eaten_on, t.posted_on) >= ? AND COALESCE(t.eaten_on, t.posted_on) <= ?',
             [$userId, $previousStart, $end]
         );
-        $current = ['groceries' => 0.0, 'eating_out' => 0.0];
-        $previous = ['groceries' => 0.0, 'eating_out' => 0.0];
+        $current = ['groceries' => 0.0, 'eating_out' => 0.0, 'food' => 0.0];
+        $previous = ['groceries' => 0.0, 'eating_out' => 0.0, 'food' => 0.0];
         foreach ($rows as $row) {
             $bucket = FoodWeek::bucket((string) $row['category']);
             if ($bucket === null) {

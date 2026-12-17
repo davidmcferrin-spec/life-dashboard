@@ -57,6 +57,7 @@ final class MoneyPlanService
              FROM money_transactions t
              LEFT JOIN money_category_overrides o ON o.transaction_id = t.id AND o.user_id = t.user_id
              WHERE t.user_id = ? AND t.posted_on >= ? AND t.posted_on <= ? AND t.amount < 0
+               AND t.replaced_by_id IS NULL AND t.dropped_at IS NULL
                AND COALESCE(o.category_id, t.category_id) IS NOT NULL
              GROUP BY COALESCE(o.category_id, t.category_id)',
             [$userId, $from, $to]
@@ -535,13 +536,21 @@ final class MoneyPlanService
     public function foodWeek(int $userId): array
     {
         [$from, $to] = $this->week($this->clock->today());
-        $spent = (float) $this->db->fetchScalar(
-            'SELECT COALESCE(SUM(-t.amount), 0) FROM money_transactions t
+        $rows = $this->db->fetchAll(
+            'SELECT COALESCE(o.category, t.category) AS category, t.amount
+             FROM money_transactions t
              LEFT JOIN money_category_overrides o ON o.transaction_id = t.id AND o.user_id = t.user_id
              WHERE t.user_id = ? AND t.posted_on >= ? AND t.posted_on <= ? AND t.amount < 0
-               AND lower(COALESCE(o.category, t.category)) = \'food\'',
+               AND t.replaced_by_id IS NULL AND t.dropped_at IS NULL',
             [$userId, $from, $to]
         );
+        $spent = 0.0;
+        foreach ($rows as $row) {
+            if (FoodWeek::bucket((string) $row['category']) === null) {
+                continue;
+            }
+            $spent += -1 * (float) $row['amount'];
+        }
         $cap = $this->weeklyCap($userId, 'Food', $to) ?? self::FOOD_CAP;
         $spent = round($spent, 2);
         return [

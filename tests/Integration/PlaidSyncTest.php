@@ -158,6 +158,88 @@ final class PlaidSyncTest extends PgsqlTestCase
         }
     }
 
+    public function testAPostedChargeReplacesThePendingRow(): void
+    {
+        $this->plaid->saveSettings($this->user, [
+            'client_id' => 'clientid12345678',
+            'secret' => self::SECRET,
+            'environment' => 'sandbox',
+        ]);
+        $checking = $this->svc->money->createAccount($this->user, [
+            'name' => 'Checking', 'kind' => 'checking', 'balance' => 100,
+        ]);
+        $this->http->queue[] = ['access_token' => self::TOKEN, 'item_id' => 'item-pend'];
+        $this->http->queue[] = ['accounts' => [
+            ['account_id' => 'acc-check', 'name' => 'Plaid Checking', 'mask' => '0000', 'type' => 'depository', 'subtype' => 'checking'],
+        ]];
+        $item = $this->plaid->exchange($this->user, [
+            'public_token' => 'public-sandbox-pend',
+            'institution_name' => 'First Bank',
+            'institution_id' => 'ins_1',
+        ]);
+        $plaidAccount = $item['accounts'][0];
+        $this->plaid->mapAccount($this->user, (int) $plaidAccount['id'], ['account_id' => $checking['id']]);
+
+        $this->queueCharge(true, null);
+        $this->ledger->refreshAccounts($this->user, (int) $checking['id']);
+        self::assertSame(1, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM money_transactions WHERE user_id = ?', [$this->user]));
+        $pending = $this->svc->money->transactions($this->user)[0];
+        self::assertTrue($pending['pending']);
+        self::assertEqualsWithDelta(-1.0, (float) $pending['amount'], 0.001);
+        $open = $this->svc->ledger->foodWeekTotals($this->user, '2026-12-08');
+        self::assertEqualsWithDelta(1.0, $open['total']['spent'], 0.001);
+
+        $this->queueCharge(false, 'tx-pend');
+        $this->ledger->refreshAccounts($this->user, (int) $checking['id']);
+        self::assertSame(2, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM money_transactions WHERE user_id = ?', [$this->user]));
+        $visible = $this->svc->money->transactions($this->user);
+        self::assertCount(1, $visible);
+        self::assertFalse($visible[0]['pending']);
+        self::assertEqualsWithDelta(-42.0, (float) $visible[0]['amount'], 0.001);
+        $replaced = $this->db->fetchOne('SELECT replaced_by_id, dropped_at FROM money_transactions WHERE plaid_transaction_id = ?', ['tx-pend']);
+        self::assertNotNull($replaced);
+        self::assertSame((int) $visible[0]['id'], (int) $replaced['replaced_by_id']);
+        self::assertTrue($replaced['dropped_at'] === null || $replaced['dropped_at'] === '');
+        $week = $this->svc->ledger->foodWeekTotals($this->user, '2026-12-08');
+        self::assertEqualsWithDelta(42.0, $week['total']['spent'], 0.001);
+        self::assertSame(1, (int) $this->db->fetchScalar(
+            "SELECT COUNT(*) FROM audit_events WHERE user_id = ? AND action = 'replace_pending'",
+            [$this->user]
+        ));
+
+        $restored = $this->svc->ledger->restorePending($this->user, (int) $pending['id'], 'user', 'restore_pending_transaction');
+        self::assertNull($restored['pending']['replaced_by_id']);
+        $both = $this->svc->ledger->foodWeekTotals($this->user, '2026-12-08');
+        self::assertEqualsWithDelta(43.0, $both['total']['spent'], 0.001);
+    }
+
+    private function queueCharge(bool $pending, ?string $pendingId): void
+    {
+        $this->http->queue[] = ['accounts' => [
+            ['account_id' => 'acc-check', 'type' => 'depository', 'subtype' => 'checking', 'balances' => ['current' => 100, 'available' => 80]],
+        ]];
+        $txn = [
+            'transaction_id' => $pending ? 'tx-pend' : 'tx-post',
+            'account_id' => 'acc-check',
+            'amount' => $pending ? 1.0 : 42.0,
+            'date' => $pending ? '2026-12-06' : '2026-12-08',
+            'merchant_name' => 'Market',
+            'pending' => $pending,
+            'personal_finance_category' => ['primary' => 'FOOD_AND_DRINK'],
+        ];
+        if ($pendingId !== null) {
+            $txn['pending_transaction_id'] = $pendingId;
+        }
+        $this->http->queue[] = [
+            'added' => [$txn],
+            'modified' => [],
+            'removed' => $pending ? [] : [['transaction_id' => 'tx-pend']],
+            'next_cursor' => $pending ? 'cursor-pend' : 'cursor-post',
+            'has_more' => false,
+        ];
+        $this->http->queue[] = ['liabilities' => []];
+    }
+
     private function queueSync(bool $modified): void
     {
         $this->http->queue[] = ['accounts' => [

@@ -257,12 +257,13 @@
             const category = row.category ? String(row.category) : '—';
             const rawNote = row.category_overridden && row.raw_category ? ' (was ' + row.raw_category + ')' : '';
             const eaten = row.eaten_on && row.eaten_on !== row.date ? ' · eaten ' + row.eaten_on : '';
+            const state = row.replaced_by_id ? ' · replaced' : (row.dropped_at ? ' · dropped' : (row.pending ? ' · pending' : ''));
             const menuItems = [];
             if (row.payee) menuItems.push({ act: 'merchant', label: 'Filter merchant' });
             if (row.category) menuItems.push({ act: 'category', label: 'Filter category' });
             const menu = window.FinTable ? window.FinTable.rowMenu(menuItems) : '';
             return '<tr data-filter="' + esc([row.date, payee, category].join(' ')) + '" data-payee="' + esc(payee) + '" data-category="' + esc(category) + '"><td>'
-                + esc(row.date) + esc(eaten) + '</td><td>' + esc(payee) + '</td><td>' + esc(category) + esc(rawNote) + '</td>'
+                + esc(row.date) + esc(eaten) + esc(state) + '</td><td>' + esc(payee) + '</td><td>' + esc(category) + esc(rawNote) + '</td>'
                 + '<td class="fin-num ' + tone + '">' + esc(fmt.money(amount)) + '</td><td class="fin-actions">' + menu + '</td></tr>';
         }).join('');
         const tx = document.getElementById('money-tx');
@@ -281,6 +282,8 @@
         }
     }
 
+    let showReplaced = false;
+
     async function load() {
         const probe = await api.get('/money/summary');
         const end = String(probe.summary && probe.summary.to ? probe.summary.to : '');
@@ -290,10 +293,24 @@
         const start = addMonths(monthStart(end), -5);
         const [accounts, tx, summary] = await Promise.all([
             api.get('/money/accounts'),
-            api.get('/money/transactions?from=' + encodeURIComponent(start) + '&limit=500'),
+            api.get('/money/transactions?from=' + encodeURIComponent(start) + '&limit=500' + (showReplaced ? '&include_replaced=1' : '')),
             api.get('/money/summary?from=' + encodeURIComponent(start) + '&to=' + encodeURIComponent(end)),
         ]);
         paint(accounts, tx.transactions || [], summary.summary || {}, end);
+    }
+
+    const replaced = document.getElementById('money-replaced');
+    if (replaced) {
+        replaced.addEventListener('click', async () => {
+            showReplaced = !showReplaced;
+            replaced.setAttribute('aria-pressed', showReplaced ? 'true' : 'false');
+            replaced.textContent = showReplaced ? 'Hide replaced' : 'Show replaced';
+            try {
+                await load();
+            } catch (err) {
+                toast(err && err.message ? err.message : 'Could not load transactions.');
+            }
+        });
     }
 
     document.getElementById('money-account-open').addEventListener('click', openAdd);

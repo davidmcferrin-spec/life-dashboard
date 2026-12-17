@@ -126,6 +126,7 @@ $finIcon = static function (string $name): void {
                 </div>
             </div>
             <div class="fin-table-actions">
+                <button type="button" id="money-replaced" class="btn" aria-pressed="false">Show replaced</button>
                 <button type="button" id="money-filter" class="btn fin-filter" aria-expanded="false" aria-controls="money-filter-input">
                     <span class="fin-filter-icon" aria-hidden="true"><?php $finIcon('funnel'); ?></span>
                     Filter
@@ -136,6 +137,7 @@ $finIcon = static function (string $name): void {
         <div class="fin-filter-row" id="money-filter-row" hidden>
             <input id="money-filter-input" class="input fin-filter-input" type="search" placeholder="Date, merchant, or category" aria-label="Filter transactions">
         </div>
+        <p class="fin-note">A pending charge that the bank later posts stays stored and is hidden here. Show replaced lists it. It is left out of totals.</p>
         <div id="money-tx"></div>
     </section>
 
@@ -237,6 +239,29 @@ $finIcon = static function (string $name): void {
                 </div>
             </form>
             <p class="fin-note">Saving records the bill. Mark paid on the list records the cycle and does not move money.</p>
+        </div>
+    </div>
+
+    <div id="money-paid-modal" class="app-modal hidden" role="dialog" aria-modal="true" aria-labelledby="money-paid-title">
+        <div class="app-modal-backdrop" data-close aria-hidden="true"></div>
+        <div class="app-modal-panel surface">
+            <div class="fin-modal-head">
+                <h2 id="money-paid-title" class="fin-modal-title">Bill paid</h2>
+                <button type="button" class="app-modal-close" data-close aria-label="Close"><?php $finIcon('x'); ?></button>
+            </div>
+            <form id="money-paid-form" class="space-y-3">
+                <input type="hidden" name="bill_id" value="">
+                <input type="hidden" name="cycle_due_on" value="">
+                <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="paid" checked> Paid</label>
+                <label class="block ld-field"><span>Paid date</span><input name="paid_on" type="date" class="input w-full"></label>
+                <label class="block ld-field"><span>Transaction id</span><input name="transaction_id" type="number" min="1" class="input w-full" placeholder="Optional"></label>
+                <p id="money-paid-error" class="ld-field-error hidden" role="alert"></p>
+                <div class="fin-modal-actions">
+                    <button type="submit" class="btn-primary">Save confirmation</button>
+                    <button type="button" class="btn" data-close>Cancel</button>
+                </div>
+            </form>
+            <p class="fin-note">This records the confirmation. It does not pay the bill or move money.</p>
         </div>
     </div>
 
