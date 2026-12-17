@@ -21,21 +21,21 @@ final class LiveFacts implements FactSource
 {
     public function __construct(private readonly Database $db) {}
 
-    public function load(int $userId, array $match): array
+    public function load(int $userId, array $match, FactAccess $access): array
     {
         return match ($match['id']) {
-            'now_playing'   => $this->playing($userId),
-            'host'          => $this->host(),
-            'homelab'       => $this->homelab($userId),
-            'todos_open'    => $this->todos($userId, false),
-            'todos_overdue' => $this->todos($userId, true),
-            'vault'         => $this->vault($userId, $match['query']),
+            'now_playing'   => $this->playing($userId, $access),
+            'host'          => $this->host($access),
+            'homelab'       => $this->homelab($userId, $access),
+            'todos_open'    => $this->todos($userId, false, $access),
+            'todos_overdue' => $this->todos($userId, true, $access),
+            'vault'         => $this->vault($userId, $match['query'], $access),
             'dashboard'     => [
-                'now_playing'   => $this->playing($userId),
-                'host'          => $this->host(),
-                'homelab'       => $this->homelab($userId),
-                'todos_open'    => $this->todos($userId, false),
-                'todos_overdue' => $this->todos($userId, true),
+                'now_playing'   => $this->playing($userId, $access),
+                'host'          => $this->host($access),
+                'homelab'       => $this->homelab($userId, $access),
+                'todos_open'    => $this->todos($userId, false, $access),
+                'todos_overdue' => $this->todos($userId, true, $access),
             ],
             default         => [],
         };
@@ -44,13 +44,40 @@ final class LiveFacts implements FactSource
     /**
      * @return array<string, mixed>
      */
-    private function playing(int $userId): array
+    private function playing(int $userId, FactAccess $access): array
+    {
+        $jellyfin = $access->denial('jellyfin');
+        $plex = $access->denial('plex');
+        $spotify = $access->denial('spotify');
+
+        return [
+            'spotify'  => $spotify !== null ? $this->deniedSpotify($spotify) : $this->spotify($userId),
+            'jellyfin' => $jellyfin !== null ? $this->deniedMedia($jellyfin) : $this->media($userId, 'jellyfin'),
+            'plex'     => $plex !== null ? $this->deniedMedia($plex) : $this->media($userId, 'plex'),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function deniedSpotify(string $detail): array
     {
         return [
-            'spotify'  => $this->spotify($userId),
-            'jellyfin' => $this->media($userId, 'jellyfin'),
-            'plex'     => $this->media($userId, 'plex'),
+            'denied'     => true,
+            'connected'  => false,
+            'is_playing' => false,
+            'name'       => null,
+            'artists'    => [],
+            'detail'     => $detail,
         ];
+    }
+
+    /**
+     * @return array{denied: true, configured: false, titles: list<string>, detail: string}
+     */
+    private function deniedMedia(string $detail): array
+    {
+        return ['denied' => true, 'configured' => false, 'titles' => [], 'detail' => $detail];
     }
 
     /**
@@ -119,8 +146,19 @@ final class LiveFacts implements FactSource
     /**
      * @return array<string, mixed>
      */
-    private function host(): array
+    private function host(FactAccess $access): array
     {
+        $denied = $access->denial('host');
+        if ($denied !== null) {
+            return [
+                'denied'         => true,
+                'ok'             => false,
+                'detail'         => $denied,
+                'hostname'       => null,
+                'cpu_percent'    => null,
+                'memory_percent' => null,
+            ];
+        }
         try {
             $snap = (new HostMonitor($this->db))->live();
         } catch (RuntimeException | InvalidArgumentException) {
@@ -143,8 +181,19 @@ final class LiveFacts implements FactSource
     /**
      * @return array<string, mixed>
      */
-    private function homelab(int $userId): array
+    private function homelab(int $userId, FactAccess $access): array
     {
+        $denied = $access->denial('unraid');
+        if ($denied !== null) {
+            return ['unraid' => [
+                'denied'     => true,
+                'configured' => false,
+                'detail'     => $denied,
+                'online'     => false,
+                'hostname'   => '',
+                'array'      => '',
+            ]];
+        }
         try {
             $status = HomelabService::fromDatabase($this->db)->unraidStatus($userId);
         } catch (HomelabException $e) {
@@ -165,8 +214,12 @@ final class LiveFacts implements FactSource
     /**
      * @return array{count: int, items: list<array{title: string, due_date: ?string}>}
      */
-    private function todos(int $userId, bool $overdue): array
+    private function todos(int $userId, bool $overdue, FactAccess $access): array
     {
+        $denied = $access->denial('todos');
+        if ($denied !== null) {
+            return ['denied' => true, 'count' => 0, 'items' => [], 'detail' => $denied];
+        }
         try {
             $rows = TodoService::fromDatabase($this->db)->agentList($userId, [
                 'status'  => 'open',
@@ -190,8 +243,12 @@ final class LiveFacts implements FactSource
     /**
      * @return array{q: string, count: int, hits: list<array{title: string, url: string}>}
      */
-    private function vault(int $userId, string $query): array
+    private function vault(int $userId, string $query, FactAccess $access): array
     {
+        $denied = $access->denial('vault');
+        if ($denied !== null) {
+            return ['denied' => true, 'q' => $query, 'count' => 0, 'hits' => [], 'detail' => $denied];
+        }
         try {
             $found = (new SearchService($this->db))->search($userId, $query, ['pages'], null);
         } catch (RuntimeException | InvalidArgumentException | ValidationException) {

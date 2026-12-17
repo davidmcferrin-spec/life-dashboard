@@ -25,7 +25,7 @@ final class AssistService
     /**
      * @return array<string, mixed>
      */
-    public function command(int $userId, string $text, string $channel = 'command'): array
+    public function command(int $userId, string $text, string $channel = 'command', ?FactAccess $access = null): array
     {
         $match = $this->prepared($text, $channel);
         if ($match === null) {
@@ -41,19 +41,19 @@ final class AssistService
             ];
         }
 
-        return $this->shortcut($userId, $this->clip($text), $this->channel($channel), $match);
+        return $this->shortcut($userId, $this->clip($text), $this->channel($channel), $match, $access ?? FactAccess::session(false));
     }
 
     /**
      * @return array<string, mixed>
      */
-    public function ask(int $userId, string $text, string $channel = 'command'): array
+    public function ask(int $userId, string $text, string $channel = 'command', ?FactAccess $access = null): array
     {
         $channel = $this->channel($channel);
         $clip = $this->clip($text);
         $match = CommandRouter::match($clip);
         if ($match !== null) {
-            return $this->shortcut($userId, $clip, $channel, $match);
+            return $this->shortcut($userId, $clip, $channel, $match, $access ?? FactAccess::session(false));
         }
         $config = (new AssistSettings($this->db))->get();
         $caller = new ModelCaller($this->transport ?? new StreamModelTransport(), $this->slots ?? new PgSlotStore($this->db), $this->resolved ?? $this->providers($config));
@@ -79,9 +79,9 @@ final class AssistService
      * @param array{id: string, query: string} $match
      * @return array<string, mixed>
      */
-    private function shortcut(int $userId, string $text, string $channel, array $match): array
+    private function shortcut(int $userId, string $text, string $channel, array $match, FactAccess $access): array
     {
-        $data = ($this->facts ?? new LiveFacts($this->db))->load($userId, $match);
+        $data = ($this->facts ?? new LiveFacts($this->db))->load($userId, $match, $access);
         $spoken = CommandBrief::speak($match['id'], $data);
         $this->turns()->write($userId, $channel, $text, 'shortcut', $match['id'], null, null);
 

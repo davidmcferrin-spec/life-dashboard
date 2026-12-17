@@ -312,8 +312,15 @@ if ($shellCrumbPage === '') {
                     <button type="button" id="assist-mic" class="nav-link assist-mic" aria-pressed="false" aria-label="Hold to talk"><?php $shellIcon('mic'); ?></button>
                     <button type="submit" class="nav-link assist-send" aria-label="Ask"><?php $shellIcon('arrow-right'); ?></button>
                 </form>
-                <p id="assist-answer" class="assist-answer"></p>
+                <div class="assist-reply">
+                    <p id="assist-answer" class="assist-answer"></p>
+                    <button type="button" id="assist-replay" class="nav-link assist-replay" aria-label="Speak this reply"><?php $shellIcon('volume-2'); ?></button>
+                </div>
                 <p id="assist-meta" class="assist-meta"></p>
+                <label class="assist-speak-toggle" for="assist-speak">
+                    <input id="assist-speak" type="checkbox">
+                    Speak replies
+                </label>
             </div>
         </div>
         <form class="app-header-search" role="search" action="/api/v1/search" method="get">

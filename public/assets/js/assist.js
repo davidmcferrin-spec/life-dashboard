@@ -47,6 +47,11 @@
         meta.textContent = detail || '';
     }
 
+    function speakOn() {
+        var box = document.getElementById('assist-speak');
+        return !!(box && box.checked);
+    }
+
     function detailOf(body) {
         if (!body) {
             return '';
@@ -122,7 +127,7 @@
                 return;
             }
             show(body.text || '', detailOf(body));
-            if (body.text) {
+            if (body.text && window.AssistSpeech && window.AssistSpeech.speaks(channel, speakOn())) {
                 speak(body.text);
             }
         }).catch(function () {
@@ -224,6 +229,23 @@
     if (openBtn) {
         openBtn.addEventListener('click', function () {
             setOpen(panel.hidden);
+        });
+    }
+
+    var replay = document.getElementById('assist-replay');
+    if (replay) {
+        replay.addEventListener('click', function () {
+            speak(answer.textContent);
+        });
+    }
+
+    var speakToggle = document.getElementById('assist-speak');
+    if (speakToggle) {
+        speakToggle.checked = window.localStorage && localStorage.getItem('lifedash-assist-speak') === '1';
+        speakToggle.addEventListener('change', function () {
+            if (window.localStorage) {
+                localStorage.setItem('lifedash-assist-speak', speakToggle.checked ? '1' : '0');
+            }
         });
     }
 

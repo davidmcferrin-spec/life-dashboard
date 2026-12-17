@@ -4,7 +4,8 @@
 
 .assist-open svg,
 .assist-mic svg,
-.assist-send svg {
+.assist-send svg,
+.assist-replay svg {
     display: block;
     height: 16px;
     width: 16px;
@@ -44,6 +45,20 @@
     color: var(--accent, var(--text));
 }
 
+.assist-reply {
+    align-items: flex-start;
+    display: flex;
+    gap: 6px;
+}
+
+.assist-speak-toggle {
+    align-items: center;
+    color: var(--text-dim);
+    display: flex;
+    font-size: 12px;
+    gap: 6px;
+}
+
 .assist-answer,
 .assist-meta {
     margin: 0;
@@ -51,6 +66,7 @@
 
 .assist-answer {
     color: var(--text);
+    flex: 1 1 auto;
     font-size: 14px;
 }
 

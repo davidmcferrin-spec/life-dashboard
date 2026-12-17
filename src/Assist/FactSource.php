@@ -10,5 +10,5 @@ interface FactSource
      * @param array{id: string, query: string} $match
      * @return array<string, mixed>
      */
-    public function load(int $userId, array $match): array;
+    public function load(int $userId, array $match, FactAccess $access): array;
 }

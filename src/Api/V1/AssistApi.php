@@ -6,6 +6,7 @@ namespace Dashboard\Api\V1;
 
 use Dashboard\Assist\AssistService;
 use Dashboard\Assist\AssistSettings;
+use Dashboard\Assist\FactAccess;
 use Dashboard\Assist\PgTurnStore;
 use Dashboard\Assist\SpeechBridge;
 use Dashboard\Assist\StreamModelTransport;
@@ -26,12 +27,12 @@ final class AssistApi
         $r->post('/api/v1/assist/commands', fn () => $this->run(function (int $u): array {
             $body = $this->runner->body();
 
-            return $this->service()->command($u, (string) ($body['text'] ?? ''), (string) ($body['channel'] ?? 'command'));
+            return $this->service()->command($u, (string) ($body['text'] ?? ''), (string) ($body['channel'] ?? 'command'), $this->access($u));
         }, 200, true, 'assist:read'));
         $r->post('/api/v1/assist/ask', fn () => $this->run(function (int $u): array {
             $body = $this->runner->body();
 
-            return $this->service()->ask($u, (string) ($body['text'] ?? ''), (string) ($body['channel'] ?? 'command'));
+            return $this->service()->ask($u, (string) ($body['text'] ?? ''), (string) ($body['channel'] ?? 'command'), $this->access($u));
         }, 200, true, 'assist:write'));
         $r->get('/api/v1/assist/settings', fn () => $this->run(function (int $u): array {
             $this->assertSettings($u);
@@ -89,6 +90,17 @@ final class AssistApi
         $config = (new AssistSettings($this->svc->db))->get();
 
         return new SpeechBridge(new StreamModelTransport(), $config);
+    }
+
+    private function access(int $userId): FactAccess
+    {
+        $scopes = $this->runner->grantedScopes();
+        if ($scopes !== null) {
+            return FactAccess::token($scopes);
+        }
+        $flag = $this->svc->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]);
+
+        return FactAccess::session((int) $flag === 1);
     }
 
     private function assertSettings(int $userId): void

@@ -21,5 +21,9 @@
         };
     }
 
-    return { plan: plan };
+    function speaks(channel, toggleOn) {
+        return channel === 'voice' || toggleOn === true;
+    }
+
+    return { plan: plan, speaks: speaks };
 });

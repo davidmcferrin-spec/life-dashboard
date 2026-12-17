@@ -10,7 +10,9 @@ use Dashboard\Assist\AssistService;
 use Dashboard\Assist\AssistSettings;
 use Dashboard\Assist\CommandBrief;
 use Dashboard\Assist\CommandRouter;
+use Dashboard\Assist\FactAccess;
 use Dashboard\Assist\FactSource;
+use Dashboard\Assist\LiveFacts;
 use Dashboard\Assist\ModelCaller;
 use Dashboard\Assist\ModelTransport;
 use Dashboard\Assist\ProviderChain;
@@ -238,6 +240,70 @@ final class AssistTest extends TestCase
         self::assertSame('', SpeechBridge::transcript(null));
     }
 
+    public function testShortcutsStayInsideTheCallerScope(): void
+    {
+        $db = new AssistNoQueryDatabase();
+        $service = new AssistService($db, new LiveFacts($db), null, null, new AssistMemoryTurns());
+        $member = FactAccess::session(false);
+
+        $host = $service->command(3, 'host status', 'command', $member);
+        self::assertTrue($host['data']['denied']);
+        self::assertNull($host['data']['hostname']);
+        self::assertNull($host['data']['cpu_percent']);
+        self::assertStringContainsString('admin session', $host['text']);
+
+        $lab = $service->ask(3, '/unraid', 'command', $member);
+        self::assertTrue($lab['data']['unraid']['denied']);
+        self::assertSame('', $lab['data']['unraid']['hostname']);
+        self::assertStringContainsString('admin session', $lab['text']);
+
+        $playing = $service->command(3, "What's playing?", 'command', $member);
+        self::assertTrue($playing['data']['jellyfin']['denied']);
+        self::assertTrue($playing['data']['plex']['denied']);
+        self::assertSame([], $playing['data']['jellyfin']['titles']);
+        self::assertSame([], $playing['data']['plex']['titles']);
+        self::assertStringContainsString('Jellyfin requires an admin session.', $playing['text']);
+        self::assertStringContainsString('Plex requires an admin session.', $playing['text']);
+
+        $dash = $service->command(3, '/status', 'command', $member);
+        self::assertTrue($dash['data']['host']['denied']);
+        self::assertTrue($dash['data']['homelab']['unraid']['denied']);
+        self::assertTrue($dash['data']['now_playing']['jellyfin']['denied']);
+        self::assertTrue($dash['data']['now_playing']['plex']['denied']);
+        self::assertArrayNotHasKey('denied', $dash['data']['todos_open']);
+        self::assertStringContainsString('admin session', $dash['text']);
+
+        $star = FactAccess::token(['*', 'assist:read']);
+        $blocked = $service->ask(3, '/status', 'command', $star);
+        self::assertStringContainsString('Host status requires system:read.', $blocked['text']);
+        self::assertStringContainsString('Unraid requires the unraid scope.', $blocked['text']);
+        self::assertStringContainsString('Jellyfin requires the jellyfin scope.', $blocked['text']);
+        self::assertStringContainsString('Plex requires the plex scope.', $blocked['text']);
+        self::assertArrayNotHasKey('denied', $blocked['data']['todos_open']);
+        self::assertArrayNotHasKey('denied', $blocked['data']['now_playing']['spotify']);
+
+        $narrow = FactAccess::token(['assist:read']);
+        $todos = $service->command(3, 'show open todos', 'command', $narrow);
+        self::assertTrue($todos['data']['denied']);
+        self::assertSame([], $todos['data']['items']);
+        self::assertStringContainsString('todos scope', $todos['text']);
+        $vault = $service->command(3, 'vault: coding rules', 'command', $narrow);
+        self::assertTrue($vault['data']['denied']);
+        self::assertSame([], $vault['data']['hits']);
+        self::assertStringContainsString('pages scope', $vault['text']);
+
+        $admin = $service->command(3, 'host status', 'command', FactAccess::session(true));
+        self::assertArrayNotHasKey('denied', $admin['data']);
+        self::assertStringContainsString('not available', $admin['text']);
+
+        $scoped = FactAccess::token(['system:read', 'unraid:write', 'jellyfin:read', 'plex:read']);
+        $opened = $service->command(3, '/status', 'command', $scoped);
+        self::assertArrayNotHasKey('denied', $opened['data']['host']);
+        self::assertArrayNotHasKey('denied', $opened['data']['homelab']['unraid']);
+        self::assertArrayNotHasKey('denied', $opened['data']['now_playing']['jellyfin']);
+        self::assertArrayNotHasKey('denied', $opened['data']['now_playing']['plex']);
+    }
+
     public function testAssistScopeAndNav(): void
     {
         self::assertContains('assist', Scope::AREAS);
@@ -384,9 +450,59 @@ final class AssistMemorySlots implements SlotStore
     }
 }
 
+final class AssistNoQueryDatabase extends Database
+{
+    public function __construct() {}
+
+    public function query(string $sql, array $params = []): \PDOStatement
+    {
+        throw new \RuntimeException('query');
+    }
+
+    public function fetchAll(string $sql, array $params = []): array
+    {
+        throw new \RuntimeException('query');
+    }
+
+    public function fetchOne(string $sql, array $params = []): ?array
+    {
+        throw new \RuntimeException('query');
+    }
+
+    public function fetchScalar(string $sql, array $params = []): mixed
+    {
+        throw new \RuntimeException('query');
+    }
+
+    public function execute(string $sql, array $params = []): int
+    {
+        throw new \RuntimeException('query');
+    }
+
+    public function pdo(): \PDO
+    {
+        throw new \RuntimeException('query');
+    }
+
+    public function transaction(callable $callback): mixed
+    {
+        throw new \RuntimeException('query');
+    }
+
+    public function lastInsertId(): string
+    {
+        throw new \RuntimeException('query');
+    }
+
+    public function tableExists(string $table): bool
+    {
+        throw new \RuntimeException('query');
+    }
+}
+
 final class AssistFakeFacts implements FactSource
 {
-    public function load(int $userId, array $match): array
+    public function load(int $userId, array $match, FactAccess $access): array
     {
         return [
             'spotify' => ['connected' => true, 'is_playing' => false, 'name' => null, 'artists' => []],

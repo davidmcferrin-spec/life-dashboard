@@ -33,7 +33,9 @@ final class CommandBrief
     {
         $lines = [];
         $spotify = is_array($data['spotify'] ?? null) ? $data['spotify'] : [];
-        if (!empty($spotify['is_playing']) && is_string($spotify['name'] ?? null) && $spotify['name'] !== '') {
+        if (!empty($spotify['denied'])) {
+            $lines[] = self::detail($spotify, 'Spotify is not available for this login.');
+        } elseif (!empty($spotify['is_playing']) && is_string($spotify['name'] ?? null) && $spotify['name'] !== '') {
             $who = self::names($spotify['artists'] ?? []);
             $lines[] = $who === ''
                 ? 'Spotify is playing ' . $spotify['name'] . '.'
@@ -43,6 +45,10 @@ final class CommandBrief
         }
         foreach (['jellyfin' => 'Jellyfin', 'plex' => 'Plex'] as $key => $label) {
             $block = is_array($data[$key] ?? null) ? $data[$key] : [];
+            if (!empty($block['denied'])) {
+                $lines[] = self::detail($block, $label . ' is not available for this login.');
+                continue;
+            }
             $titles = self::names($block['titles'] ?? []);
             if ($titles !== '') {
                 $lines[] = $label . ' is playing ' . $titles . '.';
@@ -60,6 +66,9 @@ final class CommandBrief
      */
     private static function host(array $data): string
     {
+        if (!empty($data['denied'])) {
+            return self::detail($data, 'Host status is not available for this login.');
+        }
         if (empty($data['ok'])) {
             $detail = trim((string) ($data['detail'] ?? ''));
 
@@ -89,6 +98,9 @@ final class CommandBrief
     private static function homelab(array $data): string
     {
         $unraid = is_array($data['unraid'] ?? null) ? $data['unraid'] : [];
+        if (!empty($unraid['denied'])) {
+            return self::detail($unraid, 'Unraid is not available for this login.');
+        }
         if (empty($unraid['configured'])) {
             $detail = trim((string) ($unraid['detail'] ?? ''));
 
@@ -114,6 +126,9 @@ final class CommandBrief
      */
     private static function todos(array $data, string $kind): string
     {
+        if (!empty($data['denied'])) {
+            return self::detail($data, 'Todos are not available for this login.');
+        }
         $count = (int) ($data['count'] ?? 0);
         if ($count === 0) {
             return $kind === 'overdue' ? 'No overdue todos.' : 'No open todos.';
@@ -154,6 +169,9 @@ final class CommandBrief
      */
     private static function vault(array $data): string
     {
+        if (!empty($data['denied'])) {
+            return self::detail($data, 'Vault search is not available for this login.');
+        }
         $count = (int) ($data['count'] ?? 0);
         $query = trim((string) ($data['q'] ?? ''));
         if ($count === 0) {
@@ -185,6 +203,16 @@ final class CommandBrief
         }
 
         return implode(' ', $parts);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private static function detail(array $data, string $fallback): string
+    {
+        $detail = trim((string) ($data['detail'] ?? ''));
+
+        return $detail !== '' ? $detail : $fallback;
     }
 
     private static function percent(mixed $value): string
