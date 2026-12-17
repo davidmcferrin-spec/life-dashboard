@@ -10,6 +10,7 @@ use Dashboard\Assist\FactAccess;
 use Dashboard\Assist\PgTurnStore;
 use Dashboard\Assist\SpeechBridge;
 use Dashboard\Assist\StreamModelTransport;
+use Dashboard\Deploy\DeployService;
 use Dashboard\Router\Router;
 use Dashboard\Speech\SpeechUnavailableException;
 use Dashboard\Support\ForbiddenException;
@@ -41,6 +42,7 @@ final class AssistApi
         }));
         $r->post('/api/v1/assist/settings', fn () => $this->run(function (int $u): array {
             $this->assertSettings($u);
+            $this->assertSettingsWrite();
             $actor = $this->runner->actor();
             $saved = (new AssistSettings($this->svc->db))->save(
                 $this->runner->body(),
@@ -101,6 +103,11 @@ final class AssistApi
         $flag = $this->svc->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]);
 
         return FactAccess::session((int) $flag === 1);
+    }
+
+    private function assertSettingsWrite(): void
+    {
+        AssistSettings::assertChange($this->runner->tokenId(), (new DeployService($this->svc->db))->mcpUpdatesEnabled());
     }
 
     private function assertSettings(int $userId): void

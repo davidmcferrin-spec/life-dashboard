@@ -63,7 +63,9 @@ ASSIST_TOOLS: list[dict[str, Any]] = [
             "Change Assist settings. local_concurrency is 1 to 4. "
             "order lists ollama, grok, and openai once each. "
             "enabled lists the providers that may run. "
-            "Speech and OpenAI-compatible URLs are optional. A blank token keeps the saved one. "
+            "Speech and OpenAI-compatible URLs are optional. A blank token keeps the saved one, "
+            "unless that URL changed, which clears it. "
+            "A token needs Allow MCP updates before it can save these settings. "
             "Tokens are stored encrypted and are not returned."
         ),
         "inputSchema": {

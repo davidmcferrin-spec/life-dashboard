@@ -6,11 +6,20 @@ namespace Dashboard\Assist;
 
 use Dashboard\Audit\AuditLog;
 use Dashboard\DB\Database;
+use Dashboard\Deploy\DeployService;
 use Dashboard\Settings\SystemSettingsRepository;
+use Dashboard\Support\ForbiddenException;
 
 final class AssistSettings
 {
     public function __construct(private readonly Database $db) {}
+
+    public static function assertChange(?int $tokenId, bool $mcpUpdatesEnabled): void
+    {
+        if (!DeployService::mcpRequestAllowed($mcpUpdatesEnabled, $tokenId)) {
+            throw new ForbiddenException(DeployService::MCP_DISABLED);
+        }
+    }
 
     public function get(): AssistConfig
     {

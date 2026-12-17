@@ -23,6 +23,8 @@ use Dashboard\Assist\TurnStore;
 use Dashboard\CloudStorage\CredentialCrypto;
 use Dashboard\Config;
 use Dashboard\DB\Database;
+use Dashboard\Deploy\DeployService;
+use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\ValidationException;
 use PHPUnit\Framework\TestCase;
 
@@ -217,6 +219,17 @@ final class AssistTest extends TestCase
         $settings->save(['openai_token' => ''], 1);
         $again = CredentialCrypto::decryptJson($db->rows[AssistConfig::KEY]);
         self::assertSame($secret, $again['openai_token']);
+        $settings->save([
+            'openai_url' => 'https://models.example/other',
+            'stt_url' => 'http://127.0.0.1:9/listen',
+            'tts_url' => 'http://127.0.0.1:9/speak',
+            'tts_token' => 'tts-kept-token',
+        ], 1);
+        $moved = CredentialCrypto::decryptJson($db->rows[AssistConfig::KEY]);
+        self::assertSame('', $moved['openai_token']);
+        self::assertSame('', $moved['stt_token']);
+        self::assertSame('tts-kept-token', $moved['tts_token']);
+        self::assertSame($secret, $again['openai_token']);
         $settings->save(['enabled_present' => '1'], 1);
         self::assertSame(['ollama' => false, 'grok' => false, 'openai' => false], $settings->get()->enabled);
 
@@ -231,6 +244,19 @@ final class AssistTest extends TestCase
         self::assertStringNotContainsString($secret, $html);
         self::assertStringContainsString('Local model concurrency', $html);
         self::assertStringContainsString('name="position[ollama]"', $html);
+    }
+
+    public function testTokenSettingsSaveNeedsMcpUpdates(): void
+    {
+        AssistSettings::assertChange(null, false);
+        AssistSettings::assertChange(0, false);
+        AssistSettings::assertChange(4, true);
+        try {
+            AssistSettings::assertChange(4, false);
+            self::fail('A token should not save Assist settings while MCP updates are off.');
+        } catch (ForbiddenException $e) {
+            self::assertSame(DeployService::MCP_DISABLED, $e->getMessage());
+        }
     }
 
     public function testSpeechReadsTextAndTranscriptFields(): void

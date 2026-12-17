@@ -66,11 +66,11 @@ final class AssistConfig
         $grokModel = self::model($input['grok_model'] ?? $stored['grok_model'] ?? '', 'grok_model');
         $openaiUrl = self::url($input['openai_url'] ?? $stored['openai_url'] ?? '', 'openai_url');
         $openaiModel = self::model($input['openai_model'] ?? $stored['openai_model'] ?? '', 'openai_model');
-        $openaiToken = self::secret($input['openai_token'] ?? '', $stored['openai_token'] ?? '');
+        $openaiToken = self::secret($input['openai_token'] ?? '', $stored['openai_token'] ?? '', self::urlMoved($stored, 'openai_url', $openaiUrl));
         $sttUrl = self::url($input['stt_url'] ?? $stored['stt_url'] ?? '', 'stt_url');
-        $sttToken = self::secret($input['stt_token'] ?? '', $stored['stt_token'] ?? '');
+        $sttToken = self::secret($input['stt_token'] ?? '', $stored['stt_token'] ?? '', self::urlMoved($stored, 'stt_url', $sttUrl));
         $ttsUrl = self::url($input['tts_url'] ?? $stored['tts_url'] ?? '', 'tts_url');
-        $ttsToken = self::secret($input['tts_token'] ?? '', $stored['tts_token'] ?? '');
+        $ttsToken = self::secret($input['tts_token'] ?? '', $stored['tts_token'] ?? '', self::urlMoved($stored, 'tts_url', $ttsUrl));
         $prefer = strtolower(trim((string) ($input['stt_prefer'] ?? $stored['stt_prefer'] ?? 'browser')));
         if (!in_array($prefer, ['browser', 'server'], true)) {
             throw ValidationException::withFields(['stt_prefer' => 'Speech input is browser or server.']);
@@ -296,10 +296,22 @@ final class AssistConfig
         return $flags;
     }
 
-    private static function secret(mixed $incoming, mixed $previous): string
+    /**
+     * @param array<string, mixed> $stored
+     */
+    private static function urlMoved(array $stored, string $field, string $next): bool
+    {
+        return self::url($stored[$field] ?? '', $field) !== $next;
+    }
+
+    private static function secret(mixed $incoming, mixed $previous, bool $urlMoved): string
     {
         $text = trim((string) $incoming);
         if ($text === '') {
+            if ($urlMoved) {
+                return '';
+            }
+
             return is_string($previous) ? $previous : '';
         }
         if (strlen($text) > 500 || preg_match('/[\r\n\0]/', $text) === 1) {
