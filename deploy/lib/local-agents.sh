@@ -152,6 +152,85 @@ lifedash_openclaw_config() {
 EOF
 }
 
+# True when the serve env file has a non-empty password. The value is not printed.
+lifedash_opencode_serve_password_ready() {
+    local file=$1 line value
+    [[ -f $file ]] || return 1
+    line=$(grep -E '^OPENCODE_SERVER_PASSWORD=' "$file" | head -n1 || true)
+    [[ -n $line ]] || return 1
+    value=${line#OPENCODE_SERVER_PASSWORD=}
+    value=${value#\"}
+    value=${value%\"}
+    [[ -n $value ]]
+}
+
+# Install the read-only reviewer beside the interactive OpenCode config.
+# Does not write /etc/lifedash/opencode.json (deploy rewrites that file) and
+# does not write opencode-serve.env. The unit is reloaded and left stopped, so
+# a missing password cannot fail deploy. Pass a prefix as the second argument
+# to install under a temp root without systemctl (shell tests).
+lifedash_opencode_review_install() {
+    local app=$1
+    local dest=${2:-}
+    local src=$app/deploy/opencode-review
+    local etc state bin unit_dir live=0
+    [[ -f $src/opencode.json && -f $src/agents/pr-reviewer.md && -f $src/agents/pr-reviewer.prompt.md ]] || {
+        echo "opencode review: config files are missing under $src" >&2
+        return 1
+    }
+    [[ -f $app/deploy/bin/lifedash-preflight && -f $app/deploy/systemd/opencode-serve.service ]] || {
+        echo "opencode review: preflight or the serve unit is missing under $app" >&2
+        return 1
+    }
+    if [[ -z $dest ]]; then
+        live=1
+        [[ $EUID -eq 0 ]] || {
+            echo "opencode review: run as root" >&2
+            return 1
+        }
+        if ! id lifedash >/dev/null 2>&1; then
+            echo "opencode review: the lifedash user is missing, so the reviewer was not installed" >&2
+            return 0
+        fi
+    fi
+    etc="${dest}/etc/lifedash"
+    state="${dest}/var/lib/lifedash/preflight"
+    bin="${dest}/usr/local/bin"
+    unit_dir="${dest}/etc/systemd/system"
+
+    lifedash_opencode_review_place() {
+        local owner=$1
+        shift
+        if [[ $live -eq 1 ]]; then
+            install -o "$owner" -g lifedash "$@"
+        else
+            install "$@"
+        fi
+    }
+
+    lifedash_opencode_review_place root -d -m 0750 "$etc/opencode-review" "$etc/opencode-review/agents"
+    lifedash_opencode_review_place root -m 0640 "$src/opencode.json" "$etc/opencode-review/opencode.json"
+    lifedash_opencode_review_place root -m 0640 "$src/agents/pr-reviewer.md" "$etc/opencode-review/agents/pr-reviewer.md"
+    lifedash_opencode_review_place root -m 0640 "$src/agents/pr-reviewer.prompt.md" "$etc/opencode-review/agents/pr-reviewer.prompt.md"
+    lifedash_opencode_review_place root -m 0640 "$src/opencode-serve.env.example" "$etc/opencode-serve.env.example"
+    lifedash_opencode_review_place lifedash -d -m 0750 "$state" "$state/runs" "$state/worktrees"
+    install -d -m 0755 "$bin" "$unit_dir"
+    install -m 0755 "$app/deploy/bin/lifedash-preflight" "$bin/lifedash-preflight"
+    install -m 0644 "$app/deploy/systemd/opencode-serve.service" "$unit_dir/opencode-serve.service"
+
+    if [[ $live -eq 1 ]]; then
+        systemctl daemon-reload
+        if systemctl is-active --quiet opencode-serve.service; then
+            echo "opencode serve: unit updated, left running on 127.0.0.1:4096"
+        else
+            echo "opencode serve: unit installed, left stopped"
+        fi
+        if ! lifedash_opencode_serve_password_ready "$etc/opencode-serve.env"; then
+            echo "opencode serve: set OPENCODE_SERVER_PASSWORD in $etc/opencode-serve.env; the unit stays stopped"
+        fi
+    fi
+}
+
 # Install the CLIs, point them at loopback Ollama, and start the Hermes gateway.
 # OpenClaw is the CLI only: no onboarding, no channel login, no gateway daemon.
 # A failed upstream installer does not stop deploy. Ollama itself is untouched.
@@ -279,4 +358,5 @@ lifedash_local_agents_ensure() {
             echo "local agents: hardware is below the 7B tier, so $(lifedash_agent_model) was not queued"
         fi
     fi
+    lifedash_opencode_review_install "$app"
 }

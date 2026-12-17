@@ -97,5 +97,7 @@ jobs:
         run: bash tests/shell/ollama.sh
       - name: Hermes and OpenCode on loopback Ollama
         run: bash tests/shell/local-agents.sh
+      - name: Preflight runner and read-only OpenCode reviewer
+        run: bash tests/shell/preflight.sh
       - name: Spotify venv, revision file, and interpreter path
         run: bash tests/shell/spotify-health.sh

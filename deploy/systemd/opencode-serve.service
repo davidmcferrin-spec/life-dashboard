@@ -1,0 +1,55 @@
+# OpenCode shared local server for the web UI and headless clients.
+# Loopback only. Reach it from another device with ssh -L (LAN or UniFi Teleport).
+# No OpenTunnel, no Cloudflare tunnel, no LAN bind.
+#
+# Deploy copies this unit and leaves it stopped. A missing password file must
+# not fail deploy. After the password is written into
+# /etc/lifedash/opencode-serve.env from the password manager, start it with:
+#   sudo systemctl enable --now opencode-serve
+#
+# The file holds one line:
+#   OPENCODE_SERVER_PASSWORD=<from the password manager>
+# Optional: OPENCODE_SERVER_USERNAME=opencode
+#
+# Tunnel from a laptop or phone on LAN or Teleport:
+#   ssh -N -L 4096:127.0.0.1:4096 <user>@<ai-vault-host>
+#   then open http://127.0.0.1:4096 and sign in with basic auth.
+
+[Unit]
+Description=OpenCode local server (loopback, password protected)
+After=network-online.target ollama.service
+Wants=ollama.service
+
+[Service]
+Type=simple
+User=lifedash
+Group=lifedash
+Environment=HOME=/var/lib/lifedash/opencode
+Environment=OPENCODE_CONFIG=/etc/lifedash/opencode.json
+Environment=OPENCODE_DISABLE_AUTOUPDATE=1
+EnvironmentFile=/etc/lifedash/opencode-serve.env
+WorkingDirectory=/var/lib/lifedash/opencode
+ExecStart=/var/lib/lifedash/opencode/.opencode/bin/opencode serve --hostname 127.0.0.1 --port 4096
+Restart=on-failure
+RestartSec=5
+
+# Keep the interactive server behind Life-Dashboard and Hermes on CPU.
+Nice=10
+CPUWeight=20
+CPUQuota=400%
+MemoryHigh=1500M
+MemoryMax=2G
+TasksMax=256
+IOSchedulingClass=idle
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/lifedash/opencode
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
