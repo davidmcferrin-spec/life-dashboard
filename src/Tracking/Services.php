@@ -81,7 +81,7 @@ final class Services
     {
         $this->metrics = new MetricService($db);
         $this->points  = new DatapointService($db, $this->metrics, $clock);
-        $this->habits  = new HabitService($this->metrics, $this->points, $clock);
+        $this->habits  = new HabitService($this->metrics, $this->points, $clock, $db);
         $this->points->afterRecord(function (int $userId, int $metricId, string $localDate, string $source): void {
             $this->habits->completeFromMetric($userId, $metricId, $localDate, $source);
         });

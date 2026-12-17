@@ -366,6 +366,8 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Steps, sleep with stages, resting heart rate, weight, recent Strava activities, "
             "and weekly totals. days is 7, 30, or 90. Uses health:read. "
+            "When a series is empty, empty_reason says why: no bridge token, no bridge data received yet, "
+            "the last sync time, or a missing Health Connect permission. checklist is the same setup steps. "
             "health:read is included in read, write, and *. health:write is not, and neither are the Strava scopes."
         ),
         "inputSchema": {
@@ -373,6 +375,14 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
             "properties": {"days": {"type": "integer"}},
             "additionalProperties": False,
         },
+    },
+    {
+        "name": "health_setup",
+        "description": (
+            "Health Connect bridge checklist: token, whether the phone has posted, last sync, "
+            "and permission. Read from the saved token and ingest row. Uses health:read."
+        ),
+        "inputSchema": _EMPTY,
     },
     {
         "name": "health_trends",
@@ -625,6 +635,9 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         return "GET", "/api/v1/health/appointments" + suffix, None
     if name == "health_summary":
         return _health_range(args, "summary")
+    if name == "health_setup":
+        _empty(name, args)
+        return "GET", "/api/v1/health/setup", None
     if name == "health_trends":
         return _health_range(args, "trends")
     if name == "health_ingest_status":

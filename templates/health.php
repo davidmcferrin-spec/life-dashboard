@@ -8,6 +8,7 @@ $pageTitle = 'Health';
 <main class="dash-main mx-auto py-6 platform-page" id="health-app">
     <?php $pageEyebrow = 'Vitals'; $pageHeading = 'Health'; require __DIR__ . '/partials/page-heading.php'; ?>
     <p class="platform-lead">Readiness comes from stored sleep, HRV, and steps. The phone bridge writes Health Connect samples here. Strava rides, runs, walks, and hikes land on the same page.</p>
+    <section class="platform-card" id="health-setup" hidden></section>
     <p id="health-error" class="ld-error hidden"></p>
     <div class="health-range" id="health-range">
         <button type="button" class="btn" data-days="7">7 days</button>

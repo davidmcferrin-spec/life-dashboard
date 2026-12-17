@@ -35,6 +35,13 @@ def test_habit_status_tools_are_registered_once():
 
 def test_habit_tools_resolve_onto_the_habits_api():
     assert resolve("get_today_status", {}) == ("GET", "/api/v1/habits/today", None)
+    assert resolve("today_context", {}) == ("GET", "/api/v1/habits/today-context", None)
+    method, path, body = resolve("log_metric", {"metric_id": 4, "value": 3, "dedupe_key": "fitbit:abc"})
+    assert (method, path, body) == (
+        "POST",
+        "/api/v1/metrics/4/datapoints",
+        {"value": 3, "dedupe_key": "fitbit:abc"},
+    )
     method, path, body = resolve("increment_datapoint", {"key": "water_glasses", "amount": 1})
     assert (method, path, body) == ("POST", "/api/v1/datapoints/increment", {"key": "water_glasses", "amount": 1})
     method, path, body = resolve("increment_datapoint", {"metric_id": 4, "date": "2026-11-22"})

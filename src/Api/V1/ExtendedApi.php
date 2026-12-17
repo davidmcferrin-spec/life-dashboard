@@ -824,16 +824,31 @@ final class ExtendedApi
         $r->post('/api/v1/todos/categories', fn () => $this->run(fn (int $u) => [
             'category' => $this->todo(fn () => $this->svc->todos->agentCreateCategory($u, (string) ($this->runner->body()['name'] ?? ''))),
         ], 201, true));
-        $r->get('/api/v1/todos/items', fn () => $this->run(fn (int $u) => [
-            'todos' => $this->todo(fn () => $this->svc->todos->agentList($u, [
-                'category'   => self::strParam('category'),
-                'status'     => self::strParam('status') ?? 'open',
-                'due_before' => self::strParam('due_before'),
-                'due_after'  => self::strParam('due_after'),
-                'priority'   => $_GET['priority'] ?? null,
-                'limit'      => (int) ($_GET['limit'] ?? 50),
-            ])),
-        ]));
+        $r->get('/api/v1/todos/items', fn () => $this->run(function (int $u): array {
+            $overdue = false;
+            if (isset($_GET['overdue']) && $_GET['overdue'] !== '') {
+                $parsed = filter_var($_GET['overdue'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                if ($parsed === null) {
+                    throw ValidationException::withFields(['overdue' => 'overdue must be true or false.']);
+                }
+                $overdue = $parsed;
+            }
+
+            return [
+                'todos' => $this->todo(fn () => $this->svc->todos->agentList($u, [
+                    'category'   => self::strParam('category'),
+                    'status'     => self::strParam('status') ?? 'open',
+                    'due_before' => self::strParam('due_before'),
+                    'due_after'  => self::strParam('due_after'),
+                    'priority'   => $_GET['priority'] ?? null,
+                    'project'    => self::strParam('project'),
+                    'tag'        => self::strParam('tag'),
+                    'overdue'    => $overdue,
+                    'today'      => $this->svc->clock->today(),
+                    'limit'      => (int) ($_GET['limit'] ?? 50),
+                ])),
+            ];
+        }));
         $r->post('/api/v1/todos/items', fn () => $this->run(fn (int $u) => [
             'todo' => $this->todo(fn () => $this->svc->todos->agentCreate($u, $this->runner->body())),
         ], 201, true));
@@ -1326,6 +1341,22 @@ final class ExtendedApi
             return $this->svc->pantry->summary($u, $days);
         }));
         $r->get('/api/v1/pantry/expiring', fn () => $this->run(fn (int $u) => $this->svc->pantry->expiring($u, (int) ($_GET['days'] ?? 3))));
+        $r->get('/api/v1/pantry/past-shelf-life', fn () => $this->run(fn (int $u) => $this->svc->pantry->pastShelfLife($u, (int) ($_GET['days'] ?? 0))));
+        $r->post('/api/v1/pantry/lots/disposition', fn () => $this->run(function (int $u): array {
+            $body = $this->runner->body();
+            $ids = $body['lot_ids'] ?? [];
+            if (!is_array($ids)) {
+                throw ValidationException::withFields(['lot_ids' => 'lot_ids must be a list.']);
+            }
+
+            return $this->svc->pantry->dispose(
+                $u,
+                $ids,
+                (string) ($body['status'] ?? ''),
+                (string) ($body['reason'] ?? ''),
+                $this->actorLabel()
+            );
+        }, 200, true));
         $r->post('/api/v1/pantry/purge', fn () => $this->run(function (int $u): array {
             $ids = $this->runner->body()['lot_ids'] ?? [];
             if (!is_array($ids)) {

@@ -115,4 +115,12 @@ final class SpotifyPlaylistAccessTest extends TestCase
         self::assertStringContainsString('get_disliked_tracks', $prompt);
         self::assertStringContainsString('do_not_use', $prompt);
     }
+
+    public function testRatingSinceKeepsUtcAndShiftsOffsets(): void
+    {
+        self::assertSame('2026-09-25 20:00:00', SpotifyLibrary::sinceStamp('2026-09-25T20:00:00Z'));
+        self::assertSame('2026-09-25 20:00:00', SpotifyLibrary::sinceStamp('2026-09-25 20:00:00'));
+        self::assertSame('2026-09-25 20:00:00', SpotifyLibrary::sinceStamp('2026-09-25T15:00:00-05:00'));
+        self::assertSame('2026-09-25 15:00:00', SpotifyLibrary::sinceStamp('2026-09-25T16:00:00+01:00'));
+    }
 }

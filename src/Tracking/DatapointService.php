@@ -108,6 +108,17 @@ final class DatapointService
             throw ValidationException::withFields(['meta' => 'meta must be at most 4 KB.']);
         }
 
+        $previous = null;
+        if ($dedupe !== null) {
+            $prior = $this->db->fetchOne(
+                'SELECT * FROM datapoints WHERE user_id = ? AND metric_id = ? AND dedupe_key = ?',
+                [$userId, $metricId, $dedupe]
+            );
+            if ($prior !== null) {
+                $previous = self::format($prior);
+            }
+        }
+
         $id = $this->db->fetchScalar(
             "INSERT INTO datapoints (metric_id, user_id, ts, local_date, value, note, source, dedupe_key, meta)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
@@ -120,6 +131,8 @@ final class DatapointService
         );
 
         $stored = $this->get($userId, (int) $id);
+        $stored['replaced'] = $previous !== null;
+        $stored['previous'] = $previous;
         if ($metric['kind'] !== 'habit' && $this->afterRecord !== null) {
             ($this->afterRecord)($userId, $metricId, $localDate, $source);
         }

@@ -402,6 +402,29 @@ def _worker(conn, api):
     return worker
 
 
+def test_a_retired_playlist_id_is_claimed_when_the_same_spotify_id_returns():
+    seen = []
+
+    class Conn:
+        def execute(self, sql, params=None):
+            text = " ".join(sql.split())
+            seen.append((text, params))
+            if text.startswith("SELECT id FROM spotify_playlists WHERE user_id"):
+                return _Result([{"id": 1325}])
+            if "SELECT COUNT(*)" in text:
+                return _Result([{"n": 0}])
+            return _Result([])
+
+    worker = _worker(Conn(), lambda *args, **kwargs: None)
+    worker._drop_remote(1, "abc")
+    assert any(sql.startswith("INSERT INTO spotify_playlist_id_gaps") for sql, _params in seen)
+    assert any(params == (1, 1325, "abc") for sql, params in seen if sql.startswith("INSERT INTO spotify_playlist_id_gaps"))
+    seen.clear()
+    worker._claim_playlist_aliases(1, 1378, "abc")
+    assert any("INSERT INTO spotify_playlist_aliases" in sql for sql, _params in seen)
+    assert any(params == (1378, 1, "abc", 1378) for _sql, params in seen)
+
+
 def test_pull_one_stores_tracks_when_the_snapshot_already_matches():
     remote = {"id": "pl", "snapshot_id": "snap", "items": {"total": 35}}
     saved = []
