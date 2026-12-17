@@ -146,7 +146,8 @@ final class AgentFleetTest extends TestCase
         self::assertSame(120, $seen[2]);
         self::assertSame($secret, $seen[3]['OPENCODE_SERVER_PASSWORD']);
         self::assertNotContains($secret, $seen[1]);
-        self::assertStringNotContainsString($secret, $seen[1][9]);
+        self::assertSame('--', $seen[1][9]);
+        self::assertStringNotContainsString($secret, $seen[1][10]);
         self::assertSame('completed', $done['status']);
         self::assertSame('OK (3 tests)', $done['tests']);
         self::assertSame(4, $done['total_tokens']);
@@ -163,7 +164,171 @@ final class AgentFleetTest extends TestCase
     {
         self::assertSame('plan', OpenCodeJobs::argv('preflight', 'ollama/lifedash-coder', 4096, 'lint')[6]);
         self::assertSame('build', OpenCodeJobs::argv('code', 'ollama/lifedash-coder', 4096, 'edit')[6]);
-        self::assertStringContainsString('Do not edit files', OpenCodeJobs::argv('preflight', 'ollama/lifedash-coder', 4096, 'lint')[9]);
+        $preflight = OpenCodeJobs::argv('preflight', 'ollama/lifedash-coder', 4096, '--help');
+        self::assertSame('--', $preflight[9]);
+        self::assertStringContainsString('Do not edit files', $preflight[10]);
+        self::assertStringEndsWith("\n\n--help", $preflight[10]);
+        $code = OpenCodeJobs::argv('code', 'ollama/lifedash-coder', 4096, '--dangerously');
+        self::assertSame('json', $code[8]);
+        self::assertSame('--', $code[9]);
+        self::assertSame('--dangerously', $code[10]);
+    }
+
+    public function testFinishingAJobStartsTheNextQueuedJob(): void
+    {
+        $calls = 0;
+        $secondId = 0;
+        $jobs = null;
+        $jobs = new OpenCodeJobs(new MemoryAgentLedger(), $this->opencodeConfig(), function () use (&$calls, &$jobs, &$secondId): array {
+            $calls++;
+            if ($calls === 1) {
+                $second = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'Two']);
+                $secondId = (int) $second['id'];
+                $queued = $jobs->approve(1, $secondId, true);
+                if ($queued['status'] !== 'queued') {
+                    throw new \RuntimeException('The second job started while the first was still running.');
+                }
+
+                return ['code' => 0, 'out' => '', 'err' => ''];
+            }
+
+            return ['code' => 0, 'out' => '', 'err' => ''];
+        });
+        $first = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'One']);
+        $done = $jobs->approve(1, $first['id'], true);
+        self::assertSame('completed', $done['status']);
+        self::assertSame(2, $calls);
+        self::assertSame('completed', $jobs->get(1, $secondId)['status']);
+    }
+
+    public function testJobListDrainsAQueuedJobAfterTheSlotFrees(): void
+    {
+        $calls = 0;
+        $ledger = new MemoryAgentLedger();
+        $jobs = new OpenCodeJobs($ledger, $this->opencodeConfig(), function () use (&$calls): array {
+            $calls++;
+
+            return ['code' => 0, 'out' => '', 'err' => '', 'running' => $calls === 1];
+        });
+        $first = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'One']);
+        $second = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'Two']);
+        $jobs->approve(1, $first['id'], true);
+        $jobs->approve(1, $second['id'], true);
+        self::assertSame(1, $calls);
+        self::assertSame('queued', $jobs->get(1, $second['id'])['status']);
+        self::assertTrue($ledger->transition(1, $first['id'], ['running'], [
+            'status'      => 'completed',
+            'finished_at' => gmdate('Y-m-d H:i:s'),
+        ]));
+        $jobs->list(1, 10);
+        self::assertSame(2, $calls);
+        self::assertSame('completed', $jobs->get(1, $first['id'])['status']);
+        self::assertSame('completed', $jobs->get(1, $second['id'])['status']);
+    }
+
+    public function testStaleRunningJobIsClearedBeforeTheCapIsCounted(): void
+    {
+        $calls = 0;
+        $ledger = new MemoryAgentLedger();
+        $jobs = new OpenCodeJobs($ledger, $this->opencodeConfig(), function () use (&$calls): array {
+            $calls++;
+
+            return ['code' => 0, 'out' => '', 'err' => ''];
+        });
+        $cutoff = time() - OpenCodeJobs::TIMEOUT - OpenCodeJobs::GRACE;
+        $stale = $ledger->insertJob(1, [
+            'kind' => 'code', 'title' => 'Stuck', 'prompt' => 'old', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+            'started_at' => gmdate('Y-m-d H:i:s', $cutoff - 5),
+        ]);
+        $unstarted = $ledger->insertJob(1, [
+            'kind' => 'code', 'title' => 'No clock', 'prompt' => 'old', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+        ]);
+        $fresh = $ledger->insertJob(1, [
+            'kind' => 'code', 'title' => 'Live', 'prompt' => 'now', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+            'started_at' => gmdate('Y-m-d H:i:s', $cutoff + 10),
+        ]);
+        $waiting = $ledger->insertJob(1, [
+            'kind' => 'review', 'title' => 'Next', 'prompt' => 'look', 'status' => 'queued',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+        ]);
+        $listed = $jobs->list(1, 10);
+        self::assertSame(0, $calls);
+        self::assertSame('failed', $jobs->get(1, $stale['id'])['status']);
+        self::assertSame(124, $jobs->get(1, $stale['id'])['exit_code']);
+        self::assertSame(OpenCodeJobs::STALE_ERROR, $jobs->get(1, $stale['id'])['error']);
+        self::assertSame('failed', $jobs->get(1, $unstarted['id'])['status']);
+        self::assertSame('running', $jobs->get(1, $fresh['id'])['status']);
+        self::assertSame('queued', $jobs->get(1, $waiting['id'])['status']);
+        self::assertSame(1, $listed['concurrency']['running']);
+        self::assertFalse($ledger->transition(1, $stale['id'], ['running'], ['status' => 'completed']));
+        self::assertSame('failed', $ledger->getJob(1, $stale['id'])['status']);
+        $runs = (new AgentActivity($ledger))->list(1, 10);
+        self::assertCount(2, $runs['runs']);
+        self::assertSame('failed', $runs['runs'][0]['status']);
+
+        $ledger->transition(1, $fresh['id'], ['running'], [
+            'status'      => 'completed',
+            'finished_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        $jobs->list(1, 10);
+        self::assertSame(1, $calls);
+        self::assertSame('completed', $jobs->get(1, $waiting['id'])['status']);
+        $runs = (new AgentActivity($ledger))->list(1, 10);
+        self::assertCount(3, $runs['runs']);
+        $jobs->list(1, 10);
+        self::assertCount(3, (new AgentActivity($ledger))->list(1, 10)['runs']);
+    }
+
+    public function testApproveAndRejectRequireThePreviousStatus(): void
+    {
+        $calls = 0;
+        $ledger = new MemoryAgentLedger();
+        $jobs = new OpenCodeJobs($ledger, $this->opencodeConfig(), function () use (&$calls): array {
+            $calls++;
+
+            return ['code' => 0, 'out' => '', 'err' => '', 'running' => true];
+        });
+        $rejected = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'No']);
+        self::assertSame('rejected', $jobs->reject(1, $rejected['id'])['status']);
+        try {
+            $jobs->approve(1, $rejected['id'], true);
+            self::fail('Approve should lose when reject already won.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('confirm', $e->fields());
+        }
+        self::assertSame('rejected', $jobs->get(1, $rejected['id'])['status']);
+        self::assertSame(0, $calls);
+
+        $running = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'Yes']);
+        $jobs->approve(1, $running['id'], true);
+        try {
+            $jobs->reject(1, $running['id']);
+            self::fail('Reject should lose when the job is already running.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('id', $e->fields());
+        }
+        self::assertSame('running', $ledger->getJob(1, $running['id'])['status']);
+
+        $pending = $jobs->queue(1, ['kind' => 'preflight', 'prompt' => 'Race']);
+        self::assertTrue($ledger->transition(1, $pending['id'], ['pending_approval'], [
+            'status'      => 'queued',
+            'approved_at' => gmdate('Y-m-d H:i:s'),
+        ]));
+        self::assertFalse($ledger->transition(1, $pending['id'], ['pending_approval'], [
+            'status'      => 'rejected',
+            'finished_at' => gmdate('Y-m-d H:i:s'),
+        ]));
+        self::assertSame('queued', $ledger->getJob(1, $pending['id'])['status']);
+        try {
+            $jobs->approve(1, $pending['id'], true);
+            self::fail('A second approve should not run the job.');
+        } catch (ValidationException) {
+            self::assertSame('queued', $ledger->getJob(1, $pending['id'])['status']);
+        }
+        self::assertSame(1, $calls);
     }
 
     public function testConcurrencyCapLeavesTheNextJobQueued(): void
@@ -332,13 +497,21 @@ final class AgentFleetTest extends TestCase
      */
     private function jobs(callable $runner, int $cap = 1): OpenCodeJobs
     {
-        return new OpenCodeJobs(new MemoryAgentLedger(), [
+        return new OpenCodeJobs(new MemoryAgentLedger(), $this->opencodeConfig($cap), $runner);
+    }
+
+    /**
+     * @return array{binary: string, model: string, port: int, concurrency: int, password: string}
+     */
+    private function opencodeConfig(int $cap = 1): array
+    {
+        return [
             'binary'      => Command::OPENCODE,
             'model'       => 'ollama/lifedash-coder',
             'port'        => 4096,
             'concurrency' => $cap,
             'password'    => '',
-        ], $runner);
+        ];
     }
 }
 

@@ -1243,8 +1243,9 @@ final class ExtendedApi
 
             return $agents()->openclawAsk((string) ($this->runner->body()['prompt'] ?? ''), $u);
         }, 200, true, 'agents:read'));
-        $r->get('/api/v1/agents/status', fn () => $this->run(function (int $u) use ($agents, $settings, $ledger): array {
+        $r->get('/api/v1/agents/status', fn () => $this->run(function (int $u) use ($agents, $settings, $ledger, $jobs): array {
             $this->assertAgentsAdmin($u);
+            $jobs()->pump($u);
 
             return (new FleetStatus($agents(), $settings()->view(), $ledger()))->snapshot($u);
         }));

@@ -15,7 +15,13 @@ final class OpenCodeJobs
 {
     public const KINDS = ['code', 'review', 'preflight'];
 
-    private const TIMEOUT = 120;
+    public const TIMEOUT = 120;
+
+    public const GRACE = 30;
+
+    public const STALE_ERROR = 'The OpenCode run timed out and was cleared so the next job can start.';
+
+    private const DRAIN_LIMIT = 20;
 
     /**
      * @param array{binary: string, model: string, port: int, concurrency: int, password: string}|callable(): array{binary: string, model: string, port: int, concurrency: int, password: string} $config
@@ -82,15 +88,14 @@ final class OpenCodeJobs
         if ($confirm !== true) {
             throw ValidationException::withFields(['confirm' => 'Set confirm to true to run this job.']);
         }
-        $job = $this->require($userId, $id);
-        if ($job['status'] !== 'pending_approval') {
+        $this->require($userId, $id);
+        $moved = $this->ledger->transition($userId, $id, ['pending_approval'], [
+            'status'      => 'queued',
+            'approved_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        if (!$moved) {
             throw ValidationException::withFields(['confirm' => 'That job is not waiting for approval.']);
         }
-        $now = gmdate('Y-m-d H:i:s');
-        $this->ledger->saveJob($userId, $id, [
-            'status'      => 'queued',
-            'approved_at' => $now,
-        ]);
         $this->pump($userId);
 
         return self::publicJob($this->require($userId, $id));
@@ -101,14 +106,14 @@ final class OpenCodeJobs
      */
     public function reject(int $userId, int $id): array
     {
-        $job = $this->require($userId, $id);
-        if (!in_array($job['status'], ['pending_approval', 'queued'], true)) {
-            throw ValidationException::withFields(['id' => 'That job has already started.']);
-        }
-        $this->ledger->saveJob($userId, $id, [
+        $this->require($userId, $id);
+        $moved = $this->ledger->transition($userId, $id, ['pending_approval', 'queued'], [
             'status'      => 'rejected',
             'finished_at' => gmdate('Y-m-d H:i:s'),
         ]);
+        if (!$moved) {
+            throw ValidationException::withFields(['id' => 'That job has already started.']);
+        }
 
         return self::publicJob($this->require($userId, $id));
     }
@@ -118,6 +123,8 @@ final class OpenCodeJobs
      */
     public function get(int $userId, int $id): array
     {
+        $this->pump($userId);
+
         return self::publicJob($this->require($userId, $id));
     }
 
@@ -129,6 +136,7 @@ final class OpenCodeJobs
         if ($limit < 1 || $limit > 50) {
             throw ValidationException::withFields(['limit' => 'Limit must be from 1 to 50.']);
         }
+        $this->pump($userId);
         $jobs = [];
         foreach ($this->ledger->listJobs($userId, $limit) as $row) {
             $jobs[] = self::publicJob($row);
@@ -144,21 +152,28 @@ final class OpenCodeJobs
     }
 
     /**
-     * Start at most one approved job when the machine is under the cap.
+     * Clear timed-out runs, then start queued jobs until the cap is full.
+     * A job that finishes inside this call frees its slot for the next queued job.
      *
      * @return array{started: bool, id: ?int}
      */
     public function pump(int $userId): array
     {
         $cfg = $this->runtime();
-        $claimed = $this->ledger->claimNext($userId, $cfg['concurrency']);
-        if ($claimed === null) {
-            return ['started' => false, 'id' => null];
+        $this->recover($userId);
+        $first = null;
+        for ($n = 0; $n < self::DRAIN_LIMIT; $n++) {
+            $claimed = $this->ledger->claimNext($userId, $cfg['concurrency'], $this->staleBefore(), self::STALE_ERROR);
+            if ($claimed === null) {
+                break;
+            }
+            if ($first === null) {
+                $first = (int) $claimed['id'];
+            }
+            $this->runClaimed($userId, $claimed, $cfg);
         }
-        $id = (int) $claimed['id'];
-        $this->runClaimed($userId, $claimed, $cfg);
 
-        return ['started' => true, 'id' => $id];
+        return ['started' => $first !== null, 'id' => $first];
     }
 
     /**
@@ -219,7 +234,7 @@ final class OpenCodeJobs
             $error = mb_substr($error, 0, 300);
         }
         $id = (int) $job['id'];
-        $fields = [
+        $moved = $this->ledger->transition($userId, $id, ['running'], [
             'status'              => $ok ? 'completed' : 'failed',
             'model'               => $cfg['model'],
             'steps'               => $parsed['steps'],
@@ -233,8 +248,10 @@ final class OpenCodeJobs
             'test_output'         => mb_substr($tests, 0, 12000),
             'error'               => $error,
             'finished_at'         => gmdate('Y-m-d H:i:s'),
-        ];
-        $this->ledger->saveJob($userId, $id, $fields);
+        ]);
+        if (!$moved) {
+            return;
+        }
         $activity = $this->activity ?? new AgentActivity($this->ledger);
         $activity->record($userId, [
             'source'             => 'opencode',
@@ -290,8 +307,41 @@ final class OpenCodeJobs
             $agent,
             '--format',
             'json',
+            '--',
             $text,
         ];
+    }
+
+    private function recover(int $userId): void
+    {
+        $failed = $this->ledger->failStale($userId, $this->staleBefore(), self::STALE_ERROR);
+        if ($failed === []) {
+            return;
+        }
+        $activity = $this->activity ?? new AgentActivity($this->ledger);
+        foreach ($failed as $job) {
+            $kind = (string) ($job['kind'] ?? '');
+            if (!in_array($kind, self::KINDS, true)) {
+                continue;
+            }
+            $activity->record($userId, [
+                'source'      => 'opencode',
+                'kind'        => $kind,
+                'title'       => (string) ($job['title'] ?? ''),
+                'provider'    => 'ollama',
+                'model'       => (string) ($job['model'] ?? ''),
+                'status'      => 'failed',
+                'steps'       => (int) ($job['steps'] ?? 0),
+                'duration_ms' => (int) ($job['duration_ms'] ?? 0),
+                'detail'      => self::STALE_ERROR,
+                'external_id' => 'job-' . (int) $job['id'],
+            ]);
+        }
+    }
+
+    private function staleBefore(): string
+    {
+        return gmdate('Y-m-d H:i:s', time() - self::TIMEOUT - self::GRACE);
     }
 
     /**

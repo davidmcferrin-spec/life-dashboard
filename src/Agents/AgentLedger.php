@@ -47,11 +47,26 @@ interface AgentLedger
     public function saveJob(int $userId, int $id, array $fields): void;
 
     /**
-     * Mark the oldest queued job running when fewer than $cap are already running.
+     * Update a job only while its status is one of $from.
+     *
+     * @param list<string> $from
+     * @param array<string, mixed> $fields
+     */
+    public function transition(int $userId, int $id, array $from, array $fields): bool;
+
+    /**
+     * Fail running jobs whose started_at is missing or older than $staleBefore.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function failStale(int $userId, string $staleBefore, string $error): array;
+
+    /**
+     * Clear stale runs, then mark the oldest queued job running when fewer than $cap are running.
      *
      * @return array<string, mixed>|null
      */
-    public function claimNext(int $userId, int $cap): ?array;
+    public function claimNext(int $userId, int $cap, string $staleBefore, string $error): ?array;
 
     public function countStatus(int $userId, string $status): int;
 }

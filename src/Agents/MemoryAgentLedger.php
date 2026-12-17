@@ -137,8 +137,49 @@ final class MemoryAgentLedger implements AgentLedger
         }
     }
 
-    public function claimNext(int $userId, int $cap): ?array
+    public function transition(int $userId, int $id, array $from, array $fields): bool
     {
+        foreach ($this->jobs as $index => $row) {
+            if ((int) $row['id'] !== $id || (int) $row['user_id'] !== $userId) {
+                continue;
+            }
+            if (!in_array($row['status'], $from, true)) {
+                return false;
+            }
+            $this->jobs[$index] = array_merge($row, $fields);
+
+            return true;
+        }
+
+        return false;
+    }
+
+    public function failStale(int $userId, string $staleBefore, string $error): array
+    {
+        $failed = [];
+        $now = gmdate('Y-m-d H:i:s');
+        foreach ($this->jobs as $index => $row) {
+            if ((int) $row['user_id'] !== $userId || $row['status'] !== 'running') {
+                continue;
+            }
+            $started = (string) ($row['started_at'] ?? '');
+            if ($started !== '' && $started >= $staleBefore) {
+                continue;
+            }
+            $row['status'] = 'failed';
+            $row['exit_code'] = 124;
+            $row['error'] = mb_substr($error, 0, 300);
+            $row['finished_at'] = $now;
+            $this->jobs[$index] = $row;
+            $failed[] = $row;
+        }
+
+        return $failed;
+    }
+
+    public function claimNext(int $userId, int $cap, string $staleBefore, string $error): ?array
+    {
+        $this->failStale($userId, $staleBefore, $error);
         $running = 0;
         foreach ($this->jobs as $row) {
             if ((int) $row['user_id'] === $userId && $row['status'] === 'running') {
@@ -160,11 +201,12 @@ final class MemoryAgentLedger implements AgentLedger
         if ($pick === null) {
             return null;
         }
+        $started = gmdate('Y-m-d H:i:s');
         $pick['status'] = 'running';
-        $pick['started_at'] = $pick['started_at'] ?? gmdate('Y-m-d H:i:s');
+        $pick['started_at'] = $started;
         $this->saveJob($userId, (int) $pick['id'], [
             'status'     => 'running',
-            'started_at' => $pick['started_at'],
+            'started_at' => $started,
         ]);
 
         return $pick;
