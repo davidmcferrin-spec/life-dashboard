@@ -7,11 +7,15 @@ namespace Dashboard\Tests\Unit;
 use Dashboard\Api\V1\ApiRunner;
 use Dashboard\Api\V1\Scope;
 use Dashboard\Audit\AgentPresence;
+use Dashboard\DB\Database;
 use Dashboard\Project\KanbanBoard;
 use Dashboard\Project\ProjectHub;
 use Dashboard\Project\ProjectInput;
+use Dashboard\Settings\PreferenceService;
 use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\ValidationException;
+use Dashboard\Todo\TodoRepository;
+use Dashboard\Todo\TodoService;
 use PHPUnit\Framework\TestCase;
 
 final class ProjectHubTest extends TestCase
@@ -147,14 +151,116 @@ final class ProjectHubTest extends TestCase
             KanbanBoard::changes('active', true, 4, null)
         );
         self::assertSame(
-            ['status' => 'archived', 'project_id' => null],
+            ['status' => 'archived', 'project_id' => null, 'project' => null],
             KanbanBoard::changes('archived', true, null, null)
         );
+        self::assertSame(
+            ['status' => 'completed', 'project' => 'Notes'],
+            KanbanBoard::changes('done', false, null, null, 'Notes')
+        );
+        self::assertSame(
+            ['status' => 'open', 'project_id' => null, 'project' => 'Notes'],
+            KanbanBoard::changes('open', true, null, null, ' Notes ')
+        );
+        self::assertArrayNotHasKey('project_id', KanbanBoard::changes('open', false, null, null, 'Notes'));
         try {
             KanbanBoard::changes('later', false, null, null);
             self::fail('unknown status');
         } catch (ValidationException $e) {
             self::assertArrayHasKey('status', $e->fields());
         }
+    }
+
+    public function testUpdateItemRejectsAForeignProject(): void
+    {
+        $db = new TodoProjectMemory();
+        $db->projects[4] = 7;
+        $db->item = [
+            'id' => 9,
+            'list_id' => 1,
+            'list_owner_id' => 7,
+            'title' => 'Filed',
+            'status' => 'open',
+            'notes' => null,
+            'links_json' => null,
+            'assigned_to_user_id' => null,
+            'due_date' => null,
+            'priority' => null,
+            'project' => 'Notes',
+            'project_id' => null,
+            'sort_order' => 0,
+            'tags' => null,
+            'completed_at' => null,
+            'archived_at' => null,
+            'created_at' => '2026-12-17 18:00:00',
+        ];
+        $todos = new TodoService(new TodoRepository($db), new PreferenceService($db));
+
+        try {
+            $todos->updateItem(9, 7, ['project_id' => 15]);
+            self::fail('foreign project id');
+        } catch (ValidationException $e) {
+            self::assertSame('That project was not found.', $e->fields()['project_id']);
+        }
+        self::assertSame([], $db->writes);
+
+        try {
+            $todos->applyBoardMove(7, 9, ['status' => 'open', 'project_id' => 15]);
+            self::fail('board move must keep the field error');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('project_id', $e->fields());
+        }
+
+        $saved = $todos->updateItem(9, 7, ['project_id' => 4, 'project' => 'Hub']);
+        self::assertNotNull($saved);
+        self::assertCount(1, $db->writes);
+        self::assertContains(4, $db->writes[0]['params']);
+        self::assertStringContainsString('project_id', $db->writes[0]['sql']);
+    }
+}
+
+final class TodoProjectMemory extends Database
+{
+    public function __construct()
+    {
+    }
+
+    /** @var array<int, int> */
+    public array $projects = [];
+
+    /** @var array<string, mixed>|null */
+    public ?array $item = null;
+
+    /** @var list<array{sql: string, params: list<mixed>}> */
+    public array $writes = [];
+
+    public function tableExists(string $table): bool
+    {
+        return $table === 'projects';
+    }
+
+    public function fetchOne(string $sql, array $params = []): ?array
+    {
+        if (str_contains($sql, 'FROM projects')) {
+            $id = (int) $params[0];
+            $userId = (int) $params[1];
+
+            return ($this->projects[$id] ?? null) === $userId ? ['id' => $id] : null;
+        }
+        if (str_contains($sql, 'FROM user_todo_lists')) {
+            return ['id' => 1, 'user_id' => 7, 'name' => 'Work'];
+        }
+        if (str_contains($sql, 'FROM user_todo_items')) {
+            return $this->item;
+        }
+
+        return null;
+    }
+
+    public function execute(string $sql, array $params = []): int
+    {
+        $this->writes[] = ['sql' => $sql, 'params' => $params];
+
+        return 1;
     }
 }

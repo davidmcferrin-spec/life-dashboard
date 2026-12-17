@@ -432,6 +432,21 @@ final class TodoRepository
     /**
      * @return array<string, mixed>|null
      */
+    public function userOwnsProject(int $userId, int $projectId): bool
+    {
+        if ($projectId < 1 || !$this->db->tableExists('projects')) {
+            return false;
+        }
+
+        return $this->db->fetchOne(
+            'SELECT id FROM projects WHERE id = ? AND user_id = ?',
+            [$projectId, $userId]
+        ) !== null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
     public function findItemById(int $id): ?array
     {
         return $this->db->fetchOne(

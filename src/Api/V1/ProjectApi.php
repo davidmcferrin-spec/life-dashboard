@@ -138,12 +138,13 @@ final class ProjectApi
             $body['status'] ?? '',
             array_key_exists('project_id', $body),
             $body['project_id'] ?? null,
-            $sort
+            $sort,
+            array_key_exists('project', $body) ? $body['project'] : null
         );
-        if (array_key_exists('project_id', $changes)) {
+        if (array_key_exists('project_id', $changes) && $changes['project_id'] !== null) {
             $changes['project'] = $this->svc->projects->nameForAssignment(
                 $userId,
-                $changes['project_id'] !== null ? (int) $changes['project_id'] : null
+                (int) $changes['project_id']
             );
         }
 

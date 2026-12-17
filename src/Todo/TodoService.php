@@ -435,6 +435,8 @@ final class TodoService
         try {
             $this->ownedItem($userId, $itemId);
             $updated = $this->updateItem($itemId, $userId, $changes);
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\InvalidArgumentException $e) {
             if ($e->getMessage() === 'Task not found.') {
                 throw new NotFoundException('Task not found.');
@@ -495,6 +497,22 @@ final class TodoService
         }
 
         return $tag;
+    }
+
+    private function ownedProjectId(int $userId, mixed $projectId): ?int
+    {
+        if ($projectId === null || $projectId === '') {
+            return null;
+        }
+        if (is_bool($projectId) || is_array($projectId) || !is_numeric($projectId) || (int) $projectId != (float) $projectId || (int) $projectId < 1) {
+            throw ValidationException::withFields(['project_id' => 'Project id must be a positive number.']);
+        }
+        $id = (int) $projectId;
+        if (!$this->repo->userOwnsProject($userId, $id)) {
+            throw ValidationException::withFields(['project_id' => 'That project was not found.']);
+        }
+
+        return $id;
     }
 
     private function normalizeProject(mixed $raw): ?string
@@ -751,8 +769,7 @@ final class TodoService
             if (!$access->canWrite()) {
                 throw new \InvalidArgumentException('You do not have permission to set a project.');
             }
-            $projectId = $body['project_id'];
-            $update['project_id'] = $projectId === null || $projectId === '' ? null : (int) $projectId;
+            $update['project_id'] = $this->ownedProjectId($userId, $body['project_id']);
         }
 
         if (array_key_exists('sort_order', $body)) {

@@ -26,6 +26,53 @@ test('a card move names the status and only the project the drop asked for', () 
         status: 'archived',
         project_id: null,
     });
+    assert.deepEqual(board.movePayload('completed', 1, false, '', 'Notes'), {
+        status: 'completed',
+        sort_order: 1,
+        project: 'Notes',
+    });
+    assert.equal(Object.hasOwn(board.movePayload('open', null, false, '', 'Notes'), 'project_id'), false);
+});
+
+test('a legacy project lane keeps its name and does not clear the pointer', () => {
+    const html = board.boardHtml({
+        lanes: [
+            {
+                key: 'name:notes',
+                label: 'Notes',
+                project_id: null,
+                columns: [
+                    { status: 'open', label: 'Open', items: [{ id: 4, title: 'Filed', status: 'open', project: 'Notes' }] },
+                    { status: 'completed', label: 'Done', items: [] },
+                    { status: 'archived', label: 'Archived', items: [] },
+                ],
+            },
+            {
+                key: 'none',
+                label: 'Unassigned',
+                project_id: null,
+                columns: [
+                    { status: 'open', label: 'Open', items: [] },
+                    { status: 'completed', label: 'Done', items: [] },
+                    { status: 'archived', label: 'Archived', items: [] },
+                ],
+            },
+            {
+                key: 'id:4',
+                label: 'Hub',
+                project_id: 4,
+                columns: [
+                    { status: 'open', label: 'Open', items: [] },
+                    { status: 'completed', label: 'Done', items: [] },
+                    { status: 'archived', label: 'Archived', items: [] },
+                ],
+            },
+        ],
+    });
+    assert.match(html, /data-project-touched="0" data-project-name="Notes"/);
+    assert.match(html, /data-project-id="" data-project-touched="1" data-project-name=""/);
+    assert.match(html, /data-project-id="4" data-project-touched="1" data-project-name=""/);
+    assert.doesNotMatch(html, /data-project-name="Notes"[^>]*data-project-touched="1"/);
 });
 
 test('lanes and columns render the same tasks', () => {

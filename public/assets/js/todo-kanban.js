@@ -31,13 +31,15 @@
         return view === 'board';
     }
 
-    function movePayload(status, sortOrder, projectTouched, projectId) {
+    function movePayload(status, sortOrder, projectTouched, projectId, projectName) {
         const body = { status: status };
         if (sortOrder != null && sortOrder !== '') {
             body.sort_order = Number(sortOrder);
         }
         if (projectTouched) {
             body.project_id = projectId == null || projectId === '' ? null : Number(projectId);
+        } else if (projectName) {
+            body.project = String(projectName);
         }
         return body;
     }
@@ -99,11 +101,29 @@
             + '</select></label></div></article>';
     }
 
+    function laneAssignment(lane) {
+        const key = lane && lane.key ? String(lane.key) : '';
+        if (key === 'none' || key.indexOf('id:') === 0) {
+            return {
+                touched: true,
+                projectId: lane && lane.project_id != null ? String(lane.project_id) : '',
+                projectName: '',
+            };
+        }
+        if (key.indexOf('name:') === 0) {
+            return {
+                touched: false,
+                projectId: '',
+                projectName: lane && lane.label ? String(lane.label) : '',
+            };
+        }
+        return { touched: false, projectId: '', projectName: '' };
+    }
+
     function columnHtml(column, lane) {
         const cards = (column.items || []).map(cardHtml).join('');
-        const projectId = lane && lane.project_id != null ? String(lane.project_id) : '';
-        const touched = lane && lane.key && lane.key !== 'all' ? '1' : '0';
-        return '<section class="kanban-column" data-status="' + esc(column.status) + '" data-project-id="' + esc(projectId) + '" data-project-touched="' + touched + '">'
+        const assignment = laneAssignment(lane);
+        return '<section class="kanban-column" data-status="' + esc(column.status) + '" data-project-id="' + esc(assignment.projectId) + '" data-project-touched="' + (assignment.touched ? '1' : '0') + '" data-project-name="' + esc(assignment.projectName) + '">'
             + '<h2>' + esc(column.label || LABELS[column.status] || column.status) + '</h2>'
             + '<div class="kanban-list">' + (cards || '<p class="board-empty mono text-xs">Empty</p>') + '</div>'
             + '</section>';
@@ -186,7 +206,8 @@
                     column.getAttribute('data-status'),
                     cards.length,
                     column.getAttribute('data-project-touched') === '1',
-                    column.getAttribute('data-project-id')
+                    column.getAttribute('data-project-id'),
+                    column.getAttribute('data-project-name')
                 ));
             });
         });

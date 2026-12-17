@@ -51,12 +51,14 @@ final class KanbanBoard
     }
 
     /**
-     * Field map for TodoService::updateItem. project_id null clears the pointer
-     * when the caller sent the key.
+     * Field map for TodoService::updateItem.
+     * A real project id replaces the project text with the hub name later.
+     * Null project_id clears the text unless a legacy name was sent with it.
+     * A legacy name on its own leaves project_id alone.
      *
      * @return array<string, mixed>
      */
-    public static function changes(mixed $status, bool $projectTouched, mixed $projectId, mixed $sort): array
+    public static function changes(mixed $status, bool $projectTouched, mixed $projectId, mixed $sort, mixed $project = null): array
     {
         $out = ['status' => self::status($status)];
         $order = self::sortOrder($sort);
@@ -65,6 +67,12 @@ final class KanbanBoard
         }
         if ($projectTouched) {
             $out['project_id'] = self::projectId($projectId);
+        }
+        $name = self::legacyName($project);
+        if ($name !== null && (!array_key_exists('project_id', $out) || $out['project_id'] === null)) {
+            $out['project'] = $name;
+        } elseif (array_key_exists('project_id', $out) && $out['project_id'] === null) {
+            $out['project'] = null;
         }
 
         return $out;
@@ -159,6 +167,25 @@ final class KanbanBoard
         $name = trim((string) ($item['project'] ?? ''));
 
         return $name !== '' ? $name : 'Unassigned';
+    }
+
+    private static function legacyName(mixed $raw): ?string
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        if (!is_string($raw) && !is_numeric($raw)) {
+            throw ValidationException::withFields(['project' => 'Project name must be text.']);
+        }
+        $name = trim((string) $raw);
+        if ($name === '') {
+            return null;
+        }
+        if (mb_strlen($name) > 120) {
+            throw ValidationException::withFields(['project' => 'Project must be at most 120 characters.']);
+        }
+
+        return $name;
     }
 
     public static function projectId(mixed $raw): ?int
