@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Tests\Integration;
 
 use Dashboard\Audit\AuditLog;
+use Dashboard\Config;
 use Dashboard\Knowledge\PageService;
 use Dashboard\Support\ConflictException;
 use Dashboard\Support\ValidationException;
@@ -208,5 +209,64 @@ final class VaultPagesTest extends PgsqlTestCase
 
         $replaced = $this->pages->update($this->user, $id, ['body' => 'whole body']);
         self::assertSame('whole body', $replaced['body']);
+    }
+
+    public function testChangelogArchiveMovesOlderDatesOnlyWhenConfirmed(): void
+    {
+        Config::overlay('APP_SECRET', 'test-archive-plan-secret');
+        try {
+            $folder = $this->pages->createFolder($this->user, 'Vault', null);
+            $page = $this->pages->create($this->user, [
+                'title'     => 'Week log',
+                'folder_id' => $folder['id'],
+                'body'      => "# Week log\n\nIntro.\n\n## 2026-12-20\n\n- new\n\n## 2026-12-10\n\n- old\n\n## Notes\n\nkeep\n",
+            ]);
+            $id = (int) $page['id'];
+            $preview = $this->pages->changelogArchive($this->user, [
+                'page_id' => $id,
+                'before'  => '2026-12-15',
+            ], 'ai', 'changelog_archive', 'Ada');
+            self::assertTrue($preview['dry_run']);
+            self::assertSame(['2026-12-10'], $preview['headings']);
+            self::assertStringContainsString('## 2026-12-10', (string) $this->pages->get($this->user, $id)['body']);
+
+            $this->pages->append($this->user, ['page_id' => $id, 'text' => '- bump'], 'ai', 'append_page', 'Ada');
+            $stale = $this->pages->changelogArchive($this->user, [
+                'page_id'    => $id,
+                'before'     => '2026-12-15',
+                'confirm'    => true,
+                'plan_token' => $preview['plan_token'],
+            ], 'ai', 'changelog_archive', 'Ada');
+            self::assertTrue($stale['skipped']);
+            self::assertSame('version_changed', $stale['reason']);
+            self::assertStringContainsString('## 2026-12-10', (string) $this->pages->get($this->user, $id)['body']);
+
+            $again = $this->pages->changelogArchive($this->user, [
+                'page_id' => $id,
+                'before'  => '2026-12-15',
+            ], 'ai', 'changelog_archive', 'Ada');
+            $moved = $this->pages->changelogArchive($this->user, [
+                'page_id'    => $id,
+                'before'     => '2026-12-15',
+                'confirm'    => true,
+                'plan_token' => $again['plan_token'],
+            ], 'ai', 'changelog_archive', 'Ada');
+            self::assertTrue($moved['applied']);
+            $kept = $this->pages->get($this->user, $id);
+            self::assertStringContainsString('## 2026-12-20', (string) $kept['body']);
+            self::assertStringContainsString('## Notes', (string) $kept['body']);
+            self::assertStringNotContainsString('## 2026-12-10', (string) $kept['body']);
+            $archive = $this->pages->get($this->user, (int) $moved['archive_id']);
+            self::assertSame(PageService::ARCHIVE_TITLE, $archive['title']);
+            self::assertSame($kept['folder_id'], $archive['folder_id']);
+            self::assertStringContainsString('- old', (string) $archive['body']);
+            $audit = $this->db->fetchOne(
+                "SELECT action FROM audit_events WHERE user_id = ? AND action = 'page.changelog_archive'",
+                [$this->user]
+            );
+            self::assertNotNull($audit);
+        } finally {
+            Config::overlay('APP_SECRET', null);
+        }
     }
 }

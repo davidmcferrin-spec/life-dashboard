@@ -42,6 +42,13 @@ def test_append_page_options_and_changelog_resolve():
     method, path, body = resolve("changelog_add", {"bot": "Ada", "folder": "Vault", "text": "added a heading"})
     assert (method, path) == ("POST", "/api/v1/pages/changelog")
     assert body == {"bot": "Ada", "folder": "Vault", "text": "added a heading"}
+    method, path, body = resolve("changelog_archive", {"before": "2026-12-01"})
+    assert (method, path, body) == ("POST", "/api/v1/pages/changelog-archive", {"before": "2026-12-01"})
+    assert "confirm" not in body
+    method, path, body = resolve("changelog_archive", {"before": "2026-12-01", "confirm": True, "plan_token": "plan.sig", "page_id": 91})
+    assert body["confirm"] is True
+    assert body["plan_token"] == "plan.sig"
+    assert "does not run by itself" in described["changelog_archive"]
     method, path, body = resolve("get_page_meta", {"page_id": 91})
     assert method == "GET"
     assert path == "/api/v1/pages/meta?page_id=91"

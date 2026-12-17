@@ -28,6 +28,17 @@ final class PageWriteToolsTest extends TestCase
         self::assertStringContainsString("## 2026-12-10\n\n- oldest\n\n## 2026-12-01\n\n- tail", $older['body']);
     }
 
+    public function testNewDateHeadingGoesAfterTheIntro(): void
+    {
+        $body = "# Notes\n\nIntro.\n\n## Log\n\nstay\n";
+        $added = PagePatch::appendUnder($body, '- day', '2026-12-17', null, 'end', true, false);
+        self::assertStringContainsString("Intro.\n\n## 2026-12-17\n\n- day\n\n## Log\n\nstay", $added['body']);
+        self::assertLessThan(strpos($added['body'], '## Log'), strpos($added['body'], '## 2026-12-17'));
+
+        $untitled = PagePatch::appendUnder("Intro.\n\n## Log\n\nstay\n", '- day', '2026-12-17', null, 'end', true, false);
+        self::assertStringStartsWith("Intro.\n\n## 2026-12-17\n\n- day\n\n## Log", $untitled['body']);
+    }
+
     public function testNonDateHeadingIsCreatedAtTheEnd(): void
     {
         $body = "# Notes\n\nIntro.\n\n## Log\n\nstay\n";
@@ -121,6 +132,8 @@ final class PageWriteToolsTest extends TestCase
         PageService::guardFullReplace(91, 'append_page', []);
         PageService::guardFullReplace(4, 'write_page', []);
         PageService::guardFullReplace(91, 'write_page', ['expected_version' => 3]);
+        PageService::guardFullReplace(91, null, [], 'user');
+        PageService::guardFullReplace(91, null, ['expected_version' => 2], 'ai');
         try {
             PageService::guardFullReplace(91, 'write_page', []);
             self::fail('page 91 write_page needs expected_version');
@@ -133,6 +146,41 @@ final class PageWriteToolsTest extends TestCase
         } catch (ValidationException $e) {
             self::assertStringContainsString('append-only', $e->getMessage());
         }
+        try {
+            PageService::guardFullReplace(91, null, ['body' => 'whole'], 'ai');
+            self::fail('a bearer update with no tool header still needs expected_version');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('expected_version', $e->getMessage());
+        }
+        try {
+            PageService::guardFullReplace(91, 'patch_page', ['body' => 'whole'], 'ai');
+            self::fail('a bearer update is refused whatever the tool header');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('expected_version', $e->getMessage());
+        }
+    }
+
+    public function testArchiveMovesOnlyOlderDateSections(): void
+    {
+        $body = "# Vault Changelog\n\nIntro.\n\n## 2026-12-20\n\n- new\n\n## 2026-12-10\n\n- old\n\n## 2026-12-10\n\n- again\n\n## Notes\n\nkeep\n\n## 2026-12-01\n\n- older\n";
+        $split = PagePatch::takeOlderDates($body, '2026-12-15');
+        self::assertSame(['2026-12-10', '2026-12-10', '2026-12-01'], $split['headings']);
+        self::assertStringContainsString('## 2026-12-20', $split['kept']);
+        self::assertStringContainsString('## Notes', $split['kept']);
+        self::assertStringContainsString('keep', $split['kept']);
+        self::assertStringNotContainsString('## 2026-12-10', $split['kept']);
+        self::assertStringNotContainsString('## 2026-12-01', $split['kept']);
+        $archive = PagePatch::insertMovedDates("# Vault Changelog archive\n\nWeeks that left the changelog.\n", $split['sections']);
+        self::assertLessThan(strpos($archive, '## 2026-12-01'), strpos($archive, '## 2026-12-10'));
+        self::assertStringContainsString('- older', $archive);
+        self::assertStringContainsString('- again', $archive);
+
+        $secret = 'test-archive-plan-secret';
+        $token = PagePatch::signArchive(91, '2026-12-15', 4, $split['headings'], $secret);
+        self::assertSame(
+            ['page_id' => 91, 'before' => '2026-12-15', 'version' => 4, 'headings' => $split['headings']],
+            PagePatch::openArchive($token, $secret)
+        );
     }
 
     public function testLintFlagsIndCorruptionAndNullLinks(): void

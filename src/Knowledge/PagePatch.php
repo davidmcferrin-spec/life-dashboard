@@ -207,6 +207,207 @@ final class PagePatch
     }
 
     /**
+     * Date sections strictly older than $before, newest first.
+     * A duplicate or out-of-order heading moves only when its own date is older.
+     * A date nested inside a section already being moved stays inside that section.
+     *
+     * @return array{kept: string, headings: list<string>, sections: list<string>}
+     */
+    public static function takeOlderDates(string $body, string $before): array
+    {
+        if (!self::isDateHeading($before)) {
+            throw ValidationException::withFields(['before' => 'before must be YYYY-MM-DD.']);
+        }
+        $picked = [];
+        foreach (self::sections($body) as $section) {
+            if (!self::isDateHeading($section['text']) || $section['text'] >= $before) {
+                continue;
+            }
+            $picked[] = $section;
+        }
+        $top = [];
+        foreach ($picked as $section) {
+            $nested = false;
+            foreach ($picked as $other) {
+                if ($other['start'] < $section['start'] && $section['start'] < $other['end']) {
+                    $nested = true;
+                    break;
+                }
+            }
+            if (!$nested) {
+                $top[] = $section;
+            }
+        }
+        $moved = [];
+        foreach ($top as $section) {
+            $moved[] = [
+                'heading' => $section['text'],
+                'start'   => $section['start'],
+                'text'    => substr($body, $section['start'], $section['end'] - $section['start']),
+            ];
+        }
+        usort($moved, static function (array $a, array $b): int {
+            if ($a['heading'] === $b['heading']) {
+                return $a['start'] <=> $b['start'];
+            }
+            return $b['heading'] <=> $a['heading'];
+        });
+        $cuts = $top;
+        usort($cuts, static fn (array $a, array $b): int => $b['start'] <=> $a['start']);
+        $kept = $body;
+        foreach ($cuts as $section) {
+            $kept = self::joinGap(
+                substr($kept, 0, $section['start']),
+                substr($kept, $section['end'])
+            );
+        }
+        return [
+            'kept'     => $kept,
+            'headings' => array_map(static fn (array $row): string => $row['heading'], $moved),
+            'sections' => array_map(static fn (array $row): string => $row['text'], $moved),
+        ];
+    }
+
+    /**
+     * @param list<string> $sections newest first, each starting with its date heading
+     */
+    public static function insertMovedDates(string $body, array $sections): string
+    {
+        foreach (array_reverse($sections) as $section) {
+            $text = trim($section, "\n");
+            if ($text === '') {
+                continue;
+            }
+            $line = strtok($text, "\n");
+            $label = self::cleanHeading(is_string($line) ? $line : '');
+            if (!self::isDateHeading($label)) {
+                $body = self::insertBlock($body, strlen($body), $text);
+                continue;
+            }
+            $parsed = self::sections($body);
+            $dates = [];
+            foreach ($parsed as $existing) {
+                if (self::isDateHeading($existing['text'])) {
+                    $dates[] = $existing;
+                }
+            }
+            $body = self::insertBlock($body, self::dateInsertAt($body, $parsed, $dates, $label), $text);
+        }
+        return $body;
+    }
+
+    /**
+     * @param list<string> $headings
+     */
+    public static function signArchive(int $pageId, string $before, int $version, array $headings, string $secret): string
+    {
+        $json = json_encode([
+            'v'        => 1,
+            'kind'     => 'changelog_archive',
+            'page_id'  => $pageId,
+            'before'   => $before,
+            'version'  => $version,
+            'headings' => array_values($headings),
+        ], JSON_THROW_ON_ERROR);
+        $payload = self::tokenPart($json);
+        return $payload . '.' . self::tokenPart(hash_hmac('sha256', $payload, self::archiveKey($secret), true));
+    }
+
+    /**
+     * @return array{page_id: int, before: string, version: int, headings: list<string>}
+     */
+    public static function openArchive(string $token, string $secret): array
+    {
+        $parts = explode('.', $token, 2);
+        if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
+            throw ValidationException::withFields(['plan_token' => 'plan_token does not match this archive preview. Nothing was written.']);
+        }
+        $expected = self::tokenPart(hash_hmac('sha256', $parts[0], self::archiveKey($secret), true));
+        if (!hash_equals($expected, $parts[1])) {
+            throw ValidationException::withFields(['plan_token' => 'plan_token does not match this archive preview. Nothing was written.']);
+        }
+        $json = self::tokenOpen($parts[0]);
+        try {
+            $data = json_decode((string) $json, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            $data = null;
+        }
+        if (!is_array($data) || ($data['kind'] ?? '') !== 'changelog_archive' || !is_array($data['headings'] ?? null)) {
+            throw ValidationException::withFields(['plan_token' => 'plan_token does not match this archive preview. Nothing was written.']);
+        }
+        $headings = [];
+        foreach ($data['headings'] as $heading) {
+            if (!is_string($heading)) {
+                throw ValidationException::withFields(['plan_token' => 'plan_token does not match this archive preview. Nothing was written.']);
+            }
+            $headings[] = $heading;
+        }
+        return [
+            'page_id'  => (int) ($data['page_id'] ?? 0),
+            'before'   => (string) ($data['before'] ?? ''),
+            'version'  => (int) ($data['version'] ?? 0),
+            'headings' => $headings,
+        ];
+    }
+
+    private static function archiveKey(string $secret): string
+    {
+        if (strlen($secret) < 16) {
+            throw new \RuntimeException('APP_SECRET must be set (>= 16 chars) to sign a changelog archive plan.');
+        }
+        return hash_hmac('sha256', 'lifedash.changelog_archive.v1', $secret, true);
+    }
+
+    private static function tokenPart(string $raw): string
+    {
+        return rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
+    }
+
+    private static function tokenOpen(string $value): ?string
+    {
+        $pad = strlen($value) % 4;
+        if ($pad !== 0) {
+            $value .= str_repeat('=', 4 - $pad);
+        }
+        $raw = base64_decode(strtr($value, '-_', '+/'), true);
+        return is_string($raw) ? $raw : null;
+    }
+
+    private static function joinGap(string $before, string $after): string
+    {
+        $before = rtrim($before, "\r\n");
+        $after = ltrim($after, "\r\n");
+        if ($before === '') {
+            return $after === '' ? '' : $after . (str_ends_with($after, "\n") ? '' : "\n");
+        }
+        if ($after === '') {
+            return $before . "\n";
+        }
+        $joined = $before . "\n\n" . $after;
+        return str_ends_with($joined, "\n") ? $joined : $joined . "\n";
+    }
+
+    private static function insertBlock(string $body, int $at, string $block): string
+    {
+        $block = trim($block, "\n");
+        $before = rtrim(substr($body, 0, $at), "\r\n");
+        $after = ltrim(substr($body, $at), "\r\n");
+        $chunks = [];
+        if ($before !== '') {
+            $chunks[] = $before;
+        }
+        $chunks[] = $block;
+        if ($after !== '') {
+            $chunks[] = $after;
+        }
+        $joined = implode("\n\n", $chunks);
+        if ($after === '' || str_ends_with($body, "\n")) {
+            $joined .= "\n";
+        }
+        return $joined;
+    }
+
+    /**
      * Byte range of one markdown section, including its heading line.
      * Headings inside fenced code are not sections.
      *
@@ -391,10 +592,18 @@ final class PagePatch
         if ($dates !== []) {
             return $dates[count($dates) - 1]['end'];
         }
+        // An H1 section runs to the next H1, so its end is not the intro.
+        // The new date goes after the title and intro, before the next heading.
         foreach ($sections as $section) {
-            if ($section['level'] === 1) {
-                return $section['end'];
+            if ($section['level'] !== 1) {
+                continue;
             }
+            foreach ($sections as $next) {
+                if ($next['start'] > $section['start']) {
+                    return $next['start'];
+                }
+            }
+            return strlen($body);
         }
         if ($sections !== []) {
             return $sections[0]['start'];

@@ -23,8 +23,10 @@ final class PageService
     public const KINDS = ['note', 'daily', 'project', 'reference', 'review'];
     public const MAX_BODY = 200000;
 
-    /** Vault Changelog. write_page on this id needs expected_version. append_page and patch_page do not. */
+    /** Vault Changelog. A bearer full replace of this id needs expected_version. append_page and patch_page do not. */
     public const CHANGELOG_PAGE_ID = 91;
+
+    public const ARCHIVE_TITLE = 'Vault Changelog archive';
 
     public function __construct(
         private readonly Database $db,
@@ -310,7 +312,7 @@ final class PageService
      */
     public function update(int $userId, int $id, array $input, string $actor = 'user', ?string $tool = null, ?string $editor = null): array
     {
-        self::guardFullReplace($id, $tool, $input);
+        self::guardFullReplace($id, $tool, $input, $actor);
         $checked = $this->expectation($input);
         $run = function () use ($userId, $id, $input, $actor, $tool, $editor, $checked): array {
             if ($checked !== null) {
@@ -632,21 +634,28 @@ final class PageService
             $this->optionalString($input, 'title'),
             $this->optionalString($input, 'slug')
         );
+        $id = (int) $page['id'];
         $allow = self::inputFlag($input, 'allow_escaped_newlines', false);
-        $source = PagePatch::touchUpdated((string) $page['body'], Clock::fromConfig()->today());
-        $body = PagePatch::apply(
-            $source,
-            (string) ($input['mode'] ?? ''),
-            (string) ($input['text'] ?? ''),
-            isset($input['heading']) ? (string) $input['heading'] : null,
-            isset($input['position']) ? (string) $input['position'] : 'end',
-            $allow
-        );
-        $saved = $this->update($userId, (int) $page['id'], ['body' => $body], $actor, $tool, $editor);
-        if (!self::inputFlag($input, 'return_body', true)) {
-            return $this->slimWrite($saved, trim((string) ($input['text'] ?? '')));
+        $mode = (string) ($input['mode'] ?? '');
+        $text = (string) ($input['text'] ?? '');
+        $heading = isset($input['heading']) ? (string) $input['heading'] : null;
+        $position = isset($input['position']) ? (string) $input['position'] : 'end';
+        $today = Clock::fromConfig()->today();
+        $saved = $this->db->transaction(function () use ($userId, $id, $allow, $mode, $text, $heading, $position, $today, $actor, $tool, $editor): array {
+            $locked = $this->lockPage($userId, $id);
+            $source = PagePatch::touchUpdated((string) $locked['body'], $today);
+            $body = PagePatch::apply($source, $mode, $text, $heading, $position, $allow);
+            return $this->commitUpdate($userId, $id, ['body' => $body], $actor, $tool, $editor, false);
+        });
+        if ($saved['changed']) {
+            $fresh = $saved['page'];
+            $this->maybeEmbed($userId, (int) $fresh['id'], (string) $fresh['title'], (string) $fresh['body']);
         }
-        return $saved;
+        $written = $this->withLint($saved['page']);
+        if (!self::inputFlag($input, 'return_body', true)) {
+            return $this->slimWrite($written, trim($text));
+        }
+        return $written;
     }
 
     /**
@@ -739,6 +748,131 @@ final class PageService
             'return_body'    => array_key_exists('return_body', $input) ? $input['return_body'] : false,
         ];
         return $this->append($userId, $append, $actor, $tool ?? 'changelog_add', $editor);
+    }
+
+    /**
+     * Move date sections older than $before off the changelog. Preview unless confirm and plan_token match.
+     * A changed version skips the write. This does not run on its own.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function changelogArchive(int $userId, array $input, string $actor = 'user', ?string $tool = null, ?string $editor = null): array
+    {
+        $before = trim((string) ($input['before'] ?? ''));
+        $pageId = self::CHANGELOG_PAGE_ID;
+        if (array_key_exists('page_id', $input) && $input['page_id'] !== null && $input['page_id'] !== '') {
+            $pageId = $this->optionalPageId($input) ?? self::CHANGELOG_PAGE_ID;
+        }
+        $source = $this->db->fetchOne(
+            'SELECT id, body, folder_id FROM pages WHERE id = ? AND user_id = ?',
+            [$pageId, $userId]
+        );
+        if ($source === null) {
+            throw new NotFoundException('Page not found.');
+        }
+        $split = PagePatch::takeOlderDates((string) $source['body'], $before);
+        if ($split['headings'] === []) {
+            throw ValidationException::withFields(['before' => 'Nothing older than that date. Nothing was written.']);
+        }
+        $version = $this->currentVersion($pageId);
+        $token = PagePatch::signArchive($pageId, $before, $version, $split['headings'], $this->planSecret());
+        if (!self::inputFlag($input, 'confirm', false)) {
+            return [
+                'dry_run'    => true,
+                'page_id'    => $pageId,
+                'before'     => $before,
+                'version'    => $version,
+                'headings'   => $split['headings'],
+                'plan_token' => $token,
+            ];
+        }
+        $given = trim((string) ($input['plan_token'] ?? ''));
+        if ($given === '') {
+            throw ValidationException::withFields(['plan_token' => 'plan_token from the preview is required. Nothing was written.']);
+        }
+        $plan = PagePatch::openArchive($given, $this->planSecret());
+        if ($plan['page_id'] !== $pageId || $plan['before'] !== $before) {
+            throw ValidationException::withFields(['plan_token' => 'plan_token does not match this archive. Nothing was written.']);
+        }
+        $outcome = $this->db->transaction(function () use ($userId, $pageId, $before, $plan, $actor, $tool, $editor): array {
+            $archiveRow = $this->db->fetchOne(
+                'SELECT id FROM pages WHERE user_id = ? AND archived_at IS NULL AND lower(title) = lower(?)',
+                [$userId, self::ARCHIVE_TITLE]
+            );
+            $ids = [$pageId];
+            if ($archiveRow !== null) {
+                $ids[] = (int) $archiveRow['id'];
+            }
+            sort($ids);
+            $locked = [];
+            foreach ($ids as $id) {
+                $locked[$id] = $this->lockPage($userId, $id);
+            }
+            $version = $this->currentVersion($pageId);
+            if ($version !== $plan['version']) {
+                return ['skipped' => true, 'reason' => 'version_changed', 'version' => $version];
+            }
+            $fresh = PagePatch::takeOlderDates((string) $locked[$pageId]['body'], $before);
+            if ($fresh['headings'] !== $plan['headings']) {
+                return ['skipped' => true, 'reason' => 'version_changed', 'version' => $version];
+            }
+            $folderId = $this->nullableInt($locked[$pageId]['folder_id'] ?? null);
+            if ($archiveRow === null) {
+                $created = $this->create($userId, [
+                    'title'     => self::ARCHIVE_TITLE,
+                    'body'      => "# " . self::ARCHIVE_TITLE . "\n\nWeeks that left the changelog.\n",
+                    'folder_id' => $folderId,
+                ], $actor, $tool, $editor);
+                $archiveId = (int) $created['id'];
+                $archiveBody = (string) $created['body'];
+            } else {
+                $archiveId = (int) $archiveRow['id'];
+                $archiveBody = (string) $locked[$archiveId]['body'];
+            }
+            $archiveBody = PagePatch::insertMovedDates($archiveBody, $fresh['sections']);
+            $kept = $this->commitUpdate($userId, $pageId, ['body' => $fresh['kept']], $actor, $tool, $editor, false, false);
+            $archived = $this->commitUpdate($userId, $archiveId, ['body' => $archiveBody], $actor, $tool, $editor, false, false);
+            return [
+                'skipped'       => false,
+                'archive_id'    => $archiveId,
+                'version'       => (int) $kept['page']['version'],
+                'headings'      => $fresh['headings'],
+                'archive_url'   => (string) $archived['page']['url'],
+                'source_title'  => (string) $kept['page']['title'],
+                'source_body'   => (string) $kept['page']['body'],
+                'archive_title' => (string) $archived['page']['title'],
+                'archive_body'  => (string) $archived['page']['body'],
+            ];
+        });
+        if ($outcome['skipped'] === true) {
+            return [
+                'applied'  => false,
+                'skipped'  => true,
+                'reason'   => (string) $outcome['reason'],
+                'page_id'  => $pageId,
+                'version'  => (int) $outcome['version'],
+                'headings' => $split['headings'],
+            ];
+        }
+        $this->audit->record($userId, $actor, $tool, 'page.changelog_archive', 'page:' . $pageId, [
+            'before'     => $before,
+            'headings'   => $outcome['headings'],
+            'archive_id' => $outcome['archive_id'],
+            'pages'      => 2,
+        ]);
+        $this->maybeEmbed($userId, $pageId, (string) $outcome['source_title'], (string) $outcome['source_body']);
+        $this->maybeEmbed($userId, (int) $outcome['archive_id'], (string) $outcome['archive_title'], (string) $outcome['archive_body']);
+        return [
+            'applied'     => true,
+            'dry_run'     => false,
+            'page_id'     => $pageId,
+            'archive_id'  => $outcome['archive_id'],
+            'archive_url' => $outcome['archive_url'],
+            'version'     => $outcome['version'],
+            'headings'    => $outcome['headings'],
+            'url'         => PageUrl::forId($pageId),
+        ];
     }
 
     /**
@@ -2201,17 +2335,18 @@ final class PageService
     }
 
     /**
-     * Page 91 is the changelog. A full replace from write_page needs expected_version.
-     * append_page and patch_page do not, so a bot can still add a line.
+     * A bearer call can post the update route with any tool header, including none.
+     * The browser session stays actor user and can still save. patch_page does not come through here.
      *
      * @param array<string, mixed> $input
      */
-    public static function guardFullReplace(int $id, ?string $tool, array $input): void
+    public static function guardFullReplace(int $id, ?string $tool, array $input, string $actor = 'user'): void
     {
         if ($id !== self::CHANGELOG_PAGE_ID) {
             return;
         }
-        if ($tool !== 'write_page' && $tool !== 'dashboard') {
+        $agent = $actor === 'ai' || $tool === 'write_page' || $tool === 'dashboard';
+        if (!$agent) {
             return;
         }
         $raw = $input['expected_version'] ?? null;

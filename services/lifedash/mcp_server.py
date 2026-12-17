@@ -663,6 +663,29 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "changelog_archive",
+        "description": (
+            "Move date sections on page 91 that are older than before (YYYY-MM-DD) onto Vault Changelog archive. "
+            "confirm defaults to false and only previews the headings plus a plan_token. "
+            "Nothing is written unless confirm is true and plan_token is the one from that preview. "
+            "A page whose version changed since the preview is skipped. "
+            "Duplicate or out-of-order headings move only when their own date is older than before. "
+            "The archive page is created in the same folder if it does not exist. "
+            "This tool does not run by itself. page_id overrides 91. Requires pages:write."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "before": {"type": "string"},
+                "confirm": {"type": "boolean"},
+                "plan_token": {"type": "string"},
+                "page_id": {"type": "integer"},
+            },
+            "required": ["before"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "patch_page",
         "description": (
             "Change a vault page without sending the whole body, and save a revision so history and diff still work. "
@@ -3421,6 +3444,21 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         if "return_body" in args:
             body["return_body"] = _strict_bool(args["return_body"], "return_body")
         return "POST", "/api/v1/pages/changelog", body
+    if name == "changelog_archive":
+        before = args.get("before")
+        if not isinstance(before, str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", before.strip()) is None:
+            raise ValueError("before must be YYYY-MM-DD.")
+        body = {"before": before.strip()}
+        if "confirm" in args:
+            body["confirm"] = _strict_bool(args["confirm"], "confirm")
+        if isinstance(args.get("plan_token"), str) and args["plan_token"].strip() != "":
+            body["plan_token"] = args["plan_token"].strip()
+        if args.get("page_id") not in (None, ""):
+            page_id = args["page_id"]
+            if isinstance(page_id, bool) or not isinstance(page_id, int) or page_id < 1:
+                raise ValueError("page_id must be a positive id.")
+            body["page_id"] = page_id
+        return "POST", "/api/v1/pages/changelog-archive", body
     if name == "patch_page":
         return "POST", "/api/v1/pages/patch", _patch_body(args)
     if name == "vault_find_replace":

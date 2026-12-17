@@ -19,6 +19,7 @@ VAULT_TOOLS = (
     "list_changed_pages",
     "get_page_meta",
     "changelog_add",
+    "changelog_archive",
 )
 
 

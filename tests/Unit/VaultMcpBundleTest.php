@@ -128,6 +128,7 @@ final class VaultMcpBundleTest extends TestCase
         self::assertSame('pages:write', Scope::forPath('/api/v1/pages/append', true));
         self::assertSame('pages:read', Scope::forPath('/api/v1/pages/meta', false));
         self::assertSame('pages:write', Scope::forPath('/api/v1/pages/changelog', true));
+        self::assertSame('pages:write', Scope::forPath('/api/v1/pages/changelog-archive', true));
         self::assertSame('wakehub:read', Scope::forPath('/api/v1/wakehub/devices', false));
         self::assertSame('wakehub:write', Scope::forPath('/api/v1/wakehub/devices/3/wake', true));
         self::assertSame('wakehub:write', Scope::forPath('/api/v1/wakehub/devices/3/power', true));
@@ -154,6 +155,7 @@ final class VaultMcpBundleTest extends TestCase
             'last_editor',
             'get_page_meta',
             'changelog_add',
+            'changelog_archive',
             'create_heading',
             'return_body',
             'suggested_folder',

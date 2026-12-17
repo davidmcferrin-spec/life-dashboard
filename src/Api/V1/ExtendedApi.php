@@ -356,6 +356,10 @@ final class ExtendedApi
             }
             return ['page' => $saved];
         }, 200, true));
+        $r->post('/api/v1/pages/changelog-archive', fn () => $this->run(function (int $u): array {
+            $actor = $this->runner->actor();
+            return $this->svc->pages->changelogArchive($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName());
+        }, 200, true));
         $r->post('/api/v1/pages/archive', fn () => $this->run(function (int $u): array {
             $actor = $this->runner->actor();
             return ['page' => $this->svc->pages->archiveIdentified($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName())];
