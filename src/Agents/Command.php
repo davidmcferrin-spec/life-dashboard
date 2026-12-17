@@ -182,6 +182,66 @@ final class Command
         return $env;
     }
 
+    /**
+     * CLI php for the detached worker. Under PHP-FPM, PHP_BINARY is php-fpm,
+     * and that binary does not run -r. Never return a basename that contains fpm.
+     *
+     * @param list<string>|null $candidates
+     * @param null|callable(string): bool $usable
+     */
+    public static function cliBinary(?array $candidates = null, ?callable $usable = null): string
+    {
+        $usable ??= static fn (string $path): bool => is_file($path) && is_executable($path);
+        foreach ($candidates ?? self::cliCandidates() as $path) {
+            if (!self::isCliPhp($path) || !$usable($path)) {
+                continue;
+            }
+
+            return $path;
+        }
+
+        throw new \RuntimeException('Could not start the OpenCode worker.');
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function cliCandidates(?string $sapi = null, ?string $own = null, ?string $bindir = null): array
+    {
+        $sapi ??= PHP_SAPI;
+        $own ??= PHP_BINARY;
+        $bindir ??= \PHP_BINDIR;
+        $list = [];
+        if ($sapi === 'cli' && self::isCliPhp($own)) {
+            $list[] = $own;
+        }
+        if ($bindir !== '') {
+            $list[] = rtrim($bindir, '/') . '/php';
+        }
+        $list[] = '/usr/bin/php';
+        $out = [];
+        foreach ($list as $path) {
+            if (self::isCliPhp($path) && !in_array($path, $out, true)) {
+                $out[] = $path;
+            }
+        }
+
+        return $out;
+    }
+
+    public static function isCliPhp(string $path): bool
+    {
+        if ($path === '' || str_contains($path, "\0") || !str_starts_with($path, '/')) {
+            return false;
+        }
+        $base = strtolower(basename($path));
+        if ($base === '' || str_contains($base, 'fpm')) {
+            return false;
+        }
+
+        return $base === 'php' || preg_match('/^php[0-9.]+$/', $base) === 1;
+    }
+
     public static function killGroup(int $pgid): void
     {
         if ($pgid <= 1) {
@@ -215,7 +275,7 @@ final class Command
         if ($userId < 1 || $jobId < 1) {
             throw new \RuntimeException('Could not start the OpenCode worker.');
         }
-        $php = PHP_BINARY !== '' ? PHP_BINARY : '/usr/bin/php';
+        $php = self::cliBinary();
         $worker = ROOT_DIR . '/scripts/opencode-worker.php';
         if (!is_file($worker)) {
             throw new \RuntimeException('Could not start the OpenCode worker.');

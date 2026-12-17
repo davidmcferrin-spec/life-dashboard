@@ -109,6 +109,14 @@ case ":${basedir}:" in
     *:/etc/lifedash:*) ;;
     *) fail "open_basedir must allow the agent config dir" ;;
 esac
+case ":${basedir}:" in
+    *:/srv/dev:*) ;;
+    *) fail "open_basedir must allow /srv/dev" ;;
+esac
+case ":${basedir}:" in
+    *:/var/lib/lifedash/repos:*) ;;
+    *) fail "open_basedir must allow the repo allowlist" ;;
+esac
 grep -q 'install-cli.sh' "$root/deploy/lib/local-agents.sh" || fail "ensure must install openclaw"
 grep -q -- '--no-onboard' "$root/deploy/lib/local-agents.sh" || fail "openclaw install skips onboarding"
 if grep -E '(^|[[:space:]])--onboard([[:space:]]|$)' "$root/deploy/lib/local-agents.sh"; then

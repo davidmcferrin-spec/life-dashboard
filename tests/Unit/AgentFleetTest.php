@@ -637,6 +637,31 @@ final class AgentFleetTest extends TestCase
         self::assertSame('0.300000', $listed['totals']['cost_usd']);
     }
 
+    public function testCliBinarySkipsPhpFpm(): void
+    {
+        $fpm = Command::cliCandidates('fpm-fcgi', '/usr/sbin/php-fpm8.3', '/usr/sbin');
+        self::assertSame(['/usr/sbin/php', '/usr/bin/php'], $fpm);
+        foreach ($fpm as $path) {
+            self::assertStringNotContainsString('fpm', basename($path));
+        }
+        self::assertSame(
+            ['/usr/bin/php8.3', '/usr/bin/php'],
+            Command::cliCandidates('cli', '/usr/bin/php8.3', '/usr/bin')
+        );
+        self::assertFalse(Command::isCliPhp('/usr/sbin/php-fpm8.3'));
+        self::assertFalse(Command::isCliPhp('/usr/sbin/php8.3-fpm'));
+        $picked = Command::cliBinary(
+            ['/usr/sbin/php-fpm8.3', '/usr/sbin/php-fpm', '/opt/php/sbin/php', '/usr/bin/php'],
+            static fn (string $path): bool => str_contains($path, 'fpm') || $path === '/usr/bin/php'
+        );
+        self::assertSame('/usr/bin/php', $picked);
+        $live = Command::cliBinary();
+        self::assertStringNotContainsString('fpm', strtolower(basename($live)));
+        self::assertTrue(is_executable($live));
+        $this->expectException(\RuntimeException::class);
+        Command::cliBinary(['/usr/sbin/php-fpm8.3'], static fn (): bool => true);
+    }
+
     public function testPinnedBinaryRejectsAPathOutsideTheDataDir(): void
     {
         $command = new Command(static function (): array {
