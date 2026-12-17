@@ -49,6 +49,7 @@ final class Stylesheets
             '/assets/css/jarvis.css',
             '/assets/css/finance-menus.css',
             '/assets/css/platform.css',
+            '/assets/css/agents-fleet.css',
             '/assets/css/handoffs.css',
             '/assets/css/boards.css',
             '/assets/css/projects.css',

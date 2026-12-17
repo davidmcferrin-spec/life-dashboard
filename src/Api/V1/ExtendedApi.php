@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Dashboard\Api\V1;
 
+use Dashboard\Agents\AgentActivity;
+use Dashboard\Agents\FleetStatus;
 use Dashboard\Agents\LocalAgents;
+use Dashboard\Agents\OpenCodeJobs;
+use Dashboard\Agents\OpenCodeSettings;
+use Dashboard\Agents\PgAgentLedger;
 use Dashboard\Auth\OAuthClientEndpoint;
 use Dashboard\Auth\OAuthService;
 use Dashboard\Auth\PgOAuthStore;
@@ -1167,11 +1172,20 @@ final class ExtendedApi
 
     private function registerAgents(Router $r): void
     {
-        $agents = function (): LocalAgents {
+        $ledger = fn (): PgAgentLedger => new PgAgentLedger($this->svc->db);
+        $settings = fn (): OpenCodeSettings => new OpenCodeSettings($this->svc->db);
+        $agents = function () use ($ledger): LocalAgents {
             return new LocalAgents(
                 Gateway::fromEnv(),
-                new PreferenceChatMemory(new PreferenceService($this->svc->db))
+                new PreferenceChatMemory(new PreferenceService($this->svc->db)),
+                new \Dashboard\Agents\Command(),
+                new AgentActivity($ledger())
             );
+        };
+        $jobs = function () use ($ledger, $settings): OpenCodeJobs {
+            $cfg = $settings()->runtime();
+
+            return new OpenCodeJobs($ledger(), $cfg, null, new AgentActivity($ledger()));
         };
         $r->get('/api/v1/agents/hermes/status', fn () => $this->run(function (int $u) use ($agents): array {
             $this->assertAgentsAdmin($u);
@@ -1192,12 +1206,14 @@ final class ExtendedApi
         }));
         $r->post('/api/v1/agents/hermes/sessions', fn () => $this->run(function (int $u) use ($agents): array {
             $this->assertAgentsAdmin($u);
+            $this->assertAgentsWrite();
             $title = (string) ($this->runner->body()['title'] ?? '');
 
             return $agents()->hermesStart($u, $title);
         }, 201, true));
         $r->post('/api/v1/agents/hermes/runs', fn () => $this->run(function (int $u) use ($agents): array {
             $this->assertAgentsAdmin($u);
+            $this->assertAgentsWrite();
             $body = $this->runner->body();
             $session = isset($body['session_id']) ? (string) $body['session_id'] : null;
             $token = $this->runner->actor()->kind === 'ai' ? $this->runner->tokenName() : null;
@@ -1211,6 +1227,7 @@ final class ExtendedApi
         }));
         $r->post('/api/v1/agents/hermes/runs/{id}/stop', fn (array $p) => $this->run(function (int $u) use ($agents, $p): array {
             $this->assertAgentsAdmin($u);
+            $this->assertAgentsWrite();
 
             return $agents()->hermesStop($u, (string) ($p['id'] ?? ''));
         }, 200, true));
@@ -1219,6 +1236,17 @@ final class ExtendedApi
 
             return $agents()->opencodeStatus();
         }));
+        $r->get('/api/v1/agents/opencode/settings', fn () => $this->run(function (int $u) use ($settings): array {
+            $this->assertAgentsAdmin($u);
+
+            return $settings()->view();
+        }));
+        $r->post('/api/v1/agents/opencode/settings', fn () => $this->run(function (int $u) use ($settings): array {
+            $this->assertAgentsAdmin($u);
+            $this->assertAgentsWrite();
+
+            return $settings()->save($this->runner->body(), $u);
+        }, 200, true));
         $r->get('/api/v1/agents/openclaw/status', fn () => $this->run(function (int $u) use ($agents): array {
             $this->assertAgentsAdmin($u);
 
@@ -1226,9 +1254,64 @@ final class ExtendedApi
         }));
         $r->post('/api/v1/agents/openclaw/ask', fn () => $this->run(function (int $u) use ($agents): array {
             $this->assertAgentsAdmin($u);
+            $this->assertAgentsWrite();
 
-            return $agents()->openclawAsk((string) ($this->runner->body()['prompt'] ?? ''));
+            return $agents()->openclawAsk((string) ($this->runner->body()['prompt'] ?? ''), $u);
         }, 200, true, 'agents:read'));
+        $r->get('/api/v1/agents/status', fn () => $this->run(function (int $u) use ($agents, $settings, $ledger, $jobs): array {
+            $this->assertAgentsAdmin($u);
+            $jobs()->sweep($u);
+
+            return (new FleetStatus($agents(), $settings()->view(), $ledger()))->snapshot($u);
+        }));
+        $r->get('/api/v1/agents/activity', fn () => $this->run(function (int $u) use ($ledger): array {
+            $this->assertAgentsAdmin($u);
+            $limit = array_key_exists('limit', $_GET) ? (int) $_GET['limit'] : 20;
+
+            return (new AgentActivity($ledger()))->list($u, $limit);
+        }));
+        $r->post('/api/v1/agents/activity', fn () => $this->run(function (int $u) use ($ledger): array {
+            $this->assertAgentsAdmin($u);
+            $this->assertAgentsWrite();
+
+            return (new AgentActivity($ledger()))->record($u, $this->runner->body());
+        }, 201, true));
+        $r->get('/api/v1/agents/opencode/jobs', fn () => $this->run(function (int $u) use ($jobs): array {
+            $this->assertAgentsAdmin($u);
+            $limit = array_key_exists('limit', $_GET) ? (int) $_GET['limit'] : 20;
+
+            return $jobs()->list($u, $limit);
+        }));
+        $r->post('/api/v1/agents/opencode/jobs', fn () => $this->run(function (int $u) use ($jobs): array {
+            $this->assertAgentsAdmin($u);
+            $this->assertAgentsWrite();
+
+            return $jobs()->queue($u, $this->runner->body());
+        }, 201, true));
+        $r->get('/api/v1/agents/opencode/jobs/{id}', fn (array $p) => $this->run(function (int $u) use ($jobs, $p): array {
+            $this->assertAgentsAdmin($u);
+
+            return $jobs()->get($u, self::id($p));
+        }));
+        $r->post('/api/v1/agents/opencode/jobs/pump', fn () => $this->run(function (int $u) use ($jobs): array {
+            $this->assertAgentsAdmin($u);
+            $this->assertAgentsWrite();
+
+            return $jobs()->drain($u, $this->runner->body()['confirm'] ?? false);
+        }, 200, true));
+        $r->post('/api/v1/agents/opencode/jobs/{id}/approve', fn (array $p) => $this->run(function (int $u) use ($jobs, $p): array {
+            $this->assertAgentsAdmin($u);
+            $this->assertAgentsWrite();
+            $body = $this->runner->body();
+
+            return $jobs()->approve($u, self::id($p), $body['confirm'] ?? false);
+        }, 200, true));
+        $r->post('/api/v1/agents/opencode/jobs/{id}/reject', fn (array $p) => $this->run(function (int $u) use ($jobs, $p): array {
+            $this->assertAgentsAdmin($u);
+            $this->assertAgentsWrite();
+
+            return $jobs()->reject($u, self::id($p));
+        }, 200, true));
     }
 
     private function registerHermes(Router $r): void
@@ -1722,6 +1805,11 @@ final class ExtendedApi
         if ((int) $flag !== 1) {
             throw new ForbiddenException('Hermes chat requires an admin session.');
         }
+    }
+
+    private function assertAgentsWrite(): void
+    {
+        OpenCodeSettings::assertChange($this->runner->tokenId(), $this->deploy()->mcpUpdatesEnabled());
     }
 
     private function assertAgentsAdmin(int $userId): void

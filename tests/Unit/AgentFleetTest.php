@@ -1,0 +1,912 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dashboard\Tests\Unit;
+
+use Dashboard\Agents\AgentActivity;
+use Dashboard\Agents\AgentLedger;
+use Dashboard\Api\V1\Scope;
+use Dashboard\Agents\Command;
+use Dashboard\Agents\FleetStatus;
+use Dashboard\Agents\LocalAgents;
+use Dashboard\Agents\MemoryAgentLedger;
+use Dashboard\Agents\OpenCodeJobs;
+use Dashboard\Agents\OpenCodeOutput;
+use Dashboard\Agents\OpenCodeSettings;
+use Dashboard\Hermes\ChatMemory;
+use Dashboard\Hermes\Gateway;
+use Dashboard\Support\NotFoundException;
+use Dashboard\Support\ValidationException;
+use PHPUnit\Framework\TestCase;
+
+final class AgentFleetTest extends TestCase
+{
+    /** @var list<array{user: int, id: int, plan: array<string, mixed>}> */
+    private array $spawned = [];
+
+    /** @var list<int> */
+    private array $killed = [];
+
+    public function testActivityTotalsAndIdempotentRuns(): void
+    {
+        $ledger = new MemoryAgentLedger();
+        $activity = new AgentActivity($ledger);
+        $first = $activity->record(4, [
+            'source'      => 'mcp',
+            'kind'        => 'chat',
+            'status'      => 'completed',
+            'title'       => "Week\nplan",
+            'provider'    => 'ollama',
+            'model'       => 'ollama/lifedash-coder',
+            'steps'       => 3,
+            'duration_ms' => 1500,
+            'prompt_tokens' => 10,
+            'completion_tokens' => 5,
+            'cost_usd'    => '0.250000',
+            'external_id' => 'run_1',
+        ]);
+        self::assertSame(15, $first['total_tokens']);
+        self::assertSame('Week plan', $first['title']);
+        $again = $activity->record(4, [
+            'source'      => 'mcp',
+            'kind'        => 'chat',
+            'status'      => 'completed',
+            'external_id' => 'run_1',
+            'cost_usd'    => '9',
+        ]);
+        self::assertSame($first['id'], $again['id']);
+        self::assertSame('0.250000', $again['cost_usd']);
+        $activity->record(4, [
+            'source'       => 'ollama',
+            'kind'         => 'generate',
+            'status'       => 'completed',
+            'model'        => 'ollama/other',
+            'total_tokens' => 100,
+            'cost_usd'     => 0.5,
+        ]);
+        $listed = $activity->list(4, 20);
+        self::assertCount(2, $listed['runs']);
+        self::assertSame(115, $listed['totals']['total_tokens']);
+        self::assertSame('0.750000', $listed['totals']['cost_usd']);
+        self::assertSame('ollama/other', $listed['totals']['models'][0]['model']);
+    }
+
+    public function testActivityRejectsANegativeCost(): void
+    {
+        $activity = new AgentActivity(new MemoryAgentLedger());
+        $this->expectException(ValidationException::class);
+        $activity->record(1, [
+            'source'   => 'hermes',
+            'kind'     => 'chat',
+            'status'   => 'completed',
+            'cost_usd' => -0.1,
+        ]);
+    }
+
+    public function testOutputParserReadsJsonUsageAndADiff(): void
+    {
+        $parsed = OpenCodeOutput::parse(implode("\n", [
+            '{"type":"step_finish","tokens":{"input":8,"output":2},"cost":0.125}',
+            '{"diff":"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@\n-a\n+b"}',
+            '{"type":"step_finish","text":"OK (1 test)"}',
+        ]));
+        self::assertSame(2, $parsed['steps']);
+        self::assertSame(8, $parsed['prompt_tokens']);
+        self::assertSame(2, $parsed['completion_tokens']);
+        self::assertSame(10, $parsed['total_tokens']);
+        self::assertSame('0.125000', $parsed['cost_usd']);
+        self::assertStringContainsString('diff --git', $parsed['diff']);
+        self::assertStringContainsString('OK (1 test)', $parsed['text']);
+    }
+
+    public function testQueueDoesNotRunAndApprovalIsRequired(): void
+    {
+        $calls = 0;
+        $jobs = $this->jobs(function () use (&$calls): array {
+            $calls++;
+
+            return ['code' => 0, 'out' => '{"steps":1,"usage":{"total_tokens":4,"cost_usd":"0.010000"},"diff":"diff --git a/a b/a"}', 'err' => ''];
+        });
+        $queued = $jobs->queue(7, ['kind' => 'code', 'prompt' => 'Add a test', 'title' => 'Tests', 'repo' => 'demo']);
+        self::assertSame('pending_approval', $queued['status']);
+        self::assertSame(0, $calls);
+        try {
+            $jobs->approve(7, $queued['id'], false);
+            self::fail('Approval without confirm should be refused.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('confirm', $e->fields());
+        }
+        self::assertSame(0, $calls);
+        self::assertSame('pending_approval', $jobs->get(7, $queued['id'])['status']);
+    }
+
+    public function testApproveDispatchesReviewWithoutAttachingAndRecordsCost(): void
+    {
+        $seen = [];
+        $secret = 'local-secret-value';
+        $ledger = new MemoryAgentLedger();
+        $cfg = $this->opencodeConfig();
+        $cfg['password'] = $secret;
+        $jobs = $this->make($ledger, function (string $binary, array $args, int $timeout, array $env) use (&$seen, $secret): array {
+            $seen = [$binary, $args, $timeout, $env];
+
+            return [
+                'code' => 0,
+                'out'  => '{"steps":2,"tests":"OK (3 tests)","usage":{"prompt_tokens":3,"completion_tokens":1},"cost":0.02,"text":"' . $secret . '"}',
+                'err'  => $secret,
+            ];
+        }, 1, $cfg);
+        $queued = $jobs->queue(3, [
+            'kind'   => 'review',
+            'prompt' => 'Check the patch',
+            'title'  => 'First pass',
+            'repo'   => 'demo',
+        ]);
+        $started = $jobs->approve(3, $queued['id'], true);
+        self::assertSame('running', $started['status']);
+        self::assertSame([], $seen);
+        self::assertSame(5100 + (int) $queued['id'], $started['pgid']);
+        $plan = $this->spawned[0]['plan'];
+        self::assertSame(Command::OPENCODE, $plan['binary']);
+        self::assertNotContains('--attach', $plan['args']);
+        self::assertSame('--dir', $plan['args'][1]);
+        self::assertSame('/srv/dev/demo', $plan['args'][2]);
+        self::assertSame('pr-reviewer', $plan['args'][6]);
+        self::assertSame('--', $plan['args'][9]);
+        self::assertStringContainsString('Do not edit files', $plan['args'][10]);
+        self::assertSame(OpenCodeJobs::REVIEW_CONFIG, $plan['env']['OPENCODE_CONFIG_DIR']);
+        self::assertSame('1', $plan['env']['OPENCODE_DISABLE_PROJECT_CONFIG']);
+        self::assertSame(OpenCodeJobs::REVIEW_PERMISSION, $plan['env']['OPENCODE_PERMISSION']);
+        self::assertArrayNotHasKey('OPENCODE_SERVER_PASSWORD', $plan['env']);
+        $jobs->perform(3, $queued['id']);
+        $done = $jobs->get(3, $queued['id']);
+        self::assertSame(Command::OPENCODE, $seen[0]);
+        self::assertSame(120, $seen[2]);
+        self::assertArrayNotHasKey('OPENCODE_SERVER_PASSWORD', $seen[3]);
+        self::assertSame('completed', $done['status']);
+        self::assertSame('OK (3 tests)', $done['tests']);
+        self::assertSame(4, $done['total_tokens']);
+        self::assertSame('0.020000', $done['cost_usd']);
+        self::assertStringNotContainsString($secret, json_encode($done, JSON_THROW_ON_ERROR));
+        $runs = (new AgentActivity($ledger))->list(3, 10);
+        self::assertSame('opencode', $runs['runs'][0]['source']);
+        self::assertSame('review', $runs['runs'][0]['kind']);
+        self::assertSame(4, $runs['totals']['total_tokens']);
+        self::assertSame('all_time', $runs['totals']['span']);
+        self::assertStringNotContainsString($secret, json_encode($runs, JSON_THROW_ON_ERROR));
+    }
+
+    public function testPreflightInvokesTheGateAndCodeAttachesWithDir(): void
+    {
+        $preflight = OpenCodeJobs::command('preflight', $this->opencodeConfig(), '/srv/dev/demo', 'lint');
+        self::assertSame(OpenCodeJobs::PREFLIGHT_BIN, $preflight['binary']);
+        self::assertSame(['--repo', '/srv/dev/demo', '--changes', 'lint'], $preflight['args']);
+        self::assertArrayNotHasKey('OPENCODE_SERVER_PASSWORD', $preflight['env']);
+        self::assertSame(Command::OPENCODE, $preflight['env']['PREFLIGHT_OPENCODE']);
+        $review = OpenCodeJobs::argv('review', 'ollama/lifedash-coder', 4096, 'look');
+        self::assertSame('pr-reviewer', $review[6]);
+        self::assertNotContains('--attach', $review);
+        $code = OpenCodeJobs::argv('code', 'ollama/lifedash-coder', 4096, '--dangerously');
+        self::assertSame('--attach', $code[1]);
+        self::assertSame('http://127.0.0.1:4096', $code[2]);
+        self::assertSame('--dir', $code[3]);
+        self::assertSame('build', $code[8]);
+        self::assertSame('--', $code[11]);
+        self::assertSame('--dangerously', $code[12]);
+    }
+
+    public function testFinishingAJobStartsTheNextQueuedJob(): void
+    {
+        $calls = 0;
+        $ledger = new MemoryAgentLedger();
+        $jobs = $this->make($ledger, function () use (&$calls): array {
+            $calls++;
+
+            return ['code' => 0, 'out' => '', 'err' => ''];
+        });
+        $first = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'One', 'repo' => 'demo']);
+        $second = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'Two', 'repo' => 'demo']);
+        $running = $jobs->approve(1, $first['id'], true);
+        self::assertSame('running', $running['status']);
+        self::assertSame(0, $calls);
+        $held = $jobs->approve(1, $second['id'], true);
+        self::assertSame('queued', $held['status']);
+        self::assertCount(1, $this->spawned);
+        $jobs->perform(1, $first['id']);
+        self::assertSame(1, $calls);
+        self::assertSame('completed', $jobs->get(1, $first['id'])['status']);
+        self::assertCount(2, $this->spawned);
+        self::assertSame('running', $jobs->get(1, $second['id'])['status']);
+        $jobs->perform(1, $second['id']);
+        self::assertSame(2, $calls);
+        self::assertSame('completed', $jobs->get(1, $second['id'])['status']);
+    }
+
+    public function testReadsDoNotStartQueuedJobsAndDrainDoes(): void
+    {
+        $calls = 0;
+        $ledger = new MemoryAgentLedger();
+        $jobs = $this->make($ledger, function () use (&$calls): array {
+            $calls++;
+
+            return ['code' => 0, 'out' => '', 'err' => ''];
+        });
+        $first = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'One', 'repo' => 'demo']);
+        $second = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'Two', 'repo' => 'demo']);
+        $jobs->approve(1, $first['id'], true);
+        $jobs->approve(1, $second['id'], true);
+        self::assertSame(0, $calls);
+        self::assertCount(1, $this->spawned);
+        self::assertSame('queued', $jobs->get(1, $second['id'])['status']);
+        self::assertSame('queued', self::jobStatus($jobs->list(1, 10)['jobs'], $second['id']));
+        self::assertCount(1, $this->spawned);
+        self::assertTrue($ledger->transition(1, $first['id'], ['running'], [
+            'status'      => 'completed',
+            'finished_at' => gmdate('Y-m-d H:i:s'),
+        ]));
+        $jobs->sweep(1);
+        $jobs->list(1, 10);
+        $jobs->get(1, $second['id']);
+        self::assertSame(0, $calls);
+        self::assertCount(1, $this->spawned);
+        self::assertSame('queued', $jobs->get(1, $second['id'])['status']);
+        try {
+            $jobs->drain(1, false);
+            self::fail('Drain without confirm should be refused.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('confirm', $e->fields());
+        }
+        self::assertCount(1, $this->spawned);
+        $jobs->drain(1, true);
+        self::assertSame(0, $calls);
+        self::assertCount(2, $this->spawned);
+        self::assertSame('running', $jobs->get(1, $second['id'])['status']);
+        $jobs->perform(1, $second['id']);
+        self::assertSame(1, $calls);
+        self::assertSame('completed', $jobs->get(1, $second['id'])['status']);
+    }
+
+    public function testStaleRunningJobIsClearedBeforeTheCapIsCounted(): void
+    {
+        $calls = 0;
+        $ledger = new MemoryAgentLedger();
+        $jobs = $this->make($ledger, function () use (&$calls): array {
+            $calls++;
+
+            return ['code' => 0, 'out' => '', 'err' => ''];
+        }, 1, null, function (int $pgid): void {
+            $this->killed[] = $pgid;
+        });
+        $cutoff = time() - OpenCodeJobs::TIMEOUT - OpenCodeJobs::GRACE;
+        $stale = $ledger->insertJob(1, [
+            'kind' => 'code', 'title' => 'Stuck', 'prompt' => 'old', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+            'started_at' => gmdate('Y-m-d H:i:s', $cutoff - 5),
+            'pgid' => 4242,
+        ]);
+        $unstarted = $ledger->insertJob(1, [
+            'kind' => 'code', 'title' => 'No clock', 'prompt' => 'old', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+        ]);
+        $fresh = $ledger->insertJob(1, [
+            'kind' => 'code', 'title' => 'Live', 'prompt' => 'now', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+            'started_at' => gmdate('Y-m-d H:i:s', $cutoff + 10),
+        ]);
+        $waiting = $ledger->insertJob(1, [
+            'kind' => 'review', 'title' => 'Next', 'prompt' => 'look', 'status' => 'queued',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+            'repo' => 'demo', 'work_dir' => '/srv/dev/demo',
+        ]);
+        $listed = $jobs->list(1, 10);
+        self::assertSame(0, $calls);
+        self::assertSame([], $this->killed);
+        self::assertSame('failed', $jobs->get(1, $stale['id'])['status']);
+        self::assertSame(124, $jobs->get(1, $stale['id'])['exit_code']);
+        self::assertSame(OpenCodeJobs::STALE_ERROR, $jobs->get(1, $stale['id'])['error']);
+        self::assertSame('failed', $jobs->get(1, $unstarted['id'])['status']);
+        self::assertSame('running', $jobs->get(1, $fresh['id'])['status']);
+        self::assertSame('queued', $jobs->get(1, $waiting['id'])['status']);
+        self::assertSame(1, $listed['concurrency']['running']);
+        self::assertFalse($ledger->transition(1, $stale['id'], ['running'], ['status' => 'completed']));
+        self::assertSame('failed', $ledger->getJob(1, $stale['id'])['status']);
+        $runs = (new AgentActivity($ledger))->list(1, 10);
+        self::assertCount(2, $runs['runs']);
+        self::assertSame('failed', $runs['runs'][0]['status']);
+
+        $ledger->transition(1, $fresh['id'], ['running'], [
+            'status'      => 'completed',
+            'finished_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        $jobs->list(1, 10);
+        $jobs->get(1, $waiting['id']);
+        self::assertSame(0, $calls);
+        self::assertSame('queued', $jobs->get(1, $waiting['id'])['status']);
+        $jobs->drain(1, true);
+        self::assertSame(0, $calls);
+        self::assertSame('running', $jobs->get(1, $waiting['id'])['status']);
+        $jobs->perform(1, $waiting['id']);
+        self::assertSame(1, $calls);
+        self::assertSame('completed', $jobs->get(1, $waiting['id'])['status']);
+        $runs = (new AgentActivity($ledger))->list(1, 10);
+        self::assertCount(3, $runs['runs']);
+        $jobs->list(1, 10);
+        self::assertCount(3, (new AgentActivity($ledger))->list(1, 10)['runs']);
+    }
+
+    public function testApproveAndRejectRequireThePreviousStatus(): void
+    {
+        $calls = 0;
+        $ledger = new MemoryAgentLedger();
+        $jobs = $this->make($ledger, function () use (&$calls): array {
+            $calls++;
+
+            return ['code' => 0, 'out' => '', 'err' => ''];
+        });
+        $rejected = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'No', 'repo' => 'demo']);
+        self::assertSame('rejected', $jobs->reject(1, $rejected['id'])['status']);
+        try {
+            $jobs->approve(1, $rejected['id'], true);
+            self::fail('Approve should lose when reject already won.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('confirm', $e->fields());
+        }
+        self::assertSame('rejected', $jobs->get(1, $rejected['id'])['status']);
+        self::assertSame(0, $calls);
+
+        $running = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'Yes', 'repo' => 'demo']);
+        $jobs->approve(1, $running['id'], true);
+        try {
+            $jobs->reject(1, $running['id']);
+            self::fail('Reject should lose when the job is already running.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('id', $e->fields());
+        }
+        self::assertSame('running', $ledger->getJob(1, $running['id'])['status']);
+
+        $pending = $jobs->queue(1, ['kind' => 'preflight', 'prompt' => 'Race', 'repo' => 'demo']);
+        self::assertTrue($ledger->transition(1, $pending['id'], ['pending_approval'], [
+            'status'      => 'queued',
+            'approved_at' => gmdate('Y-m-d H:i:s'),
+        ]));
+        self::assertFalse($ledger->transition(1, $pending['id'], ['pending_approval'], [
+            'status'      => 'rejected',
+            'finished_at' => gmdate('Y-m-d H:i:s'),
+        ]));
+        self::assertSame('queued', $ledger->getJob(1, $pending['id'])['status']);
+        try {
+            $jobs->approve(1, $pending['id'], true);
+            self::fail('A second approve should not run the job.');
+        } catch (ValidationException) {
+            self::assertSame('queued', $ledger->getJob(1, $pending['id'])['status']);
+        }
+        self::assertSame(0, $calls);
+        self::assertCount(1, $this->spawned);
+    }
+
+    public function testConcurrencyCapLeavesTheNextJobQueued(): void
+    {
+        $calls = 0;
+        $jobs = $this->jobs(function () use (&$calls): array {
+            $calls++;
+
+            return ['code' => 0, 'out' => '', 'err' => '', 'running' => true];
+        }, 1);
+        $first = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'One', 'repo' => 'demo']);
+        $second = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'Two', 'repo' => 'demo']);
+        $jobs->approve(1, $first['id'], true);
+        $jobs->approve(1, $second['id'], true);
+        self::assertSame(0, $calls);
+        self::assertCount(1, $this->spawned);
+        self::assertSame('running', $jobs->get(1, $first['id'])['status']);
+        self::assertSame('queued', $jobs->get(1, $second['id'])['status']);
+        $listed = $jobs->list(1, 10);
+        self::assertSame(1, $listed['concurrency']['limit']);
+        self::assertSame(1, $listed['concurrency']['running']);
+    }
+
+    public function testAHigherCapStartsThatManyWorkersBeforeReturning(): void
+    {
+        $calls = 0;
+        $jobs = $this->jobs(function () use (&$calls): array {
+            $calls++;
+
+            return ['code' => 0, 'out' => '', 'err' => ''];
+        }, 2);
+        $ids = [];
+        foreach (['One', 'Two', 'Three'] as $prompt) {
+            $ids[] = (int) $jobs->queue(1, ['kind' => 'code', 'prompt' => $prompt, 'repo' => 'demo'])['id'];
+        }
+        foreach ($ids as $id) {
+            $jobs->approve(1, $id, true);
+        }
+        self::assertSame(0, $calls);
+        self::assertCount(2, $this->spawned);
+        self::assertSame('running', $jobs->get(1, $ids[0])['status']);
+        self::assertSame('running', $jobs->get(1, $ids[1])['status']);
+        self::assertSame('queued', $jobs->get(1, $ids[2])['status']);
+    }
+
+    public function testRejectDoesNotRun(): void
+    {
+        $calls = 0;
+        $jobs = $this->jobs(function () use (&$calls): array {
+            $calls++;
+
+            return ['code' => 0, 'out' => '', 'err' => ''];
+        });
+        $queued = $jobs->queue(2, ['kind' => 'preflight', 'prompt' => 'phpunit', 'repo' => 'demo']);
+        $rejected = $jobs->reject(2, $queued['id']);
+        self::assertSame('rejected', $rejected['status']);
+        self::assertSame(0, $calls);
+        $this->expectException(NotFoundException::class);
+        $jobs->get(9, $queued['id']);
+    }
+
+    public function testSettingsStayLocalAndMaskThePassword(): void
+    {
+        $stored = OpenCodeSettings::merge([], [
+            'binary'      => Command::OPENCODE,
+            'model'       => 'ollama/lifedash-coder',
+            'port'        => '4096',
+            'concurrency' => '1',
+            'password'    => 'correct-horse',
+            'access'      => 'local',
+        ]);
+        $view = OpenCodeSettings::present($stored);
+        self::assertSame(Command::OPENCODE, $view['binary']);
+        self::assertSame('ollama/lifedash-coder', $view['model']);
+        self::assertSame(1, $view['concurrency']);
+        self::assertSame('local', $view['access']);
+        self::assertSame('127.0.0.1', $view['bind']);
+        self::assertFalse($view['cloudflare']);
+        self::assertSame('none', $view['relay']);
+        self::assertSame('orse', $view['password_hint']);
+        self::assertStringNotContainsString('correct-horse', json_encode($view, JSON_THROW_ON_ERROR));
+        self::assertStringContainsString('OpenTunnel', $view['detail']);
+        $kept = OpenCodeSettings::merge($stored, ['password' => '   ']);
+        self::assertSame('correct-horse', $kept['password']);
+        $cleared = OpenCodeSettings::merge($stored, ['port' => 4100]);
+        self::assertSame(4100, $cleared['port']);
+        self::assertSame('', $cleared['password']);
+        $replaced = OpenCodeSettings::merge($stored, ['port' => 4100, 'password' => 'new-secret-1']);
+        self::assertSame('new-secret-1', $replaced['password']);
+        $samePort = OpenCodeSettings::merge($stored, ['port' => '4096']);
+        self::assertSame('correct-horse', $samePort['password']);
+    }
+
+    public function testCapIsMachineWideAndPreflightReadsTheRunRecord(): void
+    {
+        $calls = 0;
+        $ledger = new MemoryAgentLedger();
+        $jobs = $this->make($ledger, function () use (&$calls): array {
+            $calls++;
+
+            return [
+                'code'    => 0,
+                'out'     => '',
+                'err'     => '',
+                'summary' => 'checks green',
+                'diff'    => 'diff --git a/a b/a',
+                'record'  => [
+                    'schema' => 'preflight.run.v1',
+                    'review' => [
+                        'tool_calls' => 2,
+                        'tokens'     => ['input' => 5, 'output' => 1],
+                        'cost_usd'   => 0,
+                    ],
+                ],
+            ];
+        });
+        $ledger->insertJob(9, [
+            'kind' => 'code', 'title' => 'Other', 'prompt' => 'x', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+            'started_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        $mine = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'Mine', 'repo' => 'demo']);
+        self::assertSame('queued', $jobs->approve(1, $mine['id'], true)['status']);
+        self::assertSame([], $this->spawned);
+        self::assertSame(1, $jobs->list(1, 10)['concurrency']['running']);
+        $jobs->reject(1, $mine['id']);
+        $ledger->transition(9, (int) $ledger->listJobs(9, 1)[0]['id'], ['running'], [
+            'status' => 'completed', 'finished_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        $preflight = $jobs->queue(1, ['kind' => 'preflight', 'prompt' => 'lint', 'repo' => 'demo']);
+        $jobs->approve(1, $preflight['id'], true);
+        self::assertSame(OpenCodeJobs::PREFLIGHT_BIN, $this->spawned[0]['plan']['binary']);
+        self::assertSame(0, $calls);
+        $jobs->perform(1, $preflight['id']);
+        $done = $jobs->get(1, $preflight['id']);
+        self::assertSame('completed', $done['status']);
+        self::assertSame('checks green', $done['tests']);
+        self::assertStringContainsString('diff --git', $done['diff']);
+        self::assertSame(6, $done['total_tokens']);
+    }
+
+    public function testRepoAllowlistRejectsTraversalAndASymlinkOutside(): void
+    {
+        $resolve = static fn (string $path): string => $path;
+        $stored = OpenCodeSettings::merge([], [
+            'repos' => "demo /srv/dev/demo\n",
+        ], $resolve);
+        self::assertSame([['name' => 'demo', 'path' => '/srv/dev/demo']], $stored['repos']);
+        try {
+            OpenCodeSettings::merge([], ['repos' => [['name' => 'bad', 'path' => '/srv/dev/../etc']]], $resolve);
+            self::fail('A path with .. should be refused.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('repo', $e->fields());
+        }
+        try {
+            OpenCodeSettings::merge([], [
+                'repos' => [['name' => 'link', 'path' => '/srv/dev/link']],
+            ], static fn (): string => '/tmp/outside');
+            self::fail('A symlink that leaves the allowlist should be refused.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('repo', $e->fields());
+        }
+    }
+
+    public function testSettingsRejectRemoteBindAndAHighCap(): void
+    {
+        foreach ([
+            ['hostname' => '0.0.0.0'],
+            ['tunnel' => 'https://example.trycloudflare.com'],
+            ['access' => 'public'],
+            ['binary' => '/tmp/opencode'],
+            ['model' => 'openai/gpt'],
+            ['concurrency' => 0],
+            ['concurrency' => 8],
+            ['port' => 80],
+        ] as $input) {
+            try {
+                OpenCodeSettings::merge([], $input);
+                self::fail('Expected a validation error for ' . json_encode($input));
+            } catch (ValidationException) {
+                self::assertTrue(true);
+            }
+        }
+    }
+
+    public function testFleetCardOmitsThePasswordAndJoinsTheThree(): void
+    {
+        $ledger = new MemoryAgentLedger();
+        $ledger->insertJob(5, [
+            'kind' => 'code', 'title' => 'Busy', 'prompt' => 'x', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+        ]);
+        $agents = new LocalAgents(
+            new Gateway('', static fn (): array => ['status' => 0, 'json' => null]),
+            new FleetChatMemory()
+        );
+        $secret = 'correct-horse';
+        $status = (new FleetStatus(
+            $agents,
+            OpenCodeSettings::present(OpenCodeSettings::merge([], [
+                'password' => $secret,
+                'model'    => 'ollama/lifedash-coder',
+            ])),
+            $ledger,
+            static fn (int $userId): array => $userId === 5 ? [['id' => 'api_1', 'title' => 'Dashboard']] : [],
+            static fn (): array => ['reachable' => true, 'models' => ['lifedash-coder'], 'detail' => '1 models on 127.0.0.1:11434.'],
+            static fn (int $port): array => ['reachable' => false, 'detail' => 'OpenCode is not answering on 127.0.0.1:' . $port . '.'],
+            static fn (): string => '1.19.5'
+        ))->snapshot(5);
+        self::assertSame('1.19.5', $status['opencode']['version']);
+        self::assertSame('ollama/lifedash-coder', $status['opencode']['model']);
+        self::assertSame('http://127.0.0.1:4096', $status['opencode']['server']['url']);
+        self::assertFalse($status['opencode']['cloudflare']);
+        self::assertSame('none', $status['opencode']['relay']);
+        self::assertSame(['lifedash-coder'], $status['ollama']['models']);
+        self::assertSame('Dashboard', $status['hermes']['sessions'][0]['title']);
+        self::assertSame(1, $status['concurrency']['limit']);
+        self::assertSame(1, $status['concurrency']['running']);
+        self::assertStringContainsString('ssh -L', $status['access']['detail']);
+        self::assertStringNotContainsString($secret, json_encode($status, JSON_THROW_ON_ERROR));
+    }
+
+    public function testHermesPollRecordsUsageOnce(): void
+    {
+        $ledger = new MemoryAgentLedger();
+        $memory = new FleetChatMemory();
+        $memory->write(4, LocalAgents::RUNS, json_encode(['run_cost']));
+        $agents = new LocalAgents(
+            new Gateway(str_repeat('ab', 16), static function (string $method, string $url, ?string $body, int $timeout): array {
+                unset($method, $body, $timeout);
+                if (str_ends_with($url, '/health')) {
+                    return ['status' => 200, 'json' => ['status' => 'ok']];
+                }
+
+                return ['status' => 200, 'json' => [
+                    'status' => 'completed',
+                    'output' => 'Done',
+                    'steps'  => 4,
+                    'usage'  => ['prompt_tokens' => 11, 'completion_tokens' => 7, 'cost_usd' => '0.300000'],
+                ]];
+            }),
+            $memory,
+            new Command(),
+            new AgentActivity($ledger)
+        );
+        $agents->hermesPoll(4, 'run_cost');
+        $agents->hermesPoll(4, 'run_cost');
+        $listed = (new AgentActivity($ledger))->list(4, 10);
+        self::assertCount(1, $listed['runs']);
+        self::assertSame(18, $listed['runs'][0]['total_tokens']);
+        self::assertSame(4, $listed['runs'][0]['steps']);
+        self::assertSame('0.300000', $listed['totals']['cost_usd']);
+    }
+
+    public function testCliBinarySkipsPhpFpm(): void
+    {
+        $fpm = Command::cliCandidates('fpm-fcgi', '/usr/sbin/php-fpm8.3', '/usr/sbin');
+        self::assertSame(['/usr/sbin/php', '/usr/bin/php'], $fpm);
+        foreach ($fpm as $path) {
+            self::assertStringNotContainsString('fpm', basename($path));
+        }
+        self::assertSame(
+            ['/usr/bin/php8.3', '/usr/bin/php'],
+            Command::cliCandidates('cli', '/usr/bin/php8.3', '/usr/bin')
+        );
+        self::assertFalse(Command::isCliPhp('/usr/sbin/php-fpm8.3'));
+        self::assertFalse(Command::isCliPhp('/usr/sbin/php8.3-fpm'));
+        $picked = Command::cliBinary(
+            ['/usr/sbin/php-fpm8.3', '/usr/sbin/php-fpm', '/opt/php/sbin/php', '/usr/bin/php'],
+            static fn (string $path): bool => str_contains($path, 'fpm') || $path === '/usr/bin/php'
+        );
+        self::assertSame('/usr/bin/php', $picked);
+        $live = Command::cliBinary();
+        self::assertStringNotContainsString('fpm', strtolower(basename($live)));
+        self::assertTrue(is_executable($live));
+        $this->expectException(\RuntimeException::class);
+        Command::cliBinary(['/usr/sbin/php-fpm8.3'], static fn (): bool => true);
+    }
+
+    public function testDetachRunsAWorkerScript(): void
+    {
+        $dir = sys_get_temp_dir() . '/ld-worker-' . bin2hex(random_bytes(4));
+        if (!mkdir($dir) && !is_dir($dir)) {
+            self::fail('Could not create the worker directory.');
+        }
+        $marker = $dir . '/ran';
+        $script = $dir . '/opencode-worker.php';
+        file_put_contents($script, "<?php\nfile_put_contents(" . var_export($marker, true) . ", 'ran');\nsleep(8);\n");
+        $proc = null;
+        try {
+            $proc = Command::detach(3, 9, $script);
+            $deadline = microtime(true) + 2;
+            $body = '';
+            while (microtime(true) < $deadline) {
+                $raw = @file_get_contents($marker);
+                if (is_string($raw) && $raw !== '') {
+                    $body = $raw;
+                    break;
+                }
+                usleep(20000);
+            }
+            self::assertSame('ran', $body);
+            self::assertGreaterThan(1, $proc['pid']);
+            self::assertGreaterThan(1, $proc['pgid']);
+            self::assertGreaterThan(0, $proc['proc_start']);
+            self::assertTrue(Command::workerMatches($proc['pid'], 9, $proc['proc_start']));
+            self::assertFalse(Command::workerMatches($proc['pid'], 8, $proc['proc_start']));
+            self::assertFalse(Command::workerMatches($proc['pid'], 9, $proc['proc_start'] + 1));
+        } finally {
+            if (is_array($proc) && function_exists('posix_kill')) {
+                posix_kill(-((int) $proc['pgid']), 9);
+                posix_kill((int) $proc['pid'], 9);
+            }
+            @unlink($marker);
+            @unlink($script);
+            @rmdir($dir);
+        }
+    }
+
+    public function testStaleSweepSkipsAMismatchedProcessAndKillsAMatch(): void
+    {
+        $ledger = new MemoryAgentLedger();
+        $signals = [];
+        $jobs = $this->make($ledger, static fn (): array => ['code' => 0, 'out' => '', 'err' => ''], 1, null, function (int $pgid) use (&$signals): void {
+            $signals[] = $pgid;
+        }, static fn (int $pid, int $jobId, int $start): bool => $pid === 80 && $jobId > 0 && $start === 55555);
+        $cutoff = time() - OpenCodeJobs::TIMEOUT - OpenCodeJobs::GRACE;
+        $mismatch = $ledger->insertJob(1, [
+            'kind' => 'code', 'title' => 'Other', 'prompt' => 'old', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+            'started_at' => gmdate('Y-m-d H:i:s', $cutoff - 5),
+            'pid' => 81, 'pgid' => 9001, 'proc_start' => 1,
+        ]);
+        $match = $ledger->insertJob(1, [
+            'kind' => 'code', 'title' => 'Mine', 'prompt' => 'old', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+            'started_at' => gmdate('Y-m-d H:i:s', $cutoff - 5),
+            'pid' => 80, 'pgid' => 9002, 'proc_start' => 55555,
+        ]);
+        $jobs->sweep(1);
+        self::assertSame([9002], $signals);
+        self::assertSame('failed', $jobs->get(1, $mismatch['id'])['status']);
+        self::assertSame(124, $jobs->get(1, $mismatch['id'])['exit_code']);
+        self::assertSame('failed', $jobs->get(1, $match['id'])['status']);
+        self::assertSame(124, $jobs->get(1, $match['id'])['exit_code']);
+    }
+
+    public function testWorkerIdentityAndKillWait(): void
+    {
+        $rest = array_fill(0, 19, '1');
+        $rest[0] = 'S';
+        $rest[19] = '55555';
+        self::assertSame(55555, Command::procStart('42 (php (worker)) ' . implode(' ', $rest)));
+        self::assertSame(0, Command::procStart('nope'));
+        $cmd = 'php' . "\0" . '/tmp/opencode-worker.php' . "\0" . '3' . "\0" . '9';
+        $read = static fn (int $pid): ?array => $pid === 50 ? ['cmdline' => $cmd, 'start' => 100] : null;
+        self::assertTrue(Command::workerMatches(50, 9, 100, $read));
+        self::assertFalse(Command::workerMatches(50, 9, 101, $read));
+        self::assertFalse(Command::workerMatches(50, 8, 100, $read));
+        self::assertFalse(Command::workerMatches(51, 9, 100, $read));
+        self::assertFalse(Command::workerMatches(50, 9, 100, static fn (): ?array => [
+            'cmdline' => 'php' . "\0" . '/tmp/other.php' . "\0" . '3' . "\0" . '9',
+            'start'   => 100,
+        ]));
+
+        $signals = [];
+        $paused = 0;
+        Command::killGroup(40, function (int $pgid, int $signal) use (&$signals): bool {
+            $signals[] = [$pgid, $signal];
+
+            return true;
+        }, static fn (): bool => false, function () use (&$paused): void {
+            $paused++;
+        });
+        self::assertSame([[40, 15]], $signals);
+        self::assertSame(0, $paused);
+
+        $signals = [];
+        Command::killGroup(41, function (int $pgid, int $signal) use (&$signals): bool {
+            $signals[] = [$pgid, $signal];
+
+            return true;
+        }, static fn (): bool => true, function () use (&$paused): void {
+            $paused++;
+        });
+        self::assertSame([[41, 15], [41, 9]], $signals);
+        self::assertSame(1, $paused);
+        Command::killGroup(2147483646, null, static fn (): bool => false, static function (): void {
+            self::fail('A dead process group should not wait for SIGKILL.');
+        });
+    }
+
+    public function testPinnedBinaryRejectsAPathOutsideTheDataDir(): void
+    {
+        $command = new Command(static function (): array {
+            return ['code' => 0, 'out' => 'nope', 'err' => ''];
+        });
+        $ran = $command->run('/tmp/opencode', ['--version'], 1, '/tmp/opencode');
+        self::assertSame(127, $ran['code']);
+        self::assertTrue(Command::opencodePath(Command::OPENCODE));
+        $env = Command::environment(Command::OPENCODE, [
+            'OPENCODE_CONFIG_DIR'             => Command::REVIEW_CONFIG,
+            'OPENCODE_PERMISSION'             => OpenCodeJobs::REVIEW_PERMISSION,
+            'OPENCODE_DISABLE_PROJECT_CONFIG' => '1',
+            'PATH'                            => '/tmp',
+            'OPENCODE_SERVER_PASSWORD'        => "bad\nsecret",
+        ]);
+        self::assertSame(Command::REVIEW_CONFIG, $env['OPENCODE_CONFIG_DIR']);
+        self::assertArrayNotHasKey('OPENCODE_CONFIG', $env);
+        self::assertSame('/usr/bin:/bin', $env['PATH']);
+        self::assertArrayNotHasKey('OPENCODE_SERVER_PASSWORD', $env);
+    }
+
+    public function testReadRoutesDoNotPump(): void
+    {
+        $src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Api/V1/ExtendedApi.php');
+        $jobs = (string) file_get_contents(dirname(__DIR__, 2) . '/public/assets/js/agents-fleet.js');
+        self::assertStringContainsString('$jobs()->sweep($u)', $src);
+        self::assertStringNotContainsString('$jobs()->pump(', $src);
+        self::assertStringContainsString("post('/api/v1/agents/opencode/jobs/pump'", $src);
+        self::assertStringContainsString('->drain($u, $this->runner->body()[\'confirm\'] ?? false)', $src);
+        self::assertStringContainsString("window.LD.api.get('/agents/status')", $jobs);
+        self::assertStringContainsString("window.LD.api.get('/agents/opencode/jobs')", $jobs);
+        self::assertStringContainsString("window.LD.api.post('/agents/opencode/jobs/pump', { confirm: true })", $jobs);
+        $start = (int) strpos($jobs, 'function load()');
+        $end = (int) strpos($jobs, 'function renderStatus');
+        $load = substr($jobs, $start, $end - $start);
+        self::assertStringNotContainsString('jobs/pump', $load);
+        self::assertSame('agents:read', Scope::forPath('/api/v1/agents/status', false));
+        self::assertSame('agents:read', Scope::forPath('/api/v1/agents/opencode/jobs', false));
+        self::assertSame('agents:read', Scope::forPath('/api/v1/agents/opencode/jobs/4', false));
+        self::assertSame('agents:write', Scope::forPath('/api/v1/agents/opencode/jobs/pump', true));
+        self::assertSame('agents:read', Scope::forPath('/api/v1/agents/opencode/settings', false));
+        self::assertSame('agents:write', Scope::forPath('/api/v1/agents/opencode/settings', true));
+        self::assertStringContainsString("post('/api/v1/agents/opencode/settings'", $src);
+        self::assertStringContainsString('assertAgentsWrite()', $src);
+        self::assertFalse(Scope::allows(['*'], 'agents:read'));
+        self::assertFalse(Scope::allows(['*'], 'agents:write'));
+        self::assertFalse(Scope::allows(Scope::normalize(['read']), 'agents:read'));
+        self::assertFalse(Scope::allows(Scope::normalize(['write']), 'agents:write'));
+        self::assertTrue(Scope::allows(['agents:write'], 'agents:read'));
+        self::assertTrue(Scope::allows(['agents:read'], 'agents:read'));
+        self::assertFalse(Scope::allows(['agents:read'], 'agents:write'));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $jobs
+     */
+    private static function jobStatus(array $jobs, int $id): string
+    {
+        foreach ($jobs as $job) {
+            if ((int) $job['id'] === $id) {
+                return (string) $job['status'];
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * @param callable(string, list<string>, int, array<string, string>): array{code: int, out: string, err: string} $runner
+     * @param array<string, mixed>|null $config
+     */
+    private function jobs(callable $runner, int $cap = 1): OpenCodeJobs
+    {
+        return $this->make(new MemoryAgentLedger(), $runner, $cap);
+    }
+
+    /**
+     * @param callable(string, list<string>, int, array<string, string>): array{code: int, out: string, err: string} $runner
+     * @param array<string, mixed>|null $config
+     * @param null|callable(int): void $killer
+     * @param null|callable(int, int, int): bool $identity
+     */
+    private function make(AgentLedger $ledger, callable $runner, int $cap = 1, ?array $config = null, ?callable $killer = null, ?callable $identity = null): OpenCodeJobs
+    {
+        $this->spawned = [];
+        $this->killed = [];
+
+        return new OpenCodeJobs(
+            $ledger,
+            $config ?? $this->opencodeConfig($cap),
+            $runner,
+            null,
+            function (int $userId, int $id, array $plan): array {
+                $this->spawned[] = ['user' => $userId, 'id' => $id, 'plan' => $plan];
+
+                return ['pid' => 4100 + $id, 'pgid' => 5100 + $id, 'proc_start' => 9000 + $id];
+            },
+            $killer,
+            static fn (string $path): string => $path,
+            null,
+            $identity,
+        );
+    }
+
+    /**
+     * @return array{binary: string, model: string, port: int, concurrency: int, password: string, repos: list<array{name: string, path: string}>}
+     */
+    private function opencodeConfig(int $cap = 1): array
+    {
+        return [
+            'binary'      => Command::OPENCODE,
+            'model'       => 'ollama/lifedash-coder',
+            'port'        => 4096,
+            'concurrency' => $cap,
+            'password'    => '',
+            'repos'       => [['name' => 'demo', 'path' => '/srv/dev/demo']],
+        ];
+    }
+}
+
+final class FleetChatMemory implements ChatMemory
+{
+    /** @var array<string, string> */
+    private array $values = [];
+
+    public function read(int $userId, string $key): string
+    {
+        return $this->values[$userId . ':' . $key] ?? '';
+    }
+
+    public function write(int $userId, string $key, string $value): void
+    {
+        $this->values[$userId . ':' . $key] = $value;
+    }
+}

@@ -4,39 +4,347 @@
     const esc = window.LD.esc;
     const error = document.getElementById('agents-error');
     let runId = '';
+    let timer = 0;
+    const POLL_MS = 4000;
 
     function fail(err) {
         error.textContent = err && err.message ? err.message : 'Agents did not load.';
         error.classList.remove('hidden');
     }
 
-    function card(title, lines) {
-        return '<article class="platform-card"><p class="platform-kicker">' + esc(title) + '</p>' +
-            lines.map(function (line) { return '<p class="platform-meta">' + esc(line) + '</p>'; }).join('') +
-            '</article>';
+    function lines(parts) {
+        return parts.map(function (line) {
+            return '<p>' + esc(line) + '</p>';
+        }).join('');
     }
 
-    function load() {
+    function money(value) {
+        if (value === null || value === undefined || value === '') return '—';
+        return '$' + value;
+    }
+
+    function duration(ms) {
+        const n = Number(ms) || 0;
+        if (n < 1000) return n + ' ms';
+        return (n / 1000).toFixed(1) + ' s';
+    }
+
+    function node(tag, text) {
+        const el = document.createElement(tag);
+        if (text != null) el.textContent = text;
+        return el;
+    }
+
+    function load(patch) {
+        if (document.hidden && patch) return Promise.resolve();
         return Promise.all([
-            window.LD.api.get('/agents/hermes/status'),
-            window.LD.api.get('/agents/hermes/sessions'),
-            window.LD.api.get('/agents/opencode/status'),
-            window.LD.api.get('/agents/openclaw/status'),
+            window.LD.api.get('/agents/status'),
+            window.LD.api.get('/agents/activity'),
+            window.LD.api.get('/agents/opencode/jobs'),
         ]).then(function (parts) {
             error.classList.add('hidden');
-            const hermes = parts[0];
-            const sessions = (parts[1].sessions || []).map(function (row) { return row.title || row.id; });
-            document.getElementById('agents-cards').innerHTML = [
-                card('Hermes', [
-                    hermes.gateway && hermes.gateway.detail ? hermes.gateway.detail : 'No gateway detail.',
-                    hermes.version ? 'Version ' + hermes.version : 'Version not reported.',
-                    sessions.length ? 'Sessions: ' + sessions.join(', ') : 'No sessions yet.',
-                ]),
-                card('OpenCode', [parts[2].detail || 'No detail.']),
-                card('OpenClaw', [parts[3].detail || 'No detail.']),
-            ].join('');
+            renderStatus(parts[0]);
+            renderActivity(parts[1]);
+            patchJobs(parts[2]);
+            fillRepos((parts[0].opencode && parts[0].opencode.repos) || []);
         }).catch(fail);
     }
+
+    function startPoll() {
+        if (timer) window.clearInterval(timer);
+        timer = 0;
+        if (document.hidden) return;
+        timer = window.setInterval(function () {
+            if (document.hidden) return;
+            load(true);
+        }, POLL_MS);
+    }
+
+    document.addEventListener('visibilitychange', function () {
+        if (document.hidden) {
+            if (timer) window.clearInterval(timer);
+            timer = 0;
+            return;
+        }
+        load(true);
+        startPoll();
+    });
+
+    function renderStatus(data) {
+        const open = data.opencode || {};
+        const server = open.server || {};
+        const ollama = data.ollama || {};
+        const hermes = data.hermes || {};
+        const gateway = hermes.gateway || {};
+        const sessions = (hermes.sessions || []).map(function (row) { return row.title || row.id; });
+        const cap = data.concurrency || {};
+        document.getElementById('agents-opencode').innerHTML = lines([
+            open.installed ? 'Installed' : 'Not installed on this machine yet.',
+            open.version ? 'Version ' + open.version : 'Version not reported.',
+            'Model ' + (open.model || 'ollama/lifedash-coder'),
+            server.url ? 'Web UI ' + server.url : 'Web UI is local only.',
+            server.detail || open.detail || '',
+            'Running ' + (cap.running || 0) + ' of ' + (cap.limit || 1) + ' on this machine.',
+        ]);
+        const models = ollama.models || [];
+        document.getElementById('agents-ollama').innerHTML = lines([
+            ollama.detail || 'No Ollama detail.',
+            models.length ? 'Models: ' + models.join(', ') : 'No models reported.',
+        ]);
+        document.getElementById('agents-hermes').innerHTML = lines([
+            gateway.detail || 'No gateway detail.',
+            hermes.version ? 'Version ' + hermes.version : 'Version not reported.',
+            sessions.length ? 'Sessions: ' + sessions.join(', ') : 'No sessions yet.',
+        ]);
+        const access = data.access || {};
+        document.getElementById('agents-access').textContent = access.detail || open.detail || '';
+    }
+
+    function renderActivity(data) {
+        const totals = data.totals || {};
+        document.getElementById('agents-totals').textContent =
+            'All time: ' + (totals.runs || 0) + ' runs · ' + (totals.total_tokens || 0) + ' tokens · ' + money(totals.cost_usd);
+        const body = document.getElementById('agents-runs');
+        const runs = data.runs || [];
+        if (!runs.length) {
+            body.innerHTML = '<tr><td colspan="7">No runs yet.</td></tr>';
+            return;
+        }
+        body.innerHTML = runs.map(function (row) {
+            const model = [row.provider, row.model].filter(Boolean).join(' / ');
+            return '<tr><td>' + esc(row.created_at || '') + '</td><td>' + esc(row.source || '') +
+                '</td><td>' + esc(String(row.steps || 0)) + '</td><td>' + esc(duration(row.duration_ms)) +
+                '</td><td>' + esc(model || '—') + '</td><td>' + esc(row.total_tokens == null ? '—' : String(row.total_tokens)) +
+                '</td><td>' + esc(money(row.cost_usd)) + '</td></tr>';
+        }).join('');
+    }
+
+    function fillRepos(repos) {
+        const select = document.getElementById('agents-repo');
+        if (!select) return;
+        const names = repos.map(function (repo) { return repo.name; }).join('\n');
+        if (select.dataset.names === names) return;
+        const current = select.value;
+        select.textContent = '';
+        repos.forEach(function (repo) {
+            const option = node('option', repo.name);
+            option.value = repo.name;
+            select.appendChild(option);
+        });
+        if (current) select.value = current;
+        select.dataset.names = names;
+    }
+
+    function bindApprove(form) {
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            const box = form.querySelector('input[name="confirm"]');
+            if (!box || !box.checked) {
+                fail({ message: 'Approve the job before it can run.' });
+                return;
+            }
+            window.LD.api.post('/agents/opencode/jobs/' + encodeURIComponent(form.dataset.approve) + '/approve', { confirm: true })
+                .then(function () { return load(true); })
+                .catch(fail);
+        });
+    }
+
+    function bindReject(button) {
+        button.addEventListener('click', function () {
+            window.LD.api.post('/agents/opencode/jobs/' + encodeURIComponent(button.dataset.reject) + '/reject', {})
+                .then(function () { return load(true); })
+                .catch(fail);
+        });
+    }
+
+    function bindDrain(form) {
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            const box = form.querySelector('input[name="confirm"]');
+            if (!box || !box.checked) {
+                fail({ message: 'Approve the queued jobs before they can run.' });
+                return;
+            }
+            window.LD.api.post('/agents/opencode/jobs/pump', { confirm: true })
+                .then(function () { return load(true); })
+                .catch(fail);
+        });
+    }
+
+    function ensureDrain(list, queued) {
+        let form = document.getElementById('agents-drain');
+        if (!queued) {
+            if (form) form.remove();
+            return;
+        }
+        if (form) return;
+        form = node('form');
+        form.id = 'agents-drain';
+        form.className = 'agents-approve';
+        const label = node('label');
+        const box = node('input');
+        box.type = 'checkbox';
+        box.name = 'confirm';
+        label.appendChild(box);
+        label.appendChild(document.createTextNode(' I approve running the queued jobs'));
+        const button = node('button', 'Run queued jobs');
+        button.className = 'btn';
+        button.type = 'submit';
+        form.appendChild(label);
+        form.appendChild(button);
+        list.insertBefore(form, list.firstChild);
+        bindDrain(form);
+    }
+
+    function setText(article, name, text) {
+        const el = article.querySelector('[data-field="' + name + '"]');
+        if (el && el.textContent !== text) el.textContent = text;
+    }
+
+    function ensureBlock(article, className, text) {
+        let block = article.querySelector('details.' + className);
+        if (!text) {
+            if (block) block.remove();
+            return;
+        }
+        if (!block) {
+            block = node('details');
+            block.className = className;
+            const summary = node('summary', className === 'agents-diff-wrap' ? 'Diff' : 'Tests');
+            const pre = node('pre', text);
+            pre.className = 'platform-pre agents-diff';
+            block.appendChild(summary);
+            block.appendChild(pre);
+            article.appendChild(block);
+            return;
+        }
+        const open = block.open;
+        const pre = block.querySelector('pre');
+        if (pre && pre.textContent !== text) pre.textContent = text;
+        block.open = open;
+    }
+
+    function ensureActions(article, job) {
+        const pending = job.status === 'pending_approval';
+        let form = article.querySelector('[data-approve]');
+        let reject = article.querySelector('[data-reject]');
+        if (!pending) {
+            if (form) form.remove();
+            if (reject) reject.remove();
+            return;
+        }
+        if (!form) {
+            form = node('form');
+            form.className = 'agents-approve';
+            form.dataset.approve = String(job.id);
+            const label = node('label');
+            const box = node('input');
+            box.type = 'checkbox';
+            box.name = 'confirm';
+            label.appendChild(box);
+            label.appendChild(document.createTextNode(' I approve this OpenCode run'));
+            const button = node('button', 'Run');
+            button.className = 'btn';
+            button.type = 'submit';
+            form.appendChild(label);
+            form.appendChild(button);
+            article.appendChild(form);
+            bindApprove(form);
+        }
+        if (!reject) {
+            reject = node('button', 'Reject');
+            reject.className = 'btn';
+            reject.type = 'button';
+            reject.dataset.reject = String(job.id);
+            article.appendChild(reject);
+            bindReject(reject);
+        }
+    }
+
+    function jobArticle(job) {
+        const article = node('article');
+        article.className = 'agents-job';
+        article.dataset.job = String(job.id);
+        const title = node('p');
+        title.appendChild(node('strong', job.title || job.kind));
+        title.appendChild(document.createTextNode(' · ' + (job.kind || '')));
+        const status = node('span', job.status || '');
+        status.dataset.field = 'status';
+        title.appendChild(document.createTextNode(' · '));
+        title.appendChild(status);
+        article.appendChild(title);
+        const meta = node('p', jobMeta(job));
+        meta.className = 'platform-meta';
+        meta.dataset.field = 'meta';
+        article.appendChild(meta);
+        const err = node('p', job.error || '');
+        err.className = 'platform-meta';
+        err.dataset.field = 'error';
+        if (!job.error) err.hidden = true;
+        article.appendChild(err);
+        article.appendChild(node('p', job.repo ? 'Repo ' + job.repo : ''));
+        return article;
+    }
+
+    function jobMeta(job) {
+        return (job.model || '') +
+            (job.duration_ms ? ' · ' + duration(job.duration_ms) : '') +
+            (job.total_tokens != null ? ' · ' + String(job.total_tokens) + ' tokens' : '') +
+            (job.cost_usd ? ' · ' + money(job.cost_usd) : '');
+    }
+
+    function patchJobs(data) {
+        const list = document.getElementById('agents-job-list');
+        const jobs = data.jobs || [];
+        const empty = list.querySelector('[data-empty]');
+        if (!jobs.length) {
+            list.textContent = '';
+            const note = node('p', 'No jobs yet.');
+            note.className = 'platform-meta';
+            note.dataset.empty = '1';
+            list.appendChild(note);
+            return;
+        }
+        if (empty) empty.remove();
+        ensureDrain(list, jobs.some(function (job) { return job.status === 'queued'; }));
+        const seen = {};
+        jobs.forEach(function (job) {
+            const id = String(job.id);
+            seen[id] = true;
+            let article = list.querySelector('[data-job="' + id + '"]');
+            if (!article) {
+                article = jobArticle(job);
+                list.appendChild(article);
+            }
+            setText(article, 'status', job.status || '');
+            setText(article, 'meta', jobMeta(job));
+            const err = article.querySelector('[data-field="error"]');
+            if (err) {
+                err.textContent = job.error || '';
+                err.hidden = !job.error;
+            }
+            ensureBlock(article, 'agents-diff-wrap', job.diff || '');
+            ensureBlock(article, 'agents-tests-wrap', job.tests || '');
+            ensureActions(article, job);
+        });
+        list.querySelectorAll('[data-job]').forEach(function (article) {
+            if (!seen[article.dataset.job]) article.remove();
+        });
+    }
+
+    document.getElementById('agents-queue').addEventListener('submit', function (event) {
+        event.preventDefault();
+        const form = new FormData(event.target);
+        window.LD.api.post('/agents/opencode/jobs', {
+            kind: form.get('kind'),
+            title: form.get('title'),
+            repo: form.get('repo'),
+            prompt: form.get('prompt'),
+        }).then(function () {
+            event.target.reset();
+            return load(true);
+        }).catch(fail);
+    });
 
     document.getElementById('agents-send').addEventListener('submit', function (event) {
         event.preventDefault();
@@ -51,6 +359,7 @@
         if (!runId) { fail({ message: 'Send a message first.' }); return; }
         window.LD.api.get('/agents/hermes/runs/' + encodeURIComponent(runId)).then(function (data) {
             document.getElementById('agents-output').textContent = (data.status || '') + (data.output ? '\n' + data.output : '');
+            return load(true);
         }).catch(fail);
     });
     document.getElementById('agents-stop').addEventListener('click', function () {
@@ -64,7 +373,9 @@
         const prompt = new FormData(event.target).get('prompt');
         window.LD.api.post('/agents/openclaw/ask', { prompt: prompt }).then(function (data) {
             document.getElementById('agents-output').textContent = data.output || data.detail || '';
+            return load(true);
         }).catch(fail);
     });
-    load();
+    load(false);
+    startPoll();
 })();

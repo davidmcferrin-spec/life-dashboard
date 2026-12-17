@@ -16,6 +16,16 @@ def test_agent_tools_are_in_the_catalog():
         "hermes_poll",
         "hermes_thread",
         "opencode_status",
+        "agents_status",
+        "agent_activity_list",
+        "agent_activity_record",
+        "opencode_list_jobs",
+        "opencode_queue_job",
+        "opencode_approve_job",
+        "opencode_pump_jobs",
+        "opencode_get_settings",
+        "opencode_save_settings",
+        "opencode_reject_job",
         "openclaw_status",
         "openclaw_ask",
     ):
@@ -45,6 +55,45 @@ def test_hermes_and_openclaw_routes():
         None,
     )
     assert resolve("opencode_status", {})[1] == "/api/v1/agents/opencode/status"
+    assert resolve("agents_status", {}) == ("GET", "/api/v1/agents/status", None)
+    assert resolve("agent_activity_list", {"limit": 10}) == ("GET", "/api/v1/agents/activity?limit=10", None)
+    method, path, body = resolve(
+        "agent_activity_record",
+        {"source": "mcp", "kind": "chat", "status": "completed", "cost_usd": "0.010000", "total_tokens": 12},
+    )
+    assert (method, path, body["source"], body["cost_usd"], body["total_tokens"]) == (
+        "POST",
+        "/api/v1/agents/activity",
+        "mcp",
+        "0.010000",
+        12,
+    )
+    method, path, body = resolve(
+        "opencode_queue_job",
+        {"kind": "review", "prompt": "Look at the diff", "title": "Review", "repo": "demo"},
+    )
+    assert (method, path, body) == (
+        "POST",
+        "/api/v1/agents/opencode/jobs",
+        {"kind": "review", "prompt": "Look at the diff", "title": "Review", "repo": "demo"},
+    )
+    method, path, body = resolve("opencode_pump_jobs", {"confirm": True})
+    assert (method, path, body) == ("POST", "/api/v1/agents/opencode/jobs/pump", {"confirm": True})
+    assert resolve("opencode_get_settings", {})[1] == "/api/v1/agents/opencode/settings"
+    method, path, body = resolve("opencode_save_settings", {"port": 4097, "password": "local-secret"})
+    assert (method, path, body["port"], body["password"]) == (
+        "POST",
+        "/api/v1/agents/opencode/settings",
+        4097,
+        "local-secret",
+    )
+    method, path, body = resolve("opencode_approve_job", {"job_id": 4, "confirm": True})
+    assert (method, path, body) == (
+        "POST",
+        "/api/v1/agents/opencode/jobs/4/approve",
+        {"confirm": True},
+    )
+    assert resolve("opencode_reject_job", {"job_id": 4})[1] == "/api/v1/agents/opencode/jobs/4/reject"
     method, path, body = resolve("openclaw_ask", {"prompt": "Reply with ok"})
     assert (method, path, body) == ("POST", "/api/v1/agents/openclaw/ask", {"prompt": "Reply with ok"})
     assert resolve_agent("list_bills", {}) is None
@@ -67,6 +116,26 @@ def test_agent_tools_reject_shell_and_bad_ids():
         resolve("openclaw_ask", {"prompt": "ok", "model": "other"})
     with pytest.raises(ValueError):
         resolve("opencode_status", {"command": "bash"})
+    with pytest.raises(ValueError):
+        resolve("opencode_approve_job", {"job_id": 1, "confirm": False})
+    with pytest.raises(ValueError):
+        resolve("opencode_approve_job", {"job_id": 1})
+    with pytest.raises(ValueError):
+        resolve("opencode_queue_job", {"kind": "code", "prompt": "x", "confirm": True})
+    with pytest.raises(ValueError):
+        resolve("opencode_queue_job", {"kind": "code", "prompt": "x", "command": "bash"})
+    with pytest.raises(ValueError):
+        resolve("opencode_queue_job", {"kind": "code", "prompt": "x"})
+    with pytest.raises(ValueError):
+        resolve("opencode_queue_job", {"kind": "code", "prompt": "x", "repo": "../etc"})
+    with pytest.raises(ValueError):
+        resolve("opencode_pump_jobs", {"confirm": False})
+    with pytest.raises(ValueError):
+        resolve("agent_activity_record", {"source": "mcp", "kind": "chat", "status": "completed", "command": "sh"})
+    with pytest.raises(ValueError):
+        resolve("agent_activity_record", {"source": "mcp", "kind": "chat", "status": "completed", "cost_usd": "-1"})
+    with pytest.raises(ValueError):
+        resolve("agents_status", {"host": "0.0.0.0"})
     with pytest.raises(ValueError):
         resolve("hermes_status", {"extra": 1})
     with pytest.raises(ValueError):

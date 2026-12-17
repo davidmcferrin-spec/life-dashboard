@@ -1,0 +1,50 @@
+.agents-unified-grid {
+    display: grid;
+    gap: var(--sp-4);
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    margin-top: var(--sp-3);
+}
+.agents-section-title {
+    align-items: center;
+    display: flex;
+    font-size: 14px;
+    font-weight: 600;
+    gap: var(--sp-2);
+    margin: 0 0 var(--sp-2);
+}
+.agents-mark {
+    display: inline-flex;
+    flex: none;
+}
+.agents-mark svg {
+    height: 16px;
+    width: 16px;
+}
+.agents-access {
+    margin-top: var(--sp-3);
+}
+.agents-table-wrap {
+    overflow-x: auto;
+}
+.agents-job-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    margin-top: var(--sp-4);
+}
+.agents-job {
+    border-top: 1px solid var(--border);
+    padding-top: var(--sp-3);
+}
+.agents-diff {
+    max-height: 16rem;
+    overflow: auto;
+    white-space: pre-wrap;
+}
+.agents-approve {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+    margin-top: var(--sp-2);
+}

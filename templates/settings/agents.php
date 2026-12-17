@@ -16,6 +16,12 @@ $mcpLocal  = 'http://127.0.0.1:' . $mcpPort . '/mcp';
 $pageTitle   = 'AI connections';
 $active      = 'agents';
 $extraStyles = ['/assets/css/lifedash.css'];
+$flash = null;
+if (session_status() === PHP_SESSION_ACTIVE && isset($_SESSION['settings_flash'])) {
+    $flash = $_SESSION['settings_flash'];
+    unset($_SESSION['settings_flash']);
+}
+$opencode = $opencode ?? \Dashboard\Agents\OpenCodeSettings::present([]);
 
 require __DIR__ . '/_shell-top.php';
 ?>
@@ -70,6 +76,62 @@ require __DIR__ . '/_shell-top.php';
                     </p>
                     <button type="submit" class="btn text-sm">Save</button>
                 </form>
+            </section>
+
+            <section class="settings-block mb-4" id="opencode">
+                <h2 class="section-title">OpenCode</h2>
+                <p class="text-muted text-sm mt-1">
+                    <?= e((string) $opencode['detail']) ?>
+                    The shared server is expected at <span class="mono"><?= e((string) $opencode['local_url']) ?></span>.
+                    Coding jobs run <span class="mono">opencode run --attach</span> against that loopback address, and only after you approve them.
+                    A review uses <span class="mono">/etc/lifedash/opencode-review</span> and does not attach.
+                    Preflight runs <span class="mono">lifedash-preflight</span>.
+                    Changing the port clears the saved password unless you type a new one.
+                    The concurrency cap defaults to 1 so a local model does not stack on this machine.
+                </p>
+                <?php if ((int) ($user['is_admin'] ?? 0) === 1): ?>
+                <?php $hint = (string) ($opencode['password_hint'] ?? ''); ?>
+                <form method="POST" action="/settings/agents/opencode" class="mt-3 space-y-3" autocomplete="off">
+                    <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                    <input type="hidden" name="access" value="local">
+                    <label class="block ld-field">
+                        <span>Binary</span>
+                        <input class="input w-full" name="binary" required maxlength="180" spellcheck="false" value="<?= e((string) $opencode['binary']) ?>">
+                    </label>
+                    <label class="block ld-field">
+                        <span>Model</span>
+                        <input class="input w-full" name="model" required maxlength="80" spellcheck="false" value="<?= e((string) $opencode['model']) ?>">
+                    </label>
+                    <div class="ld-form-grid">
+                        <label class="block ld-field">
+                            <span>Local port</span>
+                            <input class="input w-full" name="port" required inputmode="numeric" value="<?= e((string) $opencode['port']) ?>">
+                        </label>
+                        <label class="block ld-field">
+                            <span>Job cap</span>
+                            <input class="input w-full" name="concurrency" required inputmode="numeric" min="1" max="4" value="<?= e((string) $opencode['concurrency']) ?>">
+                        </label>
+                    </div>
+                    <label class="block ld-field">
+                        <span>Allowlisted repos</span>
+                        <textarea class="input w-full" name="repos" rows="4" spellcheck="false" placeholder="demo /srv/dev/demo"><?php
+                            foreach ($opencode['repos'] ?? [] as $repo) {
+                                echo e((string) $repo['name'] . ' ' . (string) $repo['path']) . "\n";
+                            }
+                        ?></textarea>
+                        <p class="text-muted text-xs">One repo per line: name, then a directory under /srv/dev or /var/lib/lifedash/repos. Paths with .. are refused.</p>
+                    </label>
+                    <label class="block ld-field">
+                        <span>Web UI password</span>
+                        <input class="input w-full" name="password" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($hint === '' ? 'Optional. Leave blank to keep the saved password.' : 'Saved. Leave blank to keep it. A new port clears it.') ?>">
+                        <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($hint !== ''): ?> <span class="secret-field-mask"><?= e($hint === 'set' ? '••••••••' : '•••••••• ' . $hint) ?></span><?php endif; ?></p>
+                    </label>
+                    <p class="text-muted text-xs">Access is local only. This form cannot turn on OpenTunnel or a Cloudflare tunnel.</p>
+                    <button type="submit" class="btn text-sm">Save OpenCode</button>
+                </form>
+                <?php else: ?>
+                <p class="text-muted text-xs mt-2">An admin saves the binary, model, port, cap, and password. The password is not shown on this page.</p>
+                <?php endif; ?>
             </section>
 
             <form id="agent-create" class="settings-block space-y-3 mb-4">

@@ -146,7 +146,7 @@ final class OAuthRules
             return true;
         }
         // Read and write is stored as "*". It does not include system scopes or homelab apps.
-        if (in_array('*', $allowed, true) && !in_array($scope, Scope::EXPLICIT, true) && $scope !== Scope::BULK && !Scope::isHomelab($scope) && !Scope::isGuarded($scope)) {
+        if (in_array('*', $allowed, true) && !in_array($scope, Scope::EXPLICIT, true) && $scope !== Scope::BULK && !Scope::isHomelab($scope) && !Scope::isGuarded($scope) && !Scope::isPrivileged($scope)) {
             return true;
         }
         if (str_ends_with($scope, ':read')) {
@@ -239,7 +239,7 @@ final class OAuthRules
         // Playback is not implied by spotify:write. Consent has to list it on its own.
         $out[] = 'spotify:playback';
         $out[] = Scope::BULK;
-        foreach (array_merge(Scope::HOMELAB, Scope::GUARDED) as $area) {
+        foreach (array_merge(Scope::HOMELAB, Scope::GUARDED, Scope::PRIVILEGED) as $area) {
             $out[] = $area . ':read';
             $out[] = $area . ':write';
         }

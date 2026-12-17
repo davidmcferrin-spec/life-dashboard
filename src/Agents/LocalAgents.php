@@ -28,6 +28,7 @@ final class LocalAgents
         private readonly Gateway $gateway,
         private readonly ChatMemory $memory,
         private readonly Command $command = new Command(),
+        private readonly ?AgentActivity $activity = null,
     ) {
     }
 
@@ -159,12 +160,15 @@ final class LocalAgents
             $this->chat()->clearWatch($userId, $runId);
         }
         $output = $body['output'] ?? '';
+        $text = is_string($output) ? mb_substr($this->gateway->redact($output), 0, Chat::MAX_MESSAGE) : '';
+        $error = $this->gateway->redact($this->errorText($body, ''));
+        $this->noteHermes($userId, $runId, $status, $body);
 
         return [
             'run_id' => $runId,
             'status' => $status,
-            'output' => is_string($output) ? mb_substr($this->gateway->redact($output), 0, Chat::MAX_MESSAGE) : '',
-            'error'  => $this->gateway->redact($this->errorText($body, '')),
+            'output' => $text,
+            'error'  => $error,
         ];
     }
 
@@ -246,7 +250,7 @@ final class LocalAgents
     /**
      * @return array{ok: bool, output: string, detail: string}
      */
-    public function openclawAsk(string $prompt): array
+    public function openclawAsk(string $prompt, int $userId = 0): array
     {
         $prompt = trim($prompt);
         if ($prompt === '') {
@@ -258,19 +262,108 @@ final class LocalAgents
         if (!$this->command->injected() && !Command::installed(Command::OPENCLAW)) {
             throw ValidationException::withFields(['prompt' => 'OpenClaw is not installed on this machine yet.']);
         }
+        $started = hrtime(true);
         $ran = $this->command->run(Command::OPENCLAW, [
             'infer', 'model', 'run',
             '--model', 'ollama/lifedash-coder',
             '--prompt', $prompt,
         ], 25);
+        $elapsed = (int) min(86400000, (hrtime(true) - $started) / 1000000);
         $output = trim($ran['out']);
         $ok = $ran['code'] === 0 && $output !== '';
+        $detail = $ok ? 'OpenClaw answered.' : $this->askDetail($ran['code'], $ran['err']);
+        if ($this->activity !== null && $userId > 0) {
+            $this->activity->record($userId, [
+                'source'      => 'openclaw',
+                'kind'        => 'generate',
+                'title'       => mb_substr($prompt, 0, 80),
+                'provider'    => 'ollama',
+                'model'       => 'ollama/lifedash-coder',
+                'status'      => $ok ? 'completed' : 'failed',
+                'steps'       => 1,
+                'duration_ms' => $elapsed,
+                'detail'      => $ok ? '' : $detail,
+            ]);
+        }
 
         return [
             'ok'     => $ok,
             'output' => mb_substr($output, 0, Chat::MAX_MESSAGE),
-            'detail' => $ok ? 'OpenClaw answered.' : $this->askDetail($ran['code'], $ran['err']),
+            'detail' => $detail,
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function noteHermes(int $userId, string $runId, string $status, array $body): void
+    {
+        if ($this->activity === null) {
+            return;
+        }
+        $mapped = match ($status) {
+            'completed' => 'completed',
+            'cancelled', 'interrupted' => 'cancelled',
+            'failed', 'unknown' => 'failed',
+            default => null,
+        };
+        if ($mapped === null) {
+            return;
+        }
+        $usage = $body['usage'] ?? [];
+        if (!is_array($usage)) {
+            $usage = [];
+        }
+        $this->activity->record($userId, [
+            'source'             => 'hermes',
+            'kind'               => 'chat',
+            'title'              => 'Hermes ' . $runId,
+            'provider'           => 'ollama',
+            'model'              => 'lifedash-coder',
+            'status'             => $mapped,
+            'steps'              => self::countOr($body['steps'] ?? null, 1),
+            'duration_ms'        => self::countOr($body['duration_ms'] ?? null, 0),
+            'prompt_tokens'      => self::countOrNull($usage['prompt_tokens'] ?? null),
+            'completion_tokens'  => self::countOrNull($usage['completion_tokens'] ?? null),
+            'total_tokens'       => self::countOrNull($usage['total_tokens'] ?? null),
+            'cost_usd'           => self::costOrNull($usage['cost_usd'] ?? $usage['cost'] ?? null),
+            'external_id'        => $runId,
+        ]);
+    }
+
+    private static function countOr(mixed $value, int $fallback): int
+    {
+        $count = self::countOrNull($value);
+
+        return $count ?? $fallback;
+    }
+
+    private static function countOrNull(mixed $value): ?int
+    {
+        if (is_int($value) && $value >= 0 && $value <= 100000000) {
+            return $value;
+        }
+        if (is_string($value) && preg_match('/^\d+$/', $value) === 1) {
+            return (int) $value;
+        }
+
+        return null;
+    }
+
+    private static function costOrNull(mixed $value): ?string
+    {
+        if (is_int($value) || is_float($value)) {
+            if ($value < 0 || $value > 1000000) {
+                return null;
+            }
+
+            return number_format((float) $value, 6, '.', '');
+        }
+        if (!is_string($value) || preg_match('/^\d+(\.\d{1,6})?$/', $value) !== 1) {
+            return null;
+        }
+
+        return number_format((float) $value, 6, '.', '');
     }
 
     private function askDetail(int $code, string $err): string
