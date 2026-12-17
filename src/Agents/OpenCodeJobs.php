@@ -123,7 +123,7 @@ final class OpenCodeJobs
      */
     public function get(int $userId, int $id): array
     {
-        $this->pump($userId);
+        $this->sweep($userId);
 
         return self::publicJob($this->require($userId, $id));
     }
@@ -136,7 +136,7 @@ final class OpenCodeJobs
         if ($limit < 1 || $limit > 50) {
             throw ValidationException::withFields(['limit' => 'Limit must be from 1 to 50.']);
         }
-        $this->pump($userId);
+        $this->sweep($userId);
         $jobs = [];
         foreach ($this->ledger->listJobs($userId, $limit) as $row) {
             $jobs[] = self::publicJob($row);
@@ -152,12 +152,34 @@ final class OpenCodeJobs
     }
 
     /**
+     * Mark timed-out runs failed. Does not start a job.
+     */
+    public function sweep(int $userId): void
+    {
+        $this->recover($userId);
+    }
+
+    /**
+     * Start queued jobs after confirm is true. A job that finishes here frees its slot for the next one.
+     *
+     * @return array{started: bool, id: ?int}
+     */
+    public function drain(int $userId, mixed $confirm): array
+    {
+        if ($confirm !== true) {
+            throw ValidationException::withFields(['confirm' => 'Set confirm to true to run approved jobs.']);
+        }
+
+        return $this->pump($userId);
+    }
+
+    /**
      * Clear timed-out runs, then start queued jobs until the cap is full.
      * A job that finishes inside this call frees its slot for the next queued job.
      *
      * @return array{started: bool, id: ?int}
      */
-    public function pump(int $userId): array
+    private function pump(int $userId): array
     {
         $cfg = $this->runtime();
         $this->recover($userId);

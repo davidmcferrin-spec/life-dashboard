@@ -96,7 +96,13 @@
             list.innerHTML = '<p class="platform-meta">No jobs yet.</p>';
             return;
         }
-        list.innerHTML = jobs.map(function (job) {
+        const queued = jobs.some(function (job) { return job.status === 'queued'; });
+        const drain = queued
+            ? '<form class="agents-approve" id="agents-drain">' +
+                '<label><input type="checkbox" name="confirm"> I approve running the queued jobs</label>' +
+                '<button class="btn" type="submit">Run queued jobs</button></form>'
+            : '';
+        list.innerHTML = drain + jobs.map(function (job) {
             const pending = job.status === 'pending_approval';
             const approve = pending
                 ? '<form class="agents-approve" data-approve="' + esc(String(job.id)) + '">' +
@@ -116,6 +122,19 @@
                 (job.error ? '<p class="platform-meta">' + esc(job.error) + '</p>' : '') +
                 diff + tests + approve + '</article>';
         }).join('');
+        const drainForm = document.getElementById('agents-drain');
+        if (drainForm) {
+            drainForm.addEventListener('submit', function (event) {
+                event.preventDefault();
+                if (!drainForm.confirm.checked) {
+                    fail({ message: 'Approve the queued jobs before they can run.' });
+                    return;
+                }
+                window.LD.api.post('/agents/opencode/jobs/pump', { confirm: true })
+                    .then(function () { return load(); })
+                    .catch(fail);
+            });
+        }
         list.querySelectorAll('[data-approve]').forEach(function (form) {
             form.addEventListener('submit', function (event) {
                 event.preventDefault();

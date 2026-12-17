@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Tests\Unit;
 
 use Dashboard\Agents\AgentActivity;
+use Dashboard\Api\V1\Scope;
 use Dashboard\Agents\Command;
 use Dashboard\Agents\FleetStatus;
 use Dashboard\Agents\LocalAgents;
@@ -201,7 +202,7 @@ final class AgentFleetTest extends TestCase
         self::assertSame('completed', $jobs->get(1, $secondId)['status']);
     }
 
-    public function testJobListDrainsAQueuedJobAfterTheSlotFrees(): void
+    public function testReadsDoNotStartQueuedJobsAndDrainDoes(): void
     {
         $calls = 0;
         $ledger = new MemoryAgentLedger();
@@ -216,11 +217,25 @@ final class AgentFleetTest extends TestCase
         $jobs->approve(1, $second['id'], true);
         self::assertSame(1, $calls);
         self::assertSame('queued', $jobs->get(1, $second['id'])['status']);
+        self::assertSame('queued', self::jobStatus($jobs->list(1, 10)['jobs'], $second['id']));
+        self::assertSame(1, $calls);
         self::assertTrue($ledger->transition(1, $first['id'], ['running'], [
             'status'      => 'completed',
             'finished_at' => gmdate('Y-m-d H:i:s'),
         ]));
+        $jobs->sweep(1);
         $jobs->list(1, 10);
+        $jobs->get(1, $second['id']);
+        self::assertSame(1, $calls);
+        self::assertSame('queued', $jobs->get(1, $second['id'])['status']);
+        try {
+            $jobs->drain(1, false);
+            self::fail('Drain without confirm should be refused.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('confirm', $e->fields());
+        }
+        self::assertSame(1, $calls);
+        $jobs->drain(1, true);
         self::assertSame(2, $calls);
         self::assertSame('completed', $jobs->get(1, $first['id'])['status']);
         self::assertSame('completed', $jobs->get(1, $second['id'])['status']);
@@ -274,6 +289,10 @@ final class AgentFleetTest extends TestCase
             'finished_at' => gmdate('Y-m-d H:i:s'),
         ]);
         $jobs->list(1, 10);
+        $jobs->get(1, $waiting['id']);
+        self::assertSame(0, $calls);
+        self::assertSame('queued', $jobs->get(1, $waiting['id'])['status']);
+        $jobs->drain(1, true);
         self::assertSame(1, $calls);
         self::assertSame('completed', $jobs->get(1, $waiting['id'])['status']);
         $runs = (new AgentActivity($ledger))->list(1, 10);
@@ -490,6 +509,41 @@ final class AgentFleetTest extends TestCase
         $ran = $command->run('/tmp/opencode', ['--version'], 1, '/tmp/opencode');
         self::assertSame(127, $ran['code']);
         self::assertTrue(Command::opencodePath(Command::OPENCODE));
+    }
+
+    public function testReadRoutesDoNotPump(): void
+    {
+        $src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Api/V1/ExtendedApi.php');
+        $jobs = (string) file_get_contents(dirname(__DIR__, 2) . '/public/assets/js/agents-fleet.js');
+        self::assertStringContainsString('$jobs()->sweep($u)', $src);
+        self::assertStringNotContainsString('$jobs()->pump(', $src);
+        self::assertStringContainsString("post('/api/v1/agents/opencode/jobs/pump'", $src);
+        self::assertStringContainsString('->drain($u, $this->runner->body()[\'confirm\'] ?? false)', $src);
+        self::assertStringContainsString("window.LD.api.get('/agents/status')", $jobs);
+        self::assertStringContainsString("window.LD.api.get('/agents/opencode/jobs')", $jobs);
+        self::assertStringContainsString("window.LD.api.post('/agents/opencode/jobs/pump', { confirm: true })", $jobs);
+        $start = (int) strpos($jobs, 'function load()');
+        $end = (int) strpos($jobs, 'function renderStatus');
+        $load = substr($jobs, $start, $end - $start);
+        self::assertStringNotContainsString('jobs/pump', $load);
+        self::assertSame('agents:read', Scope::forPath('/api/v1/agents/status', false));
+        self::assertSame('agents:read', Scope::forPath('/api/v1/agents/opencode/jobs', false));
+        self::assertSame('agents:read', Scope::forPath('/api/v1/agents/opencode/jobs/4', false));
+        self::assertSame('agents:write', Scope::forPath('/api/v1/agents/opencode/jobs/pump', true));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $jobs
+     */
+    private static function jobStatus(array $jobs, int $id): string
+    {
+        foreach ($jobs as $job) {
+            if ((int) $job['id'] === $id) {
+                return (string) $job['status'];
+            }
+        }
+
+        return '';
     }
 
     /**

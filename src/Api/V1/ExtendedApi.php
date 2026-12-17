@@ -1245,7 +1245,7 @@ final class ExtendedApi
         }, 200, true, 'agents:read'));
         $r->get('/api/v1/agents/status', fn () => $this->run(function (int $u) use ($agents, $settings, $ledger, $jobs): array {
             $this->assertAgentsAdmin($u);
-            $jobs()->pump($u);
+            $jobs()->sweep($u);
 
             return (new FleetStatus($agents(), $settings()->view(), $ledger()))->snapshot($u);
         }));
@@ -1276,6 +1276,11 @@ final class ExtendedApi
 
             return $jobs()->get($u, self::id($p));
         }));
+        $r->post('/api/v1/agents/opencode/jobs/pump', fn () => $this->run(function (int $u) use ($jobs): array {
+            $this->assertAgentsAdmin($u);
+
+            return $jobs()->drain($u, $this->runner->body()['confirm'] ?? false);
+        }, 200, true));
         $r->post('/api/v1/agents/opencode/jobs/{id}/approve', fn (array $p) => $this->run(function (int $u) use ($jobs, $p): array {
             $this->assertAgentsAdmin($u);
             $body = $this->runner->body();
