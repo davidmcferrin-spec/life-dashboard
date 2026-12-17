@@ -282,10 +282,14 @@ def test_money_tools_resolve_onto_the_money_api():
     assert "actor=ai" in path
     assert "entity=debt" in path
     assert "entity_id=4" in path
-    method, path, body = resolve("list_todos", {"category": "Work", "status": "open", "priority": 1, "due_before": "2026-10-20"})
+    method, path, body = resolve("list_todos", {
+        "category": "Work", "status": "open", "priority": 1, "due_before": "2026-10-20",
+        "project": "Cortex", "tag": "batch", "overdue": True,
+    })
     assert method == "GET"
     assert "category=Work" in path
     assert "status=open" in path
+    assert "project=Cortex" in path and "tag=batch" in path and "overdue=True" in path
     method, path, body = resolve("list_todos", {"category": "all", "status": "open"})
     assert method == "GET"
     assert body is None
@@ -456,6 +460,14 @@ def test_pantry_tools_map_onto_the_pantry_api():
     assert "used" in toss["description"]
     method, path, body = resolve("toss_lot", {"lot_ids": [4, 5]})
     assert (method, path, body) == ("POST", "/api/v1/pantry/purge", {"lot_ids": [4, 5]})
+    method, path, body = resolve("dispose_lots", {"lot_ids": [4, 5], "status": "eaten", "reason": "dinner"})
+    assert (method, path, body) == (
+        "POST",
+        "/api/v1/pantry/lots/disposition",
+        {"lot_ids": [4, 5], "status": "eaten", "reason": "dinner"},
+    )
+    method, path, body = resolve("past_shelf_life", {"days": 2})
+    assert (method, path, body) == ("GET", "/api/v1/pantry/past-shelf-life?days=2", None)
     method, path, body = resolve("what_can_i_make", {})
     assert (method, path, body) == ("GET", "/api/v1/pantry/what-can-i-make", None)
     method, path, body = resolve("consume_pantry_item", {"lot_id": 4, "quantity": 0.5})
@@ -1396,9 +1408,13 @@ def test_spotify_tools_map_onto_the_spotify_api_and_name_the_missing_endpoints()
     assert "spotify:read" in described["get_disliked_tracks"]
     method, path, body = resolve("list_track_ratings", {})
     assert (method, path, body) == ("GET", "/api/v1/spotify/ratings", None)
-    method, path, body = resolve("list_track_ratings", {"playlist_id": 4, "rating": "down", "limit": 20})
+    method, path, body = resolve("list_track_ratings", {"playlist_id": 4, "rating": "down", "limit": 20, "since": "2026-09-01T00:00:00"})
     assert method == "GET" and path.startswith("/api/v1/spotify/ratings?")
-    assert "playlist_id=4" in path and "rating=down" in path and "limit=20" in path
+    assert "playlist_id=4" in path and "rating=down" in path and "limit=20" in path and "since=" in path
+    method, path, body = resolve("get_spotify_playlist", {"playlist_id": 52})
+    assert (method, path, body) == ("GET", "/api/v1/spotify/playlists/52", None)
+    method, path, body = resolve("get_spotify_playlist", {"spotify_id": "2r2xtc9oago3zC1GkeYRoq"})
+    assert (method, path, body) == ("GET", "/api/v1/spotify/playlists/by-spotify/2r2xtc9oago3zC1GkeYRoq", None)
     method, path, body = resolve("get_disliked_tracks", {})
     assert (method, path, body) == ("GET", "/api/v1/spotify/dislikes", None)
     method, path, body = resolve("get_disliked_tracks", {"limit": 10})

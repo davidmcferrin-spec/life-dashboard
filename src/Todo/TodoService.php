@@ -6,7 +6,9 @@ namespace Dashboard\Todo;
 
 use Dashboard\Config;
 use Dashboard\DB\Database;
+use Dashboard\Handoff\PgArray;
 use Dashboard\Settings\PreferenceService;
+use Dashboard\Support\Clock;
 
 final class TodoService
 {
@@ -319,6 +321,12 @@ final class TodoService
         }
         $dueBefore = $this->optionalDue($filters['due_before'] ?? null, 'due_before');
         $dueAfter = $this->optionalDue($filters['due_after'] ?? null, 'due_after');
+        $project = $this->optionalProjectFilter($filters['project'] ?? null);
+        $tag = $this->optionalTagFilter($filters['tag'] ?? null);
+        $overdue = filter_var($filters['overdue'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $today = isset($filters['today']) && is_string($filters['today']) && $filters['today'] !== ''
+            ? $this->optionalDue($filters['today'], 'today')
+            : Clock::fromConfig()->today();
         $limit = (int) ($filters['limit'] ?? 50);
         if ($limit < 1) {
             $limit = 50;
@@ -329,6 +337,10 @@ final class TodoService
             'due_before' => $dueBefore,
             'due_after'  => $dueAfter,
             'priority'   => $priority,
+            'project'    => $project,
+            'tag'        => $tag,
+            'overdue'    => $overdue,
+            'today'      => $today,
             'limit'      => min(200, $limit),
         ]);
         return array_map(function (array $row): array {
@@ -425,6 +437,77 @@ final class TodoService
         return $row;
     }
 
+    private function optionalProjectFilter(mixed $raw): string
+    {
+        $project = trim((string) $raw);
+        if (mb_strlen($project) > 120) {
+            throw new \InvalidArgumentException('Project must be at most 120 characters.');
+        }
+
+        return $project;
+    }
+
+    private function optionalTagFilter(mixed $raw): string
+    {
+        $tag = trim((string) $raw);
+        if (mb_strlen($tag) > 40) {
+            throw new \InvalidArgumentException('Tag must be at most 40 characters.');
+        }
+
+        return $tag;
+    }
+
+    private function normalizeProject(mixed $raw): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $project = trim((string) $raw);
+        if ($project === '') {
+            return null;
+        }
+        if (mb_strlen($project) > 120) {
+            throw new \InvalidArgumentException('Project must be at most 120 characters.');
+        }
+
+        return $project;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function normalizeTags(mixed $raw): array
+    {
+        if ($raw === null || $raw === '') {
+            return [];
+        }
+        if (is_string($raw)) {
+            $raw = explode(',', $raw);
+        }
+        if (!is_array($raw)) {
+            throw new \InvalidArgumentException('Tags must be a list.');
+        }
+        $out = [];
+        foreach ($raw as $item) {
+            if (!is_string($item) && !is_int($item)) {
+                throw new \InvalidArgumentException('Tags must be a list.');
+            }
+            $tag = trim((string) $item);
+            if ($tag === '') {
+                continue;
+            }
+            if (mb_strlen($tag) > 40 || preg_match('/[\x00-\x1F,]/', $tag) === 1) {
+                throw new \InvalidArgumentException('Each tag must be 1 to 40 characters.');
+            }
+            $out[mb_strtolower($tag)] = $tag;
+            if (count($out) > 12) {
+                throw new \InvalidArgumentException('A task can have at most 12 tags.');
+            }
+        }
+
+        return array_values($out);
+    }
+
     private function optionalDue(mixed $raw, string $field): ?string
     {
         if ($raw === null || $raw === '') {
@@ -513,6 +596,8 @@ final class TodoService
         $assignedBy = $assigneeId !== null ? $userId : null;
         $dueDate    = $this->normalizeDueDate($body['due_date'] ?? null);
         $priority   = array_key_exists('priority', $body) ? $this->normalizePriority($body['priority']) : null;
+        $project    = array_key_exists('project', $body) ? $this->normalizeProject($body['project']) : null;
+        $tags       = array_key_exists('tags', $body) ? $this->normalizeTags($body['tags']) : [];
 
         $id = $this->repo->insertItem(
             $access->listId(),
@@ -525,6 +610,8 @@ final class TodoService
             $this->repo->nextItemSortOrder($access->listId()),
             $dueDate,
             $priority,
+            $project,
+            PgArray::text($tags),
         );
 
         $row = $this->repo->findItemById($id);
@@ -611,6 +698,20 @@ final class TodoService
                 throw new \InvalidArgumentException('You do not have permission to set a priority.');
             }
             $update['priority'] = $this->normalizePriority($body['priority']);
+        }
+
+        if (array_key_exists('project', $body)) {
+            if (!$access->canWrite()) {
+                throw new \InvalidArgumentException('You do not have permission to set a project.');
+            }
+            $update['project'] = $this->normalizeProject($body['project']);
+        }
+
+        if (array_key_exists('tags', $body)) {
+            if (!$access->canWrite()) {
+                throw new \InvalidArgumentException('You do not have permission to set tags.');
+            }
+            $update['tags'] = PgArray::text($this->normalizeTags($body['tags']));
         }
 
         if ($update !== []) {
@@ -952,6 +1053,10 @@ final class TodoService
             'priority'           => isset($row['priority']) && $row['priority'] !== null && $row['priority'] !== ''
                 ? (int) $row['priority']
                 : null,
+            'project'            => isset($row['project']) && $row['project'] !== null && $row['project'] !== ''
+                ? (string) $row['project']
+                : null,
+            'tags'               => PgArray::readText($row['tags'] ?? null),
             'due_urgency'        => $this->computeDueUrgency(
                 isset($row['due_date']) && $row['due_date'] !== null && $row['due_date'] !== ''
                     ? (string) $row['due_date']

@@ -188,8 +188,25 @@ final class SpotifyLibrary
     /**
      * @return array<string, mixed>
      */
+    public function playlistBySpotifyId(int $userId, string $spotifyId): array
+    {
+        if (preg_match('/^[A-Za-z0-9]{1,64}$/', $spotifyId) !== 1) {
+            throw ValidationException::withFields(['spotify_id' => 'Expected a Spotify playlist id.']);
+        }
+        $row = $this->db->fetchOne(
+            'SELECT id FROM spotify_playlists WHERE user_id = ? AND spotify_id = ?',
+            [$userId, $spotifyId]
+        );
+        if ($row === null) {
+            throw new NotFoundException('Playlist not found.');
+        }
+
+        return $this->playlist($userId, (int) $row['id']);
+    }
+
     public function playlist(int $userId, int $id): array
     {
+        $id = $this->currentPlaylistId($userId, $id);
         $row = $this->playlistRow($userId, $id);
         $tracks = $this->tracks($userId, $id);
         $changes = $this->changes($userId, $id);
@@ -208,6 +225,7 @@ final class SpotifyLibrary
      */
     public function tracks(int $userId, int $playlistId): array
     {
+        $playlistId = $this->currentPlaylistId($userId, $playlistId);
         $rows = $this->db->fetchAll(
             'SELECT t.spotify_id, t.name, t.artists, t.album, t.duration_ms, t.explicit, t.image_url, pt.position, pt.added_at, pt.added_by
              FROM spotify_playlist_tracks pt
@@ -224,6 +242,7 @@ final class SpotifyLibrary
      */
     public function changes(int $userId, int $playlistId, bool $openOnly = true): array
     {
+        $playlistId = $this->currentPlaylistId($userId, $playlistId);
         $sql = 'SELECT id, op, payload, created_by, status, error, created_at
                 FROM spotify_playlist_changes
                 WHERE user_id = ? AND playlist_id = ?';
@@ -314,6 +333,7 @@ final class SpotifyLibrary
      */
     public function updatePlaylist(int $userId, int $id, array $body, string $by): array
     {
+        $id = $this->currentPlaylistId($userId, $id);
         $row = $this->requireEditable($userId, $id);
         $payloadName = array_key_exists('name', $body) ? self::name($body['name']) : null;
         $payloadDesc = array_key_exists('description', $body) ? self::description($body['description']) : null;
@@ -398,6 +418,7 @@ final class SpotifyLibrary
      */
     public function addTracks(int $userId, int $id, mixed $uris, mixed $position, string $by, array $meta = []): array
     {
+        $id = $this->currentPlaylistId($userId, $id);
         $this->requireEditable($userId, $id);
         $list = self::uris($uris);
         $this->mixtape()->assertAllowed($userId, $id, $list, $this->clock());
@@ -417,6 +438,7 @@ final class SpotifyLibrary
      */
     public function removeTracks(int $userId, int $id, mixed $uris, string $by): array
     {
+        $id = $this->currentPlaylistId($userId, $id);
         $this->requireEditable($userId, $id);
         $this->stageAndDirty($userId, $id, 'remove', ['uris' => self::uris($uris)], $by);
         return $this->playlist($userId, $id);
@@ -432,6 +454,7 @@ final class SpotifyLibrary
      */
     public function rateTrack(int $userId, int $playlistId, mixed $uri, string $rating, string $by, array $label = []): array
     {
+        $playlistId = $this->currentPlaylistId($userId, $playlistId);
         $row = $this->playlistRow($userId, $playlistId);
         if ($rating !== 'up' && $rating !== 'down') {
             throw ValidationException::withFields(['rating' => 'rating must be up or down.']);
@@ -563,7 +586,7 @@ final class SpotifyLibrary
     /**
      * @return list<array<string, mixed>>
      */
-    public function ratings(int $userId, ?int $playlistId, ?string $rating, int $limit): array
+    public function ratings(int $userId, ?int $playlistId, ?string $rating, int $limit, ?string $since = null): array
     {
         if ($rating !== null && $rating !== 'up' && $rating !== 'down') {
             throw ValidationException::withFields(['rating' => 'rating must be up or down.']);
@@ -571,11 +594,20 @@ final class SpotifyLibrary
         if ($playlistId !== null && $playlistId < 1) {
             throw ValidationException::withFields(['playlist_id' => 'Expected a playlist id.']);
         }
+        $since = self::sinceStamp($since);
         $limit = max(1, min(500, $limit));
         $rows = $this->db->fetchAll(
             'SELECT r.id, r.track_uri, r.playlist_id, r.rating, r.source, r.created_at,
                     COALESCE(t.name, d.name) AS name,
-                    COALESCE(t.artists, d.artists) AS artists
+                    COALESCE(t.artists, d.artists) AS artists,
+                    CASE WHEN r.rating = \'down\' AND EXISTS (
+                        SELECT 1 FROM spotify_playlist_changes c
+                        WHERE c.user_id = r.user_id
+                          AND c.playlist_id = r.playlist_id
+                          AND c.op IN (\'add\', \'replace\')
+                          AND c.status <> \'discarded\'
+                          AND c.created_at >= r.created_at
+                    ) THEN 1 ELSE 0 END AS has_replacement
              FROM spotify_track_ratings r
              LEFT JOIN spotify_tracks t
                ON t.user_id = r.user_id AND t.spotify_id = split_part(r.track_uri, \':\', 3)
@@ -584,11 +616,35 @@ final class SpotifyLibrary
              WHERE r.user_id = ?
                AND (?::bigint IS NULL OR r.playlist_id = ?::bigint)
                AND (?::text IS NULL OR r.rating = ?::text)
+               AND (?::timestamp IS NULL OR r.created_at >= ?::timestamp)
              ORDER BY r.id DESC
              LIMIT ?',
-            [$userId, $playlistId, $playlistId, $rating, $rating, $limit]
+            [$userId, $playlistId, $playlistId, $rating, $rating, $since, $since, $limit]
         );
         return array_map($this->ratingRow(...), $rows);
+    }
+
+    public static function sinceStamp(?string $since): ?string
+    {
+        if ($since === null || trim($since) === '') {
+            return null;
+        }
+        $text = trim($since);
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $text) === 1) {
+            $text .= ' 00:00:00';
+        } else {
+            $text = str_replace('T', ' ', $text);
+            $text = preg_replace('/(?:Z|[+-]\d{2}:\d{2})$/', '', $text) ?? $text;
+            if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $text) === 1) {
+                $text .= ':00';
+            }
+        }
+        $parsed = \DateTimeImmutable::createFromFormat('Y-m-d H:i:s', $text);
+        if ($parsed === false || $parsed->format('Y-m-d H:i:s') !== $text) {
+            throw ValidationException::withFields(['since' => 'since must be a timestamp.']);
+        }
+
+        return $text;
     }
 
     /**
@@ -624,6 +680,7 @@ final class SpotifyLibrary
      */
     public function reorderTracks(int $userId, int $id, array $body, string $by): array
     {
+        $id = $this->currentPlaylistId($userId, $id);
         $this->requireEditable($userId, $id);
         $detail = $this->playlist($userId, $id);
         $base = array_map(static fn (array $track): string => (string) $track['uri'], $detail['preview']);
@@ -650,6 +707,7 @@ final class SpotifyLibrary
      */
     public function replaceTracks(int $userId, int $id, mixed $uris, string $by): array
     {
+        $id = $this->currentPlaylistId($userId, $id);
         $this->requireEditable($userId, $id);
         $list = self::uris($uris, true);
         $this->mixtape()->assertAllowed($userId, $id, $list, $this->clock());
@@ -664,6 +722,7 @@ final class SpotifyLibrary
      */
     public function deletePlaylist(int $userId, int $id, string $by): array
     {
+        $id = $this->currentPlaylistId($userId, $id);
         $row = $this->playlistRow($userId, $id);
         $remote = $row['spotify_id'] !== null && (string) $row['spotify_id'] !== '';
         if ($remote && (int) $row['is_owned'] !== 1) {
@@ -755,7 +814,7 @@ final class SpotifyLibrary
     public function discard(int $userId, ?int $playlistId): int
     {
         if ($playlistId !== null) {
-            $this->playlistRow($userId, $playlistId);
+            $playlistId = $this->currentPlaylistId($userId, $playlistId);
         }
         $sql = "UPDATE spotify_playlist_changes SET status = 'discarded', updated_at = (now() AT TIME ZONE 'UTC')
                 WHERE user_id = ? AND status IN ('pending', 'failed')";
@@ -1186,7 +1245,7 @@ final class SpotifyLibrary
 
     public function assertEditable(int $userId, int $id): void
     {
-        $this->requireEditable($userId, $id);
+        $this->requireEditable($userId, $this->currentPlaylistId($userId, $id));
     }
 
     /**
@@ -1242,6 +1301,7 @@ final class SpotifyLibrary
      */
     private function playlistRow(int $userId, int $id): array
     {
+        $id = $this->currentPlaylistId($userId, $id);
         $row = $this->db->fetchOne(
             'SELECT p.id, p.spotify_id, p.name, p.description, p.is_public, p.collaborative, p.owner_id, p.owner_name,
                     p.snapshot_id, p.track_count, p.image_url, p.last_synced_at, p.local_dirty, p.managed_by_ai, p.source_prompt_id,
@@ -1255,6 +1315,37 @@ final class SpotifyLibrary
             throw new NotFoundException('Playlist not found.');
         }
         return $row;
+    }
+
+    /**
+     * A live row wins. Otherwise follow old local ids recorded when a sync replaced the row.
+     */
+    private function currentPlaylistId(int $userId, int $id): int
+    {
+        $seen = [];
+        $current = $id;
+        for ($hop = 0; $hop < 8; $hop++) {
+            if (isset($seen[$current])) {
+                throw new NotFoundException('Playlist not found.');
+            }
+            $seen[$current] = true;
+            $live = $this->db->fetchOne(
+                'SELECT id FROM spotify_playlists WHERE user_id = ? AND id = ?',
+                [$userId, $current]
+            );
+            if ($live !== null) {
+                return (int) $live['id'];
+            }
+            $alias = $this->db->fetchOne(
+                'SELECT playlist_id FROM spotify_playlist_aliases WHERE user_id = ? AND old_id = ?',
+                [$userId, $current]
+            );
+            if ($alias === null) {
+                throw new NotFoundException('Playlist not found.');
+            }
+            $current = (int) $alias['playlist_id'];
+        }
+        throw new NotFoundException('Playlist not found.');
     }
 
     /**
@@ -1362,6 +1453,7 @@ final class SpotifyLibrary
             'created_at' => (string) $row['created_at'],
             'name' => $row['name'] !== null && $row['name'] !== '' ? (string) $row['name'] : null,
             'artists' => TasteProfile::artistNames($row['artists'] ?? []),
+            'has_replacement' => (string) $row['rating'] === 'down' && (int) ($row['has_replacement'] ?? 0) === 1,
         ];
     }
 

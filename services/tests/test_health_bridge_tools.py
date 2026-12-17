@@ -7,6 +7,7 @@ def test_health_and_strava_tools_are_registered_once():
     names = [tool["name"] for tool in TOOLS]
     expected = (
         "health_summary",
+        "health_setup",
         "health_trends",
         "health_ingest_status",
         "strava_status",
@@ -19,6 +20,8 @@ def test_health_and_strava_tools_are_registered_once():
         assert names.count(name) == 1
     described = {tool["name"]: tool["description"] for tool in TOOLS}
     assert "health:read" in described["health_summary"]
+    assert "empty_reason" in described["health_summary"]
+    assert "health:read" in described["health_setup"]
     assert "strava:read" in described["strava_status"]
     assert "confirm" in described["strava_disconnect"]
     assert "confirm" in described["strava_webhook_delete"]
@@ -30,6 +33,7 @@ def test_health_and_strava_tools_are_registered_once():
 
 def test_health_and_strava_routes():
     assert resolve("health_summary", {"days": 30})[:2] == ("GET", "/api/v1/health/summary?days=30")
+    assert resolve("health_setup", {})[:2] == ("GET", "/api/v1/health/setup")
     assert resolve("health_trends", {"days": 7})[:2] == ("GET", "/api/v1/health/trends?days=7")
     assert resolve("health_ingest_status", {})[:2] == ("GET", "/api/v1/health/ingest")
     assert resolve("strava_status", {})[:2] == ("GET", "/api/v1/strava/status")

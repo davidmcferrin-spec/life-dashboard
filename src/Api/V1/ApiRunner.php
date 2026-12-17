@@ -336,6 +336,30 @@ final class ApiRunner
         if ($sector !== null) {
             $extra['sector'] = $sector;
         }
+        if (str_contains($path, '/pantry/lots/disposition')) {
+            $asked = $payload['status'] ?? null;
+            if ($asked === 'tossed' || $asked === 'eaten') {
+                $extra['disposition'] = $asked;
+            }
+            $results = $payload['results'] ?? null;
+            if (is_array($results)) {
+                $ids = [];
+                $failed = 0;
+                foreach ($results as $row) {
+                    if (!is_array($row) || !isset($row['lot_id']) || !is_numeric($row['lot_id'])) {
+                        continue;
+                    }
+                    if (($row['ok'] ?? false) === true) {
+                        $ids[] = (int) $row['lot_id'];
+                    } else {
+                        $failed++;
+                    }
+                }
+                $extra['lot_ids'] = array_slice($ids, 0, 40);
+                $extra['updated'] = count($ids);
+                $extra['failed'] = $failed;
+            }
+        }
         if (str_contains($path, '/health/ingest')) {
             $counts = $payload['counts'] ?? null;
             if (is_array($counts)) {

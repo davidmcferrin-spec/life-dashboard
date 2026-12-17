@@ -667,6 +667,9 @@ button.ld-dot:hover { outline: 1px solid var(--accent); }
 .ld-down { color: var(--warn); }
 .ld-markup { font-family: var(--font-mono); min-height: 8rem; width: 100%; }
 
+.health-setup-step { display: flex; justify-content: space-between; gap: 1rem; }
+.health-setup-step .done { color: var(--ok); }
+.health-setup-step .wait { color: var(--warn); }
 .health-stage { display: flex; height: 0.55rem; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--surface-border) 55%, transparent); }
 .health-stage i { display: block; height: 100%; }
 .health-stage .deep { background: var(--accent); }

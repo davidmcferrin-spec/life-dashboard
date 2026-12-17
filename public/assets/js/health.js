@@ -114,6 +114,24 @@
         }).join('') + '</div>';
     }
 
+    function paintSetup(summary) {
+        const card = document.getElementById('health-setup');
+        const checklist = summary && summary.checklist;
+        const steps = checklist && checklist.steps;
+        if (!card || !steps || !steps.length) {
+            if (card) card.hidden = true;
+            return;
+        }
+        card.hidden = false;
+        const reason = summary.empty_reason ? '<p class="platform-meta">' + esc(summary.empty_reason) + '</p>' : '';
+        card.innerHTML = '<p class="platform-kicker">Bridge setup</p>' + reason + steps.map(function (step) {
+            const mark = step.done ? 'done' : 'wait';
+            const word = step.done ? 'Done' : 'Not yet';
+            return '<div class="health-setup-step platform-row"><span>' + esc(step.label) + '</span><span class="' + mark + '">' + word + '</span></div>'
+                + '<p class="platform-meta">' + esc(step.detail || '') + '</p>';
+        }).join('');
+    }
+
     function paintSummary(summary) {
         const empty = (summary && summary.empty) || {};
         const steps = (summary && summary.steps) || [];
@@ -170,6 +188,7 @@
             paintMeds(parts[5]);
             paintAppointments(parts[6]);
             paintSummary(parts[7]);
+            paintSetup(parts[7]);
         }).catch(showError);
     }
 

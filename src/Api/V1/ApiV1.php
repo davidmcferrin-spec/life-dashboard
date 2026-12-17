@@ -116,6 +116,7 @@ final class ApiV1
             (int) ($_GET['days'] ?? 7)
         )));
         $r->get('/api/v1/habits/today', fn () => $this->run(fn (int $u) => $this->svc->habits->todayStatus($u)));
+        $r->get('/api/v1/habits/today-context', fn () => $this->run(fn (int $u) => $this->svc->habits->todayContext($u)));
         $r->post('/api/v1/datapoints/increment', fn () => $this->run(function (int $u): array {
             $b = $this->body();
             $metricId = isset($b['metric_id']) && $b['metric_id'] !== '' && $b['metric_id'] !== null

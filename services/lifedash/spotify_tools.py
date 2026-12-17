@@ -35,9 +35,13 @@ SPOTIFY_TOOLS: list[dict[str, Any]] = [
     _tool("list_spotify_playlists", "Synced playlists, including local drafts and how many edits are waiting to push. Requires spotify:read."),
     _tool(
         "get_spotify_playlist",
-        "One playlist, its synced tracks, staged changes, and the preview after those changes. Requires spotify:read.",
-        {"playlist_id": {"type": "integer"}},
-        ["playlist_id"],
+        "One playlist, its synced tracks, staged changes, and the preview after those changes. "
+        "Pass playlist_id for the local id. An old local id still resolves after the row moved. "
+        "Pass spotify_id to look the playlist up by its Spotify playlist id. Requires spotify:read.",
+        {
+            "playlist_id": {"type": "integer"},
+            "spotify_id": {"type": "string"},
+        },
     ),
     _tool(
         "search_spotify",
@@ -92,10 +96,12 @@ SPOTIFY_TOOLS: list[dict[str, Any]] = [
     _tool(
         "list_track_ratings",
         "Ratings from the playlist page: track URI, playlist id, up or down, timestamp, and source. "
-        "source is user. A down rating means not for playlists. Requires spotify:read.",
+        "source is user. A down rating means not for playlists and includes has_replacement when a later add or replace was staged. "
+        "since limits the list to ratings at or after that timestamp. Requires spotify:read.",
         {
             "playlist_id": {"type": "integer"},
             "rating": {"type": "string", "description": "up or down"},
+            "since": {"type": "string", "description": "YYYY-MM-DD or a timestamp. Inclusive."},
             "limit": {"type": "integer", "description": "1 to 500. Default 100."},
         },
     ),
@@ -204,7 +210,7 @@ SPOTIFY_TOOLS: list[dict[str, Any]] = [
     _tool(
         "push_playlist_changes",
         "Push staged edits for one playlist you own, or every owned playlist when playlist_id is omitted. "
-        "Followed and subscribed playlists are skipped. "
+        "Shared and followed playlists stay read-only and are not pushed. "
         "A privacy write is read back. When the push runs now, the result includes spotify_public. A mismatch is an error. " + WRITE,
         {"playlist_id": {"type": "integer"}},
     ),
@@ -419,6 +425,15 @@ def resolve_spotify(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
         _empty(name, args)
         return "GET", "/api/v1/spotify/playlists", None
     if name == "get_spotify_playlist":
+        _unknown(name, args, {"playlist_id", "spotify_id"})
+        spotify_id = args.get("spotify_id")
+        has_local = args.get("playlist_id") not in (None, "")
+        if spotify_id not in (None, "") and has_local:
+            raise ValueError("Pass playlist_id or spotify_id, not both.")
+        if isinstance(spotify_id, str) and spotify_id.strip() != "":
+            if re.fullmatch(r"[A-Za-z0-9]{1,64}", spotify_id) is None:
+                raise ValueError("spotify_id must be a Spotify playlist id.")
+            return "GET", "/api/v1/spotify/playlists/by-spotify/" + spotify_id, None
         return "GET", f"/api/v1/spotify/playlists/{_id(args, 'playlist_id')}", None
     if name == "search_spotify":
         _unknown(name, args, {"q", "type"})
@@ -459,7 +474,7 @@ def resolve_spotify(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
         _empty(name, args)
         return "GET", "/api/v1/spotify/taste", None
     if name == "list_track_ratings":
-        _unknown(name, args, {"playlist_id", "rating", "limit"})
+        _unknown(name, args, {"playlist_id", "rating", "since", "limit"})
         query: dict[str, Any] = {}
         if "playlist_id" in args and args["playlist_id"] is not None:
             query["playlist_id"] = _id(args, "playlist_id")
@@ -467,6 +482,11 @@ def resolve_spotify(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
             if args["rating"] not in {"up", "down"}:
                 raise ValueError("rating must be up or down.")
             query["rating"] = args["rating"]
+        if args.get("since") not in (None, ""):
+            since = args["since"]
+            if not isinstance(since, str) or len(since) < 10:
+                raise ValueError("since must be a timestamp.")
+            query["since"] = since
         limit = _limit(args, 500)
         if limit is not None:
             query["limit"] = limit

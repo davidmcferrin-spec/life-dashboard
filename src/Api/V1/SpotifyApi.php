@@ -34,6 +34,7 @@ final class SpotifyApi
         $r->get('/api/v1/spotify/tracks/catalog', fn () => $this->run(fn (int $u) => [
             'stale' => $this->svc()->library()->catalogStale($u)['stale'],
         ]));
+        $r->get('/api/v1/spotify/playlists/by-spotify/{spotify_id}', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->playlistBySpotifyId($u, (string) ($p['spotify_id'] ?? ''))));
         $r->get('/api/v1/spotify/playlists/{id}', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->playlist($u, $this->id($p))));
         $r->get('/api/v1/spotify/playlists/{id}/changes', fn (array $p) => $this->run(fn (int $u) => [
             'changes' => $this->svc()->library()->changes($u, $this->id($p)),
@@ -162,7 +163,7 @@ final class SpotifyApi
                 }
                 $limit = (int) $rawLimit;
             }
-            return ['ratings' => $this->svc()->library()->ratings($u, $playlistId, $this->query('rating'), $limit)];
+            return ['ratings' => $this->svc()->library()->ratings($u, $playlistId, $this->query('rating'), $limit, $this->query('since'))];
         }));
         $r->get('/api/v1/spotify/dislikes', fn () => $this->run(function (int $u): array {
             $limit = null;

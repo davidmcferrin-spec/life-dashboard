@@ -323,7 +323,32 @@ class Worker:
             "UPDATE spotify_playlists SET track_count = %s, sync_error = %s WHERE id = %s",
             (count, result["sync_error"], playlist_id),
         )
+        self._claim_playlist_aliases(user_id, playlist_id, str(sid))
         return playlist_id
+
+    def _retire_playlist(self, user_id: int, playlist_id: int, spotify_id: str | None) -> None:
+        if not spotify_id:
+            return
+        self.conn.execute(
+            """INSERT INTO spotify_playlist_id_gaps (user_id, old_id, spotify_id)
+               VALUES (%s, %s, %s)
+               ON CONFLICT (user_id, old_id) DO UPDATE SET spotify_id = EXCLUDED.spotify_id""",
+            (user_id, playlist_id, spotify_id),
+        )
+
+    def _claim_playlist_aliases(self, user_id: int, playlist_id: int, spotify_id: str) -> None:
+        self.conn.execute(
+            """INSERT INTO spotify_playlist_aliases (user_id, old_id, playlist_id)
+               SELECT user_id, old_id, %s
+               FROM spotify_playlist_id_gaps
+               WHERE user_id = %s AND spotify_id = %s AND old_id <> %s
+               ON CONFLICT (user_id, old_id) DO UPDATE SET playlist_id = EXCLUDED.playlist_id""",
+            (playlist_id, user_id, spotify_id, playlist_id),
+        )
+        self.conn.execute(
+            "DELETE FROM spotify_playlist_id_gaps WHERE user_id = %s AND spotify_id = %s",
+            (user_id, spotify_id),
+        )
 
     def _drop_remote(self, user_id: int, spotify_id: str) -> None:
         row = self.conn.execute(
@@ -344,6 +369,7 @@ class Worker:
                 (GONE, row["id"]),
             )
             return
+        self._retire_playlist(user_id, int(row["id"]), spotify_id)
         self.conn.execute("DELETE FROM spotify_playlists WHERE id = %s", (row["id"],))
 
     def _liked(self, user_id: int) -> int:
@@ -776,6 +802,12 @@ class Worker:
                 "UPDATE spotify_prompts SET target_playlist_id = NULL WHERE user_id = %s AND target_playlist_id = %s",
                 (user_id, playlist_id),
             )
+            retired = self.conn.execute(
+                "SELECT spotify_id FROM spotify_playlists WHERE id = %s",
+                (playlist_id,),
+            ).fetchone()
+            spotify_id = retired["spotify_id"] if retired else None
+            self._retire_playlist(user_id, playlist_id, spotify_id)
             self.conn.execute("DELETE FROM spotify_playlists WHERE id = %s", (playlist_id,))
             return "stop"
         self._set_change(first, "pushed", None)

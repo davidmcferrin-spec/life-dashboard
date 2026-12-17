@@ -133,6 +133,114 @@ final class PantryService
     }
 
     /**
+     * On-hand and expired lots that are already past use-by or best-by.
+     * days is how far ahead of today to include as well. Zero is already past.
+     *
+     * @return array{days: int, today: string, until: string, lots: list<array<string, mixed>>}
+     */
+    public function pastShelfLife(int $userId, int $days = 0): array
+    {
+        $this->ensureDefaults($userId);
+        $days = $this->windowDays($days);
+        $today = $this->clock->today();
+        $until = PantryDates::addDays($today, $days);
+        $compare = $days === 0 ? '<' : '<=';
+        $bound = $days === 0 ? $today : $until;
+        $rows = $this->db->fetchAll(
+            "SELECT l.*, p.name, p.brand, p.upc, p.category
+             FROM pantry_lots l
+             JOIN pantry_products p ON p.id = l.product_id
+             WHERE l.user_id = ? AND l.status IN ('on_hand', 'expired')
+               AND (
+                    l.status = 'expired'
+                    OR (l.use_by IS NOT NULL AND l.use_by {$compare} ?)
+                    OR (l.best_by IS NOT NULL AND l.best_by {$compare} ?)
+               )
+             ORDER BY COALESCE(l.use_by, l.best_by), p.name_key, l.id",
+            [$userId, $bound, $bound]
+        );
+        $lots = [];
+        foreach ($rows as $row) {
+            $lot = $this->publicLot($row, max($days, self::SOON_DAYS));
+            $useBy = $lot['use_by'];
+            $bestBy = $lot['best_by'];
+            $expired = $lot['status'] === 'expired' || ($useBy !== null && $useBy < $today);
+            $pastBest = $bestBy !== null && $bestBy < $today;
+            $lot['expired'] = $expired;
+            $lot['past_best_by'] = $pastBest;
+            $lot['within_lookahead'] = !$expired && !$pastBest;
+            $lots[] = $lot;
+        }
+
+        return [
+            'days' => $days,
+            'today' => $today,
+            'until' => $until,
+            'lots' => $lots,
+        ];
+    }
+
+    /**
+     * Mark each lot tossed or eaten. One bad id does not undo the others.
+     *
+     * @param list<mixed> $lotIds
+     * @return array{status: string, results: list<array<string, mixed>>}
+     */
+    public function dispose(int $userId, array $lotIds, string $status, string $reason, string $by): array
+    {
+        $status = $this->optionalEnum($status, ['tossed', 'eaten'], 'status');
+        $reason = trim($reason);
+        if ($reason === '' || mb_strlen($reason) > 500 || preg_match('/[\x00-\x1F]/', $reason) === 1) {
+            throw ValidationException::withFields(['reason' => 'Reason must be 1 to 500 characters of plain text.']);
+        }
+        $ids = $this->idList($lotIds, 'lot_ids');
+        $stored = $status === 'eaten' ? 'used' : 'tossed';
+        $action = $status === 'eaten' ? 'consume' : 'toss';
+        $results = $this->db->transaction(function () use ($userId, $ids, $status, $stored, $action, $reason, $by): array {
+            $out = [];
+            foreach ($ids as $id) {
+                $lot = $this->db->fetchOne(
+                    'SELECT * FROM pantry_lots WHERE id = ? AND user_id = ? FOR UPDATE',
+                    [$id, $userId]
+                );
+                if ($lot === null) {
+                    $out[] = $this->disposition($id, false, null, false, 'Lot not found.');
+                    continue;
+                }
+                $current = (string) $lot['status'];
+                if ($current === $stored) {
+                    $out[] = $this->disposition($id, true, $current, true, null);
+                    continue;
+                }
+                if ($current !== 'on_hand' && $current !== 'used') {
+                    $out[] = $this->disposition($id, false, $current, false, 'Lot is ' . $current . '.');
+                    continue;
+                }
+                $quantity = (string) $lot['quantity'];
+                if ($status === 'eaten') {
+                    $this->db->execute(
+                        "UPDATE pantry_lots SET status = 'used', quantity = 0, updated_at = (now() AT TIME ZONE 'UTC')
+                         WHERE id = ? AND user_id = ?",
+                        [$id, $userId]
+                    );
+                } else {
+                    $this->db->execute(
+                        "UPDATE pantry_lots SET status = 'tossed', updated_at = (now() AT TIME ZONE 'UTC')
+                         WHERE id = ? AND user_id = ?",
+                        [$id, $userId]
+                    );
+                }
+                $this->event($userId, $id, $action, $quantity, $by, $reason);
+                $out[] = $this->disposition($id, true, $stored, false, null) + ['lot' => $this->lot($userId, $id)];
+            }
+
+            return $out;
+        });
+
+        return ['status' => $status, 'results' => $results];
+    }
+
+    /**
      * @param list<mixed> $lotIds
      * @return array{tossed: list<array<string, mixed>>}
      */
@@ -619,14 +727,22 @@ final class PantryService
                 $useBy = $fields['use_by'] === null || $fields['use_by'] === '' ? null : $this->date((string) $fields['use_by'], 'use_by');
                 $overridden = $useBy !== null;
             }
+            $bestBy = isset($lot['best_by']) && $lot['best_by'] !== null && $lot['best_by'] !== ''
+                ? (string) $lot['best_by']
+                : null;
+            if (array_key_exists('best_by', $fields)) {
+                $bestBy = $fields['best_by'] === null || $fields['best_by'] === ''
+                    ? null
+                    : $this->date((string) $fields['best_by'], 'best_by');
+            }
             $status = $quantity <= 0.0005 ? 'used' : 'on_hand';
             $this->db->execute(
                 'UPDATE pantry_lots SET quantity = ?, unit = ?, qty_level = ?, location = ?, purchased_at = ?, store = ?,
-                    use_by = ?, use_by_overridden = ?, status = ?, updated_at = (now() AT TIME ZONE \'UTC\')
+                    use_by = ?, use_by_overridden = ?, best_by = ?, status = ?, updated_at = (now() AT TIME ZONE \'UTC\')
                  WHERE id = ? AND user_id = ?',
                 [
                     $this->trimNum($quantity), $unit, $level, $location, $purchased, $store,
-                    $useBy, $overridden ? 1 : 0, $status, $lotId, $userId,
+                    $useBy, $overridden ? 1 : 0, $bestBy, $status, $lotId, $userId,
                 ]
             );
             $delta = abs($quantity - (float) $lot['quantity']);
@@ -1123,11 +1239,14 @@ final class PantryService
                 $this->locationDays($userId, $product, $location),
                 null
             );
+        $bestBy = isset($raw['best_by']) && $raw['best_by'] !== null && $raw['best_by'] !== ''
+            ? $this->date((string) $raw['best_by'], 'best_by')
+            : null;
         $id = (int) $this->db->fetchScalar(
             'INSERT INTO pantry_lots (
                 user_id, product_id, quantity, unit, qty_level, location, purchased_at, store, order_ref, unit_price,
-                use_by, use_by_overridden
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
+                use_by, use_by_overridden, best_by
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
             [
                 $userId, (int) $product['id'], $quantity, $unit, $this->level($raw['qty_level'] ?? null), $location, $purchased,
                 $this->optionalText($raw['store'] ?? null, 80, 'store'),
@@ -1135,6 +1254,7 @@ final class PantryService
                 $this->price($raw['unit_price'] ?? null),
                 $useBy,
                 $explicit ? 1 : 0,
+                $bestBy,
             ]
         );
         $this->event($userId, $id, 'add', $quantity, $by, null);
@@ -1628,6 +1748,9 @@ final class PantryService
             'order_ref' => $row['order_ref'] !== null ? (string) $row['order_ref'] : null,
             'unit_price' => $row['unit_price'] !== null ? $this->num($row['unit_price']) : null,
             'use_by' => $useBy,
+            'best_by' => isset($row['best_by']) && $row['best_by'] !== null && $row['best_by'] !== ''
+                ? (string) $row['best_by']
+                : null,
             'use_by_overridden' => (int) $row['use_by_overridden'] === 1,
             'opened_at' => $row['opened_at'] !== null ? (string) $row['opened_at'] : null,
             'status' => (string) $row['status'],
@@ -1714,6 +1837,20 @@ final class PantryService
         if ($row !== null && ($exceptId === null || (int) $row['id'] !== $exceptId)) {
             throw ValidationException::withFields(['upc' => 'That UPC is already on ' . $row['name'] . '.']);
         }
+    }
+
+    /**
+     * @return array{lot_id: int, ok: bool, status: ?string, unchanged: bool, error: ?string}
+     */
+    private function disposition(int $id, bool $ok, ?string $status, bool $unchanged, ?string $error): array
+    {
+        return [
+            'lot_id' => $id,
+            'ok' => $ok,
+            'status' => $status,
+            'unchanged' => $unchanged,
+            'error' => $error,
+        ];
     }
 
     private function event(int $userId, int $lotId, string $action, string $quantity, string $by, ?string $note): void

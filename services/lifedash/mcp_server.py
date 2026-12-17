@@ -190,7 +190,27 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "record_datapoint",
-        "description": "Record a metric value. Pass dedupe_key so a retry updates the same row. source is set to ai.",
+        "description": "Record a metric value. Pass dedupe_key so a retry updates the same row. source is set to ai. When dedupe_key replaces a point, the result includes previous, the point that was there.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "metric_id": {"type": "integer"},
+                "value": {"type": "number"},
+                "date": {"type": "string"},
+                "ts": {"type": "string"},
+                "note": {"type": "string"},
+                "dedupe_key": {"type": "string"},
+            },
+            "required": ["metric_id", "value"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "log_metric",
+        "description": (
+            "Record a metric value. dedupe_key upserts that point instead of inserting another. "
+            "When a point is replaced, previous is the prior value and point. source is set to ai."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -241,7 +261,16 @@ TOOLS: list[dict[str, Any]] = [
             "A count habit is checked only when progress reaches daily_target. "
             "A linked habit shows the number metric as progress and is checked when that value "
             "reaches goal_threshold (or the metric's goal) or when it is checked by hand. "
-            "A number goal is done when progress reaches its goal. done_today is the same boolean as done."
+            "A number goal is done when progress reaches its goal. done_today is the same boolean as done. "
+            "today_context is this list plus today's metric points and the overview agenda."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "today_context",
+        "description": (
+            "One read for today: each habit and whether it is done, number goals, "
+            "metric points logged today, and the overview agenda (open tasks due today or earlier, flights, packages)."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
@@ -270,7 +299,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "set_habit_state",
         "description": (
             "Set a habit to done or not done for a local date (default today). "
-            "Repeating the same done value does not change the row. "
+            "Repeating the same done value is a no-op: unchanged is true and no second point or count is written. "
             "A count habit that is marked done is set to its daily_target. "
             "Prefer this when the desired state is already known. toggle_habit still flips."
         ),
@@ -1876,7 +1905,8 @@ TOOLS: list[dict[str, Any]] = [
             "category all, or leaving category out, is every list. "
             "status is open, done, or all. "
             "due_before and due_after are inclusive YYYY-MM-DD. priority is 1-5. "
-            "Archived tasks stay out."
+            "project and tag narrow the same list. overdue is due before today and not done. "
+            "Filters combine. Archived tasks stay out."
         ),
         "inputSchema": {
             "type": "object",
@@ -1886,6 +1916,9 @@ TOOLS: list[dict[str, Any]] = [
                 "due_before": {"type": "string"},
                 "due_after": {"type": "string"},
                 "priority": {"type": "integer"},
+                "project": {"type": "string"},
+                "tag": {"type": "string"},
+                "overdue": {"type": "boolean"},
                 "limit": {"type": "integer"},
             },
             "additionalProperties": False,
@@ -1895,7 +1928,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "create_todo",
         "description": (
             "Add a todo to a list. category is the list name (Work, Personal, Home, or one you created). "
-            "An unknown category is an error. due_date is YYYY-MM-DD. priority is 1-5, 1 highest."
+            "An unknown category is an error. due_date is YYYY-MM-DD. priority is 1-5, 1 highest. "
+            "project is a short name. tags is a list of short labels."
         ),
         "inputSchema": {
             "type": "object",
@@ -1905,6 +1939,8 @@ TOOLS: list[dict[str, Any]] = [
                 "due_date": {"type": "string"},
                 "notes": {"type": "string"},
                 "priority": {"type": "integer"},
+                "project": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
             },
             "required": ["title"],
             "additionalProperties": False,
@@ -1912,7 +1948,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "update_todo",
-        "description": "Update a todo's title, category (moves it to that list), due_date, notes, or priority.",
+        "description": "Update a todo's title, category (moves it to that list), due_date, notes, priority, project, or tags.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1922,6 +1958,8 @@ TOOLS: list[dict[str, Any]] = [
                 "due_date": {"type": "string"},
                 "notes": {"type": "string"},
                 "priority": {"type": "integer"},
+                "project": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
             },
             "required": ["todo_id"],
             "additionalProperties": False,
@@ -2478,6 +2516,24 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "dispose_lots",
+        "description": (
+            "Mark many lots tossed or eaten. status is tossed or eaten. reason is required. "
+            "Each lot is its own result: a missing or closed lot does not undo the others. "
+            "Repeating the same status leaves that lot unchanged. Requires pantry:write."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "lot_ids": {"type": "array", "items": {"type": "integer"}},
+                "status": {"type": "string"},
+                "reason": {"type": "string"},
+            },
+            "required": ["lot_ids", "status", "reason"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "adjust_lot",
         "description": "Change quantity, location, unit, use_by, qty_level, store, or purchased_at. qty_level is full, most, half, low, nearly_empty, or empty. Setting use_by overrides the calculated date. Quantity 0 marks the lot used. A quantity above zero puts a used lot back on hand. Tossed and expired lots stay closed. reset_use_by recomputes from opened life and the location life, and keeps the earlier date when the lot is open." + PANTRY_UNIT_NOTE,
         "inputSchema": {
@@ -2489,6 +2545,7 @@ TOOLS: list[dict[str, Any]] = [
                 "unit": {"type": "string"},
                 "qty_level": {"type": "string"},
                 "use_by": {"type": "string"},
+                "best_by": {"type": "string"},
                 "store": {"type": "string"},
                 "purchased_at": {"type": "string"},
                 "reset_use_by": {"type": "boolean"},
@@ -2499,7 +2556,20 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "expiring_items",
-        "description": "On-hand lots due within days, including lots already past use_by. days defaults to 3.",
+        "description": "On-hand lots due within days, including lots already past use_by. days defaults to 3. past_shelf_life is the lots already past use-by or best-by, with an optional days lookahead.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"days": {"type": "integer"}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "past_shelf_life",
+        "description": (
+            "On-hand and expired lots that are past use-by or past best-by. "
+            "days is a lookahead: 0 is already past, and a larger number also includes lots due that many days ahead. "
+            "Requires pantry:read."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {"days": {"type": "integer"}},
@@ -3279,7 +3349,7 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if name == "create_metric":
         body = {k: args[k] for k in ("name", "kind", "unit", "key") if k in args}
         return "POST", "/api/v1/metrics", body
-    if name == "record_datapoint":
+    if name in ("record_datapoint", "log_metric"):
         body = {k: args[k] for k in ("value", "date", "ts", "note", "dedupe_key") if k in args}
         return "POST", f"/api/v1/metrics/{int(args['metric_id'])}/datapoints", body
     if name == "query_series":
@@ -3292,6 +3362,10 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         if args:
             raise ValueError("get_today_status takes no arguments.")
         return "GET", "/api/v1/habits/today", None
+    if name == "today_context":
+        if args:
+            raise ValueError("today_context takes no arguments.")
+        return "GET", "/api/v1/habits/today-context", None
     if name == "increment_datapoint":
         unknown = set(args) - {"metric_id", "key", "amount", "date"}
         if unknown:
@@ -3724,12 +3798,12 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         suffix = ("?" + urlencode(query)) if query else ""
         return "GET", "/api/v1/audit/log" + suffix, None
     if name == "list_todos":
-        return "GET", "/api/v1/todos/items" + _query(args, ("category", "status", "due_before", "due_after", "priority", "limit")), None
+        return "GET", "/api/v1/todos/items" + _query(args, ("category", "status", "due_before", "due_after", "priority", "project", "tag", "overdue", "limit")), None
     if name == "create_todo":
-        body = {k: args[k] for k in ("title", "category", "due_date", "notes", "priority") if k in args}
+        body = {k: args[k] for k in ("title", "category", "due_date", "notes", "priority", "project", "tags") if k in args}
         return "POST", "/api/v1/todos/items", body
     if name == "update_todo":
-        body = {k: args[k] for k in ("title", "category", "due_date", "notes", "priority") if k in args}
+        body = {k: args[k] for k in ("title", "category", "due_date", "notes", "priority", "project", "tags") if k in args}
         return "POST", f"/api/v1/todos/items/{int(args['todo_id'])}", body
     if name == "complete_todo":
         body = {"reopen": bool(args["reopen"])} if "reopen" in args else {}
@@ -3872,11 +3946,28 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
             return "POST", f"/api/v1/pantry/lots/{int(args['lot_id'])}/toss", {}
         ids = args.get("lot_ids") or ([int(args["lot_id"])] if args.get("lot_id") else [])
         return "POST", "/api/v1/pantry/purge", {"lot_ids": ids}
+    if name == "dispose_lots":
+        status = args.get("status")
+        if status not in ("tossed", "eaten"):
+            raise ValueError("status must be tossed or eaten.")
+        reason = args.get("reason")
+        if not isinstance(reason, str) or reason.strip() == "":
+            raise ValueError("reason is required.")
+        ids = args.get("lot_ids")
+        if not isinstance(ids, list) or not ids:
+            raise ValueError("lot_ids must list at least one lot.")
+        return "POST", "/api/v1/pantry/lots/disposition", {
+            "lot_ids": [int(lot_id) for lot_id in ids],
+            "status": status,
+            "reason": reason.strip(),
+        }
     if name == "adjust_lot":
-        body = _pick(args, ("quantity", "location", "unit", "qty_level", "use_by", "store", "purchased_at", "reset_use_by"))
+        body = _pick(args, ("quantity", "location", "unit", "qty_level", "use_by", "best_by", "store", "purchased_at", "reset_use_by"))
         return "POST", f"/api/v1/pantry/lots/{int(args['lot_id'])}", body
     if name == "expiring_items":
         return "GET", "/api/v1/pantry/expiring" + _query(args, ("days",)), None
+    if name == "past_shelf_life":
+        return "GET", "/api/v1/pantry/past-shelf-life" + _query(args, ("days",)), None
     if name == "low_stock":
         if args.get("add_to_shopping_list") is True:
             body = {}

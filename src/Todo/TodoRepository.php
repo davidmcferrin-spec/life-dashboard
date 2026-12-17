@@ -293,7 +293,7 @@ final class TodoRepository
     /**
      * Owned lists only. status all is open plus completed. Archived stays out.
      *
-     * @param array{category?: ?string, status?: string, due_before?: ?string, due_after?: ?string, priority?: int|null, limit?: int} $filters
+     * @param array{category?: ?string, status?: string, due_before?: ?string, due_after?: ?string, priority?: int|null, project?: string, tag?: string, overdue?: bool, today?: ?string, limit?: int} $filters
      * @return list<array<string, mixed>>
      */
     public function searchOwned(int $userId, array $filters): array
@@ -327,6 +327,23 @@ final class TodoRepository
         if (isset($filters['priority']) && $filters['priority'] !== null) {
             $sql .= ' AND i.priority = ?';
             $params[] = (int) $filters['priority'];
+        }
+        $project = trim((string) ($filters['project'] ?? ''));
+        if ($project !== '') {
+            $sql .= ' AND lower(i.project) = lower(?)';
+            $params[] = $project;
+        }
+        $tag = trim((string) ($filters['tag'] ?? ''));
+        if ($tag !== '') {
+            $sql .= ' AND EXISTS (SELECT 1 FROM unnest(i.tags) AS tag(value) WHERE lower(value) = lower(?))';
+            $params[] = $tag;
+        }
+        if (!empty($filters['overdue'])) {
+            $today = is_string($filters['today'] ?? null) && $filters['today'] !== '' ? $filters['today'] : null;
+            if ($today !== null) {
+                $sql .= ' AND i.due_date IS NOT NULL AND i.due_date < ? AND i.status NOT IN (\'completed\', \'archived\')';
+                $params[] = $today;
+            }
         }
         $limit = max(1, min(200, (int) ($filters['limit'] ?? 50)));
         $sql .= ' ORDER BY i.priority NULLS LAST, i.due_date NULLS LAST, i.sort_order ASC, i.id ASC LIMIT ' . $limit;
@@ -400,12 +417,14 @@ final class TodoRepository
         int $sortOrder,
         ?string $dueDate = null,
         ?int $priority = null,
+        ?string $project = null,
+        string $tags = '{}',
     ): int {
         $this->db->execute(
             'INSERT INTO user_todo_items
              (list_id, title, notes, links_json, status, assigned_to_user_id, assigned_by_user_id,
-              created_by_user_id, sort_order, due_date, priority)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+              created_by_user_id, sort_order, due_date, priority, project, tags)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::text[])',
             [
                 $listId,
                 $title,
@@ -418,6 +437,8 @@ final class TodoRepository
                 $sortOrder,
                 $dueDate,
                 $priority,
+                $project,
+                $tags,
             ]
         );
 
@@ -437,8 +458,14 @@ final class TodoRepository
         $params = [];
 
         foreach ($fields as $key => $value) {
-            $sets[]   = "{$key} = ?";
+            if (preg_match('/^[a-z_]+$/', (string) $key) !== 1) {
+                continue;
+            }
+            $sets[] = $key === 'tags' ? 'tags = ?::text[]' : "{$key} = ?";
             $params[] = $value;
+        }
+        if ($sets === []) {
+            return false;
         }
 
         $sets[]   = 'updated_at = CURRENT_TIMESTAMP';

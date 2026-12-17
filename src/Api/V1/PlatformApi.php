@@ -91,6 +91,7 @@ final class PlatformApi
             );
         }));
 
+        $r->get('/api/v1/health/setup', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock))->setup($u)));
         $r->get('/api/v1/health/summary', fn () => $this->run(function (int $u): array {
             $days = (int) (self::str('days') ?? '30');
 

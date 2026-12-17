@@ -70,6 +70,11 @@ final class HealthSummary
         }
         $activities = $this->activities($userId, $from);
         $strava = (new StravaSettings($this->db))->view();
+        $report = $this->bridgeReport($userId);
+        $bridgeEmpty = $report['empty_reason'];
+        $synced = $report['last_sync'] !== null && $bridgeEmpty === null;
+        $rangeNote = $synced ? 'No samples in this range. Last sync ' . $report['last_sync'] . '.' : null;
+        $vitalsEmpty = $steps === [] && $sleep === [] && $resting === [] && $weight === [];
 
         return [
             'metric_ids'  => [],
@@ -82,18 +87,113 @@ final class HealthSummary
             'weight'      => $weight,
             'activities'  => $activities['activities'],
             'week'        => $this->week($userId, $today),
-            'ingest'      => (new HealthIngest($this->db, $this->clock))->status($userId),
+            'ingest'      => $report['ingest'],
             'strava'      => [
                 'connected' => $strava['connected'],
                 'athlete_id' => $strava['athlete_id'],
             ],
-            'empty'       => [
-                'steps' => 'Steps show up after the Health bridge on the phone syncs. Settings, Health, create a bridge token, then enter the dashboard URL and that token in the app.',
-                'sleep' => 'Sleep and its stages show up after the Health bridge syncs a night from Health Connect.',
-                'resting_hr' => 'Resting heart rate shows up after the Health bridge syncs it from Health Connect.',
-                'weight' => 'No weight is stored yet. It appears when Health Connect has a weight, or when you log one here.',
-                'activities' => 'Connect Strava in Settings, Health, to see rides, runs, walks, and hikes.',
+            'checklist'   => [
+                'steps' => $report['steps'],
+                'ready' => $report['ready'],
+                'last_sync' => $report['last_sync'],
             ],
+            'empty_reason' => $vitalsEmpty ? ($bridgeEmpty ?? $rangeNote ?? 'No samples in this range.') : null,
+            'empty'       => [
+                'steps' => $steps === [] ? ($bridgeEmpty ?? $rangeNote ?? 'Steps show up after the Health bridge on the phone syncs. Settings, Health, create a bridge token, then enter the dashboard URL and that token in the app.') : '',
+                'sleep' => $sleep === [] ? ($bridgeEmpty ?? $rangeNote ?? 'Sleep and its stages show up after the Health bridge syncs a night from Health Connect.') : '',
+                'resting_hr' => $resting === [] ? ($bridgeEmpty ?? $rangeNote ?? 'Resting heart rate shows up after the Health bridge syncs it from Health Connect.') : '',
+                'weight' => $weight === [] ? ($bridgeEmpty ?? $rangeNote ?? 'No weight is stored yet. It appears when Health Connect has a weight, or when you log one here.') : '',
+                'activities' => $activities['activities'] === []
+                    ? ($strava['connected'] ? 'No Strava activities in this range.' : 'Connect Strava in Settings, Health, to see rides, runs, walks, and hikes.')
+                    : '',
+            ],
+        ];
+    }
+
+    /**
+     * Bridge token, whether the phone has posted, and the last sync.
+     *
+     * @return array<string, mixed>
+     */
+    public function setup(int $userId): array
+    {
+        $report = $this->bridgeReport($userId);
+
+        return [
+            'steps' => $report['steps'],
+            'ready' => $report['ready'],
+            'last_sync' => $report['last_sync'],
+            'empty_reason' => $report['empty_reason'],
+        ];
+    }
+
+    /**
+     * @return array{steps: list<array<string, mixed>>, ready: bool, last_sync: ?string, empty_reason: ?string, ingest: array<string, mixed>}
+     */
+    private function bridgeReport(int $userId): array
+    {
+        $view = (new BridgeToken($this->db))->view($userId);
+        $token = is_array($view['token'] ?? null);
+        $ingest = is_array($view['ingest'] ?? null) ? $view['ingest'] : [];
+        $last = isset($ingest['last_ok_at']) && is_string($ingest['last_ok_at']) && $ingest['last_ok_at'] !== ''
+            ? $ingest['last_ok_at']
+            : null;
+        $error = isset($ingest['last_error']) && is_string($ingest['last_error']) && $ingest['last_error'] !== ''
+            ? $ingest['last_error']
+            : null;
+        $permissionMissing = $error !== null && preg_match('/permission|denied|not granted/i', $error) === 1;
+        $reason = null;
+        if ($permissionMissing) {
+            $reason = 'Health Connect permission is missing. ' . $error;
+        } elseif (!$token) {
+            $reason = 'No bridge token yet. Create one on Settings, Health, then enter the dashboard URL and that token in the phone app.';
+        } elseif ($last === null) {
+            $reason = 'No bridge data received yet.';
+        }
+        $steps = [
+            [
+                'key' => 'token',
+                'label' => 'Bridge token',
+                'done' => $token,
+                'detail' => $token ? 'A bridge token is saved.' : 'Create a bridge token on Settings, Health.',
+            ],
+            [
+                'key' => 'bridge',
+                'label' => 'Health Connect bridge',
+                'done' => $last !== null && !$permissionMissing,
+                'detail' => $last !== null && !$permissionMissing
+                    ? 'The phone has posted Health Connect samples.'
+                    : ($permissionMissing ? $error : 'No bridge data received yet.'),
+            ],
+            [
+                'key' => 'last_sync',
+                'label' => 'Last sync',
+                'done' => $last !== null,
+                'detail' => $last !== null ? $last : 'No sync yet.',
+            ],
+            [
+                'key' => 'permission',
+                'label' => 'Health Connect permission',
+                'done' => $last !== null && !$permissionMissing,
+                'detail' => $permissionMissing
+                    ? $error
+                    : ($last !== null ? 'Health Connect reads are reaching the dashboard.' : 'Not confirmed until the phone syncs.'),
+            ],
+        ];
+        $ready = true;
+        foreach ($steps as $step) {
+            if ($step['done'] !== true) {
+                $ready = false;
+                break;
+            }
+        }
+
+        return [
+            'steps' => $steps,
+            'ready' => $ready,
+            'last_sync' => $last,
+            'empty_reason' => $reason,
+            'ingest' => $ingest,
         ];
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dashboard\Tracking;
 
+use Dashboard\DB\Database;
 use Dashboard\Support\Clock;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
@@ -28,6 +29,7 @@ final class HabitService
         private readonly MetricService $metrics,
         private readonly DatapointService $points,
         private readonly Clock $clock,
+        private readonly ?Database $db = null,
     ) {}
 
     /**
@@ -85,6 +87,53 @@ final class HabitService
             'today'      => $today,
             'done_means' => HabitProgress::DONE_MEANS,
             'items'      => $items,
+        ];
+    }
+
+    /**
+     * Today's habits, the points logged today, and the agenda already on the overview.
+     *
+     * @return array<string, mixed>
+     */
+    public function todayContext(int $userId): array
+    {
+        $status = $this->todayStatus($userId);
+        $today = (string) $status['today'];
+        $habits = [];
+        $goals = [];
+        foreach ($status['items'] as $item) {
+            if (($item['kind'] ?? '') === 'goal') {
+                $goals[] = $item;
+            } else {
+                $habits[] = $item;
+            }
+        }
+        $metrics = [];
+        foreach ($this->metrics->list($userId) as $metric) {
+            if ($metric['archived'] || $metric['kind'] === 'habit') {
+                continue;
+            }
+            $points = $this->points->list($userId, (int) $metric['id'], $today, $today, 20);
+            if ($points === []) {
+                continue;
+            }
+            $metrics[] = [
+                'id'     => (int) $metric['id'],
+                'key'    => (string) $metric['key'],
+                'name'   => (string) $metric['name'],
+                'kind'   => (string) $metric['kind'],
+                'unit'   => $metric['unit'] ?? null,
+                'points' => $points,
+            ];
+        }
+
+        return [
+            'today'      => $today,
+            'done_means' => $status['done_means'],
+            'habits'     => $habits,
+            'goals'      => $goals,
+            'metrics'    => $metrics,
+            'agenda'     => $this->todayAgenda($userId, $today),
         ];
     }
 
@@ -209,16 +258,24 @@ final class HabitService
     {
         $metric = $this->requireHabit($userId, $metricId);
         $date = $this->checkDate($date);
+        $state = $this->habitState($userId, $metric, $date);
         if ($done) {
-            $state = $this->habitState($userId, $metric, $date);
-            if (!$state['done']) {
-                $this->markDone($userId, $metric, $date, $source);
+            if ($state['done']) {
+                $state['unchanged'] = true;
+                return $state;
             }
+            $this->markDone($userId, $metric, $date, $source);
         } else {
-            $this->points->deleteForDay($userId, $metricId, $date);
+            $removed = $this->points->deleteForDay($userId, $metricId, $date);
+            if ($removed === 0) {
+                $state['unchanged'] = true;
+                return $state;
+            }
         }
+        $next = $this->habitState($userId, $metric, $date);
+        $next['unchanged'] = false;
 
-        return $this->habitState($userId, $metric, $date);
+        return $next;
     }
 
     /**
@@ -654,6 +711,95 @@ final class HabitService
         $values = $this->points->valuesByDate($userId, $metricId, $date, $date);
 
         return (float) ($values[$date] ?? 0.0);
+    }
+
+    /**
+     * Open tasks due today or earlier, plus flights and packages due today.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function todayAgenda(int $userId, string $today): array
+    {
+        if ($this->db === null) {
+            return [];
+        }
+        $end = Clock::shiftDate($today, -1);
+        $agenda = [];
+        $todos = $this->db->fetchAll(
+            'SELECT i.id, i.title, i.due_date
+             FROM user_todo_items i
+             JOIN user_todo_lists l ON l.id = i.list_id
+             WHERE i.status = \'open\'
+               AND i.due_date IS NOT NULL
+               AND i.due_date <= ?
+               AND (
+                    l.user_id = ?
+                    OR i.assigned_to_user_id = ?
+                    OR EXISTS (
+                        SELECT 1 FROM todo_list_user_shares s
+                        WHERE s.list_id = l.id AND s.shared_with_user_id = ?
+                    )
+               )
+             ORDER BY i.due_date ASC, i.id ASC
+             LIMIT 8',
+            [$today, $userId, $userId, $userId]
+        );
+        foreach ($todos as $todo) {
+            $due = substr((string) $todo['due_date'], 0, 10);
+            $agenda[] = [
+                'kind'     => 'todo',
+                'id'       => (int) $todo['id'],
+                'title'    => (string) $todo['title'],
+                'due_date' => $due,
+                'overdue'  => $due < $today,
+                'href'     => '/todos',
+            ];
+        }
+        $flights = $this->db->fetchAll(
+            'SELECT ident, departure_at, origin_display, dest_display, origin_icao, dest_icao
+             FROM user_flight_watches
+             WHERE user_id = ? AND is_active = 1 AND is_complete = 0
+               AND departure_at >= ? AND departure_at < ?
+             ORDER BY departure_at ASC
+             LIMIT 8',
+            [$userId, $today . ' 00:00:00', $end . ' 00:00:00']
+        );
+        foreach ($flights as $flight) {
+            $origin = trim((string) ($flight['origin_display'] ?: $flight['origin_icao'] ?: ''));
+            $dest = trim((string) ($flight['dest_display'] ?: $flight['dest_icao'] ?: ''));
+            $title = (string) $flight['ident'];
+            if ($origin !== '' && $dest !== '') {
+                $title .= ' ' . $origin . '–' . $dest;
+            }
+            $agenda[] = [
+                'kind'  => 'flight',
+                'title' => $title,
+                'at'    => (string) $flight['departure_at'],
+                'href'  => '/settings/flights',
+            ];
+        }
+        $packages = $this->db->fetchAll(
+            'SELECT label, status_label, estimated_delivery_at
+             FROM user_package_watches
+             WHERE user_id = ? AND is_active = 1 AND is_complete = 0
+               AND estimated_delivery_at IS NOT NULL
+               AND estimated_delivery_at >= ? AND estimated_delivery_at < ?
+             ORDER BY estimated_delivery_at ASC
+             LIMIT 8',
+            [$userId, $today . ' 00:00:00', $end . ' 00:00:00']
+        );
+        foreach ($packages as $package) {
+            $label = trim((string) ($package['label'] ?? ''));
+            $status = trim((string) ($package['status_label'] ?? ''));
+            $agenda[] = [
+                'kind'  => 'package',
+                'title' => $label !== '' ? $label : ($status !== '' ? $status : 'Package'),
+                'at'    => (string) $package['estimated_delivery_at'],
+                'href'  => '/settings/packages',
+            ];
+        }
+
+        return $agenda;
     }
 
     private function goalDate(?string $date): string
