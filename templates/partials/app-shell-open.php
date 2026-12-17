@@ -300,6 +300,22 @@ if ($shellCrumbPage === '') {
         <?php require __DIR__ . '/shell-tools-cloudpad.php'; ?>
         <?php endif; ?>
         <button type="button" class="nav-link" data-player-toggle aria-pressed="false">Player</button>
+        <div class="assist-slot">
+            <button type="button" id="assist-open" class="nav-link assist-open" aria-expanded="false" aria-controls="assist-panel">
+                <span class="assist-open-icon" aria-hidden="true"><?php $shellIcon('mic'); ?></span>
+                <span>Ask</span>
+            </button>
+            <div id="assist-panel" class="assist-panel" hidden>
+                <form id="assist-form-bar" class="assist-form">
+                    <label class="app-header-search-label" for="assist-text">Ask</label>
+                    <input id="assist-text" type="text" maxlength="2000" placeholder="What's playing, open todos, host status" autocomplete="off" spellcheck="false" enterkeyhint="send">
+                    <button type="button" id="assist-mic" class="nav-link assist-mic" aria-pressed="false" aria-label="Hold to talk"><?php $shellIcon('mic'); ?></button>
+                    <button type="submit" class="nav-link assist-send" aria-label="Ask"><?php $shellIcon('arrow-right'); ?></button>
+                </form>
+                <p id="assist-answer" class="assist-answer"></p>
+                <p id="assist-meta" class="assist-meta"></p>
+            </div>
+        </div>
         <form class="app-header-search" role="search" action="/api/v1/search" method="get">
             <span class="app-header-search-icon" aria-hidden="true"><?php $shellIcon('search'); ?></span>
             <label class="app-header-search-label" for="app-search">Search</label>

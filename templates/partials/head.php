@@ -102,5 +102,7 @@ $serverTimeMs = $themeLocalOnly ? null : (int) round(microtime(true) * 1000);
     <?php endif; ?>
     <?php if (!$themeLocalOnly && !empty($user['id'])): ?>
     <script src="/assets/js/spotify-player.js?v=<?= e($assetVer) ?>" defer></script>
+    <script src="/assets/js/assist-speech.js?v=<?= e($assetVer) ?>" defer></script>
+    <script src="/assets/js/assist.js?v=<?= e($assetVer) ?>" defer></script>
     <?php endif; ?>
 </head>

@@ -22,7 +22,7 @@ final class Scope
     public const AREAS = [
         'metrics', 'widgets', 'life', 'pages', 'money', 'invest', 'search', 'reddit',
         'bookmarks', 'todos', 'projects', 'flights', 'packages', 'stocks', 'clipboards', 'audit', 'shopping', 'calls', 'pantry',
-        'spotify', 'ollama', 'digest', 'agents', 'home', 'mail', 'handoffs',
+        'spotify', 'ollama', 'digest', 'agents', 'home', 'mail', 'handoffs', 'assist',
         'trips', 'videos', 'findings', 'wakehub',
     ];
 
@@ -113,6 +113,7 @@ final class Scope
         'plex',
         'deploy',
         'host',
+        'assist',
     ];
 
     /**
@@ -355,6 +356,9 @@ final class Scope
         }
         if (self::allows($granted, 'system:read')) {
             $allow = array_merge($allow, self::SYSTEM_ENTITIES);
+        }
+        if (self::allows($granted, 'assist:read')) {
+            $allow[] = 'assist';
         }
         if ($entity !== null && !in_array($entity, $allow, true)) {
             throw new ForbiddenException('This token cannot read that audit entity.');

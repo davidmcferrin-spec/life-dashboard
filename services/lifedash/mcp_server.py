@@ -43,6 +43,7 @@ from .host_tools import HOST_TOOLS, resolve_host
 from .homelab_tools import HOMELAB_TOOLS, resolve_homelab
 from .wakehub_tools import WAKEHUB_TOOLS, resolve_wakehub
 from .ollama_tools import OLLAMA_TOOLS, resolve_ollama
+from .assist_tools import ASSIST_TOOLS, resolve_assist
 from .spotify_tools import SPOTIFY_TOOLS, resolve_spotify
 
 LOG = logging.getLogger("lifedash.mcp")
@@ -2978,6 +2979,7 @@ TOOLS: list[dict[str, Any]] = [
 
 TOOLS.extend(SPOTIFY_TOOLS)
 TOOLS.extend(OLLAMA_TOOLS)
+TOOLS.extend(ASSIST_TOOLS)
 TOOLS.extend(AGENT_TOOLS)
 TOOLS.extend(PLATFORM_TOOLS)
 TOOLS.extend(HANDOFF_TOOLS)
@@ -4156,6 +4158,9 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     mapped = resolve_ollama(name, args)
     if mapped is not None:
         return mapped
+    mapped = resolve_assist(name, args)
+    if mapped is not None:
+        return mapped
     mapped = resolve_agent(name, args)
     if mapped is not None:
         return mapped
@@ -4267,7 +4272,7 @@ class RequestLimiter:
 OAUTH_AREAS = (
     "metrics", "widgets", "life", "pages", "money", "invest", "search", "reddit",
     "bookmarks", "todos", "projects", "flights", "packages", "stocks", "clipboards", "audit",
-    "shopping", "calls", "pantry", "spotify", "ollama", "digest", "agents", "handoffs",
+    "shopping", "calls", "pantry", "spotify", "ollama", "digest", "agents", "handoffs", "assist",
     "trips", "videos", "findings", "wakehub",
 )
 # Homelab scopes are explicit. read, write, and * do not grant them.
