@@ -125,6 +125,9 @@ let pageLists = [];
 let pageItems = [];
 let activeListId = null;
 let activeStatus = 'open';
+let activeView = 'list';
+let activeProject = '';
+let activeGroup = 'status';
 let canWrite = true;
 let assignableUsers = [];
 let editingItemId = null;
@@ -175,6 +178,77 @@ function itemWritable(item) {
         return false;
     }
     return !!(list.is_owner || list.permission === 'write');
+}
+
+function initBoardControls() {
+    if (!window.TodoKanban) {
+        return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    activeView = window.TodoKanban.chooseView(params.get('view'), window.TodoKanban.readStored(sessionStorage));
+    activeGroup = params.get('group') === 'project' ? 'project' : 'status';
+    activeProject = params.get('project_id') || '';
+    const group = document.getElementById('todo-group');
+    if (group) {
+        group.value = activeGroup;
+    }
+    window.TodoKanban.writeStored(sessionStorage, activeView);
+}
+
+function syncViewButtons() {
+    const board = !!(window.TodoKanban && window.TodoKanban.isBoard(activeView));
+    document.querySelectorAll('#todo-view-toggle .seg-btn').forEach(btn => {
+        btn.classList.toggle('seg-btn-active', btn.dataset.view === activeView);
+        btn.setAttribute('aria-pressed', btn.dataset.view === activeView ? 'true' : 'false');
+    });
+    document.getElementById('todo-main')?.classList.toggle('is-board', board);
+    document.getElementById('todo-status-filters')?.classList.toggle('hidden', board);
+    document.getElementById('todo-project-filters')?.classList.toggle('hidden', !board);
+}
+
+function boardCount(data) {
+    let count = 0;
+    const lanes = data.lanes || [{ columns: data.columns || [] }];
+    lanes.forEach(lane => {
+        (lane.columns || []).forEach(column => {
+            count += (column.items || []).length;
+        });
+    });
+    return count;
+}
+
+async function loadBoard() {
+    const container = document.getElementById('todo-page-items');
+    const meta = document.getElementById('todo-page-meta');
+    if (!container || !window.LD || !window.TodoKanban) {
+        return;
+    }
+    const params = new URLSearchParams();
+    params.set('group', activeGroup);
+    if (activeListId && activeListId !== 'all') {
+        params.set('list_id', String(activeListId));
+    }
+    if (activeProject) {
+        params.set('project_id', activeProject);
+    }
+    try {
+        const data = await window.LD.api.get('/todos/board?' + params.toString());
+        window.TodoKanban.fillProjects(document.getElementById('todo-project'), data.projects, activeProject);
+        if (meta) {
+            meta.textContent = boardCount(data) + ' tasks on the board';
+        }
+        container.innerHTML = window.TodoKanban.boardHtml(data);
+        window.TodoKanban.bind(container, async (id, body) => {
+            try {
+                await window.LD.api.post('/todos/items/' + id + '/move', body);
+                loadItems();
+            } catch (err) {
+                container.insertAdjacentHTML('afterbegin', '<p class="text-danger mono text-xs">' + esc(err.message || 'Could not move that task.') + '</p>');
+            }
+        });
+    } catch (err) {
+        container.innerHTML = '<p class="text-danger mono text-xs">' + esc(err.message || 'Could not load the board.') + '</p>';
+    }
 }
 
 function syncStatusButtons() {
@@ -611,6 +685,10 @@ async function loadItems() {
     }
 
     syncStatusButtons();
+    syncViewButtons();
+    if (window.TodoKanban && window.TodoKanban.isBoard(activeView)) {
+        return loadBoard();
+    }
 
     if (activeStatus === 'assigned') {
         const { res, data } = await api(`/api/todos/assigned?status=all`);
@@ -712,6 +790,27 @@ document.getElementById('todo-page-list')?.addEventListener('change', e => {
     loadItems();
 });
 
+document.querySelectorAll('#todo-view-toggle .seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+        activeView = btn.dataset.view === 'board' ? 'board' : 'list';
+        if (window.TodoKanban) {
+            window.TodoKanban.writeStored(sessionStorage, activeView);
+        }
+        syncViewButtons();
+        loadItems();
+    });
+});
+
+document.getElementById('todo-project')?.addEventListener('change', event => {
+    activeProject = event.target.value;
+    loadItems();
+});
+
+document.getElementById('todo-group')?.addEventListener('change', event => {
+    activeGroup = event.target.value === 'project' ? 'project' : 'status';
+    loadItems();
+});
+
 document.querySelectorAll('#todo-status-filters .seg-btn').forEach(btn => {
     btn.addEventListener('click', () => {
         activeStatus = btn.dataset.status;
@@ -754,4 +853,5 @@ document.getElementById('todo-page-add')?.addEventListener('submit', async e => 
     loadItems();
 });
 
+initBoardControls();
 loadLists();

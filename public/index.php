@@ -208,6 +208,17 @@ $router->get('/todos', function () use ($auth): void {
     require VIEWS_DIR . '/todos.php';
 });
 
+$router->get('/projects', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/projects.php';
+});
+
+$router->get('/projects/{slug}', function (array $params) use ($auth): void {
+    $user = $auth->requireAuth();
+    $projectSlug = (string) ($params['slug'] ?? '');
+    require VIEWS_DIR . '/project.php';
+});
+
 $router->get('/digest', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/digest.php';

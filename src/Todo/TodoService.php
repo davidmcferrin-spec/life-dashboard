@@ -6,6 +6,8 @@ namespace Dashboard\Todo;
 
 use Dashboard\Config;
 use Dashboard\DB\Database;
+use Dashboard\Support\NotFoundException;
+use Dashboard\Support\ValidationException;
 use Dashboard\Handoff\PgArray;
 use Dashboard\Settings\PreferenceService;
 use Dashboard\Support\Clock;
@@ -409,6 +411,44 @@ final class TodoService
     }
 
     /**
+     * @param array{mode?: string, project_id?: int, name?: string, slug?: string, list_id?: int} $filters
+     * @return list<array<string, mixed>>
+     */
+    public function boardItems(int $userId, array $filters): array
+    {
+        $this->ensureDefaults($userId);
+
+        return array_map(function (array $row): array {
+            $item = $this->formatItem($row, false);
+            $item['list_name'] = (string) ($row['list_name'] ?? '');
+
+            return $item;
+        }, $this->repo->boardItems($userId, $filters));
+    }
+
+    /**
+     * @param array<string, mixed> $changes
+     * @return array<string, mixed>
+     */
+    public function applyBoardMove(int $userId, int $itemId, array $changes): array
+    {
+        try {
+            $this->ownedItem($userId, $itemId);
+            $updated = $this->updateItem($itemId, $userId, $changes);
+        } catch (\InvalidArgumentException $e) {
+            if ($e->getMessage() === 'Task not found.') {
+                throw new NotFoundException('Task not found.');
+            }
+            throw ValidationException::withFields(['status' => $e->getMessage()]);
+        }
+        if ($updated === null) {
+            throw new NotFoundException('Task not found.');
+        }
+
+        return $updated;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function requireOwnedCategory(int $userId, string $name): array
@@ -705,6 +745,25 @@ final class TodoService
                 throw new \InvalidArgumentException('You do not have permission to set a project.');
             }
             $update['project'] = $this->normalizeProject($body['project']);
+        }
+
+        if (array_key_exists('project_id', $body)) {
+            if (!$access->canWrite()) {
+                throw new \InvalidArgumentException('You do not have permission to set a project.');
+            }
+            $projectId = $body['project_id'];
+            $update['project_id'] = $projectId === null || $projectId === '' ? null : (int) $projectId;
+        }
+
+        if (array_key_exists('sort_order', $body)) {
+            if (!$access->canWrite()) {
+                throw new \InvalidArgumentException('You do not have permission to reorder this task.');
+            }
+            $sort = $body['sort_order'];
+            if (!is_int($sort) && !(is_string($sort) && preg_match('/^\d+$/', $sort) === 1)) {
+                throw new \InvalidArgumentException('Sort order must be a whole number.');
+            }
+            $update['sort_order'] = (int) $sort;
         }
 
         if (array_key_exists('tags', $body)) {
@@ -1056,6 +1115,10 @@ final class TodoService
             'project'            => isset($row['project']) && $row['project'] !== null && $row['project'] !== ''
                 ? (string) $row['project']
                 : null,
+            'project_id'         => isset($row['project_id']) && $row['project_id'] !== null && $row['project_id'] !== ''
+                ? (int) $row['project_id']
+                : null,
+            'sort_order'         => isset($row['sort_order']) ? (int) $row['sort_order'] : 0,
             'tags'               => PgArray::readText($row['tags'] ?? null),
             'due_urgency'        => $this->computeDueUrgency(
                 isset($row['due_date']) && $row['due_date'] !== null && $row['due_date'] !== ''

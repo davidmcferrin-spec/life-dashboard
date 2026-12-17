@@ -19,7 +19,7 @@ $extraStyles   = ['/assets/css/remaining-pages.css'];
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 
-<main class="max-w-3xl mx-auto px-4 py-8 space-y-4">
+<main class="todo-page mx-auto px-4 py-8 space-y-4" id="todo-main">
     <header>
         <?php $pageEyebrow = 'Schedule'; $pageHeading = 'Todo lists'; require __DIR__ . '/partials/page-heading.php'; ?>
         <p class="ld-page-lead">
@@ -33,6 +33,15 @@ $extraStyles   = ['/assets/css/remaining-pages.css'];
             <div class="flex flex-wrap items-center gap-2">
                 <span class="text-faint mono text-xs">List</span>
                 <select id="todo-page-list" class="input mono text-sm min-w-[10rem]" aria-label="Todo list"></select>
+                <div class="flex flex-wrap gap-1.5" id="todo-view-toggle" role="group" aria-label="Todo view">
+                    <button type="button" class="seg-btn seg-btn-active" data-view="list">List</button>
+                    <button type="button" class="seg-btn" data-view="board"><?php
+                        $kanbanIcon = __DIR__ . '/../public/assets/vendor/lucide/square-kanban.svg';
+                        if (is_file($kanbanIcon)) {
+                            readfile($kanbanIcon);
+                        }
+                    ?> Board</button>
+                </div>
             </div>
             <div class="flex flex-wrap gap-1.5" id="todo-status-filters" role="group" aria-label="Filter by status">
                 <button type="button" class="seg-btn seg-btn-active" data-status="open">Active</button>
@@ -40,6 +49,20 @@ $extraStyles   = ['/assets/css/remaining-pages.css'];
                 <button type="button" class="seg-btn" data-status="archived">Archived</button>
                 <button type="button" class="seg-btn" data-status="assigned">Assigned to me</button>
             </div>
+        </div>
+
+        <div id="todo-project-filters" class="hidden flex flex-wrap items-end gap-2">
+            <label>
+                <span class="mono text-xs text-faint block mb-1">Project</span>
+                <select id="todo-project" class="input mono text-sm" aria-label="Filter by project"></select>
+            </label>
+            <label>
+                <span class="mono text-xs text-faint block mb-1">Group</span>
+                <select id="todo-group" class="input mono text-sm" aria-label="Group the board">
+                    <option value="status">Status</option>
+                    <option value="project">Project</option>
+                </select>
+            </label>
         </div>
 
         <div id="todo-page-meta" class="flex flex-wrap items-center justify-between gap-2 text-faint mono text-xs"></div>
@@ -68,8 +91,10 @@ $extraStyles   = ['/assets/css/remaining-pages.css'];
 <?php require __DIR__ . '/partials/app-shell-close.php'; ?>
 
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
+<script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/todo-list-filter.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/todo-due.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/todo-kanban.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/todos-page.js?v=<?= e($assetVer) ?>"></script>
 </body>
 </html>
