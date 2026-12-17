@@ -53,6 +53,7 @@ final class Stylesheets
             '/assets/css/boards.css',
             '/assets/css/projects.css',
             '/assets/css/host.css',
+            '/assets/css/assist.css',
         ];
     }
 

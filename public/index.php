@@ -1614,6 +1614,32 @@ $router->get('/settings/grok', function () use ($auth, $db): void {
     require VIEWS_DIR . '/settings/grok.php';
 });
 
+$router->get('/settings/assist', function () use ($auth, $db): void {
+    $user = $auth->requireAdmin();
+    $assist = (new \Dashboard\Assist\AssistSettings($db))->get()->view();
+    $grok = (new \Dashboard\Settings\GrokConnection($db))->view();
+    try {
+        $assistTurns = (new \Dashboard\Assist\PgTurnStore($db))->recent((int) $user['id'], 8);
+    } catch (\PDOException) {
+        $assistTurns = [];
+    }
+    require VIEWS_DIR . '/settings/assist.php';
+});
+
+$router->post('/settings/assist', function () use ($auth, $db): void {
+    validateCsrf();
+    $user = $auth->requireAdmin();
+    try {
+        (new \Dashboard\Assist\AssistSettings($db))->save($_POST, (int) $user['id']);
+        $_SESSION['settings_flash'] = 'Assist settings saved.';
+    } catch (\Dashboard\Support\ValidationException $e) {
+        $_SESSION['settings_flash'] = $e->getMessage();
+    } catch (\InvalidArgumentException $e) {
+        $_SESSION['settings_flash'] = $e->getMessage();
+    }
+    redirect('/settings/assist');
+});
+
 $router->post('/settings/grok', function () use ($auth, $db): void {
     validateCsrf();
     $user = $auth->requireAdmin();

@@ -69,6 +69,7 @@ if (!function_exists('settings_nav_groups')) {
             $groups['Administration'] = [
                 'setup'         => ['Setup', '/settings/setup'],
                 'ollama'        => ['Local AI', '/settings/ollama'],
+                'assist'        => ['Assist', '/settings/assist'],
                 'tunnel'        => ['Tunnel', '/settings/tunnel'],
                 'host'          => ['System', '/settings/host'],
                 'system'        => ['System health', '/settings/system'],

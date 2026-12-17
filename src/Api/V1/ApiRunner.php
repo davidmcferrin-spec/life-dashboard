@@ -336,6 +336,22 @@ final class ApiRunner
         if ($sector !== null) {
             $extra['sector'] = $sector;
         }
+        if (str_contains($path, '/assist')) {
+            $extra['entity'] = 'assist';
+            foreach (['route', 'shortcut', 'provider'] as $key) {
+                $value = $payload[$key] ?? null;
+                if (is_string($value) && preg_match('/^[A-Za-z0-9_:-]{1,80}$/', $value) === 1) {
+                    $extra[$key] = $value;
+                }
+            }
+            $reason = $payload['fallback_reason'] ?? null;
+            if (is_string($reason) && $reason !== '' && preg_match('/^[\x20-\x7E]{1,180}$/', $reason) === 1) {
+                $extra['fallback_reason'] = $reason;
+            }
+            if (isset($payload['local_concurrency']) && is_int($payload['local_concurrency'])) {
+                $extra['local_concurrency'] = $payload['local_concurrency'];
+            }
+        }
         if (str_contains($path, '/pantry/lots/disposition')) {
             $asked = $payload['status'] ?? null;
             if ($asked === 'tossed' || $asked === 'eaten') {
@@ -529,6 +545,7 @@ final class ApiRunner
             '/radarr'               => 'radarr',
             '/system/host'          => 'host',
             '/system/deploy'        => 'deploy',
+            '/assist'               => 'assist',
         ];
         foreach ($map as $fragment => $entity) {
             if (str_contains($path, $fragment)) {

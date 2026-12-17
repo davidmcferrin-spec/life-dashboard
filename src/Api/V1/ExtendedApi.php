@@ -1019,6 +1019,7 @@ final class ExtendedApi
         $this->registerPantry($r);
         $this->registerOllama($r);
         $this->registerHermes($r);
+        (new AssistApi($this->runner, $this->svc))->register($r);
         $this->registerAgents($r);
         (new DigestApi($this->runner, $this->svc))->register($r);
         (new PlatformApi($this->runner, $this->svc))->register($r);

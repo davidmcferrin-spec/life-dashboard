@@ -20,7 +20,7 @@ final class PgsqlMigrationFilesTest extends TestCase
         $numbers = array_map(static fn (string $name): int => (int) substr($name, 0, 4), $names);
         self::assertSame($numbers, array_values(array_unique($numbers)), 'duplicate migration number');
         $missing = array_values(array_diff(range(1, max($numbers)), $numbers));
-        // 0050 is reserved and has no file. 0051 is this branch.
+        // 0050 is reserved and has no file.
         // 0072 is the agent-activity migration on the other open branch.
         $missing = array_values(array_filter(
             $missing,
