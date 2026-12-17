@@ -226,7 +226,8 @@ final class ExtendedApi
                 $folderId,
                 $folderSet,
                 self::flag('include_archived'),
-                $since
+                $since,
+                self::strParam('last_editor')
             );
             $out = ['pages' => $pages];
             if ($folderSet) {
@@ -306,7 +307,10 @@ final class ExtendedApi
             'link' => $this->svc->pages->resolveLink($u, (string) (self::strParam('q') ?? '')),
         ]));
         $r->get('/api/v1/pages/lookup', fn () => $this->run(function (int $u): array {
-            return ['page' => $this->svc->pages->find($u, self::optionalPageId(), self::strParam('title'), self::strParam('slug'))];
+            return ['page' => $this->svc->pages->find($u, self::optionalPageId(), self::strParam('title'), self::strParam('slug'), self::pageView())];
+        }));
+        $r->get('/api/v1/pages/meta', fn () => $this->run(function (int $u): array {
+            return ['page' => $this->svc->pages->meta($u, self::optionalPageId(), self::strParam('title'), self::strParam('slug'))];
         }));
         $r->get('/api/v1/pages/folders/contents', fn () => $this->run(function (int $u): array {
             [$folderId, $folderSet] = $this->folderFilter($u);
@@ -318,7 +322,11 @@ final class ExtendedApi
             if (strtolower(trim((string) ($body['mode'] ?? ''))) === 'replace') {
                 return $this->svc->pages->replace($u, $body, $actor->kind, $actor->tool, $this->runner->editorName());
             }
-            return ['page' => $this->svc->pages->patch($u, $body, $actor->kind, $actor->tool, $this->runner->editorName())];
+            $saved = $this->svc->pages->patch($u, $body, $actor->kind, $actor->tool, $this->runner->editorName());
+            if (!array_key_exists('title', $saved)) {
+                return $saved;
+            }
+            return ['page' => $saved];
         }, 200, true));
         $r->post('/api/v1/pages/find-replace', fn () => $this->run(function (int $u): array {
             $body = $this->runner->body();
@@ -334,7 +342,23 @@ final class ExtendedApi
         }, 200, true, ['pages:write', Scope::BULK]));
         $r->post('/api/v1/pages/append', fn () => $this->run(function (int $u): array {
             $actor = $this->runner->actor();
-            return ['page' => $this->svc->pages->append($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName())];
+            $saved = $this->svc->pages->append($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName());
+            if (!array_key_exists('title', $saved)) {
+                return $saved;
+            }
+            return ['page' => $saved];
+        }, 200, true));
+        $r->post('/api/v1/pages/changelog', fn () => $this->run(function (int $u): array {
+            $actor = $this->runner->actor();
+            $saved = $this->svc->pages->changelogAdd($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName());
+            if (!array_key_exists('title', $saved)) {
+                return $saved;
+            }
+            return ['page' => $saved];
+        }, 200, true));
+        $r->post('/api/v1/pages/changelog-archive', fn () => $this->run(function (int $u): array {
+            $actor = $this->runner->actor();
+            return $this->svc->pages->changelogArchive($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName());
         }, 200, true));
         $r->post('/api/v1/pages/archive', fn () => $this->run(function (int $u): array {
             $actor = $this->runner->actor();
@@ -350,7 +374,7 @@ final class ExtendedApi
             'window_sec' => 10,
         ]));
         $r->get('/api/v1/pages/{id}', fn (array $p) => $this->run(fn (int $u) => [
-            'page' => $this->svc->pages->get($u, self::id($p)),
+            'page' => $this->svc->pages->get($u, self::id($p), self::pageView()),
         ]));
         $r->get('/api/v1/pages/{id}/backlinks', fn (array $p) => $this->run(fn (int $u) => [
             'backlinks' => $this->svc->pages->backlinksFor($u, self::id($p)),
@@ -1571,6 +1595,32 @@ final class ExtendedApi
     {
         $v = $_GET[$name] ?? null;
         return is_string($v) && $v !== '' ? $v : null;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function pageView(): array
+    {
+        $view = [];
+        $heading = self::strParam('heading');
+        if ($heading !== null) {
+            $view['heading'] = $heading;
+        }
+        if (isset($_GET['tail']) && $_GET['tail'] !== '' && $_GET['tail'] !== null) {
+            $n = filter_var($_GET['tail'], FILTER_VALIDATE_INT);
+            if ($n === false || $n < 1 || $n > 500) {
+                throw ValidationException::withFields(['tail' => 'tail must be a line count from 1 to 500.']);
+            }
+            $view['tail'] = (int) $n;
+        }
+        foreach (['revisions', 'links', 'backlinks'] as $key) {
+            if (!array_key_exists($key, $_GET)) {
+                continue;
+            }
+            $view[$key] = filter_var($_GET[$key], FILTER_VALIDATE_BOOLEAN);
+        }
+        return $view;
     }
 
     private static function flag(string $name): bool
