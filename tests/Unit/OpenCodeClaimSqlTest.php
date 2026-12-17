@@ -18,7 +18,8 @@ final class OpenCodeClaimSqlTest extends TestCase
 
         self::assertSame(7, (int) ($claimed['id'] ?? 0));
         self::assertSame(['lock', 'stale', 'count', 'skip', 'claim'], self::tags($db->sql));
-        self::assertSame([72002, 4], $db->sql[0][1]);
+        self::assertSame([72002, 0], $db->sql[0][1]);
+        self::assertStringNotContainsString('user_id', $db->sql[2][0]);
         self::assertStringContainsString('FOR UPDATE SKIP LOCKED', $db->sql[3][0]);
         self::assertStringContainsString("status = 'queued'", $db->sql[4][0]);
 

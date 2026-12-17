@@ -21,6 +21,10 @@ final class Command
 
     public const OPENCODE_CONFIG = '/etc/lifedash/opencode.json';
 
+    public const PREFLIGHT = '/usr/local/bin/lifedash-preflight';
+
+    public const REVIEW_CONFIG = '/etc/lifedash/opencode-review';
+
     /** @var list<string> */
     public const BINARIES = [self::HERMES, self::OPENCODE, self::OPENCLAW];
 
@@ -58,12 +62,15 @@ final class Command
      */
     public function run(string $binary, array $args, int $timeout, ?string $also = null, array $extraEnv = []): array
     {
-        if ($also !== null && !self::opencodePath($also)) {
+        if ($also !== null && $also !== self::PREFLIGHT && !self::opencodePath($also)) {
             return ['code' => 127, 'out' => '', 'err' => 'Unknown binary.'];
         }
         $allowed = self::BINARIES;
         if ($also !== null) {
             $allowed[] = $also;
+        }
+        if ($binary === self::PREFLIGHT) {
+            $allowed[] = self::PREFLIGHT;
         }
         if (!in_array($binary, $allowed, true)) {
             return ['code' => 127, 'out' => '', 'err' => 'Unknown binary.'];
@@ -73,16 +80,7 @@ final class Command
                 return ['code' => 127, 'out' => '', 'err' => 'Bad argument.'];
             }
         }
-        $env = self::env($binary);
-        foreach ($extraEnv as $key => $value) {
-            if ($key === 'OPENCODE_SERVER_PASSWORD'
-                && is_string($value)
-                && $value !== ''
-                && strlen($value) <= 200
-                && preg_match('/[\r\n\0]/', $value) !== 1) {
-                $env[$key] = $value;
-            }
-        }
+        $env = self::environment($binary, $extraEnv);
         if ($this->runner !== null) {
             return ($this->runner)($binary, $args, $timeout);
         }
@@ -159,6 +157,147 @@ final class Command
         proc_close($proc);
 
         return ['code' => 127, 'out' => self::clip(self::redact($out, $secret)), 'err' => self::clip(self::redact($err, $secret))];
+    }
+
+    /**
+     * Base environment plus the few OpenCode keys a job is allowed to set.
+     * Anything else, including PATH, is dropped.
+     *
+     * @param array<string, string> $extra
+     * @return array<string, string>
+     */
+    public static function environment(string $binary, array $extra = []): array
+    {
+        $env = self::env($binary);
+        foreach ($extra as $key => $value) {
+            if (!is_string($key) || !is_string($value) || !self::allowedEnv($key, $value)) {
+                continue;
+            }
+            $env[$key] = $value;
+        }
+        if (isset($env['OPENCODE_CONFIG_DIR'])) {
+            unset($env['OPENCODE_CONFIG']);
+        }
+
+        return $env;
+    }
+
+    public static function killGroup(int $pgid): void
+    {
+        if ($pgid <= 1) {
+            return;
+        }
+        if (function_exists('posix_kill')) {
+            @posix_kill(-$pgid, 15);
+            @posix_kill(-$pgid, 9);
+
+            return;
+        }
+        if (!is_executable('/bin/kill')) {
+            return;
+        }
+        foreach (['-TERM', '-KILL'] as $signal) {
+            $proc = @proc_open(['/bin/kill', $signal, '-' . $pgid], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+            if (is_resource($proc)) {
+                proc_close($proc);
+            }
+        }
+    }
+
+    /**
+     * Fork a CLI worker and return as soon as it has a process group.
+     * The request must not wait for OpenCode.
+     *
+     * @return array{pid: int, pgid: int}
+     */
+    public static function detach(int $userId, int $jobId): array
+    {
+        if ($userId < 1 || $jobId < 1) {
+            throw new \RuntimeException('Could not start the OpenCode worker.');
+        }
+        $php = PHP_BINARY !== '' ? PHP_BINARY : '/usr/bin/php';
+        $worker = ROOT_DIR . '/scripts/opencode-worker.php';
+        if (!is_file($worker)) {
+            throw new \RuntimeException('Could not start the OpenCode worker.');
+        }
+        $pidFile = tempnam(sys_get_temp_dir(), 'ldoc');
+        if ($pidFile === false) {
+            throw new \RuntimeException('Could not start the OpenCode worker.');
+        }
+        $launcher = <<<'PHP'
+<?php
+$file = $argv[1] ?? '';
+$php = $argv[2] ?? '';
+$script = $argv[3] ?? '';
+$user = $argv[4] ?? '';
+$job = $argv[5] ?? '';
+if (!function_exists('pcntl_fork')) { fwrite(STDERR, "pcntl missing\n"); exit(127); }
+$child = pcntl_fork();
+if ($child === -1) { exit(127); }
+if ($child > 0) { exit(0); }
+if (function_exists('posix_setsid')) { posix_setsid(); }
+$pid = getmypid();
+$pgid = function_exists('posix_getpgid') ? (int) posix_getpgid(0) : (int) $pid;
+file_put_contents($file, $pid . ' ' . $pgid);
+pcntl_exec($php, [$script, $user, $job]);
+exit(127);
+PHP;
+        $proc = proc_open(
+            [$php, '-r', $launcher, $pidFile, $php, $worker, (string) $userId, (string) $jobId],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes
+        );
+        if (!is_resource($proc)) {
+            @unlink($pidFile);
+            throw new \RuntimeException('Could not start the OpenCode worker.');
+        }
+        proc_close($proc);
+        $found = null;
+        $deadline = microtime(true) + 0.4;
+        while (microtime(true) < $deadline) {
+            $raw = @file_get_contents($pidFile);
+            if (is_string($raw) && preg_match('/^(\d+)\s+(\d+)/', $raw, $match) === 1) {
+                $found = ['pid' => (int) $match[1], 'pgid' => (int) $match[2]];
+                break;
+            }
+            usleep(20000);
+        }
+        @unlink($pidFile);
+        if ($found === null || $found['pid'] <= 1 || $found['pgid'] <= 1) {
+            throw new \RuntimeException('Could not start the OpenCode worker.');
+        }
+
+        return $found;
+    }
+
+    private static function allowedEnv(string $key, string $value): bool
+    {
+        if ($value === '' || strlen($value) > 2000 || preg_match('/[\r\n\0]/', $value) === 1) {
+            return false;
+        }
+        if ($key === 'OPENCODE_SERVER_PASSWORD') {
+            return strlen($value) <= 200;
+        }
+        if ($key === 'OPENCODE_CONFIG_DIR') {
+            return $value === self::REVIEW_CONFIG;
+        }
+        if ($key === 'OPENCODE_DISABLE_PROJECT_CONFIG' || $key === 'OPENCODE_DISABLE_AUTOUPDATE') {
+            return $value === '1';
+        }
+        if ($key === 'OPENCODE_PERMISSION') {
+            return $value === OpenCodeJobs::REVIEW_PERMISSION;
+        }
+        if ($key === 'PREFLIGHT_OPENCODE') {
+            return self::opencodePath($value);
+        }
+        if ($key === 'PREFLIGHT_MODEL') {
+            return preg_match('/^ollama\/[A-Za-z0-9][A-Za-z0-9._:-]{0,64}$/', $value) === 1;
+        }
+        if ($key === 'PREFLIGHT_STATE_DIR') {
+            return $value === OpenCodeJobs::PREFLIGHT_STATE;
+        }
+
+        return false;
     }
 
     /** @return array<string, string> */

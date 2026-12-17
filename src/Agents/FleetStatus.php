@@ -43,7 +43,7 @@ final class FleetStatus
         $version = $this->version !== null ? ($this->version)() : $this->reportedVersion($binary, $installed);
         $hermes = $this->agents->hermesStatus();
         $sessions = $this->sessionList($userId);
-        $running = $this->ledger->countStatus($userId, 'running');
+        $running = $this->ledger->countRunning();
         $ollama = $this->ollama !== null ? ($this->ollama)() : $this->ollamaLive();
 
         return [
@@ -63,6 +63,7 @@ final class FleetStatus
                 'relay'      => 'none',
                 'cloudflare' => false,
                 'detail'     => (string) ($this->config['detail'] ?? OpenCodeSettings::present([])['detail']),
+                'repos'      => is_array($this->config['repos'] ?? null) ? $this->config['repos'] : [],
             ],
             'ollama' => [
                 'reachable' => (bool) ($ollama['reachable'] ?? false),

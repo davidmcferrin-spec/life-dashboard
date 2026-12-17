@@ -8,8 +8,10 @@ use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
 
 /**
- * Queues OpenCode work and runs it only after confirm is true.
- * Read-only review and preflight use the plan agent. Coding uses build.
+ * Queues OpenCode work and starts it only after confirm is true.
+ * Approve and pump hand the job to a detached worker and return.
+ * Review uses the read-only config and does not attach to opencode-serve.
+ * Preflight runs lifedash-preflight and reads preflight.run.v1.
  */
 final class OpenCodeJobs
 {
@@ -17,21 +19,39 @@ final class OpenCodeJobs
 
     public const TIMEOUT = 120;
 
+    public const PREFLIGHT_TIMEOUT = 1800;
+
     public const GRACE = 30;
 
     public const STALE_ERROR = 'The OpenCode run timed out and was cleared so the next job can start.';
 
+    public const REVIEW_CONFIG = '/etc/lifedash/opencode-review';
+
+    public const REVIEW_PERMISSION = '{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"glob":"allow","grep":"allow","list":"allow"}';
+
+    public const PREFLIGHT_BIN = '/usr/local/bin/lifedash-preflight';
+
+    public const PREFLIGHT_STATE = '/var/lib/lifedash/preflight';
+
     private const DRAIN_LIMIT = 20;
 
     /**
-     * @param array{binary: string, model: string, port: int, concurrency: int, password: string}|callable(): array{binary: string, model: string, port: int, concurrency: int, password: string} $config
-     * @param null|callable(string, list<string>, int, array<string, string>): array{code: int, out: string, err: string, running?: bool} $runner
+     * @param array{binary: string, model: string, port: int, concurrency: int, password: string, repos?: list<array{name: string, path: string}>}|callable(): array{binary: string, model: string, port: int, concurrency: int, password: string, repos?: list<array{name: string, path: string}>} $config
+     * @param null|callable(string, list<string>, int, array<string, string>): array{code: int, out: string, err: string, running?: bool, record?: array<string, mixed>, summary?: string, diff?: string} $runner
+     * @param null|callable(int, int, array<string, mixed>): array{pid: int, pgid: int} $spawner
+     * @param null|callable(int): void $killer
+     * @param null|callable(string): string $resolve
+     * @param null|callable(array<string, mixed>): array{record: array<string, mixed>, summary: string, diff: string}|null $preflight
      */
     public function __construct(
         private readonly AgentLedger $ledger,
         private readonly mixed $config,
         private readonly mixed $runner = null,
         private readonly ?AgentActivity $activity = null,
+        private readonly mixed $spawner = null,
+        private readonly mixed $killer = null,
+        private readonly mixed $resolve = null,
+        private readonly mixed $preflight = null,
     ) {}
 
     /**
@@ -68,6 +88,7 @@ final class OpenCodeJobs
             throw ValidationException::withFields(['title' => 'Use a shorter title.']);
         }
         $cfg = $this->runtime();
+        $repo = $this->repo($cfg, (string) ($input['repo'] ?? ''));
         $row = $this->ledger->insertJob($userId, [
             'kind'     => $kind,
             'title'    => $title,
@@ -75,6 +96,8 @@ final class OpenCodeJobs
             'status'   => 'pending_approval',
             'model'    => $cfg['model'],
             'provider' => 'ollama',
+            'repo'     => $repo['name'],
+            'work_dir' => $repo['path'],
         ]);
 
         return self::publicJob($row);
@@ -146,7 +169,7 @@ final class OpenCodeJobs
             'jobs'        => $jobs,
             'concurrency' => [
                 'limit'   => $this->runtime()['concurrency'],
-                'running' => $this->ledger->countStatus($userId, 'running'),
+                'running' => $this->ledger->countRunning(),
             ],
         ];
     }
@@ -156,11 +179,12 @@ final class OpenCodeJobs
      */
     public function sweep(int $userId): void
     {
-        $this->recover($userId);
+        unset($userId);
+        $this->recover();
     }
 
     /**
-     * Start queued jobs after confirm is true. A job that finishes here frees its slot for the next one.
+     * Spawn queued jobs after confirm is true. Returns as soon as the workers are started.
      *
      * @return array{started: bool, id: ?int}
      */
@@ -174,25 +198,164 @@ final class OpenCodeJobs
     }
 
     /**
-     * Clear timed-out runs, then start queued jobs until the cap is full.
-     * A job that finishes inside this call frees its slot for the next queued job.
+     * Run one claimed job inside the detached worker, then spawn the next queued job.
+     */
+    public function perform(int $userId, int $id): void
+    {
+        $job = $this->require($userId, $id);
+        if ((string) $job['status'] !== 'running') {
+            return;
+        }
+        $cfg = $this->runtime();
+        try {
+            $plan = $this->plan($job, $cfg);
+        } catch (ValidationException $e) {
+            $this->finish($userId, $job, $cfg, ['code' => 2, 'out' => '', 'err' => $e->getMessage()], 0);
+            $this->pump($userId);
+
+            return;
+        }
+        $started = hrtime(true);
+        $result = $this->execute($plan);
+        if ((string) $job['kind'] === 'preflight') {
+            $result = $this->applyPreflight($result, $plan);
+        }
+        $elapsed = (int) min(86400000, (hrtime(true) - $started) / 1000000);
+        if (!empty($result['running'])) {
+            return;
+        }
+        $this->finish($userId, $job, $cfg, $result, $elapsed);
+        $this->pump($userId);
+    }
+
+    /**
+     * @param array{binary: string, model: string, port: int, concurrency: int, password: string} $cfg
+     * @return array{binary: string, args: list<string>, env: array<string, string>, timeout: int, repo: string, dir: string, state_dir: string}
+     */
+    public static function command(string $kind, array $cfg, string $dir, string $prompt): array
+    {
+        $model = (string) $cfg['model'];
+        $port = (int) $cfg['port'];
+        $binary = (string) $cfg['binary'];
+        if ($kind === 'preflight') {
+            $args = ['--repo', $dir];
+            if ($prompt !== '') {
+                $args[] = '--changes';
+                $args[] = $prompt;
+            }
+
+            return [
+                'binary'    => self::PREFLIGHT_BIN,
+                'args'      => $args,
+                'env'       => [
+                    'PREFLIGHT_OPENCODE'  => $binary,
+                    'PREFLIGHT_MODEL'     => $model,
+                    'PREFLIGHT_STATE_DIR' => self::PREFLIGHT_STATE,
+                ],
+                'timeout'   => self::PREFLIGHT_TIMEOUT,
+                'repo'      => basename($dir),
+                'dir'       => $dir,
+                'state_dir' => self::PREFLIGHT_STATE,
+            ];
+        }
+        if ($kind === 'review') {
+            return [
+                'binary'    => $binary,
+                'args'      => [
+                    'run',
+                    '--dir',
+                    $dir,
+                    '--model',
+                    $model,
+                    '--agent',
+                    'pr-reviewer',
+                    '--format',
+                    'json',
+                    '--',
+                    "Read-only review. Do not edit files.\n\n" . $prompt,
+                ],
+                'env'       => [
+                    'OPENCODE_CONFIG_DIR'            => self::REVIEW_CONFIG,
+                    'OPENCODE_PERMISSION'            => self::REVIEW_PERMISSION,
+                    'OPENCODE_DISABLE_PROJECT_CONFIG' => '1',
+                    'OPENCODE_DISABLE_AUTOUPDATE'    => '1',
+                ],
+                'timeout'   => self::TIMEOUT,
+                'repo'      => basename($dir),
+                'dir'       => $dir,
+                'state_dir' => self::PREFLIGHT_STATE,
+            ];
+        }
+        $env = [];
+        $password = (string) ($cfg['password'] ?? '');
+        if ($password !== '') {
+            $env['OPENCODE_SERVER_PASSWORD'] = $password;
+        }
+
+        return [
+            'binary'    => $binary,
+            'args'      => [
+                'run',
+                '--attach',
+                'http://127.0.0.1:' . $port,
+                '--dir',
+                $dir,
+                '--model',
+                $model,
+                '--agent',
+                'build',
+                '--format',
+                'json',
+                '--',
+                $prompt,
+            ],
+            'env'       => $env,
+            'timeout'   => self::TIMEOUT,
+            'repo'      => basename($dir),
+            'dir'       => $dir,
+            'state_dir' => self::PREFLIGHT_STATE,
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function argv(string $kind, string $model, int $port, string $prompt, string $dir = '/srv/dev/demo'): array
+    {
+        return self::command($kind, [
+            'binary'   => Command::OPENCODE,
+            'model'    => $model,
+            'port'     => $port,
+            'password' => '',
+        ], $dir, $prompt)['args'];
+    }
+
+    /**
+     * Clear timed-out runs, then start queued jobs until the machine-wide cap is full.
+     * Each start is a detached worker. This call does not wait for OpenCode.
      *
      * @return array{started: bool, id: ?int}
      */
     private function pump(int $userId): array
     {
         $cfg = $this->runtime();
-        $this->recover($userId);
+        $this->recover();
         $first = null;
         for ($n = 0; $n < self::DRAIN_LIMIT; $n++) {
-            $claimed = $this->ledger->claimNext($userId, $cfg['concurrency'], $this->staleBefore(), self::STALE_ERROR);
+            $claimed = $this->ledger->claimNext(
+                $userId,
+                $cfg['concurrency'],
+                $this->staleBefore(),
+                self::STALE_ERROR,
+                $this->preflightBefore()
+            );
             if ($claimed === null) {
                 break;
             }
             if ($first === null) {
                 $first = (int) $claimed['id'];
             }
-            $this->runClaimed($userId, $claimed, $cfg);
+            $this->dispatch($userId, $claimed, $cfg);
         }
 
         return ['started' => $first !== null, 'id' => $first];
@@ -200,47 +363,56 @@ final class OpenCodeJobs
 
     /**
      * @param array<string, mixed> $job
-     * @param array{binary: string, model: string, port: int, concurrency: int, password: string} $cfg
+     * @param array{binary: string, model: string, port: int, concurrency: int, password: string, repos?: list<array{name: string, path: string}>} $cfg
      */
-    private function runClaimed(int $userId, array $job, array $cfg): void
+    private function dispatch(int $userId, array $job, array $cfg): void
     {
-        $binary = $cfg['binary'];
-        if ($this->runner === null && !Command::installed($binary) && !is_file($binary)) {
+        try {
+            $plan = $this->plan($job, $cfg);
+            $proc = $this->spawn($userId, (int) $job['id'], $plan);
+        } catch (\Throwable $e) {
             $this->finish($userId, $job, $cfg, [
                 'code' => 127,
                 'out'  => '',
-                'err'  => 'OpenCode is not installed on this machine yet.',
+                'err'  => $e->getMessage() !== '' ? $e->getMessage() : 'Could not start the OpenCode worker.',
             ], 0);
 
             return;
         }
-        $password = $cfg['password'];
-        $prompt = (string) $job['prompt'];
-        if ($password !== '' && str_contains($prompt, $password)) {
-            $prompt = str_replace($password, '[redacted]', $prompt);
+        $this->ledger->saveJob($userId, (int) $job['id'], [
+            'pid'  => $proc['pid'],
+            'pgid' => $proc['pgid'],
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $plan
+     * @return array{pid: int, pgid: int}
+     */
+    private function spawn(int $userId, int $jobId, array $plan): array
+    {
+        if ($this->spawner !== null) {
+            $proc = ($this->spawner)($userId, $jobId, $plan);
+        } else {
+            $proc = Command::detach($userId, $jobId);
         }
-        $args = self::argv((string) $job['kind'], $cfg['model'], $cfg['port'], $prompt);
-        $env = [];
-        if ($password !== '') {
-            $env['OPENCODE_SERVER_PASSWORD'] = $password;
+        $pid = (int) ($proc['pid'] ?? 0);
+        $pgid = (int) ($proc['pgid'] ?? 0);
+        if ($pid <= 1 || $pgid <= 1) {
+            throw new \RuntimeException('Could not start the OpenCode worker.');
         }
-        $started = hrtime(true);
-        $result = $this->execute($binary, $args, $env);
-        $elapsed = (int) min(86400000, (hrtime(true) - $started) / 1000000);
-        if (!empty($result['running'])) {
-            return;
-        }
-        $this->finish($userId, $job, $cfg, $result, $elapsed);
+
+        return ['pid' => $pid, 'pgid' => $pgid];
     }
 
     /**
      * @param array<string, mixed> $job
      * @param array{binary: string, model: string, port: int, concurrency: int, password: string} $cfg
-     * @param array{code: int, out: string, err: string, running?: bool} $result
+     * @param array{code: int, out: string, err: string} $result
      */
     private function finish(int $userId, array $job, array $cfg, array $result, int $elapsed): void
     {
-        $secret = $cfg['password'];
+        $secret = (string) ($cfg['password'] ?? '');
         $out = self::redact((string) ($result['out'] ?? ''), $secret);
         $err = self::redact((string) ($result['err'] ?? ''), $secret);
         $parsed = OpenCodeOutput::parse($out);
@@ -294,49 +466,79 @@ final class OpenCodeJobs
     }
 
     /**
-     * @param list<string> $args
-     * @param array<string, string> $env
+     * @param array<string, mixed> $plan
      * @return array{code: int, out: string, err: string, running?: bool}
      */
-    private function execute(string $binary, array $args, array $env): array
+    private function execute(array $plan): array
     {
+        $binary = (string) $plan['binary'];
+        $args = $plan['args'];
+        $env = $plan['env'];
+        $timeout = (int) $plan['timeout'];
         if ($this->runner !== null) {
-            return ($this->runner)($binary, $args, self::TIMEOUT, $env);
+            return ($this->runner)($binary, $args, $timeout, $env);
         }
+        $also = $binary === self::PREFLIGHT_BIN ? $binary : $binary;
 
-        return (new Command())->run($binary, $args, self::TIMEOUT, $binary, $env);
+        return (new Command())->run($binary, $args, $timeout, $also, $env);
     }
 
     /**
-     * @return list<string>
+     * @param array{code: int, out: string, err: string, record?: array<string, mixed>, summary?: string, diff?: string} $result
+     * @param array<string, mixed> $plan
+     * @return array{code: int, out: string, err: string}
      */
-    public static function argv(string $kind, string $model, int $port, string $prompt): array
+    private function applyPreflight(array $result, array $plan): array
     {
-        $agent = $kind === 'code' ? 'build' : 'plan';
-        $text = match ($kind) {
-            'review'    => "Read-only review. Do not edit files.\n\n" . $prompt,
-            'preflight' => "Read-only preflight. Run the project lint and tests. Do not edit files. Report the results.\n\n" . $prompt,
-            default     => $prompt,
-        };
+        $code = (int) ($result['code'] ?? 1);
+        $err = (string) ($result['err'] ?? '');
+        if (isset($result['record']) && is_array($result['record'])) {
+            return PreflightRun::asOutput(
+                $result['record'],
+                (string) ($result['summary'] ?? ''),
+                (string) ($result['diff'] ?? ''),
+                $code,
+                $err
+            );
+        }
+        $loaded = null;
+        if ($this->preflight !== null) {
+            $loaded = ($this->preflight)($plan);
+        } else {
+            $loaded = PreflightRun::load((string) $plan['state_dir'], (string) $plan['repo']);
+        }
+        if (!is_array($loaded) || !is_array($loaded['record'] ?? null)) {
+            if ($code === 0) {
+                $code = 4;
+            }
 
-        return [
-            'run',
-            '--attach',
-            'http://127.0.0.1:' . $port,
-            '--model',
-            $model,
-            '--agent',
-            $agent,
-            '--format',
-            'json',
-            '--',
-            $text,
-        ];
+            return [
+                'code' => $code,
+                'out'  => '',
+                'err'  => trim($err . ' Preflight did not write preflight.run.v1.'),
+            ];
+        }
+
+        return PreflightRun::asOutput(
+            $loaded['record'],
+            (string) ($loaded['summary'] ?? ''),
+            (string) ($loaded['diff'] ?? ''),
+            $code,
+            $err
+        );
     }
 
-    private function recover(int $userId): void
+    private function recover(): void
     {
-        $failed = $this->ledger->failStale($userId, $this->staleBefore(), self::STALE_ERROR);
+        $codeBefore = $this->staleBefore();
+        $preflightBefore = $this->preflightBefore();
+        foreach ($this->ledger->listStale($codeBefore, $preflightBefore) as $job) {
+            $pgid = (int) ($job['pgid'] ?? 0);
+            if ($pgid > 1) {
+                $this->killGroup($pgid);
+            }
+        }
+        $failed = $this->ledger->failStale(0, $codeBefore, self::STALE_ERROR, $preflightBefore);
         if ($failed === []) {
             return;
         }
@@ -346,7 +548,11 @@ final class OpenCodeJobs
             if (!in_array($kind, self::KINDS, true)) {
                 continue;
             }
-            $activity->record($userId, [
+            $owner = (int) ($job['user_id'] ?? 0);
+            if ($owner < 1) {
+                continue;
+            }
+            $activity->record($owner, [
                 'source'      => 'opencode',
                 'kind'        => $kind,
                 'title'       => (string) ($job['title'] ?? ''),
@@ -361,13 +567,28 @@ final class OpenCodeJobs
         }
     }
 
+    private function killGroup(int $pgid): void
+    {
+        if ($this->killer !== null) {
+            ($this->killer)($pgid);
+
+            return;
+        }
+        Command::killGroup($pgid);
+    }
+
     private function staleBefore(): string
     {
         return gmdate('Y-m-d H:i:s', time() - self::TIMEOUT - self::GRACE);
     }
 
+    private function preflightBefore(): string
+    {
+        return gmdate('Y-m-d H:i:s', time() - self::PREFLIGHT_TIMEOUT - self::GRACE);
+    }
+
     /**
-     * @return array{binary: string, model: string, port: int, concurrency: int, password: string}
+     * @return array{binary: string, model: string, port: int, concurrency: int, password: string, repos: list<array{name: string, path: string}>}
      */
     private function runtime(): array
     {
@@ -376,6 +597,18 @@ final class OpenCodeJobs
         if (!Command::opencodePath($binary)) {
             throw ValidationException::withFields(['binary' => 'The OpenCode binary stays under /var/lib/lifedash/opencode.']);
         }
+        $repos = [];
+        foreach ($cfg['repos'] ?? [] as $repo) {
+            if (!is_array($repo)) {
+                continue;
+            }
+            $name = (string) ($repo['name'] ?? '');
+            $path = (string) ($repo['path'] ?? '');
+            if ($name === '' || $path === '') {
+                continue;
+            }
+            $repos[] = ['name' => $name, 'path' => $path];
+        }
 
         return [
             'binary'      => $binary,
@@ -383,7 +616,50 @@ final class OpenCodeJobs
             'port'        => (int) ($cfg['port'] ?? OpenCodeSettings::DEFAULT_PORT),
             'concurrency' => max(1, min(OpenCodeSettings::MAX_CONCURRENCY, (int) ($cfg['concurrency'] ?? 1))),
             'password'    => (string) ($cfg['password'] ?? ''),
+            'repos'       => $repos,
         ];
+    }
+
+    /**
+     * @param array{repos: list<array{name: string, path: string}>} $cfg
+     * @return array{name: string, path: string}
+     */
+    private function repo(array $cfg, string $name): array
+    {
+        $name = trim($name);
+        if ($name === '' || preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $name) !== 1) {
+            throw ValidationException::withFields(['repo' => 'Choose a repo from the allowlist.']);
+        }
+        $path = '';
+        foreach ($cfg['repos'] as $repo) {
+            if ($repo['name'] === $name) {
+                $path = $repo['path'];
+                break;
+            }
+        }
+        if ($path === '') {
+            throw ValidationException::withFields(['repo' => 'Choose a repo from the allowlist.']);
+        }
+        $checked = OpenCodeSettings::checkedPath($path, $this->resolve);
+
+        return ['name' => $name, 'path' => $checked];
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     * @param array{binary: string, model: string, port: int, concurrency: int, password: string, repos: list<array{name: string, path: string}>} $cfg
+     * @return array{binary: string, args: list<string>, env: array<string, string>, timeout: int, repo: string, dir: string, state_dir: string}
+     */
+    private function plan(array $job, array $cfg): array
+    {
+        $dir = OpenCodeSettings::checkedPath((string) ($job['work_dir'] ?? ''), $this->resolve);
+        $prompt = (string) $job['prompt'];
+        $password = $cfg['password'];
+        if ($password !== '' && str_contains($prompt, $password)) {
+            $prompt = str_replace($password, '[redacted]', $prompt);
+        }
+
+        return self::command((string) $job['kind'], $cfg, $dir, $prompt);
     }
 
     /**
@@ -412,6 +688,8 @@ final class OpenCodeJobs
             'kind'               => (string) ($row['kind'] ?? ''),
             'title'              => (string) ($row['title'] ?? ''),
             'prompt'             => (string) ($row['prompt'] ?? ''),
+            'repo'               => (string) ($row['repo'] ?? ''),
+            'work_dir'           => (string) ($row['work_dir'] ?? ''),
             'status'             => (string) ($row['status'] ?? ''),
             'model'              => (string) ($row['model'] ?? ''),
             'provider'           => (string) ($row['provider'] ?? 'ollama'),
@@ -425,6 +703,8 @@ final class OpenCodeJobs
             'diff'               => (string) ($row['diff_text'] ?? ''),
             'tests'              => (string) ($row['test_output'] ?? ''),
             'error'              => (string) ($row['error'] ?? ''),
+            'pid'                => isset($row['pid']) && $row['pid'] !== '' && $row['pid'] !== null ? (int) $row['pid'] : null,
+            'pgid'               => isset($row['pgid']) && $row['pgid'] !== '' && $row['pgid'] !== null ? (int) $row['pgid'] : null,
             'created_at'         => (string) ($row['created_at'] ?? ''),
             'approved_at'        => isset($row['approved_at']) ? (string) $row['approved_at'] : '',
             'started_at'         => isset($row['started_at']) ? (string) $row['started_at'] : '',

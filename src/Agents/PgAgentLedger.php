@@ -98,6 +98,7 @@ final class PgAgentLedger implements AgentLedger
         }
 
         return [
+            'span'         => 'all_time',
             'runs'         => (int) $sum['runs'],
             'total_tokens' => (int) $sum['total_tokens'],
             'cost_usd'     => number_format((float) $sum['cost_usd'], 6, '.', ''),
@@ -108,8 +109,8 @@ final class PgAgentLedger implements AgentLedger
     public function insertJob(int $userId, array $row): array
     {
         $inserted = $this->db->fetchOne(
-            'INSERT INTO opencode_jobs (user_id, kind, title, prompt, status, model, provider)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
+            'INSERT INTO opencode_jobs (user_id, kind, title, prompt, status, model, provider, repo, work_dir)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
              RETURNING *',
             [
                 $userId,
@@ -119,6 +120,8 @@ final class PgAgentLedger implements AgentLedger
                 $row['status'],
                 $row['model'],
                 $row['provider'],
+                (string) ($row['repo'] ?? ''),
+                (string) ($row['work_dir'] ?? ''),
             ]
         );
 
@@ -184,23 +187,37 @@ final class PgAgentLedger implements AgentLedger
         ) === 1;
     }
 
-    public function failStale(int $userId, string $staleBefore, string $error): array
+    public function listStale(string $staleBefore, ?string $preflightBefore = null): array
     {
-        return $this->db->transaction(function () use ($userId, $staleBefore, $error): array {
-            $this->lock($userId);
+        $preflightBefore ??= $staleBefore;
 
-            return $this->markStale($userId, $staleBefore, $error);
+        return $this->db->fetchAll(
+            'SELECT * FROM opencode_jobs WHERE ' . self::STALE_WHERE,
+            [$preflightBefore, $staleBefore]
+        );
+    }
+
+    public function failStale(int $userId, string $staleBefore, string $error, ?string $preflightBefore = null): array
+    {
+        unset($userId);
+        $preflightBefore ??= $staleBefore;
+
+        return $this->db->transaction(function () use ($staleBefore, $preflightBefore, $error): array {
+            $this->lock();
+
+            return $this->markStale($staleBefore, $preflightBefore, $error);
         });
     }
 
-    public function claimNext(int $userId, int $cap, string $staleBefore, string $error): ?array
+    public function claimNext(int $userId, int $cap, string $staleBefore, string $error, ?string $preflightBefore = null): ?array
     {
-        return $this->db->transaction(function () use ($userId, $cap, $staleBefore, $error): ?array {
-            $this->lock($userId);
-            $this->markStale($userId, $staleBefore, $error);
+        $preflightBefore ??= $staleBefore;
+
+        return $this->db->transaction(function () use ($userId, $cap, $staleBefore, $preflightBefore, $error): ?array {
+            $this->lock();
+            $this->markStale($staleBefore, $preflightBefore, $error);
             $running = (int) $this->db->fetchScalar(
-                "SELECT COUNT(*) FROM opencode_jobs WHERE user_id = ? AND status = 'running'",
-                [$userId]
+                "SELECT COUNT(*) FROM opencode_jobs WHERE status = 'running'"
             );
             if ($running >= $cap) {
                 return null;
@@ -241,23 +258,35 @@ final class PgAgentLedger implements AgentLedger
         );
     }
 
-    private function lock(int $userId): void
+    public function countRunning(): int
     {
-        $this->db->fetchScalar('SELECT pg_advisory_xact_lock(?, ?)', [self::CLAIM_LOCK, $userId]);
+        return (int) $this->db->fetchScalar(
+            "SELECT COUNT(*) FROM opencode_jobs WHERE status = 'running'"
+        );
     }
+
+    private function lock(): void
+    {
+        $this->db->fetchScalar('SELECT pg_advisory_xact_lock(?, ?)', [self::CLAIM_LOCK, 0]);
+    }
+
+    private const STALE_WHERE = "status = 'running'
+               AND (
+                    (kind = 'preflight' AND (started_at IS NULL OR started_at < ?))
+                    OR (kind <> 'preflight' AND (started_at IS NULL OR started_at < ?))
+               )";
 
     /**
      * @return list<array<string, mixed>>
      */
-    private function markStale(int $userId, string $staleBefore, string $error): array
+    private function markStale(string $staleBefore, string $preflightBefore, string $error): array
     {
         return $this->db->fetchAll(
             "UPDATE opencode_jobs
              SET status = 'failed', exit_code = 124, error = ?, finished_at = ?
-             WHERE user_id = ? AND status = 'running'
-               AND (started_at IS NULL OR started_at < ?)
-             RETURNING *",
-            [mb_substr($error, 0, 300), gmdate('Y-m-d H:i:s'), $userId, $staleBefore]
+             WHERE " . self::STALE_WHERE . '
+             RETURNING *',
+            [mb_substr($error, 0, 300), gmdate('Y-m-d H:i:s'), $preflightBefore, $staleBefore]
         );
     }
 
@@ -270,7 +299,7 @@ final class PgAgentLedger implements AgentLedger
         $allowed = [
             'status', 'approved_at', 'started_at', 'finished_at', 'model', 'steps', 'duration_ms',
             'prompt_tokens', 'completion_tokens', 'total_tokens', 'cost_usd', 'exit_code',
-            'diff_text', 'test_output', 'error',
+            'diff_text', 'test_output', 'error', 'repo', 'work_dir', 'pid', 'pgid',
         ];
         $sets = [];
         $params = [];

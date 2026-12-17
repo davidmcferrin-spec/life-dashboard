@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Dashboard\Agents;
 
 use Dashboard\DB\Database;
+use Dashboard\Deploy\DeployService;
 use Dashboard\Settings\SecretMask;
 use Dashboard\Settings\SystemSettingsRepository;
+use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\ValidationException;
 
 /**
@@ -23,7 +25,17 @@ final class OpenCodeSettings
 
     public const MAX_CONCURRENCY = 4;
 
+    /** Directories a job may pass as --dir or lifedash-preflight --repo. */
+    public const REPO_PREFIXES = ['/srv/dev/', '/var/lib/lifedash/repos/'];
+
     public function __construct(private readonly Database $db) {}
+
+    public static function assertChange(?int $tokenId, bool $mcpUpdatesEnabled): void
+    {
+        if (!DeployService::mcpRequestAllowed($mcpUpdatesEnabled, $tokenId)) {
+            throw new ForbiddenException(DeployService::MCP_DISABLED);
+        }
+    }
 
     /**
      * @param array<string, mixed> $input
@@ -48,7 +60,7 @@ final class OpenCodeSettings
     /**
      * What a job needs. The password is for the process environment only.
      *
-     * @return array{binary: string, model: string, port: int, concurrency: int, password: string}
+     * @return array{binary: string, model: string, port: int, concurrency: int, password: string, repos: list<array{name: string, path: string}>}
      */
     public function runtime(): array
     {
@@ -61,15 +73,17 @@ final class OpenCodeSettings
             'port'        => $view['port'],
             'concurrency' => $view['concurrency'],
             'password'    => (string) ($stored['password'] ?? ''),
+            'repos'       => $view['repos'],
         ];
     }
 
     /**
      * @param array<string, mixed> $stored
      * @param array<string, mixed> $input
+     * @param null|callable(string): string $resolve
      * @return array<string, mixed>
      */
-    public static function merge(array $stored, array $input): array
+    public static function merge(array $stored, array $input, ?callable $resolve = null): array
     {
         foreach (['hostname', 'bind', 'public_url', 'tunnel', 'cloudflare', 'opentunnel'] as $blocked) {
             if (array_key_exists($blocked, $input)) {
@@ -117,16 +131,24 @@ final class OpenCodeSettings
                 'concurrency' => 'Keep local jobs between 1 and ' . self::MAX_CONCURRENCY . '.',
             ]);
         }
-        $password = array_key_exists('password', $input) ? (string) $input['password'] : '';
-        if (trim($password) === '') {
-            $password = (string) ($stored['password'] ?? '');
+        $password = array_key_exists('password', $input) ? trim((string) $input['password']) : '';
+        $storedPort = array_key_exists('port', $stored) ? (int) $stored['port'] : null;
+        if ($password === '') {
+            // A new port must not keep the secret that belonged to the old one.
+            if ($storedPort !== null && $port !== $storedPort) {
+                $password = '';
+            } else {
+                $password = (string) ($stored['password'] ?? '');
+            }
         } else {
-            $password = trim($password);
             if (strlen($password) < 8 || strlen($password) > 200 || preg_match('/[\r\n\0]/', $password) === 1) {
                 throw ValidationException::withFields(['password' => 'Use a password of 8 to 200 characters on one line.']);
             }
             self::rejectRemote($password, 'password');
         }
+        $repos = array_key_exists('repos', $input)
+            ? self::repos($input['repos'], $resolve)
+            : self::publicRepos($stored['repos'] ?? []);
 
         return [
             'binary'      => $binary,
@@ -134,9 +156,102 @@ final class OpenCodeSettings
             'port'        => $port,
             'concurrency' => $cap,
             'password'    => $password,
+            'repos'       => $repos,
             'access'      => 'local',
             'bind'        => '127.0.0.1',
         ];
+    }
+
+    /**
+     * @param null|callable(string): string $resolve
+     */
+    public static function checkedPath(string $path, ?callable $resolve = null): string
+    {
+        $path = rtrim($path, '/');
+        if (!self::lexicalRepo($path)) {
+            throw ValidationException::withFields(['repo' => 'That repo path is not on the allowlist.']);
+        }
+        $resolved = $resolve !== null ? $resolve($path) : self::realRepo($path);
+        if (!is_string($resolved)) {
+            throw ValidationException::withFields(['repo' => 'That repo directory was not found.']);
+        }
+        $resolved = rtrim($resolved, '/');
+        if (!self::lexicalRepo($resolved)) {
+            throw ValidationException::withFields(['repo' => 'That repo path leaves the allowlist.']);
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * @return list<array{name: string, path: string}>
+     */
+    private static function repos(mixed $input, ?callable $resolve): array
+    {
+        $rows = [];
+        if (is_string($input)) {
+            foreach (preg_split("/\r\n|\n|\r/", $input) ?: [] as $line) {
+                $line = trim($line);
+                if ($line === '') {
+                    continue;
+                }
+                $parts = preg_split('/\s+/', $line, 2) ?: [];
+                $rows[] = ['name' => $parts[0] ?? '', 'path' => $parts[1] ?? ''];
+            }
+        } elseif (is_array($input)) {
+            foreach ($input as $row) {
+                if (!is_array($row)) {
+                    throw ValidationException::withFields(['repos' => 'Each repo needs a name and a directory.']);
+                }
+                $rows[] = ['name' => (string) ($row['name'] ?? ''), 'path' => (string) ($row['path'] ?? '')];
+            }
+        } elseif ($input !== null) {
+            throw ValidationException::withFields(['repos' => 'Each repo needs a name and a directory.']);
+        }
+        if (count($rows) > 20) {
+            throw ValidationException::withFields(['repos' => 'Keep the allowlist to 20 repos.']);
+        }
+        $out = [];
+        $seen = [];
+        foreach ($rows as $row) {
+            $name = trim($row['name']);
+            if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $name) !== 1) {
+                throw ValidationException::withFields(['repos' => 'Use a short repo name.']);
+            }
+            if (isset($seen[$name])) {
+                throw ValidationException::withFields(['repos' => 'Repo names have to be unique.']);
+            }
+            $seen[$name] = true;
+            $out[] = ['name' => $name, 'path' => self::checkedPath($row['path'], $resolve)];
+        }
+
+        return $out;
+    }
+
+    private static function lexicalRepo(string $path): bool
+    {
+        if ($path === '' || strlen($path) > 300 || str_contains($path, "\0") || str_contains($path, '..') || str_contains($path, '//')) {
+            return false;
+        }
+        $matched = false;
+        foreach (self::REPO_PREFIXES as $prefix) {
+            if (str_starts_with($path, $prefix)) {
+                $matched = true;
+                break;
+            }
+        }
+        if (!$matched) {
+            return false;
+        }
+
+        return preg_match('#^/[A-Za-z0-9._/-]+$#', $path) === 1;
+    }
+
+    private static function realRepo(string $path): string|false
+    {
+        $real = realpath($path);
+
+        return $real === false ? false : $real;
     }
 
     /**
@@ -158,6 +273,7 @@ final class OpenCodeSettings
             'relay'         => 'none',
             'cloudflare'    => false,
             'password_hint' => SecretMask::hint((string) ($stored['password'] ?? '')),
+            'repos'         => self::publicRepos($merged['repos'] ?? []),
             'local_url'     => 'http://127.0.0.1:' . $port,
             'detail'        => 'The web UI listens on 127.0.0.1 only. Reach it on the LAN or through UniFi Teleport with ssh -L. OpenTunnel and Cloudflare are not used.',
         ];
@@ -169,6 +285,30 @@ final class OpenCodeSettings
     private function read(): array
     {
         return (new SystemSettingsRepository($this->db))->getJson(self::KEY) ?? [];
+    }
+
+    /**
+     * @return list<array{name: string, path: string}>
+     */
+    private static function publicRepos(mixed $repos): array
+    {
+        if (!is_array($repos)) {
+            return [];
+        }
+        $out = [];
+        foreach ($repos as $repo) {
+            if (!is_array($repo)) {
+                continue;
+            }
+            $name = (string) ($repo['name'] ?? '');
+            $path = (string) ($repo['path'] ?? '');
+            if ($name === '' || $path === '') {
+                continue;
+            }
+            $out[] = ['name' => $name, 'path' => $path];
+        }
+
+        return $out;
     }
 
     private static function rejectRemote(string $value, string $field): void

@@ -83,7 +83,10 @@ require __DIR__ . '/_shell-top.php';
                 <p class="text-muted text-sm mt-1">
                     <?= e((string) $opencode['detail']) ?>
                     The shared server is expected at <span class="mono"><?= e((string) $opencode['local_url']) ?></span>.
-                    Jobs on the Agents page run <span class="mono">opencode run</span> against that loopback address, and only after you approve them.
+                    Coding jobs run <span class="mono">opencode run --attach</span> against that loopback address, and only after you approve them.
+                    A review uses <span class="mono">/etc/lifedash/opencode-review</span> and does not attach.
+                    Preflight runs <span class="mono">lifedash-preflight</span>.
+                    Changing the port clears the saved password unless you type a new one.
                     The concurrency cap defaults to 1 so a local model does not stack on this machine.
                 </p>
                 <?php if ((int) ($user['is_admin'] ?? 0) === 1): ?>
@@ -110,8 +113,17 @@ require __DIR__ . '/_shell-top.php';
                         </label>
                     </div>
                     <label class="block ld-field">
+                        <span>Allowlisted repos</span>
+                        <textarea class="input w-full" name="repos" rows="4" spellcheck="false" placeholder="demo /srv/dev/demo"><?php
+                            foreach ($opencode['repos'] ?? [] as $repo) {
+                                echo e((string) $repo['name'] . ' ' . (string) $repo['path']) . "\n";
+                            }
+                        ?></textarea>
+                        <p class="text-muted text-xs">One repo per line: name, then a directory under /srv/dev or /var/lib/lifedash/repos. Paths with .. are refused.</p>
+                    </label>
+                    <label class="block ld-field">
                         <span>Web UI password</span>
-                        <input class="input w-full" name="password" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($hint === '' ? 'Optional. Leave blank to keep the saved password.' : 'Saved. Leave blank to keep it.') ?>">
+                        <input class="input w-full" name="password" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($hint === '' ? 'Optional. Leave blank to keep the saved password.' : 'Saved. Leave blank to keep it. A new port clears it.') ?>">
                         <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($hint !== ''): ?> <span class="secret-field-mask"><?= e($hint === 'set' ? '••••••••' : '•••••••• ' . $hint) ?></span><?php endif; ?></p>
                     </label>
                     <p class="text-muted text-xs">Access is local only. This form cannot turn on OpenTunnel or a Cloudflare tunnel.</p>

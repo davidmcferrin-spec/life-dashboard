@@ -86,6 +86,7 @@ final class MemoryAgentLedger implements AgentLedger
         }
 
         return [
+            'span'         => 'all_time',
             'runs'         => $runs,
             'total_tokens' => $tokens,
             'cost_usd'     => self::money($micros),
@@ -154,16 +155,26 @@ final class MemoryAgentLedger implements AgentLedger
         return false;
     }
 
-    public function failStale(int $userId, string $staleBefore, string $error): array
+    public function listStale(string $staleBefore, ?string $preflightBefore = null): array
     {
+        $rows = [];
+        foreach ($this->jobs as $row) {
+            if ($this->stale($row, $staleBefore, $preflightBefore ?? $staleBefore)) {
+                $rows[] = $row;
+            }
+        }
+
+        return $rows;
+    }
+
+    public function failStale(int $userId, string $staleBefore, string $error, ?string $preflightBefore = null): array
+    {
+        unset($userId);
         $failed = [];
         $now = gmdate('Y-m-d H:i:s');
+        $preflightBefore ??= $staleBefore;
         foreach ($this->jobs as $index => $row) {
-            if ((int) $row['user_id'] !== $userId || $row['status'] !== 'running') {
-                continue;
-            }
-            $started = (string) ($row['started_at'] ?? '');
-            if ($started !== '' && $started >= $staleBefore) {
+            if (!$this->stale($row, $staleBefore, $preflightBefore)) {
                 continue;
             }
             $row['status'] = 'failed';
@@ -177,15 +188,10 @@ final class MemoryAgentLedger implements AgentLedger
         return $failed;
     }
 
-    public function claimNext(int $userId, int $cap, string $staleBefore, string $error): ?array
+    public function claimNext(int $userId, int $cap, string $staleBefore, string $error, ?string $preflightBefore = null): ?array
     {
-        $this->failStale($userId, $staleBefore, $error);
-        $running = 0;
-        foreach ($this->jobs as $row) {
-            if ((int) $row['user_id'] === $userId && $row['status'] === 'running') {
-                $running++;
-            }
-        }
+        $this->failStale($userId, $staleBefore, $error, $preflightBefore);
+        $running = $this->countRunning();
         if ($running >= $cap) {
             return null;
         }
@@ -222,6 +228,32 @@ final class MemoryAgentLedger implements AgentLedger
         }
 
         return $count;
+    }
+
+    public function countRunning(): int
+    {
+        $count = 0;
+        foreach ($this->jobs as $row) {
+            if ($row['status'] === 'running') {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private function stale(array $row, string $codeBefore, string $preflightBefore): bool
+    {
+        if (($row['status'] ?? '') !== 'running') {
+            return false;
+        }
+        $started = (string) ($row['started_at'] ?? '');
+        $cutoff = ($row['kind'] ?? '') === 'preflight' ? $preflightBefore : $codeBefore;
+
+        return $started === '' || $started < $cutoff;
     }
 
     private static function micros(mixed $cost): int

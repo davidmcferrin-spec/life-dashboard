@@ -4,6 +4,8 @@
     const esc = window.LD.esc;
     const error = document.getElementById('agents-error');
     let runId = '';
+    let timer = 0;
+    const POLL_MS = 4000;
 
     function fail(err) {
         error.textContent = err && err.message ? err.message : 'Agents did not load.';
@@ -27,7 +29,14 @@
         return (n / 1000).toFixed(1) + ' s';
     }
 
-    function load() {
+    function node(tag, text) {
+        const el = document.createElement(tag);
+        if (text != null) el.textContent = text;
+        return el;
+    }
+
+    function load(patch) {
+        if (document.hidden && patch) return Promise.resolve();
         return Promise.all([
             window.LD.api.get('/agents/status'),
             window.LD.api.get('/agents/activity'),
@@ -36,9 +45,30 @@
             error.classList.add('hidden');
             renderStatus(parts[0]);
             renderActivity(parts[1]);
-            renderJobs(parts[2]);
+            patchJobs(parts[2]);
+            fillRepos((parts[0].opencode && parts[0].opencode.repos) || []);
         }).catch(fail);
     }
+
+    function startPoll() {
+        if (timer) window.clearInterval(timer);
+        timer = 0;
+        if (document.hidden) return;
+        timer = window.setInterval(function () {
+            if (document.hidden) return;
+            load(true);
+        }, POLL_MS);
+    }
+
+    document.addEventListener('visibilitychange', function () {
+        if (document.hidden) {
+            if (timer) window.clearInterval(timer);
+            timer = 0;
+            return;
+        }
+        load(true);
+        startPoll();
+    });
 
     function renderStatus(data) {
         const open = data.opencode || {};
@@ -54,7 +84,7 @@
             'Model ' + (open.model || 'ollama/lifedash-coder'),
             server.url ? 'Web UI ' + server.url : 'Web UI is local only.',
             server.detail || open.detail || '',
-            'Running ' + (cap.running || 0) + ' of ' + (cap.limit || 1) + '.',
+            'Running ' + (cap.running || 0) + ' of ' + (cap.limit || 1) + ' on this machine.',
         ]);
         const models = ollama.models || [];
         document.getElementById('agents-ollama').innerHTML = lines([
@@ -73,7 +103,7 @@
     function renderActivity(data) {
         const totals = data.totals || {};
         document.getElementById('agents-totals').textContent =
-            (totals.runs || 0) + ' runs · ' + (totals.total_tokens || 0) + ' tokens · ' + money(totals.cost_usd);
+            'All time: ' + (totals.runs || 0) + ' runs · ' + (totals.total_tokens || 0) + ' tokens · ' + money(totals.cost_usd);
         const body = document.getElementById('agents-runs');
         const runs = data.runs || [];
         if (!runs.length) {
@@ -89,70 +119,216 @@
         }).join('');
     }
 
-    function renderJobs(data) {
-        const list = document.getElementById('agents-job-list');
-        const jobs = data.jobs || [];
-        if (!jobs.length) {
-            list.innerHTML = '<p class="platform-meta">No jobs yet.</p>';
+    function fillRepos(repos) {
+        const select = document.getElementById('agents-repo');
+        if (!select) return;
+        const names = repos.map(function (repo) { return repo.name; }).join('\n');
+        if (select.dataset.names === names) return;
+        const current = select.value;
+        select.textContent = '';
+        repos.forEach(function (repo) {
+            const option = node('option', repo.name);
+            option.value = repo.name;
+            select.appendChild(option);
+        });
+        if (current) select.value = current;
+        select.dataset.names = names;
+    }
+
+    function bindApprove(form) {
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            const box = form.querySelector('input[name="confirm"]');
+            if (!box || !box.checked) {
+                fail({ message: 'Approve the job before it can run.' });
+                return;
+            }
+            window.LD.api.post('/agents/opencode/jobs/' + encodeURIComponent(form.dataset.approve) + '/approve', { confirm: true })
+                .then(function () { return load(true); })
+                .catch(fail);
+        });
+    }
+
+    function bindReject(button) {
+        button.addEventListener('click', function () {
+            window.LD.api.post('/agents/opencode/jobs/' + encodeURIComponent(button.dataset.reject) + '/reject', {})
+                .then(function () { return load(true); })
+                .catch(fail);
+        });
+    }
+
+    function bindDrain(form) {
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            const box = form.querySelector('input[name="confirm"]');
+            if (!box || !box.checked) {
+                fail({ message: 'Approve the queued jobs before they can run.' });
+                return;
+            }
+            window.LD.api.post('/agents/opencode/jobs/pump', { confirm: true })
+                .then(function () { return load(true); })
+                .catch(fail);
+        });
+    }
+
+    function ensureDrain(list, queued) {
+        let form = document.getElementById('agents-drain');
+        if (!queued) {
+            if (form) form.remove();
             return;
         }
-        const queued = jobs.some(function (job) { return job.status === 'queued'; });
-        const drain = queued
-            ? '<form class="agents-approve" id="agents-drain">' +
-                '<label><input type="checkbox" name="confirm"> I approve running the queued jobs</label>' +
-                '<button class="btn" type="submit">Run queued jobs</button></form>'
-            : '';
-        list.innerHTML = drain + jobs.map(function (job) {
-            const pending = job.status === 'pending_approval';
-            const approve = pending
-                ? '<form class="agents-approve" data-approve="' + esc(String(job.id)) + '">' +
-                    '<label><input type="checkbox" name="confirm"> I approve this OpenCode run</label>' +
-                    '<button class="btn" type="submit">Run</button>' +
-                    '</form>' +
-                    '<button class="btn" type="button" data-reject="' + esc(String(job.id)) + '">Reject</button>'
-                : '';
-            const diff = job.diff ? '<pre class="platform-pre agents-diff">' + esc(job.diff) + '</pre>' : '';
-            const tests = job.tests ? '<pre class="platform-pre agents-diff">' + esc(job.tests) + '</pre>' : '';
-            return '<article class="agents-job"><p><strong>' + esc(job.title || job.kind) + '</strong> · ' +
-                esc(job.kind) + ' · ' + esc(job.status) + '</p>' +
-                '<p class="platform-meta">' + esc(job.model || '') +
-                (job.duration_ms ? ' · ' + esc(duration(job.duration_ms)) : '') +
-                (job.total_tokens != null ? ' · ' + esc(String(job.total_tokens)) + ' tokens' : '') +
-                (job.cost_usd ? ' · ' + esc(money(job.cost_usd)) : '') + '</p>' +
-                (job.error ? '<p class="platform-meta">' + esc(job.error) + '</p>' : '') +
-                diff + tests + approve + '</article>';
-        }).join('');
-        const drainForm = document.getElementById('agents-drain');
-        if (drainForm) {
-            drainForm.addEventListener('submit', function (event) {
-                event.preventDefault();
-                if (!drainForm.confirm.checked) {
-                    fail({ message: 'Approve the queued jobs before they can run.' });
-                    return;
-                }
-                window.LD.api.post('/agents/opencode/jobs/pump', { confirm: true })
-                    .then(function () { return load(); })
-                    .catch(fail);
-            });
+        if (form) return;
+        form = node('form');
+        form.id = 'agents-drain';
+        form.className = 'agents-approve';
+        const label = node('label');
+        const box = node('input');
+        box.type = 'checkbox';
+        box.name = 'confirm';
+        label.appendChild(box);
+        label.appendChild(document.createTextNode(' I approve running the queued jobs'));
+        const button = node('button', 'Run queued jobs');
+        button.className = 'btn';
+        button.type = 'submit';
+        form.appendChild(label);
+        form.appendChild(button);
+        list.insertBefore(form, list.firstChild);
+        bindDrain(form);
+    }
+
+    function setText(article, name, text) {
+        const el = article.querySelector('[data-field="' + name + '"]');
+        if (el && el.textContent !== text) el.textContent = text;
+    }
+
+    function ensureBlock(article, className, text) {
+        let block = article.querySelector('details.' + className);
+        if (!text) {
+            if (block) block.remove();
+            return;
         }
-        list.querySelectorAll('[data-approve]').forEach(function (form) {
-            form.addEventListener('submit', function (event) {
-                event.preventDefault();
-                if (!form.confirm.checked) {
-                    fail({ message: 'Approve the job before it can run.' });
-                    return;
-                }
-                window.LD.api.post('/agents/opencode/jobs/' + encodeURIComponent(form.dataset.approve) + '/approve', { confirm: true })
-                    .then(function () { return load(); })
-                    .catch(fail);
-            });
+        if (!block) {
+            block = node('details');
+            block.className = className;
+            const summary = node('summary', className === 'agents-diff-wrap' ? 'Diff' : 'Tests');
+            const pre = node('pre', text);
+            pre.className = 'platform-pre agents-diff';
+            block.appendChild(summary);
+            block.appendChild(pre);
+            article.appendChild(block);
+            return;
+        }
+        const open = block.open;
+        const pre = block.querySelector('pre');
+        if (pre && pre.textContent !== text) pre.textContent = text;
+        block.open = open;
+    }
+
+    function ensureActions(article, job) {
+        const pending = job.status === 'pending_approval';
+        let form = article.querySelector('[data-approve]');
+        let reject = article.querySelector('[data-reject]');
+        if (!pending) {
+            if (form) form.remove();
+            if (reject) reject.remove();
+            return;
+        }
+        if (!form) {
+            form = node('form');
+            form.className = 'agents-approve';
+            form.dataset.approve = String(job.id);
+            const label = node('label');
+            const box = node('input');
+            box.type = 'checkbox';
+            box.name = 'confirm';
+            label.appendChild(box);
+            label.appendChild(document.createTextNode(' I approve this OpenCode run'));
+            const button = node('button', 'Run');
+            button.className = 'btn';
+            button.type = 'submit';
+            form.appendChild(label);
+            form.appendChild(button);
+            article.appendChild(form);
+            bindApprove(form);
+        }
+        if (!reject) {
+            reject = node('button', 'Reject');
+            reject.className = 'btn';
+            reject.type = 'button';
+            reject.dataset.reject = String(job.id);
+            article.appendChild(reject);
+            bindReject(reject);
+        }
+    }
+
+    function jobArticle(job) {
+        const article = node('article');
+        article.className = 'agents-job';
+        article.dataset.job = String(job.id);
+        const title = node('p');
+        title.appendChild(node('strong', job.title || job.kind));
+        title.appendChild(document.createTextNode(' · ' + (job.kind || '')));
+        const status = node('span', job.status || '');
+        status.dataset.field = 'status';
+        title.appendChild(document.createTextNode(' · '));
+        title.appendChild(status);
+        article.appendChild(title);
+        const meta = node('p', jobMeta(job));
+        meta.className = 'platform-meta';
+        meta.dataset.field = 'meta';
+        article.appendChild(meta);
+        const err = node('p', job.error || '');
+        err.className = 'platform-meta';
+        err.dataset.field = 'error';
+        if (!job.error) err.hidden = true;
+        article.appendChild(err);
+        article.appendChild(node('p', job.repo ? 'Repo ' + job.repo : ''));
+        return article;
+    }
+
+    function jobMeta(job) {
+        return (job.model || '') +
+            (job.duration_ms ? ' · ' + duration(job.duration_ms) : '') +
+            (job.total_tokens != null ? ' · ' + String(job.total_tokens) + ' tokens' : '') +
+            (job.cost_usd ? ' · ' + money(job.cost_usd) : '');
+    }
+
+    function patchJobs(data) {
+        const list = document.getElementById('agents-job-list');
+        const jobs = data.jobs || [];
+        const empty = list.querySelector('[data-empty]');
+        if (!jobs.length) {
+            list.textContent = '';
+            const note = node('p', 'No jobs yet.');
+            note.className = 'platform-meta';
+            note.dataset.empty = '1';
+            list.appendChild(note);
+            return;
+        }
+        if (empty) empty.remove();
+        ensureDrain(list, jobs.some(function (job) { return job.status === 'queued'; }));
+        const seen = {};
+        jobs.forEach(function (job) {
+            const id = String(job.id);
+            seen[id] = true;
+            let article = list.querySelector('[data-job="' + id + '"]');
+            if (!article) {
+                article = jobArticle(job);
+                list.appendChild(article);
+            }
+            setText(article, 'status', job.status || '');
+            setText(article, 'meta', jobMeta(job));
+            const err = article.querySelector('[data-field="error"]');
+            if (err) {
+                err.textContent = job.error || '';
+                err.hidden = !job.error;
+            }
+            ensureBlock(article, 'agents-diff-wrap', job.diff || '');
+            ensureBlock(article, 'agents-tests-wrap', job.tests || '');
+            ensureActions(article, job);
         });
-        list.querySelectorAll('[data-reject]').forEach(function (button) {
-            button.addEventListener('click', function () {
-                window.LD.api.post('/agents/opencode/jobs/' + encodeURIComponent(button.dataset.reject) + '/reject', {})
-                    .then(function () { return load(); })
-                    .catch(fail);
-            });
+        list.querySelectorAll('[data-job]').forEach(function (article) {
+            if (!seen[article.dataset.job]) article.remove();
         });
     }
 
@@ -162,10 +338,11 @@
         window.LD.api.post('/agents/opencode/jobs', {
             kind: form.get('kind'),
             title: form.get('title'),
+            repo: form.get('repo'),
             prompt: form.get('prompt'),
         }).then(function () {
             event.target.reset();
-            return load();
+            return load(true);
         }).catch(fail);
     });
 
@@ -182,7 +359,7 @@
         if (!runId) { fail({ message: 'Send a message first.' }); return; }
         window.LD.api.get('/agents/hermes/runs/' + encodeURIComponent(runId)).then(function (data) {
             document.getElementById('agents-output').textContent = (data.status || '') + (data.output ? '\n' + data.output : '');
-            return load();
+            return load(true);
         }).catch(fail);
     });
     document.getElementById('agents-stop').addEventListener('click', function () {
@@ -196,8 +373,9 @@
         const prompt = new FormData(event.target).get('prompt');
         window.LD.api.post('/agents/openclaw/ask', { prompt: prompt }).then(function (data) {
             document.getElementById('agents-output').textContent = data.output || data.detail || '';
-            return load();
+            return load(true);
         }).catch(fail);
     });
-    load();
+    load(false);
+    startPoll();
 })();

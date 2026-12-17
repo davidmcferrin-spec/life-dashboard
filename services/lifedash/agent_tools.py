@@ -182,17 +182,19 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                 "kind": {"type": "string"},
                 "title": {"type": "string"},
                 "prompt": {"type": "string"},
+                "repo": {"type": "string"},
             },
-            "required": ["kind", "prompt"],
+            "required": ["kind", "prompt", "repo"],
             "additionalProperties": False,
         },
     },
     {
         "name": "opencode_approve_job",
         "description": (
-            "Run one queued OpenCode job. confirm must be true. "
-            "Review and preflight stay on the read-only plan agent. "
-            "The CLI attaches to 127.0.0.1 only."
+            "Dispatch one approved OpenCode job and return. confirm must be true. "
+            "The worker is detached, so this does not wait for the run. "
+            "A review uses the read-only config and does not attach to the shared server. "
+            "A preflight runs lifedash-preflight."
         ),
         "inputSchema": {
             "type": "object",
@@ -201,6 +203,58 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                 "confirm": {"type": "boolean"},
             },
             "required": ["job_id", "confirm"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "opencode_pump_jobs",
+        "description": (
+            "Dispatch queued OpenCode jobs up to the machine-wide cap. confirm must be true. "
+            "This returns when the workers have started. It does not wait for them to finish."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"confirm": {"type": "boolean"}},
+            "required": ["confirm"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "opencode_get_settings",
+        "description": (
+            "OpenCode binary, model, port, cap, and allowlisted repos. "
+            "The web password is masked. This does not start a job."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
+        "name": "opencode_save_settings",
+        "description": (
+            "Save OpenCode settings. Needs agents:write and Allow MCP updates. "
+            "Leave password blank to keep it, except a port change clears it. "
+            "repos is a list of {name, path} under the allowlist. The server stays on 127.0.0.1."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "binary": {"type": "string"},
+                "model": {"type": "string"},
+                "port": {"type": "integer"},
+                "concurrency": {"type": "integer"},
+                "password": {"type": "string"},
+                "repos": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "path": {"type": "string"},
+                        },
+                        "required": ["name", "path"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
             "additionalProperties": False,
         },
     },
@@ -327,6 +381,17 @@ def resolve_agent(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, 
         if args.get("confirm") is not True:
             raise ValueError("opencode_approve_job requires confirm true and does not run without it.")
         return "POST", f"/api/v1/agents/opencode/jobs/{job_id}/approve", {"confirm": True}
+    if name == "opencode_pump_jobs":
+        if set(args) != {"confirm"}:
+            raise ValueError("opencode_pump_jobs accepts only confirm.")
+        if args.get("confirm") is not True:
+            raise ValueError("opencode_pump_jobs requires confirm true and does not run without it.")
+        return "POST", "/api/v1/agents/opencode/jobs/pump", {"confirm": True}
+    if name == "opencode_get_settings":
+        _empty(name, args)
+        return "GET", "/api/v1/agents/opencode/settings", None
+    if name == "opencode_save_settings":
+        return "POST", "/api/v1/agents/opencode/settings", _settings_body(args)
     if name == "opencode_reject_job":
         job_id = _job_id(name, args, extra=set())
         return "POST", f"/api/v1/agents/opencode/jobs/{job_id}/reject", {}
@@ -420,9 +485,9 @@ def _activity_body(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _queue_body(args: dict[str, Any]) -> dict[str, Any]:
-    unknown = set(args) - {"kind", "title", "prompt"}
+    unknown = set(args) - {"kind", "title", "prompt", "repo"}
     if unknown:
-        raise ValueError("opencode_queue_job accepts only kind, title, and prompt. It does not run the job.")
+        raise ValueError("opencode_queue_job accepts only kind, title, prompt, and repo. It does not run the job.")
     kind = args.get("kind")
     if kind not in {"code", "review", "preflight"}:
         raise ValueError("kind must be code, review, or preflight.")
@@ -431,10 +496,51 @@ def _queue_body(args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("prompt is required.")
     if len(prompt) > 8000:
         raise ValueError("prompt must be 8000 characters or less.")
-    body: dict[str, Any] = {"kind": kind, "prompt": prompt}
+    repo = args.get("repo")
+    if not isinstance(repo, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", repo) is None or ".." in repo:
+        raise ValueError("repo must be an allowlisted name.")
+    body: dict[str, Any] = {"kind": kind, "prompt": prompt, "repo": repo}
     title = args.get("title")
     if title not in (None, ""):
         if not isinstance(title, str) or len(title) > 200 or "\n" in title or "\r" in title:
             raise ValueError("title must be 200 characters or less, on one line.")
         body["title"] = title
+    return body
+
+
+def _settings_body(args: dict[str, Any]) -> dict[str, Any]:
+    unknown = set(args) - {"binary", "model", "port", "concurrency", "password", "repos"}
+    if unknown:
+        raise ValueError("opencode_save_settings does not take a shell command.")
+    body: dict[str, Any] = {}
+    for key in ("binary", "model", "password"):
+        value = args.get(key)
+        if value in (None, ""):
+            continue
+        if not isinstance(value, str) or "\n" in value or "\r" in value or "\0" in value:
+            raise ValueError(f"{key} must be one line.")
+        body[key] = value
+    for key, low, high in (("port", 1024, 65535), ("concurrency", 1, 4)):
+        value = args.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value < low or value > high:
+            raise ValueError(f"{key} is out of range.")
+        body[key] = value
+    repos = args.get("repos")
+    if repos is not None:
+        if not isinstance(repos, list) or len(repos) > 20:
+            raise ValueError("repos must be a short list.")
+        cleaned = []
+        for row in repos:
+            if not isinstance(row, dict) or set(row) - {"name", "path"}:
+                raise ValueError("Each repo needs a name and a path.")
+            name = row.get("name")
+            path = row.get("path")
+            if not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", name) is None:
+                raise ValueError("repo name is not valid.")
+            if not isinstance(path, str) or ".." in path or "\0" in path or not path.startswith("/"):
+                raise ValueError("repo path is not on the allowlist.")
+            cleaned.append({"name": name, "path": path})
+        body["repos"] = cleaned
     return body

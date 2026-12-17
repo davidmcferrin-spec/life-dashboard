@@ -55,18 +55,28 @@ interface AgentLedger
     public function transition(int $userId, int $id, array $from, array $fields): bool;
 
     /**
-     * Fail running jobs whose started_at is missing or older than $staleBefore.
+     * Running jobs past the code cutoff, or preflight jobs past their longer cutoff.
+     * The cap is machine-wide, so this is every user.
      *
      * @return list<array<string, mixed>>
      */
-    public function failStale(int $userId, string $staleBefore, string $error): array;
+    public function listStale(string $staleBefore, ?string $preflightBefore = null): array;
 
     /**
-     * Clear stale runs, then mark the oldest queued job running when fewer than $cap are running.
+     * Fail those stale runs. $userId is unused: one machine shares the cap.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function failStale(int $userId, string $staleBefore, string $error, ?string $preflightBefore = null): array;
+
+    /**
+     * Clear stale runs, then mark this user's oldest queued job running when fewer than $cap are running on the machine.
      *
      * @return array<string, mixed>|null
      */
-    public function claimNext(int $userId, int $cap, string $staleBefore, string $error): ?array;
+    public function claimNext(int $userId, int $cap, string $staleBefore, string $error, ?string $preflightBefore = null): ?array;
 
     public function countStatus(int $userId, string $status): int;
+
+    public function countRunning(): int;
 }

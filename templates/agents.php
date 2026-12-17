@@ -32,7 +32,7 @@ $pageTitle = 'Agents';
 
     <section class="platform-card" id="agents-activity">
         <p class="platform-kicker">Session log</p>
-        <p id="agents-totals" class="platform-meta">Loading usage…</p>
+        <p id="agents-totals" class="platform-meta">All time: loading usage…</p>
         <div class="agents-table-wrap">
             <table class="platform-table">
                 <thead>
@@ -55,6 +55,10 @@ $pageTitle = 'Agents';
         <p class="platform-kicker">OpenCode jobs</p>
         <p class="platform-meta">Queue a coding job, a read-only review, or a preflight lint and test. Nothing runs until you check approve and submit. The cap is on the status card.</p>
         <form class="platform-form" id="agents-queue">
+            <label class="block ld-field">
+                <span>Repo</span>
+                <select class="input" name="repo" id="agents-repo" required></select>
+            </label>
             <label class="block ld-field">
                 <span>Kind</span>
                 <select class="input" name="kind">

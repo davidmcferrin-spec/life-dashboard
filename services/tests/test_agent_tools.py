@@ -22,6 +22,9 @@ def test_agent_tools_are_in_the_catalog():
         "opencode_list_jobs",
         "opencode_queue_job",
         "opencode_approve_job",
+        "opencode_pump_jobs",
+        "opencode_get_settings",
+        "opencode_save_settings",
         "opencode_reject_job",
         "openclaw_status",
         "openclaw_ask",
@@ -67,12 +70,22 @@ def test_hermes_and_openclaw_routes():
     )
     method, path, body = resolve(
         "opencode_queue_job",
-        {"kind": "review", "prompt": "Look at the diff", "title": "Review"},
+        {"kind": "review", "prompt": "Look at the diff", "title": "Review", "repo": "demo"},
     )
     assert (method, path, body) == (
         "POST",
         "/api/v1/agents/opencode/jobs",
-        {"kind": "review", "prompt": "Look at the diff", "title": "Review"},
+        {"kind": "review", "prompt": "Look at the diff", "title": "Review", "repo": "demo"},
+    )
+    method, path, body = resolve("opencode_pump_jobs", {"confirm": True})
+    assert (method, path, body) == ("POST", "/api/v1/agents/opencode/jobs/pump", {"confirm": True})
+    assert resolve("opencode_get_settings", {})[1] == "/api/v1/agents/opencode/settings"
+    method, path, body = resolve("opencode_save_settings", {"port": 4097, "password": "local-secret"})
+    assert (method, path, body["port"], body["password"]) == (
+        "POST",
+        "/api/v1/agents/opencode/settings",
+        4097,
+        "local-secret",
     )
     method, path, body = resolve("opencode_approve_job", {"job_id": 4, "confirm": True})
     assert (method, path, body) == (
@@ -111,6 +124,12 @@ def test_agent_tools_reject_shell_and_bad_ids():
         resolve("opencode_queue_job", {"kind": "code", "prompt": "x", "confirm": True})
     with pytest.raises(ValueError):
         resolve("opencode_queue_job", {"kind": "code", "prompt": "x", "command": "bash"})
+    with pytest.raises(ValueError):
+        resolve("opencode_queue_job", {"kind": "code", "prompt": "x"})
+    with pytest.raises(ValueError):
+        resolve("opencode_queue_job", {"kind": "code", "prompt": "x", "repo": "../etc"})
+    with pytest.raises(ValueError):
+        resolve("opencode_pump_jobs", {"confirm": False})
     with pytest.raises(ValueError):
         resolve("agent_activity_record", {"source": "mcp", "kind": "chat", "status": "completed", "command": "sh"})
     with pytest.raises(ValueError):

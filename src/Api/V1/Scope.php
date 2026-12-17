@@ -13,6 +13,8 @@ use Dashboard\Support\ValidationException;
  * "read" / "write" are shorthand for every area. "*" is both.
  * system:read and system:deploy are explicit. They are not areas, and
  * read, write, and "*" do not grant them.
+ * agents:read and agents:write are the same kind of grant: a token lists them
+ * on their own. read, write, and "*" do not include them.
  */
 final class Scope
 {
@@ -22,7 +24,7 @@ final class Scope
     public const AREAS = [
         'metrics', 'widgets', 'life', 'pages', 'money', 'invest', 'search', 'reddit',
         'bookmarks', 'todos', 'projects', 'flights', 'packages', 'stocks', 'clipboards', 'audit', 'shopping', 'calls', 'pantry',
-        'spotify', 'ollama', 'digest', 'agents', 'home', 'mail', 'handoffs', 'assist',
+        'spotify', 'ollama', 'digest', 'home', 'mail', 'handoffs', 'assist',
         'trips', 'videos', 'findings', 'wakehub',
     ];
 
@@ -66,6 +68,12 @@ final class Scope
      * An existing key stays as it was until someone adds these on AI connections.
      */
     public const HOMELAB = ['sonarr', 'radarr', 'prowlarr', 'qbittorrent', 'unraid', 'jellyfin', 'plex'];
+
+    /**
+     * Local agents can edit a repo. Not implied by read, write, or "*".
+     * An existing key stays as it was until someone adds these on AI connections.
+     */
+    public const PRIVILEGED = ['agents'];
 
     /**
      * Strava is not implied by read, write, "*", or a full core token.
@@ -144,7 +152,7 @@ final class Scope
                 $out[] = $scope;
                 continue;
             }
-            if ($scope === 'health:read' || $scope === self::BULK || self::isHomelab($scope) || self::isGuarded($scope)) {
+            if ($scope === 'health:read' || $scope === self::BULK || self::isHomelab($scope) || self::isGuarded($scope) || self::isPrivileged($scope)) {
                 $out[] = $scope;
                 continue;
             }
@@ -160,7 +168,7 @@ final class Scope
         if ($star) {
             $kept = array_values(array_filter(
                 $out,
-                static fn (string $scope): bool => in_array($scope, self::EXPLICIT, true) || $scope === self::BULK || self::isHomelab($scope) || self::isGuarded($scope)
+                static fn (string $scope): bool => in_array($scope, self::EXPLICIT, true) || $scope === self::BULK || self::isHomelab($scope) || self::isGuarded($scope) || self::isPrivileged($scope)
             ));
             return array_values(array_unique(array_merge(['*'], $kept)));
         }
@@ -191,9 +199,18 @@ final class Scope
         return in_array($m[1], self::GUARDED, true);
     }
 
+    public static function isPrivileged(string $scope): bool
+    {
+        if (preg_match('/^([a-z]+):(read|write)$/', $scope, $m) !== 1) {
+            return false;
+        }
+
+        return in_array($m[1], self::PRIVILEGED, true);
+    }
+
     public static function forPath(string $path, bool $write): string
     {
-        foreach (array_merge(self::HOMELAB, self::GUARDED) as $area) {
+        foreach (array_merge(self::HOMELAB, self::GUARDED, self::PRIVILEGED) as $area) {
             if (str_contains($path, '/' . $area)) {
                 return $area . ($write ? ':write' : ':read');
             }
@@ -242,7 +259,7 @@ final class Scope
         if ($required === self::BULK) {
             return in_array(self::BULK, $granted, true);
         }
-        if (self::isHomelab($required) || self::isGuarded($required)) {
+        if (self::isHomelab($required) || self::isGuarded($required) || self::isPrivileged($required)) {
             if (in_array($required, $granted, true)) {
                 return true;
             }
