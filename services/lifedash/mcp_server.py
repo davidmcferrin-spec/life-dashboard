@@ -1287,8 +1287,10 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "get_food_week_totals",
         "description": (
-            "Groceries and eating out for a Sunday–Saturday week. week_start may be any day in that week. "
-            "eaten_on is used when set, otherwise the posted date. Targets default to 150 groceries and 125 eating out. "
+            "Groceries, eating out, and other food for a Sunday–Saturday week. week_start may be any day in that week. "
+            "Food and Plaid's Food And Drink count in the total. eaten_on is used when set, otherwise the posted date. "
+            "A pending row that was replaced by its posted charge is left out. "
+            "Targets default to 150 groceries and 125 eating out. "
             "Includes the previous week and a two-week average. Requires money:read."
         ),
         "inputSchema": {
@@ -1368,7 +1370,11 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "list_transactions",
-        "description": "Transactions in a date range. Amount is signed: negative is money spent. Optional category and account name filters.",
+        "description": (
+            "Transactions in a date range. Amount is signed: negative is money spent. "
+            "Optional category and account name filters. Replaced and dropped pending rows are omitted "
+            "unless include_replaced is true. Requires money:read."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1377,6 +1383,7 @@ TOOLS: list[dict[str, Any]] = [
                 "category": {"type": "string"},
                 "account": {"type": "string"},
                 "limit": {"type": "integer"},
+                "include_replaced": {"type": "boolean"},
             },
             "additionalProperties": False,
         },
@@ -1400,6 +1407,38 @@ TOOLS: list[dict[str, Any]] = [
                 "eaten_on": {"type": "string"},
             },
             "required": ["account_id", "amount"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "replace_pending_transaction",
+        "description": (
+            "Link a pending transaction to the posted charge that replaced it. "
+            "The bank link is used when the posted row names that pending id. Otherwise the rows must be the same account, "
+            "a close amount, and a close date, and they must not look like two purchases. "
+            "The pending row stays and is left out of totals and lists. Does not delete a transaction or move money. "
+            "Requires money:write."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pending_id": {"type": "integer"},
+                "posted_id": {"type": "integer"},
+            },
+            "required": ["pending_id", "posted_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "restore_pending_transaction",
+        "description": (
+            "Undo a pending replacement. The pending row counts again. The posted row stays. "
+            "Does not delete a transaction or move money. Requires money:write."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"pending_id": {"type": "integer"}},
+            "required": ["pending_id"],
             "additionalProperties": False,
         },
     },
@@ -1663,17 +1702,22 @@ TOOLS: list[dict[str, Any]] = [
         "name": "mark_bill_paid",
         "description": (
             "Record a bill cycle as paid or skipped. status defaults to paid. "
-            "cycle_due_on and paid_on are YYYY-MM-DD. This does not create a transaction, pay the bill, or move money."
+            "paid false clears that cycle's confirmation. cycle_due_on and paid_on are YYYY-MM-DD. "
+            "transaction_id optionally names the matching transaction and does not change it. "
+            "The bill read includes paid, paid_on, and transaction_id. "
+            "This does not create a transaction, pay the bill, or move money. Requires money:write."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "bill_id": {"type": "integer"},
                 "status": {"type": "string", "enum": ["paid", "skipped"]},
+                "paid": {"type": "boolean"},
                 "cycle_due_on": {"type": "string"},
                 "paid_on": {"type": "string"},
                 "amount": {"type": "number"},
                 "note": {"type": "string"},
+                "transaction_id": {"type": ["integer", "null"]},
             },
             "required": ["bill_id"],
             "additionalProperties": False,
@@ -3679,7 +3723,15 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if name == "add_transactions":
         return "POST", "/api/v1/money/transactions/bulk", {"transactions": args["transactions"]}
     if name == "list_transactions":
-        return "GET", "/api/v1/money/transactions" + _query(args, ("from", "to", "category", "account", "limit")), None
+        query = {key: args[key] for key in ("from", "to", "category", "account", "limit") if args.get(key) not in (None, "")}
+        if args.get("include_replaced"):
+            query["include_replaced"] = "true"
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", "/api/v1/money/transactions" + suffix, None
+    if name == "replace_pending_transaction":
+        return "POST", f"/api/v1/money/transactions/{int(args['pending_id'])}/replace", {"posted_id": int(args["posted_id"])}
+    if name == "restore_pending_transaction":
+        return "POST", f"/api/v1/money/transactions/{int(args['pending_id'])}/restore", {}
     if name == "add_transaction":
         return "POST", "/api/v1/money/transactions", _pick(args, ("account_id", "amount", "date", "payee", "category", "note", "dedupe_key", "eaten_on"))
     if name == "import_money":
@@ -3744,7 +3796,7 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if name == "archive_bill":
         return "POST", f"/api/v1/money/bills/{int(args['bill_id'])}/archive", {}
     if name == "mark_bill_paid":
-        body = {k: args[k] for k in ("status", "cycle_due_on", "paid_on", "amount", "note") if k in args}
+        body = {k: args[k] for k in ("status", "paid", "cycle_due_on", "paid_on", "amount", "note", "transaction_id") if k in args}
         return "POST", f"/api/v1/money/bills/{int(args['bill_id'])}/paid", body
     if name == "list_envelopes":
         return "GET", "/api/v1/money/envelopes", None

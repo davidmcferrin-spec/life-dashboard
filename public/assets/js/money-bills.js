@@ -212,8 +212,14 @@
         const html = Array.from(groups.keys()).sort().map((label) => {
             const rows = groups.get(label).map((bill) => {
                 const flags = flagText(bill.flags, bill.autopay);
+                const confirmed = bill.paid
+                    ? '<small class="fin-bill-meta">Paid ' + esc(bill.paid_on || '')
+                        + (bill.transaction_id ? ' · transaction ' + esc(bill.transaction_id) : '')
+                        + '</small>'
+                    : '';
                 const actions = '<span class="fin-row-actions">'
-                    + '<button type="button" class="btn" data-mark-paid="' + esc(bill.id) + '" data-due="' + esc(bill.cycle_due_on || '') + '">Mark paid</button>'
+                    + '<button type="button" class="btn" data-confirm-paid="' + esc(bill.id) + '" data-due="' + esc(bill.cycle_due_on || '') + '">'
+                    + (bill.paid ? 'Paid details' : 'Mark paid') + '</button>'
                     + '<button type="button" class="btn" data-skip-bill="' + esc(bill.id) + '" data-due="' + esc(bill.cycle_due_on || '') + '">Skip</button>'
                     + '<button type="button" class="btn" data-edit-bill="' + esc(bill.id) + '">Edit</button></span>';
                 return '<div class="fin-bill"><span><strong class="fin-bill-name">' + esc(bill.name) + '</strong>'
@@ -222,6 +228,7 @@
                     + (bill.estimated ? ' · Estimated' : '')
                     + (bill.uses_statement_min ? ' · Using statement min' : '')
                     + '</small>'
+                    + confirmed
                     + (bill.payment_event ? '<small class="fin-bill-meta">Payment for ' + esc(bill.debt_name || 'a debt') + '. The snowball keeps the balance.</small>' : '')
                     + flags.map((flag) => '<small class="fin-flag">' + esc(flag) + '</small>').join('')
                     + '</span><span><b class="mono">' + esc(fmt.money(bill.pull_amount)) + '</b><span class="fin-pills">' + pill(bill.status) + '</span></span>'
@@ -359,7 +366,11 @@
             const history = document.getElementById('money-bill-history');
             const cycles = bill.cycles || [];
             history.textContent = cycles.length
-                ? 'Recent cycles: ' + cycles.slice(0, 4).map((cycle) => cycle.cycle_due_on + ' ' + cycle.status).join(', ')
+                ? 'Recent cycles: ' + cycles.slice(0, 4).map((cycle) => {
+                    const when = cycle.paid && cycle.paid_on ? ' paid ' + cycle.paid_on : '';
+                    const txn = cycle.transaction_id ? ' txn ' + cycle.transaction_id : '';
+                    return cycle.cycle_due_on + ' ' + cycle.status + when + txn;
+                }).join(', ')
                 : '';
         } else {
             document.getElementById('money-bill-history').textContent = '';
@@ -433,6 +444,28 @@
         };
     }
 
+    function todayLocal() {
+        const now = new Date();
+        const month = String(now.getMonth() + 1).padStart(2, '0');
+        const day = String(now.getDate()).padStart(2, '0');
+        return now.getFullYear() + '-' + month + '-' + day;
+    }
+
+    function openPaid(id, due) {
+        const modal = document.getElementById('money-paid-modal');
+        const form = document.getElementById('money-paid-form');
+        const bill = billById.get(String(id));
+        clearError('money-paid-error');
+        form.reset();
+        const same = bill && due && bill.cycle_due_on === due;
+        form.elements.bill_id.value = id;
+        form.elements.cycle_due_on.value = due || (bill && bill.cycle_due_on) || '';
+        form.elements.paid.checked = same ? !!bill.paid : true;
+        form.elements.paid_on.value = same && bill.paid_on ? bill.paid_on : todayLocal();
+        form.elements.transaction_id.value = same && bill.transaction_id ? bill.transaction_id : '';
+        openModal(modal);
+    }
+
     async function mark(id, due, status) {
         const body = { status: status };
         if (due) body.cycle_due_on = due;
@@ -448,7 +481,7 @@
         const editEnv = event.target.closest('[data-edit-envelope]');
         const payday = event.target.closest('[data-open-payday]');
         const proposeBtn = event.target.closest('[data-propose]');
-        const paid = event.target.closest('[data-mark-paid]');
+        const paid = event.target.closest('[data-confirm-paid]');
         const skip = event.target.closest('[data-skip-bill]');
         const dismiss = event.target.closest('[data-dismiss-proposal]');
         if (openBillBtn) {
@@ -464,7 +497,7 @@
         } else if (proposeBtn) {
             openPropose(proposeBtn.getAttribute('data-propose'));
         } else if (paid) {
-            mark(paid.getAttribute('data-mark-paid'), paid.getAttribute('data-due'), 'paid').catch((err) => toast(err.message, 'warn'));
+            openPaid(paid.getAttribute('data-confirm-paid'), paid.getAttribute('data-due'));
         } else if (skip) {
             mark(skip.getAttribute('data-skip-bill'), skip.getAttribute('data-due'), 'skipped').catch((err) => toast(err.message, 'warn'));
         } else if (dismiss) {
@@ -472,6 +505,28 @@
             renderEnvelopes();
         }
     });
+
+    const paidForm = document.getElementById('money-paid-form');
+    if (paidForm) {
+        paidForm.addEventListener('submit', (event) => {
+            event.preventDefault();
+            clearError('money-paid-error');
+            const id = field(paidForm, 'bill_id');
+            const paid = !!field(paidForm, 'paid');
+            const body = {
+                paid: paid,
+                cycle_due_on: field(paidForm, 'cycle_due_on'),
+                paid_on: field(paidForm, 'paid_on'),
+                transaction_id: num(field(paidForm, 'transaction_id')),
+            };
+            if (paid) body.status = 'paid';
+            api.post('/money/bills/' + id + '/paid', body).then(() => {
+                closeModal(document.getElementById('money-paid-modal'));
+                toast(paid ? 'Marked paid. No money was moved.' : 'Cleared the paid confirmation. No money was moved.');
+                return load();
+            }).catch((err) => showError('money-paid-error', err));
+        });
+    }
 
     const billForm = document.getElementById('money-bill-form');
     if (billForm) {
@@ -565,7 +620,7 @@
         });
     }
 
-    ['money-bill-modal', 'money-envelope-modal', 'money-payday-modal', 'money-propose-modal'].forEach((id) => {
+    ['money-bill-modal', 'money-paid-modal', 'money-envelope-modal', 'money-payday-modal', 'money-propose-modal'].forEach((id) => {
         bindModal(document.getElementById(id));
     });
 

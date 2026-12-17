@@ -220,6 +220,7 @@ final class MoneyService
         int $limit = 50,
         ?string $category = null,
         ?string $account = null,
+        bool $includeReplaced = false,
     ): array {
         $limit = max(1, min(500, $limit));
         $sql = 'SELECT t.*, a.name AS account_name, o.category AS override_category
@@ -243,6 +244,9 @@ final class MoneyService
         if ($account !== null && $account !== '') {
             $sql .= ' AND lower(a.name) = lower(?)';
             $params[] = $account;
+        }
+        if (!$includeReplaced) {
+            $sql .= ' AND t.replaced_by_id IS NULL AND t.dropped_at IS NULL';
         }
         $sql .= ' ORDER BY t.posted_on DESC, t.id DESC LIMIT 500';
         $rows = $this->db->fetchAll($sql, $params);
@@ -366,7 +370,8 @@ final class MoneyService
     {
         $spent = (float) $this->db->fetchScalar(
             'SELECT COALESCE(SUM(-amount), 0) FROM money_transactions
-             WHERE user_id = ? AND posted_on >= ? AND posted_on <= ? AND amount < 0',
+             WHERE user_id = ? AND posted_on >= ? AND posted_on <= ? AND amount < 0
+               AND replaced_by_id IS NULL AND dropped_at IS NULL',
             [$userId, $from, $to]
         );
         $categories = array_map(static fn (array $row): array => [
@@ -377,6 +382,7 @@ final class MoneyService
              FROM money_transactions t
              LEFT JOIN money_category_overrides o ON o.transaction_id = t.id AND o.user_id = t.user_id
              WHERE t.user_id = ? AND t.posted_on >= ? AND t.posted_on <= ? AND t.amount < 0
+               AND t.replaced_by_id IS NULL AND t.dropped_at IS NULL
              GROUP BY COALESCE(o.category, t.category) ORDER BY total DESC',
             [$userId, $from, $to]
         ));
@@ -613,6 +619,13 @@ final class MoneyService
             'raw_category'        => $raw,
             'category_overridden' => $override !== null,
             'note'                => $row['note'] !== null ? (string) $row['note'] : null,
+            'pending'             => (int) ($row['pending'] ?? 0) === 1,
+            'replaced_by_id'      => isset($row['replaced_by_id']) && $row['replaced_by_id'] !== null && $row['replaced_by_id'] !== ''
+                ? (int) $row['replaced_by_id'] : null,
+            'replaced_at'         => isset($row['replaced_at']) && $row['replaced_at'] !== null && $row['replaced_at'] !== ''
+                ? substr((string) $row['replaced_at'], 0, 19) : null,
+            'dropped_at'          => isset($row['dropped_at']) && $row['dropped_at'] !== null && $row['dropped_at'] !== ''
+                ? substr((string) $row['dropped_at'], 0, 19) : null,
         ];
     }
 

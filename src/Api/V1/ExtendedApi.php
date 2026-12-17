@@ -474,6 +474,7 @@ final class ExtendedApi
                 (int) ($_GET['limit'] ?? 50),
                 self::strParam('category'),
                 self::strParam('account'),
+                self::flagParam('include_replaced'),
             ),
         ]));
         $r->post('/api/v1/money/transactions', fn () => $this->run(function (int $u): array {
@@ -744,6 +745,19 @@ final class ExtendedApi
         $r->post('/api/v1/money/transactions/{id}/eaten-on', fn (array $p) => $this->run(function (int $u) use ($p): array {
             $b = $this->runner->body();
             return ['transaction' => $this->svc->ledger->setEatenOn($u, self::id($p), $b['eaten_on'] ?? null)];
+        }, 200, true));
+        $r->post('/api/v1/money/transactions/{id}/replace', fn (array $p) => $this->run(function (int $u) use ($p): array {
+            $b = $this->runner->body();
+            $posted = $b['posted_id'] ?? null;
+            if (!is_numeric($posted) || (int) $posted < 1) {
+                throw ValidationException::withFields(['posted_id' => 'posted_id must be a positive number.']);
+            }
+            $actor = $this->runner->actor();
+            return $this->svc->ledger->replacePending($u, self::id($p), (int) $posted, $actor->kind, $actor->tool);
+        }, 200, true));
+        $r->post('/api/v1/money/transactions/{id}/restore', fn (array $p) => $this->run(function (int $u) use ($p): array {
+            $actor = $this->runner->actor();
+            return $this->svc->ledger->restorePending($u, self::id($p), $actor->kind, $actor->tool);
         }, 200, true));
         $r->get('/api/v1/money/food-week', fn () => $this->run(fn (int $u) => [
             'food_week' => $this->svc->ledger->foodWeekTotals($u, self::strParam('week_start')),
@@ -1626,6 +1640,12 @@ final class ExtendedApi
     {
         $v = $_GET[$name] ?? null;
         return is_string($v) && $v !== '' ? $v : null;
+    }
+
+    private static function flagParam(string $name): bool
+    {
+        $value = strtolower(trim((string) ($_GET[$name] ?? '')));
+        return in_array($value, ['1', 'true', 'yes'], true);
     }
 
     /**

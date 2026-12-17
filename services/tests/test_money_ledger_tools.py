@@ -70,6 +70,16 @@ def test_money_ledger_tools_resolve_onto_the_money_api():
     assert (method, path, body) == ("POST", "/api/v1/money/transactions/7/eaten-on", {"eaten_on": None})
     method, path, body = resolve("get_food_week_totals", {"week_start": "2026-11-25"})
     assert (method, path, body) == ("GET", "/api/v1/money/food-week?week_start=2026-11-25", None)
+    method, path, body = resolve("list_transactions", {"from": "2026-12-06", "include_replaced": True})
+    assert method == "GET" and body is None
+    assert "include_replaced=true" in path
+    method, path, body = resolve("replace_pending_transaction", {"pending_id": 4, "posted_id": 9})
+    assert (method, path, body) == ("POST", "/api/v1/money/transactions/4/replace", {"posted_id": 9})
+    method, path, body = resolve("restore_pending_transaction", {"pending_id": 4})
+    assert (method, path, body) == ("POST", "/api/v1/money/transactions/4/restore", {})
+    method, path, body = resolve("mark_bill_paid", {"bill_id": 3, "paid": True, "paid_on": "2026-12-06", "transaction_id": 9})
+    assert (method, path) == ("POST", "/api/v1/money/bills/3/paid")
+    assert body["paid"] is True and body["transaction_id"] == 9
     method, path, body = resolve("get_money_options", {})
     assert (method, path, body) == ("GET", "/api/v1/money/options", None)
     method, path, body = resolve("save_money_options", {"stale_hours": 12, "groceries_weekly": 150})
@@ -86,6 +96,7 @@ def test_money_ledger_tools_resolve_onto_the_money_api():
         "get_credit_utilization", "list_benefit_pots", "save_benefit_pot",
         "set_transaction_category", "revert_transaction_category", "set_eaten_on",
         "get_food_week_totals", "get_money_options", "save_money_options",
+        "replace_pending_transaction", "restore_pending_transaction",
     ):
         assert name in names
     summary = next(tool for tool in TOOLS if tool["name"] == "get_money_summary")

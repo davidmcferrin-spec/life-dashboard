@@ -157,17 +157,32 @@ final class BillsService
     public function markCycle(int $userId, int $id, array $input): array
     {
         $row = $this->billRow($userId, $id);
-        $status = strtolower(trim((string) ($input['status'] ?? 'paid')));
-        if (!in_array($status, ['paid', 'skipped'], true)) {
-            throw ValidationException::withFields(['status' => 'Status must be paid or skipped.']);
+        $status = strtolower(trim((string) ($input['status'] ?? '')));
+        if ($status === '' && array_key_exists('paid', $input)) {
+            $status = self::paidFlag($input['paid']) ? 'paid' : 'clear';
+        }
+        if ($status === '') {
+            $status = 'paid';
         }
         $ctx = $this->context($userId);
         $schedule = $this->scheduleOf($row, $ctx);
         $dueRaw = $input['cycle_due_on'] ?? $schedule['cycle_due_on'] ?? $this->clock->today();
         $due = $this->money->cleanDate($dueRaw);
+        if ($status === 'clear') {
+            $this->db->execute(
+                'DELETE FROM money_bill_cycles WHERE user_id = ? AND bill_id = ? AND cycle_due_on = ?',
+                [$userId, $id, $due]
+            );
+            return $this->bill($userId, $id);
+        }
+        if (!in_array($status, ['paid', 'skipped'], true)) {
+            throw ValidationException::withFields(['status' => 'Status must be paid or skipped.']);
+        }
         $paidOn = null;
+        $txnId = null;
         if ($status === 'paid') {
             $paidOn = $this->money->cleanDate($input['paid_on'] ?? $this->clock->today());
+            $txnId = $this->cycleTransaction($userId, $id, $due, $input);
         }
         $amount = array_key_exists('amount', $input) && $input['amount'] !== null && $input['amount'] !== ''
             ? $this->positiveMoney($input['amount'], 'amount')
@@ -177,16 +192,59 @@ final class BillsService
             $note = $this->noteText($input['note']);
         }
         $this->db->execute(
-            'INSERT INTO money_bill_cycles (user_id, bill_id, cycle_due_on, status, paid_on, amount, note)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
+            'INSERT INTO money_bill_cycles (user_id, bill_id, cycle_due_on, status, paid_on, amount, note, transaction_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (bill_id, cycle_due_on) DO UPDATE SET
                 status = EXCLUDED.status,
                 paid_on = EXCLUDED.paid_on,
                 amount = EXCLUDED.amount,
-                note = EXCLUDED.note',
-            [$userId, $id, $due, $status, $paidOn, $amount, $note]
+                note = EXCLUDED.note,
+                transaction_id = EXCLUDED.transaction_id',
+            [$userId, $id, $due, $status, $paidOn, $amount, $note, $txnId]
         );
         return $this->bill($userId, $id);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    private function cycleTransaction(int $userId, int $billId, string $due, array $input): ?int
+    {
+        if (!array_key_exists('transaction_id', $input)) {
+            $existing = $this->db->fetchOne(
+                'SELECT transaction_id FROM money_bill_cycles WHERE user_id = ? AND bill_id = ? AND cycle_due_on = ?',
+                [$userId, $billId, $due]
+            );
+            if ($existing === null || $existing['transaction_id'] === null || $existing['transaction_id'] === '') {
+                return null;
+            }
+            return (int) $existing['transaction_id'];
+        }
+        if ($input['transaction_id'] === null || $input['transaction_id'] === '') {
+            return null;
+        }
+        if (!is_numeric($input['transaction_id']) || (int) $input['transaction_id'] < 1) {
+            throw ValidationException::withFields(['transaction_id' => 'Transaction id must be a positive number.']);
+        }
+        $txn = $this->money->transaction($userId, (int) $input['transaction_id']);
+        if ($txn['replaced_by_id'] !== null || $txn['dropped_at'] !== null) {
+            throw ValidationException::withFields(['transaction_id' => 'That transaction was replaced or dropped.']);
+        }
+
+        return (int) $txn['id'];
+    }
+
+    private static function paidFlag(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_int($value) || is_float($value)) {
+            return (int) $value === 1;
+        }
+        $text = strtolower(trim((string) $value));
+
+        return in_array($text, ['1', 'true', 'yes'], true);
     }
 
     /**
@@ -653,6 +711,8 @@ final class BillsService
         $archivedAccount = $account !== null && $account['archived_at'] !== null;
         $flags = $this->riskFlags($row, $account, $schedule, $archivedAccount);
         $cycleDue = $schedule['cycle_due_on'];
+        $cycleRow = $cycleDue !== null ? ($ctx['cycles'][(int) $row['id']][$cycleDue] ?? null) : null;
+        $paid = is_array($cycleRow) && (string) ($cycleRow['status'] ?? '') === 'paid';
         $inCycle = $cycleDue !== null && $cycleDue >= $ctx['cycle_from'] && $cycleDue <= $ctx['cycle_to'];
         $amount = round((float) $row['amount'], 2);
         $statement = $this->nullableFloat($row['statement_min'] ?? null);
@@ -686,6 +746,10 @@ final class BillsService
             'next_due_on'          => $schedule['next_due_on'],
             'cycle_due_on'         => $cycleDue,
             'status'               => $schedule['status'],
+            'paid'                 => $paid,
+            'paid_on'              => $paid && is_array($cycleRow) ? $this->dateOrNull($cycleRow['paid_on'] ?? null) : null,
+            'transaction_id'       => $paid && is_array($cycleRow) && $cycleRow['transaction_id'] !== null && $cycleRow['transaction_id'] !== ''
+                ? (int) $cycleRow['transaction_id'] : null,
             'past_due_count'       => $schedule['past_due_count'],
             'flags'                => $flags,
             'in_cycle'             => $inCycle || $schedule['status'] === 'past_due',
@@ -833,7 +897,7 @@ final class BillsService
     private function cycleHistory(int $userId, int $id): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT cycle_due_on, status, paid_on, amount, note
+            'SELECT cycle_due_on, status, paid_on, amount, note, transaction_id
              FROM money_bill_cycles WHERE user_id = ? AND bill_id = ?
              ORDER BY cycle_due_on DESC LIMIT 24',
             [$userId, $id]
@@ -844,8 +908,10 @@ final class BillsService
                 'cycle_due_on' => $this->dateOrNull($row['cycle_due_on']),
                 'status'       => (string) $row['status'],
                 'paid_on'      => $this->dateOrNull($row['paid_on'] ?? null),
-                'amount'       => $this->nullableFloat($row['amount'] ?? null),
-                'note'         => $this->textOrNull($row['note'] ?? null),
+                'amount'         => $this->nullableFloat($row['amount'] ?? null),
+                'note'           => $this->textOrNull($row['note'] ?? null),
+                'paid'           => (string) $row['status'] === 'paid',
+                'transaction_id' => $row['transaction_id'] !== null && $row['transaction_id'] !== '' ? (int) $row['transaction_id'] : null,
             ];
         }
         return $out;

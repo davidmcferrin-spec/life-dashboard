@@ -6,7 +6,7 @@ namespace Dashboard\Money;
 
 /**
  * Food weeks run Sunday through Saturday. Groceries and eating out are
- * separate from the older single Food cap.
+ * separate from Food and from Plaid's Food And Drink. All of them count.
  */
 final class FoodWeek
 {
@@ -22,14 +22,31 @@ final class FoodWeek
     public static function bucket(string $category): ?string
     {
         $name = strtolower(trim($category));
+        $name = str_replace('&', ' and ', $name);
+        $name = trim(preg_replace('/\s+/', ' ', $name) ?? $name);
         if ($name === '') {
             return null;
         }
         if (in_array($name, self::GROCERIES, true) || str_contains($name, 'grocer')) {
             return 'groceries';
         }
-        if (in_array($name, self::EATING_OUT, true) || str_contains($name, 'eating out') || str_contains($name, 'restaurant') || str_contains($name, 'dining')) {
+        if (
+            in_array($name, self::EATING_OUT, true)
+            || str_contains($name, 'eating out')
+            || str_contains($name, 'restaurant')
+            || str_contains($name, 'dining')
+            || str_contains($name, 'fast food')
+            || str_contains($name, 'takeout')
+            || str_contains($name, 'take-out')
+            || str_contains($name, 'take out')
+            || str_contains($name, 'coffee')
+        ) {
             return 'eating_out';
+        }
+        // Plaid stores the primary category as "Food And Drink". The rest of
+        // the money plan uses "Food". Neither is groceries or eating out.
+        if ($name === 'food' || $name === 'food and drink' || str_ends_with($name, 'other food and drink')) {
+            return 'food';
         }
 
         return null;
@@ -49,8 +66,8 @@ final class FoodWeek
     }
 
     /**
-     * @param array{groceries: float, eating_out: float} $current
-     * @param array{groceries: float, eating_out: float} $previous
+     * @param array{groceries: float, eating_out: float, food?: float} $current
+     * @param array{groceries: float, eating_out: float, food?: float} $previous
      * @return array<string, mixed>
      */
     public static function report(
@@ -64,10 +81,12 @@ final class FoodWeek
     ): array {
         $groceries = round($current['groceries'], 2);
         $eating = round($current['eating_out'], 2);
+        $food = round((float) ($current['food'] ?? 0), 2);
         $prevGroceries = round($previous['groceries'], 2);
         $prevEating = round($previous['eating_out'], 2);
-        $total = round($groceries + $eating, 2);
-        $prevTotal = round($prevGroceries + $prevEating, 2);
+        $prevFood = round((float) ($previous['food'] ?? 0), 2);
+        $total = round($groceries + $eating + $food, 2);
+        $prevTotal = round($prevGroceries + $prevEating + $prevFood, 2);
         $groceryTarget = round($groceryTarget, 2);
         $eatingTarget = round($eatingTarget, 2);
         $totalTarget = round($groceryTarget + $eatingTarget, 2);
@@ -77,16 +96,19 @@ final class FoodWeek
             'week_end'   => $end,
             'groceries'  => ['spent' => $groceries, 'target' => $groceryTarget, 'over' => $groceries > $groceryTarget],
             'eating_out' => ['spent' => $eating, 'target' => $eatingTarget, 'over' => $eating > $eatingTarget],
+            'food'       => ['spent' => $food],
             'total'      => ['spent' => $total, 'target' => $totalTarget, 'over' => $total > $totalTarget],
             'two_week_average' => [
                 'groceries'  => round(($groceries + $prevGroceries) / 2, 2),
                 'eating_out' => round(($eating + $prevEating) / 2, 2),
+                'food'       => round(($food + $prevFood) / 2, 2),
                 'total'      => round(($total + $prevTotal) / 2, 2),
             ],
             'previous_week' => [
                 'week_start' => $previousStart,
                 'groceries'  => $prevGroceries,
                 'eating_out' => $prevEating,
+                'food'       => $prevFood,
                 'total'      => $prevTotal,
             ],
         ];

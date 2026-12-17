@@ -516,6 +516,11 @@ final class PlaidSync
                 $this->importTransaction($userId, $mapped, $txn, true);
             }
         }
+        foreach ($page['removed'] ?? [] as $removed) {
+            if (is_array($removed)) {
+                (new TransactionReplacement($this->db))->dropPending($userId, trim((string) ($removed['transaction_id'] ?? '')));
+            }
+        }
     }
 
     /**
@@ -524,9 +529,7 @@ final class PlaidSync
      */
     private function importTransaction(int $userId, array $mapped, array $txn, bool $modified): void
     {
-        if (!empty($txn['pending'])) {
-            return;
-        }
+        $pending = !empty($txn['pending']);
         $plaidId = trim((string) ($txn['transaction_id'] ?? ''));
         $accountId = $mapped[(string) ($txn['account_id'] ?? '')] ?? null;
         if ($plaidId === '' || $accountId === null || !isset($txn['amount']) || !is_numeric($txn['amount'])) {
@@ -540,15 +543,20 @@ final class PlaidSync
         $payee = trim((string) ($txn['merchant_name'] ?? $txn['name'] ?? ''));
         $payee = $payee === '' ? null : mb_substr($payee, 0, 160);
         $category = PlaidClient::categoryLabel($txn);
+        $bankPending = trim((string) ($txn['pending_transaction_id'] ?? ''));
+        $bankPending = $bankPending === '' ? null : mb_substr($bankPending, 0, 80);
         $existing = $this->db->fetchOne(
-            'SELECT id FROM money_transactions WHERE user_id = ? AND plaid_transaction_id = ?',
+            'SELECT id, pending FROM money_transactions WHERE user_id = ? AND plaid_transaction_id = ?',
             [$userId, $plaidId]
         );
         if ($existing !== null) {
-            $this->updateImported($userId, (int) $existing['id'], $amount, $date, $payee, $category);
+            $this->updateImported($userId, (int) $existing['id'], $amount, $date, $payee, $category, $pending, $bankPending);
+            if (!$pending) {
+                (new TransactionReplacement($this->db))->attachPosted($userId, (int) $existing['id'], $bankPending, false);
+            }
             return;
         }
-        if ($modified) {
+        if ($modified && !$this->pendingIsStored($userId, $bankPending)) {
             return;
         }
         $written = $this->money->addTransaction($userId, [
@@ -559,14 +567,43 @@ final class PlaidSync
             'category'   => $category,
             'dedupe_key' => mb_substr('plaid:' . $plaidId, 0, 160),
         ], 'import');
+        $id = (int) $written['id'];
         $this->db->execute(
-            'UPDATE money_transactions SET plaid_transaction_id = ? WHERE id = ? AND user_id = ? AND plaid_transaction_id IS NULL',
-            [$plaidId, (int) $written['id'], $userId]
+            'UPDATE money_transactions
+             SET plaid_transaction_id = COALESCE(plaid_transaction_id, ?),
+                 pending = ?,
+                 plaid_pending_transaction_id = COALESCE(?, plaid_pending_transaction_id)
+             WHERE id = ? AND user_id = ?',
+            [$plaidId, $pending ? 1 : 0, $bankPending, $id, $userId]
         );
+        if (!$pending) {
+            (new TransactionReplacement($this->db))->attachPosted($userId, $id, $bankPending, true);
+        }
     }
 
-    private function updateImported(int $userId, int $transactionId, float $amount, string $date, ?string $payee, string $category): void
+    private function pendingIsStored(int $userId, ?string $bankPending): bool
     {
+        if ($bankPending === null || $bankPending === '') {
+            return false;
+        }
+        $row = $this->db->fetchOne(
+            'SELECT id FROM money_transactions WHERE user_id = ? AND plaid_transaction_id = ? AND pending = 1',
+            [$userId, $bankPending]
+        );
+
+        return $row !== null;
+    }
+
+    private function updateImported(
+        int $userId,
+        int $transactionId,
+        float $amount,
+        string $date,
+        ?string $payee,
+        string $category,
+        bool $pending,
+        ?string $bankPending,
+    ): void {
         $override = $this->db->fetchOne(
             'SELECT id FROM money_category_overrides WHERE user_id = ? AND transaction_id = ?',
             [$userId, $transactionId]
@@ -576,13 +613,19 @@ final class PlaidSync
                 'UPDATE money_transactions SET amount = ?, posted_on = ?, payee = ? WHERE id = ? AND user_id = ?',
                 [$amount, $date, $payee, $transactionId, $userId]
             );
-            return;
+        } else {
+            $categoryId = $this->money->ensureCategory($userId, $category, $amount);
+            $this->db->execute(
+                'UPDATE money_transactions SET amount = ?, posted_on = ?, payee = ?, category = ?, category_id = ?
+                 WHERE id = ? AND user_id = ?',
+                [$amount, $date, $payee, $category, $categoryId, $transactionId, $userId]
+            );
         }
-        $categoryId = $this->money->ensureCategory($userId, $category, $amount);
         $this->db->execute(
-            'UPDATE money_transactions SET amount = ?, posted_on = ?, payee = ?, category = ?, category_id = ?
+            'UPDATE money_transactions
+             SET pending = ?, plaid_pending_transaction_id = COALESCE(?, plaid_pending_transaction_id)
              WHERE id = ? AND user_id = ?',
-            [$amount, $date, $payee, $category, $categoryId, $transactionId, $userId]
+            [$pending ? 1 : 0, $bankPending, $transactionId, $userId]
         );
     }
 

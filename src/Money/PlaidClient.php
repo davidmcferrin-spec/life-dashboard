@@ -123,6 +123,10 @@ final class PlaidClient
      */
     public static function categoryLabel(array $transaction): string
     {
+        $detailed = $transaction['personal_finance_category']['detailed'] ?? null;
+        if (is_string($detailed) && trim($detailed) !== '') {
+            return self::label($detailed);
+        }
         $primary = $transaction['personal_finance_category']['primary'] ?? null;
         if (is_string($primary) && trim($primary) !== '') {
             return self::label($primary);

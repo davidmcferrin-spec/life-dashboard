@@ -804,8 +804,11 @@
         const spent = Number(d.spent) || 0;
         const warn = d.over ? ' is-warn' : '';
         const split = d.split;
+        const unsplit = split && split.food && Number(split.food.spent)
+            ? ` · Food ${esc(fmt.money(split.food.spent))}`
+            : '';
         const extra = split && split.groceries
-            ? `<p>Groceries ${esc(fmt.money(split.groceries.spent))} of ${esc(fmt.money(split.groceries.target))} · Eating out ${esc(fmt.money(split.eating_out.spent))} of ${esc(fmt.money(split.eating_out.target))}</p>`
+            ? `<p>Groceries ${esc(fmt.money(split.groceries.spent))} of ${esc(fmt.money(split.groceries.target))} · Eating out ${esc(fmt.money(split.eating_out.spent))} of ${esc(fmt.money(split.eating_out.target))}${unsplit}</p>`
             : '';
         ctx.body.innerHTML = `<div class="ld-money ld-money-cap${warn}" role="img" aria-label="Food this week"><strong>${esc(fmt.money(d.spent))}</strong><span>of ${esc(fmt.money(d.cap))} this week</span><div class="ld-money-track"><i style="width:${barWidth(spent, cap).toFixed(1)}%"></i></div>${extra}</div>`;
     }

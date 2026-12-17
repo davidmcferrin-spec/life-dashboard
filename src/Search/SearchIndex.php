@@ -199,7 +199,7 @@ final class SearchIndex
             'SELECT t.id, t.payee, t.category, t.note, a.name AS account_name
              FROM money_transactions t
              JOIN money_accounts a ON a.id = t.account_id
-             WHERE t.user_id = ?',
+             WHERE t.user_id = ? AND t.replaced_by_id IS NULL AND t.dropped_at IS NULL',
             [$userId]
         ) as $row) {
             $add('money', 'tx-' . $row['id'], (string) ($row['payee'] ?? $row['category']), trim((string) $row['category'] . ' ' . (string) ($row['note'] ?? '') . ' ' . $row['account_name']), '/settings/money');
