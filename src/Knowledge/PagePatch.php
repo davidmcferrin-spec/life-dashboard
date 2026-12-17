@@ -14,11 +14,14 @@ final class PagePatch
 {
     public const MODES = ['append', 'prepend', 'replace_section', 'insert_section'];
 
-    public static function apply(string $body, string $mode, string $text, ?string $heading = null, string $position = 'end'): string
+    public static function apply(string $body, string $mode, string $text, ?string $heading = null, string $position = 'end', bool $allowEscapedNewlines = false): string
     {
         $mode = strtolower(trim($mode));
         if (!in_array($mode, self::MODES, true)) {
             throw ValidationException::withFields(['mode' => 'mode must be append, prepend, replace_section, or insert_section.']);
+        }
+        if (!$allowEscapedNewlines) {
+            self::rejectEscapedNewlines($text, 'text');
         }
         $text = str_replace("\r\n", "\n", $text);
         $text = str_replace("\r", "\n", $text);
@@ -32,14 +35,175 @@ final class PagePatch
             return self::join($text, $body);
         }
         $section = self::findSection($body, $heading);
-        $position = strtolower(trim($position));
-        if ($position !== 'start' && $position !== 'end') {
-            throw ValidationException::withFields(['position' => 'position must be start or end.']);
-        }
+        $position = self::normalizePosition($position);
         if ($mode === 'replace_section') {
             return self::replace($body, $section, $text);
         }
         return self::insert($body, $section, $text, $position);
+    }
+
+    /**
+     * A backslash followed by n outside a code span is rejected.
+     * JSON that double-escapes a newline would otherwise store those two characters.
+     * A code span may contain them on purpose. Set allow_escaped_newlines to keep them in prose.
+     */
+    public static function rejectEscapedNewlines(string $text, string $field): void
+    {
+        if (!self::proseHasLiteralNewlineEscape($text)) {
+            return;
+        }
+        throw ValidationException::withFields([
+            $field => 'This text contains a literal \\n (a backslash and the letter n), which would be stored as those two characters. Send a real newline. A \\n inside a code span is kept. Pass allow_escaped_newlines true only when those two characters are intentional.',
+        ]);
+    }
+
+    /**
+     * Insert text under a heading, or at the end of the page.
+     * A YYYY-MM-DD heading that does not exist yet is created newest-first after the intro.
+     * Existing headings are not reordered. Any other new heading is added at the end, at level 2.
+     *
+     * @return array{body: string, skipped: bool, snippet: string, created_heading: bool, created: list<string>, skipped_lines: int}
+     */
+    public static function appendUnder(
+        string $body,
+        string $text,
+        ?string $heading,
+        ?string $subheading,
+        string $position,
+        bool $createHeading,
+        bool $dedupe,
+        bool $allowEscapedNewlines = false,
+    ): array {
+        if (!$allowEscapedNewlines) {
+            self::rejectEscapedNewlines($text, 'text');
+        }
+        $text = str_replace(["\r\n", "\r"], ["\n", "\n"], $text);
+        if (trim($text) === '') {
+            throw ValidationException::withFields(['text' => 'text is required.']);
+        }
+        $position = self::normalizePosition($position);
+        $heading = $heading !== null ? trim($heading) : '';
+        $subheading = $subheading !== null ? trim($subheading) : '';
+        if ($heading === '' && $subheading !== '') {
+            $heading = $subheading;
+            $subheading = '';
+        }
+        $created = [];
+        if ($heading === '') {
+            [$inserted, $skipped, $skippedLines] = self::deduped($body, 0, strlen($body), $text, $dedupe);
+            if ($skipped) {
+                return self::appendResult($body, true, trim($text), false, [], $skippedLines);
+            }
+            $next = $position === 'start' ? self::join($inserted, $body) : self::join($body, $inserted);
+            return self::appendResult($next, false, trim($inserted), false, [], $skippedLines);
+        }
+
+        $label = self::cleanHeading($heading);
+        $section = self::matchOne($body, $label, false, null, null, null, 'under_heading');
+        if ($section === null) {
+            if (!$createHeading) {
+                self::matchOne($body, $label, true, null, null, null, 'under_heading');
+            }
+            $body = self::createHeading($body, $label);
+            $created[] = $label;
+            $section = self::matchOne($body, $label, true, null, null, null, 'under_heading');
+        }
+        if ($subheading !== '') {
+            $sub = self::cleanHeading($subheading);
+            $nested = self::matchOne($body, $sub, false, $section['heading_end'], $section['end'], $section['level'], 'under_subheading');
+            if ($nested === null) {
+                if (!$createHeading) {
+                    throw ValidationException::withFields([
+                        'under_subheading' => 'Heading "' . $sub . '" was not found under "' . $label . '".',
+                    ]);
+                }
+                $body = self::splice($body, $section['end'], self::headingLine(min(6, $section['level'] + 1), $sub));
+                $created[] = $sub;
+                $section = self::matchOne($body, $label, true, null, null, null, 'under_heading');
+                $nested = self::matchOne($body, $sub, true, $section['heading_end'], $section['end'], $section['level'], 'under_subheading');
+            }
+            $section = $nested;
+        }
+        [$inserted, $skipped, $skippedLines] = self::deduped($body, $section['heading_end'], $section['end'], $text, $dedupe);
+        if ($skipped) {
+            return self::appendResult($body, true, trim($text), $created !== [], $created, $skippedLines);
+        }
+        $next = self::insert($body, $section, $inserted, $position);
+        return self::appendResult($next, false, trim($inserted), $created !== [], $created, $skippedLines);
+    }
+
+    /**
+     * The first "Updated" stamp in the intro becomes today's date.
+     * Lines after the first heading are left alone, and the rest of the page is not rewritten.
+     */
+    public static function touchUpdated(string $body, string $today): string
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $today) !== 1) {
+            return $body;
+        }
+        $lines = explode("\n", $body);
+        $limit = min(count($lines), 40);
+        $date = '(?:\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?(?:\s+\d{4})?)';
+        for ($i = 0; $i < $limit; $i++) {
+            $line = $lines[$i];
+            if (preg_match('/^#{1,6}[ \t]+\S/u', $line) === 1) {
+                break;
+            }
+            if (preg_match('/^(\s*(?:[-*]\s+)?)((?:[*_]{1,2})?\s*(?:last\s+)?updated\b.{0,40}?)(' . $date . ')(.*)$/i', $line, $match) !== 1) {
+                continue;
+            }
+            $lines[$i] = $match[1] . $match[2] . $today . $match[4];
+            return implode("\n", $lines);
+        }
+        return $body;
+    }
+
+    public static function sectionText(string $body, string $heading): string
+    {
+        $section = self::findSection($body, $heading);
+        return substr($body, $section['start'], $section['end'] - $section['start']);
+    }
+
+    public static function tailLines(string $body, int $count): string
+    {
+        if ($count < 1 || $count > 500) {
+            throw ValidationException::withFields(['tail' => 'tail must be a line count from 1 to 500.']);
+        }
+        $ended = str_ends_with($body, "\n");
+        $lines = explode("\n", $ended ? substr($body, 0, -1) : $body);
+        if (count($lines) <= $count) {
+            return $body;
+        }
+        $slice = implode("\n", array_slice($lines, -$count));
+        return $ended ? $slice . "\n" : $slice;
+    }
+
+    public static function changelogLine(string $date, string $bot, string $folder, string $text): string
+    {
+        $date = trim($date);
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) !== 1) {
+            throw ValidationException::withFields(['date' => 'date must be YYYY-MM-DD.']);
+        }
+        $parts = ['bot' => $bot, 'folder' => $folder, 'text' => $text];
+        $limits = ['bot' => 80, 'folder' => 120, 'text' => 2000];
+        $clean = [];
+        foreach ($parts as $field => $value) {
+            $value = trim($value);
+            if ($value === '' || str_contains($value, "\n") || str_contains($value, "\r")) {
+                throw ValidationException::withFields([$field => $field . ' must be a single line.']);
+            }
+            self::rejectEscapedNewlines($value, $field);
+            if (mb_strlen($value) > $limits[$field]) {
+                throw ValidationException::withFields([$field => $field . ' is too long.']);
+            }
+            $clean[$field] = $value;
+        }
+        return '- ' . $date . ' · ' . $clean['bot'] . ' · ' . $clean['folder'] . ' · ' . $clean['text'];
+    }
+
+    public static function headingLabel(string $heading): string
+    {
+        return self::cleanHeading($heading);
     }
 
     /**
@@ -55,25 +219,250 @@ final class PagePatch
     }
 
     /**
+     * @param list<string> $created
+     * @return array{body: string, skipped: bool, snippet: string, created_heading: bool, created: list<string>, skipped_lines: int}
+     */
+    private static function appendResult(string $body, bool $skipped, string $snippet, bool $createdHeading, array $created, int $skippedLines): array
+    {
+        return [
+            'body'            => $body,
+            'skipped'         => $skipped,
+            'snippet'         => $snippet,
+            'created_heading' => $createdHeading,
+            'created'         => $created,
+            'skipped_lines'   => $skippedLines,
+        ];
+    }
+
+    /**
+     * @return array{0: string, 1: bool, 2: int}
+     */
+    private static function deduped(string $body, int $from, int $to, string $text, bool $dedupe): array
+    {
+        if (!$dedupe) {
+            return [$text, false, 0];
+        }
+        $content = substr($body, $from, max(0, $to - $from));
+        $existing = [];
+        foreach (explode("\n", $content) as $line) {
+            $trim = trim($line);
+            if ($trim !== '') {
+                $existing[$trim] = true;
+            }
+        }
+        $keep = [];
+        $skipped = 0;
+        foreach (explode("\n", $text) as $line) {
+            $trim = trim($line);
+            if ($trim === '') {
+                continue;
+            }
+            if (isset($existing[$trim])) {
+                $skipped++;
+                continue;
+            }
+            $existing[$trim] = true;
+            $keep[] = $line;
+        }
+        if ($keep === []) {
+            return ['', true, $skipped];
+        }
+        return [implode("\n", $keep), false, $skipped];
+    }
+
+    private static function proseHasLiteralNewlineEscape(string $text): bool
+    {
+        $length = strlen($text);
+        $i = 0;
+        $inFence = false;
+        $fenceChar = '';
+        $fenceLen = 0;
+        while ($i < $length) {
+            $atLine = $i === 0 || $text[$i - 1] === "\n";
+            if (!$inFence && $atLine && ($text[$i] === '`' || $text[$i] === '~')) {
+                $n = 0;
+                while ($i + $n < $length && $text[$i + $n] === $text[$i]) {
+                    $n++;
+                }
+                if ($n >= 3) {
+                    $inFence = true;
+                    $fenceChar = $text[$i];
+                    $fenceLen = $n;
+                    $i += $n;
+                    continue;
+                }
+            }
+            if ($inFence) {
+                if ($atLine && $text[$i] === $fenceChar) {
+                    $n = 0;
+                    while ($i + $n < $length && $text[$i + $n] === $fenceChar) {
+                        $n++;
+                    }
+                    if ($n >= $fenceLen) {
+                        $inFence = false;
+                        $i += $n;
+                        continue;
+                    }
+                }
+                $i++;
+                continue;
+            }
+            if ($text[$i] === '`') {
+                $end = strpos($text, '`', $i + 1);
+                if ($end === false) {
+                    $i++;
+                    continue;
+                }
+                $i = $end + 1;
+                continue;
+            }
+            if ($text[$i] === '\\' && $i + 1 < $length && $text[$i + 1] === 'n') {
+                return true;
+            }
+            $i++;
+        }
+        return false;
+    }
+
+    private static function normalizePosition(string $position): string
+    {
+        $position = strtolower(trim($position));
+        if ($position === '' || $position === 'end' || $position === 'bottom' || $position === 'append') {
+            return 'end';
+        }
+        if ($position === 'start' || $position === 'top' || $position === 'prepend') {
+            return 'start';
+        }
+        throw ValidationException::withFields(['position' => 'position must be end, top, or prepend.']);
+    }
+
+    private static function isDateHeading(string $text): bool
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $text) !== 1) {
+            return false;
+        }
+        $dt = \DateTimeImmutable::createFromFormat('!Y-m-d', $text);
+        return $dt !== false && $dt->format('Y-m-d') === $text;
+    }
+
+    private static function headingLine(int $level, string $text): string
+    {
+        $level = max(1, min(6, $level));
+        return str_repeat('#', $level) . ' ' . $text;
+    }
+
+    /**
+     * @param list<array{start: int, heading_end: int, end: int, text: string, level: int}> $sections
+     */
+    private static function createHeading(string $body, string $text): string
+    {
+        $sections = self::sections($body);
+        if (self::isDateHeading($text)) {
+            $level = 2;
+            $dates = [];
+            foreach ($sections as $section) {
+                if (!self::isDateHeading($section['text'])) {
+                    continue;
+                }
+                if ($dates === []) {
+                    $level = $section['level'];
+                }
+                $dates[] = $section;
+            }
+            $at = self::dateInsertAt($body, $sections, $dates, $text);
+            return self::splice($body, $at, self::headingLine($level, $text));
+        }
+        return self::splice($body, strlen($body), self::headingLine(2, $text));
+    }
+
+    /**
+     * Newest date first, after the intro. Existing date headings stay where they are.
+     *
+     * @param list<array{start: int, heading_end: int, end: int, text: string, level: int}> $sections
+     * @param list<array{start: int, heading_end: int, end: int, text: string, level: int}> $dates
+     */
+    private static function dateInsertAt(string $body, array $sections, array $dates, string $date): int
+    {
+        foreach ($dates as $section) {
+            if ($section['text'] < $date) {
+                return $section['start'];
+            }
+        }
+        if ($dates !== []) {
+            return $dates[count($dates) - 1]['end'];
+        }
+        foreach ($sections as $section) {
+            if ($section['level'] === 1) {
+                return $section['end'];
+            }
+        }
+        if ($sections !== []) {
+            return $sections[0]['start'];
+        }
+        return strlen($body);
+    }
+
+    private static function splice(string $body, int $at, string $headingLine): string
+    {
+        $before = rtrim(substr($body, 0, $at), "\r\n");
+        $after = ltrim(substr($body, $at), "\r\n");
+        $chunks = [];
+        if ($before !== '') {
+            $chunks[] = $before;
+        }
+        $chunks[] = $headingLine;
+        if ($after !== '') {
+            $chunks[] = $after;
+        }
+        $joined = implode("\n\n", $chunks);
+        if ($after === '' || str_ends_with($body, "\n")) {
+            $joined .= "\n";
+        }
+        return $joined;
+    }
+
+    /**
      * @return array{start: int, heading_end: int, end: int, text: string, level: int}
      */
     private static function findSection(string $body, ?string $heading): array
     {
-        $wanted = self::cleanHeading($heading);
-        $sections = self::sections($body);
+        $found = self::matchOne($body, self::cleanHeading($heading), true, null, null, null, 'heading');
+        return $found;
+    }
+
+    /**
+     * @return array{start: int, heading_end: int, end: int, text: string, level: int}|null
+     */
+    private static function matchOne(string $body, string $wanted, bool $required, ?int $from, ?int $to, ?int $deeperThan, string $field): ?array
+    {
+        $wanted = self::cleanHeading($wanted);
         $matches = [];
-        foreach ($sections as $section) {
+        foreach (self::sections($body) as $section) {
+            if ($from !== null && $section['start'] < $from) {
+                continue;
+            }
+            if ($to !== null && $section['start'] >= $to) {
+                continue;
+            }
+            if ($deeperThan !== null && $section['level'] <= $deeperThan) {
+                continue;
+            }
             if (mb_strtolower($section['text']) === mb_strtolower($wanted)) {
                 $matches[] = $section;
             }
         }
-        if ($matches === []) {
-            $names = array_map(static fn (array $section): string => $section['text'], $sections);
-            $hint = $names === [] ? 'This page has no headings.' : 'Headings: ' . implode(', ', $names) . '.';
-            throw ValidationException::withFields(['heading' => 'Heading "' . $wanted . '" was not found. ' . $hint]);
-        }
         if (count($matches) > 1) {
-            throw ValidationException::withFields(['heading' => 'Heading "' . $wanted . '" appears more than once.']);
+            throw ValidationException::withFields([
+                $field => 'Heading "' . $wanted . '" appears more than once. Nothing was written.',
+            ]);
+        }
+        if ($matches === []) {
+            if (!$required) {
+                return null;
+            }
+            $names = array_map(static fn (array $section): string => $section['text'], self::sections($body));
+            $hint = $names === [] ? 'This page has no headings.' : 'Headings: ' . implode(', ', $names) . '.';
+            throw ValidationException::withFields([$field => 'Heading "' . $wanted . '" was not found. ' . $hint]);
         }
         return $matches[0];
     }
@@ -96,7 +485,7 @@ final class PagePatch
         $heading = trim((string) $heading);
         $heading = preg_replace('/^#{1,6}[ \t]+/u', '', $heading) ?? $heading;
         $heading = trim($heading);
-        if ($heading === '') {
+        if ($heading === '' || str_contains($heading, "\n")) {
             throw ValidationException::withFields(['heading' => 'heading is required for a section change.']);
         }
         return $heading;

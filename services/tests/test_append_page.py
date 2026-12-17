@@ -18,6 +18,46 @@ def test_append_page_resolves():
     assert body == {"page_id": 91, "text": "- end"}
 
 
+def test_append_page_options_and_changelog_resolve():
+    method, path, body = resolve("append_page", {
+        "page_id": 91,
+        "text": "- top",
+        "under_heading": "2026-12-17",
+        "under_subheading": "Done",
+        "position": "top",
+        "create_heading": True,
+        "dedupe": True,
+        "return_body": False,
+    })
+    assert (method, path) == ("POST", "/api/v1/pages/append")
+    assert body["create_heading"] is True
+    assert body["dedupe"] is True
+    assert body["return_body"] is False
+    assert body["position"] == "top"
+    assert body["under_subheading"] == "Done"
+    described = {tool["name"]: tool["description"] for tool in TOOLS}
+    assert "newest-first" in described["append_page"]
+    assert "more than once" in described["append_page"]
+    assert "real newline" in described["append_page"]
+    method, path, body = resolve("changelog_add", {"bot": "Ada", "folder": "Vault", "text": "added a heading"})
+    assert (method, path) == ("POST", "/api/v1/pages/changelog")
+    assert body == {"bot": "Ada", "folder": "Vault", "text": "added a heading"}
+    method, path, body = resolve("get_page_meta", {"page_id": 91})
+    assert method == "GET"
+    assert path == "/api/v1/pages/meta?page_id=91"
+    assert body is None
+    method, path, body = resolve("get_page", {"page_id": 91, "heading": "2026-12-17", "tail_lines": 20, "revisions": False, "links": False, "backlinks": False})
+    assert path.startswith("/api/v1/pages/91?")
+    assert "heading=2026-12-17" in path
+    assert "tail=20" in path
+    assert "revisions=false" in path
+    assert "links=false" in path
+    assert "backlinks=false" in path
+    method, path, body = resolve("patch_page", {"page_id": 9, "mode": "replace_section", "heading": "Log", "text": "fresh", "return_body": False})
+    assert body["return_body"] is False
+    assert "Updated" in described["patch_page"]
+
+
 def test_write_page_can_send_a_version_check():
     method, path, body = resolve("write_page", {
         "page_id": 91,

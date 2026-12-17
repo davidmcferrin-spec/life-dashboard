@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -458,6 +459,8 @@ TOOLS: list[dict[str, Any]] = [
             "folder_id or folder limits the search. A unique folder name such as Health resolves; an ambiguous or missing name returns full paths. "
             "folder_id 0 is the root. include_archived includes soft-archived pages. "
             "updated_since (YYYY-MM-DD or a timestamp, UTC) lists pages changed since then. "
+            "last_editor filters to the token or user that last wrote the page. "
+            "Pages do not store an owner bot. There is no owner column. "
             "Each page includes updated_at, last_editor, and url."
         ),
         "inputSchema": {
@@ -468,6 +471,7 @@ TOOLS: list[dict[str, Any]] = [
                 "folder": {"type": "string"},
                 "include_archived": {"type": "boolean"},
                 "updated_since": {"type": "string"},
+                "last_editor": {"type": "string"},
                 "limit": {"type": "integer"},
             },
             "additionalProperties": False,
@@ -478,6 +482,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "List vault pages updated since a UTC date (YYYY-MM-DD or a timestamp). "
             "Each page includes updated_at and last_editor, the token name or user that last wrote it, plus url. "
+            "last_editor limits the list to that writer. Pages do not store an owner bot, and this does not add one. "
             "Archived pages are omitted unless include_archived is true."
         ),
         "inputSchema": {
@@ -487,6 +492,7 @@ TOOLS: list[dict[str, Any]] = [
                 "include_archived": {"type": "boolean"},
                 "folder_id": {"type": "integer"},
                 "folder": {"type": "string"},
+                "last_editor": {"type": "string"},
                 "limit": {"type": "integer"},
             },
             "required": ["since"],
@@ -497,7 +503,32 @@ TOOLS: list[dict[str, Any]] = [
         "name": "get_page",
         "description": (
             "Read one vault page, including backlinks, former titles, and url. "
-            "Pass page_id, title, or slug. A former title still resolves after a rename."
+            "Pass page_id, title, or slug. A former title still resolves after a rename. "
+            "heading returns that one markdown section (a duplicate heading is an error). "
+            "tail_lines returns the last N lines, after heading when both are set. "
+            "revisions, links, and backlinks default to true. Set one to false to omit it. The body is still included."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "page_id": {"type": "integer"},
+                "title": {"type": "string"},
+                "slug": {"type": "string"},
+                "heading": {"type": "string"},
+                "tail_lines": {"type": "integer"},
+                "revisions": {"type": "boolean"},
+                "links": {"type": "boolean"},
+                "backlinks": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_page_meta",
+        "description": (
+            "Version, updated_at, title, folder path, url, and last_editor for one vault page. "
+            "The body is not returned. Pass page_id, title, or slug. "
+            "Pages do not store an owner bot. last_editor is the token or user that last wrote the page."
         ),
         "inputSchema": {
             "type": "object",
@@ -511,13 +542,21 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "read_page",
-        "description": "Alias of get_page. Read one vault page by page_id, title, or slug, including former titles and url.",
+        "description": (
+            "Alias of get_page. Read one vault page by page_id, title, or slug, including former titles and url. "
+            "heading, tail_lines, revisions, links, and backlinks match get_page."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "page_id": {"type": "integer"},
                 "title": {"type": "string"},
                 "slug": {"type": "string"},
+                "heading": {"type": "string"},
+                "tail_lines": {"type": "integer"},
+                "revisions": {"type": "boolean"},
+                "links": {"type": "boolean"},
+                "backlinks": {"type": "boolean"},
             },
             "additionalProperties": False,
         },
@@ -543,7 +582,8 @@ TOOLS: list[dict[str, Any]] = [
             "To prepend or edit one heading, use patch_page. "
             "Optional expected_updated_at or expected_version must match the page you read. "
             "A mismatch is a stale_write error with the current version and updated_at, and the page is not overwritten. "
-            "Omit both to replace the page as before. "
+            "Omit both to replace the page as before, except page 91 (Vault Changelog), which is append-only: "
+            "write_page on that page is refused unless expected_version is set. append_page and patch_page are not refused. "
             "Body is Markdown; use [[wikilinks]]. folder_id or folder (a path like Travel/2026, or a unique folder name) places it. "
             "folder_id null, or folder \"root\", is the root. Omitting both leaves the folder unchanged on update. "
             "The result includes url and version. A page created at the root may include suggested_folder."
@@ -570,7 +610,17 @@ TOOLS: list[dict[str, Any]] = [
             "Add text to a vault page without replacing the rest of the body. "
             "Use this for logs and changelogs when several bots write the same page. "
             "The insert is locked on the server, so another append is not dropped, and a revision is saved like any other edit. "
-            "under_heading inserts at the end of that markdown section. Omit it to add the text at the end of the page. "
+            "under_heading inserts in that markdown section. A heading that appears more than once is an error and writes nothing. "
+            "under_subheading inserts under that heading inside under_heading, including a ### subheading. "
+            "Omit under_heading to add the text at the end of the page. "
+            "position is end (default) or top (also prepend or start) for the text inside the section. "
+            "create_heading true creates a missing under_heading. A YYYY-MM-DD heading is inserted newest-first after the page intro "
+            "and existing headings are not moved. Any other new heading is added at the end of the page as a level-2 heading. "
+            "create_heading also creates a missing under_subheading at the end of that section, one level deeper. "
+            "dedupe true skips a line that is already present under that heading and reports skipped. "
+            "A literal backslash followed by n outside a code span is rejected. Send a real newline. "
+            "allow_escaped_newlines true keeps those two characters. Existing page text is not rewritten. "
+            "return_body false returns id, version, url, and the snippet instead of the page body. "
             "Identify the page with page_id. Requires pages:write. The result includes url and version."
         ),
         "inputSchema": {
@@ -579,8 +629,36 @@ TOOLS: list[dict[str, Any]] = [
                 "page_id": {"type": "integer"},
                 "text": {"type": "string"},
                 "under_heading": {"type": "string"},
+                "under_subheading": {"type": "string"},
+                "position": {"type": "string"},
+                "create_heading": {"type": "boolean"},
+                "dedupe": {"type": "boolean"},
+                "return_body": {"type": "boolean"},
+                "allow_escaped_newlines": {"type": "boolean"},
             },
             "required": ["page_id", "text"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "changelog_add",
+        "description": (
+            "Add one line to the Vault Changelog (page 91) under today's date heading in the dashboard timezone. "
+            "The line is \"- YYYY-MM-DD · <bot> · <folder> · <text>\". "
+            "Today's heading is created newest-first after the intro when it is missing. Existing headings are not moved. "
+            "The same line is not added twice. return_body defaults to false, so the full page is not echoed. "
+            "Pass return_body true to include it. page_id overrides 91."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bot": {"type": "string"},
+                "folder": {"type": "string"},
+                "text": {"type": "string"},
+                "page_id": {"type": "integer"},
+                "return_body": {"type": "boolean"},
+            },
+            "required": ["bot", "folder", "text"],
             "additionalProperties": False,
         },
     },
@@ -590,13 +668,18 @@ TOOLS: list[dict[str, Any]] = [
             "Change a vault page without sending the whole body, and save a revision so history and diff still work. "
             "mode is append, prepend, replace_section, insert_section, or replace. "
             "heading is the markdown heading text for the section modes (a leading # is optional). "
-            "position is start or end and applies to insert_section (default end, under the heading). "
+            "position is end (default), start, top, or prepend, and applies to insert_section. "
             "mode replace changes the body only, under the same row lock as append_page, so a concurrent edit is not lost. "
             "find is required. replace may be an empty string to delete the match. regex defaults to false (literal). "
             "occurrence is all (default), first, or a 1-based index. expect_count fails with no write when the match count differs. "
             "heading limits replace to one markdown section. expected_version must match the page you read or the call returns stale_write and writes nothing. "
             "Zero matches is an error and writes nothing. The result includes the match count, version, and a short snippet per change. "
-            "To add a table row, find the anchor row and replace it with that row plus the new row, for example find '| a | 1 |' and replace with '| a | 1 |\\n| b | 2 |'. "
+            "A literal backslash followed by n in text or replace, outside a code span, is rejected. Send a real newline. "
+            "allow_escaped_newlines true keeps those two characters. Existing page text is not scanned for this. "
+            "When the intro has an Updated date line before the first heading, a section patch sets that date to today. "
+            "An unscoped replace does not change that line. return_body false omits the page body and returns id, version, url, and the snippet. "
+            "A save can include lint for a date or number containing \" ind\", or a wikilink whose id is null. Lint does not rewrite the page. "
+            "To add a table row, find the anchor row and replace it with that row, a real newline, and the new row. "
             "Identify the page with page_id, title, or slug. For a log or changelog line, use append_page instead. The result includes url."
         ),
         "inputSchema": {
@@ -615,6 +698,8 @@ TOOLS: list[dict[str, Any]] = [
                 "occurrence": {"type": ["string", "integer"]},
                 "expect_count": {"type": "integer"},
                 "expected_version": {"type": "integer"},
+                "return_body": {"type": "boolean"},
+                "allow_escaped_newlines": {"type": "boolean"},
             },
             "required": ["mode"],
             "additionalProperties": False,
@@ -2838,6 +2923,8 @@ def _page_list_query(args: dict[str, Any], since_key: str) -> str:
     since = args.get(since_key)
     if isinstance(since, str) and since.strip() != "":
         query["updated_since"] = since
+    if isinstance(args.get("last_editor"), str) and args["last_editor"].strip() != "":
+        query["last_editor"] = args["last_editor"].strip()
     if args.get("limit") is not None:
         query["limit"] = int(args["limit"])
     return ("?" + urlencode(query)) if query else ""
@@ -2856,15 +2943,33 @@ def _folder_query(args: dict[str, Any]) -> str:
     return ("?" + urlencode(query)) if query else ""
 
 
+def _read_page_query(args: dict[str, Any], *, identity: bool) -> dict[str, Any]:
+    query: dict[str, Any] = {}
+    if identity:
+        if isinstance(args.get("title"), str) and args["title"].strip() != "":
+            query["title"] = args["title"]
+        if isinstance(args.get("slug"), str) and args["slug"].strip() != "":
+            query["slug"] = args["slug"]
+    if isinstance(args.get("heading"), str) and args["heading"].strip() != "":
+        query["heading"] = args["heading"]
+    if "tail_lines" in args and args["tail_lines"] not in (None, ""):
+        count = args["tail_lines"]
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1 or count > 500:
+            raise ValueError("tail_lines must be a line count from 1 to 500.")
+        query["tail"] = count
+    for key in ("revisions", "links", "backlinks"):
+        if key in args:
+            query[key] = "true" if _strict_bool(args[key], key) else "false"
+    return query
+
+
 def _read_page(args: dict[str, Any]) -> tuple[str, str, None]:
     if args.get("page_id") not in (None, ""):
-        return "GET", f"/api/v1/pages/{int(args['page_id'])}", None
-    query: dict[str, Any] = {}
-    if isinstance(args.get("title"), str) and args["title"].strip() != "":
-        query["title"] = args["title"]
-    if isinstance(args.get("slug"), str) and args["slug"].strip() != "":
-        query["slug"] = args["slug"]
-    if not query:
+        query = _read_page_query(args, identity=False)
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", f"/api/v1/pages/{int(args['page_id'])}{suffix}", None
+    query = _read_page_query(args, identity=True)
+    if "title" not in query and "slug" not in query:
         raise ValueError("page_id, title, or slug is required.")
     return "GET", "/api/v1/pages/lookup?" + urlencode(query), None
 
@@ -2900,7 +3005,14 @@ def _patch_body(args: dict[str, Any]) -> dict[str, Any]:
         body["position"] = args["position"]
     if mode in ("replace_section", "insert_section") and "heading" not in body:
         raise ValueError("heading is required for replace_section and insert_section.")
+    _copy_page_flags(args, body)
     return body
+
+
+def _copy_page_flags(args: dict[str, Any], body: dict[str, Any]) -> None:
+    for key in ("return_body", "allow_escaped_newlines"):
+        if key in args:
+            body[key] = _strict_bool(args[key], key)
 
 
 def _strict_bool(value: Any, field: str) -> bool:
@@ -2937,6 +3049,7 @@ def _replace_fields(args: dict[str, Any], body: dict[str, Any]) -> dict[str, Any
         if isinstance(version, bool) or not isinstance(version, int) or version < 1:
             raise ValueError("expected_version must be a positive integer.")
         body["expected_version"] = version
+    _copy_page_flags(args, body)
     return body
 
 
@@ -3239,6 +3352,20 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         return "GET", "/api/v1/pages" + _page_list_query(listed, since_key="updated_since"), None
     if name in ("get_page", "read_page"):
         return _read_page(args)
+    if name == "get_page_meta":
+        query: dict[str, Any] = {}
+        if args.get("page_id") not in (None, ""):
+            page_id = args["page_id"]
+            if isinstance(page_id, bool) or not isinstance(page_id, int) or page_id < 1:
+                raise ValueError("page_id must be a positive id.")
+            query["page_id"] = page_id
+        if isinstance(args.get("title"), str) and args["title"].strip() != "":
+            query["title"] = args["title"]
+        if isinstance(args.get("slug"), str) and args["slug"].strip() != "":
+            query["slug"] = args["slug"]
+        if not query:
+            raise ValueError("page_id, title, or slug is required.")
+        return "GET", "/api/v1/pages/meta?" + urlencode(query), None
     if name == "page_version_diff":
         return "GET", f"/api/v1/pages/{int(args['page_id'])}/revisions/{int(args['version'])}", None
     if name == "write_page":
@@ -3263,7 +3390,37 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
             if not isinstance(heading, str) or heading.strip() == "":
                 raise ValueError("under_heading must be the markdown heading text.")
             body["under_heading"] = heading.strip()
+        if "under_subheading" in args:
+            sub = args["under_subheading"]
+            if not isinstance(sub, str) or sub.strip() == "":
+                raise ValueError("under_subheading must be the markdown heading text.")
+            body["under_subheading"] = sub.strip()
+        if isinstance(args.get("position"), str) and args["position"].strip() != "":
+            body["position"] = args["position"].strip()
+        _copy_page_flags(args, body)
+        for key in ("create_heading", "dedupe"):
+            if key in args:
+                body[key] = _strict_bool(args[key], key)
         return "POST", "/api/v1/pages/append", body
+    if name == "changelog_add":
+        bot = args.get("bot")
+        folder = args.get("folder")
+        text = args.get("text")
+        if not isinstance(bot, str) or bot.strip() == "":
+            raise ValueError("bot is required.")
+        if not isinstance(folder, str) or folder.strip() == "":
+            raise ValueError("folder is required.")
+        if not isinstance(text, str) or text.strip() == "":
+            raise ValueError("text is required.")
+        body = {"bot": bot.strip(), "folder": folder.strip(), "text": text.strip()}
+        if args.get("page_id") not in (None, ""):
+            page_id = args["page_id"]
+            if isinstance(page_id, bool) or not isinstance(page_id, int) or page_id < 1:
+                raise ValueError("page_id must be a positive id.")
+            body["page_id"] = page_id
+        if "return_body" in args:
+            body["return_body"] = _strict_bool(args["return_body"], "return_body")
+        return "POST", "/api/v1/pages/changelog", body
     if name == "patch_page":
         return "POST", "/api/v1/pages/patch", _patch_body(args)
     if name == "vault_find_replace":
@@ -3882,6 +4039,16 @@ def _result(text: str, is_error: bool = False) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
+class RateDecision:
+    """One sliding-window check. retry_after is seconds until a slot frees."""
+
+    def __init__(self, allowed: bool, retry_after: int, remaining: int, limit: int) -> None:
+        self.allowed = allowed
+        self.retry_after = retry_after
+        self.remaining = remaining
+        self.limit = limit
+
+
 class RequestLimiter:
     """Sliding window of tool calls, keyed by a hash of the bearer token.
 
@@ -3894,17 +4061,19 @@ class RequestLimiter:
         self._lock = threading.Lock()
         self._hits: dict[str, list[float]] = {}
 
-    def allow(self, authorization: str, now: float | None = None) -> bool:
+    def allow(self, authorization: str, now: float | None = None) -> RateDecision:
         key = hashlib.sha256(authorization.encode("utf-8")).hexdigest()
         moment = time.monotonic() if now is None else now
         with self._lock:
             hits = [stamp for stamp in self._hits.get(key, []) if moment - stamp < self.window]
             if len(hits) >= self.limit:
                 self._hits[key] = hits
-                return False
+                oldest = hits[0] if hits else moment
+                retry_after = max(1, math.ceil(self.window - (moment - oldest)))
+                return RateDecision(False, int(retry_after), 0, self.limit)
             hits.append(moment)
             self._hits[key] = hits
-            return True
+            return RateDecision(True, 0, self.limit - len(hits), self.limit)
 
 
 # Same areas as PHP Scope::AREAS. The discovery document is served here so a
@@ -4288,8 +4457,15 @@ def handle_message(
         if presented_bearer(header) is None or header is None:
             return reply(error={"code": -32001, "message": "Authorization: Bearer is required."}, http_status=401)
         gate = limiter if limiter is not None else _PROCESS_LIMITER
-        if not gate.allow(header):
-            return reply(error={"code": -32029, "message": "Rate limit: 60 requests per minute for this token."})
+        decision = gate.allow(header)
+        if not decision.allowed:
+            blocked = reply(error={
+                "code": -32029,
+                "message": f"Rate limit: {decision.limit} requests per minute for this token. Retry after {decision.retry_after} seconds.",
+                "data": {"retry_after": decision.retry_after, "limit": decision.limit},
+            })
+            blocked.retry_after = decision.retry_after
+            return blocked
         denied = reject_unless_accepted(header, fetch, reply)
         if denied is not None:
             return denied
@@ -4298,12 +4474,16 @@ def handle_message(
         try:
             http_method, path, body = resolve(name, params.get("arguments") or {})
         except (KeyError, TypeError, ValueError) as exc:
-            return reply(_result(str(exc), is_error=True))
+            failed = reply(_result(str(exc), is_error=True))
+            failed["result"]["rate_limit"] = {"limit": decision.limit, "remaining": decision.remaining}
+            return failed
         status, payload = fetch(http_method, path, body, header, name)
         text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
         # PHP 401 is an auth failure. Claude's connector looks for HTTP 401,
         # not a JSON-RPC error inside HTTP 200.
-        return reply(_result(text, is_error=status >= 400), http_status=401 if status == 401 else 200)
+        result = _result(text, is_error=status >= 400)
+        result["rate_limit"] = {"limit": decision.limit, "remaining": decision.remaining}
+        return reply(result, http_status=401 if status == 401 else 200)
 
     denied = reject_unless_accepted(authorization, fetch, reply)
     if denied is not None:
@@ -4455,7 +4635,14 @@ def make_handler(
                 if isinstance(message, list):
                     replies = [r for item in message if isinstance(item, dict) and (r := handle_message(item, auth, fetch, gate)) is not None]
                     status = 401 if any(getattr(item, "http_status", 200) == 401 for item in replies) else 200
-                    self._send(status, replies, auth_headers() if status == 401 else None)
+                    headers = auth_headers() if status == 401 else {}
+                    for item in replies:
+                        retry_after = getattr(item, "retry_after", None)
+                        if retry_after:
+                            headers = dict(headers)
+                            headers["Retry-After"] = str(int(retry_after))
+                            break
+                    self._send(status, replies, headers or None)
                     return
                 if not isinstance(message, dict):
                     self._send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}})
@@ -4465,7 +4652,12 @@ def make_handler(
                     self._send(202, None)
                     return
                 status = getattr(reply, "http_status", 200)
-                self._send(status, reply, auth_headers() if status == 401 else None)
+                headers = auth_headers() if status == 401 else {}
+                retry_after = getattr(reply, "retry_after", None)
+                if retry_after:
+                    headers = dict(headers)
+                    headers["Retry-After"] = str(int(retry_after))
+                self._send(status, reply, headers or None)
             finally:
                 _TRANSPORT.reset(token)
 

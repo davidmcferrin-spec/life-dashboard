@@ -586,10 +586,16 @@ def test_rate_limit_stops_the_next_call_without_fetching():
             limiter,
         )
 
-    assert call(1, auth)["result"]["isError"] is False
-    assert call(2, auth)["result"]["isError"] is False
+    first = call(1, auth)
+    assert first["result"]["isError"] is False
+    assert first["result"]["rate_limit"] == {"limit": 2, "remaining": 1}
+    second = call(2, auth)
+    assert second["result"]["isError"] is False
+    assert second["result"]["rate_limit"]["remaining"] == 0
     blocked = call(3, auth)
     assert blocked["error"]["code"] == -32029
+    assert blocked["error"]["data"]["retry_after"] >= 1
+    assert "Retry after" in blocked["error"]["message"]
     assert_no_tool_names(blocked)
     # Each allowed call checks the token, then performs the tool. The blocked call does neither.
     assert calls["n"] == 4

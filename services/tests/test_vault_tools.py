@@ -17,6 +17,8 @@ VAULT_TOOLS = (
     "unarchive_page",
     "list_folder_contents",
     "list_changed_pages",
+    "get_page_meta",
+    "changelog_add",
 )
 
 
@@ -137,10 +139,17 @@ def test_vault_tools_are_advertised_and_resolve():
     assert path.startswith("/api/v1/pages/folders/contents?")
     assert "Home" in path
     assert body is None
-    method, path, body = resolve("list_changed_pages", {"since": "2026-11-01", "include_archived": True})
+    method, path, body = resolve("get_page_meta", {"slug": "vault-changelog"})
+    assert method == "GET"
+    assert "slug=vault-changelog" in path
+    assert path.startswith("/api/v1/pages/meta?")
+    method, path, body = resolve("changelog_add", {"bot": "Ada", "folder": "Vault", "text": "note", "page_id": 91})
+    assert (method, path, body) == ("POST", "/api/v1/pages/changelog", {"bot": "Ada", "folder": "Vault", "text": "note", "page_id": 91})
+    method, path, body = resolve("list_changed_pages", {"since": "2026-11-01", "include_archived": True, "last_editor": "Ada"})
     assert method == "GET"
     assert "updated_since=2026-11-01" in path
     assert "include_archived=true" in path
+    assert "last_editor=Ada" in path
     assert body is None
     method, path, body = resolve("search_pages", {"q": "Home IPTV", "folder": "Health", "updated_since": "2026-11-01"})
     assert "q=Home" in path or "q=Home+IPTV" in path or "Home" in path
