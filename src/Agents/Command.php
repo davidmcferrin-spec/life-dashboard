@@ -242,50 +242,128 @@ final class Command
         return $base === 'php' || preg_match('/^php[0-9.]+$/', $base) === 1;
     }
 
-    public static function killGroup(int $pgid): void
+    /**
+     * SIGTERM, then SIGKILL only if the group is still there.
+     * The pause is the time the worker has to exit.
+     *
+     * @param null|callable(int, int): bool $signal
+     * @param null|callable(int): bool $alive
+     * @param null|callable(): void $pause
+     */
+    public static function killGroup(int $pgid, ?callable $signal = null, ?callable $alive = null, ?callable $pause = null): void
     {
         if ($pgid <= 1) {
             return;
         }
-        if (function_exists('posix_kill')) {
-            @posix_kill(-$pgid, 15);
-            @posix_kill(-$pgid, 9);
+        $signal ??= self::signalGroup(...);
+        $alive ??= self::groupAlive(...);
+        $pause ??= static function (): void {
+            sleep(3);
+        };
+        $signal($pgid, 15);
+        if (!$alive($pgid)) {
+            return;
+        }
+        $pause();
+        if ($alive($pgid)) {
+            $signal($pgid, 9);
+        }
+    }
 
-            return;
+    /**
+     * Field 22 of /proc/pid/stat is starttime. The comm field can contain spaces.
+     */
+    public static function procStart(string $stat): int
+    {
+        $end = strrpos($stat, ')');
+        if ($end === false) {
+            return 0;
         }
-        if (!is_executable('/bin/kill')) {
-            return;
+        $rest = preg_split('/\s+/', trim(substr($stat, $end + 1)));
+        if (!is_array($rest) || !isset($rest[19]) || preg_match('/^[0-9]+$/', (string) $rest[19]) !== 1) {
+            return 0;
         }
-        foreach (['-TERM', '-KILL'] as $signal) {
-            $proc = @proc_open(['/bin/kill', $signal, '-' . $pgid], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-            if (is_resource($proc)) {
-                proc_close($proc);
+
+        return (int) $rest[19];
+    }
+
+    /**
+     * @return array{cmdline: string, start: int}|null
+     */
+    public static function readProc(int $pid): ?array
+    {
+        if ($pid <= 1) {
+            return null;
+        }
+        $stat = @file_get_contents('/proc/' . $pid . '/stat');
+        $cmd = @file_get_contents('/proc/' . $pid . '/cmdline');
+        if (!is_string($stat) || !is_string($cmd) || $cmd === '') {
+            return null;
+        }
+        $start = self::procStart($stat);
+        if ($start < 1) {
+            return null;
+        }
+
+        return ['cmdline' => $cmd, 'start' => $start];
+    }
+
+    /**
+     * True only when this pid is still the worker started for this job.
+     * A recycled pid keeps the same number and a new start time.
+     *
+     * @param null|callable(int): array{cmdline: string, start: int}|null $read
+     */
+    public static function workerMatches(int $pid, int $jobId, int $start, ?callable $read = null): bool
+    {
+        if ($pid <= 1 || $jobId < 1 || $start < 1) {
+            return false;
+        }
+        $read ??= self::readProc(...);
+        $info = $read($pid);
+        if (!is_array($info) || (int) ($info['start'] ?? 0) !== $start) {
+            return false;
+        }
+        $parts = explode("\0", (string) ($info['cmdline'] ?? ''));
+        $script = false;
+        $job = false;
+        foreach ($parts as $part) {
+            if ($part === '') {
+                continue;
+            }
+            if (basename($part) === 'opencode-worker.php') {
+                $script = true;
+            }
+            if ($part === (string) $jobId) {
+                $job = true;
             }
         }
+
+        return $script && $job;
     }
 
     /**
      * Fork a CLI worker and return as soon as it has a process group.
      * The request must not wait for OpenCode.
      *
-     * @return array{pid: int, pgid: int}
+     * @return array{pid: int, pgid: int, proc_start: int}
      */
-    public static function detach(int $userId, int $jobId): array
+    public static function detach(int $userId, int $jobId, ?string $worker = null): array
     {
         if ($userId < 1 || $jobId < 1) {
             throw new \RuntimeException('Could not start the OpenCode worker.');
         }
         $php = self::cliBinary();
-        $worker = ROOT_DIR . '/scripts/opencode-worker.php';
-        if (!is_file($worker)) {
+        $worker ??= ROOT_DIR . '/scripts/opencode-worker.php';
+        if (basename($worker) !== 'opencode-worker.php' || str_contains($worker, "\0") || !is_file($worker)) {
             throw new \RuntimeException('Could not start the OpenCode worker.');
         }
         $pidFile = tempnam(sys_get_temp_dir(), 'ldoc');
         if ($pidFile === false) {
             throw new \RuntimeException('Could not start the OpenCode worker.');
         }
+        // php -r parses the next argument as code. A <?php opener is a syntax error.
         $launcher = <<<'PHP'
-<?php
 $file = $argv[1] ?? '';
 $php = $argv[2] ?? '';
 $script = $argv[3] ?? '';
@@ -317,7 +395,7 @@ PHP;
         while (microtime(true) < $deadline) {
             $raw = @file_get_contents($pidFile);
             if (is_string($raw) && preg_match('/^(\d+)\s+(\d+)/', $raw, $match) === 1) {
-                $found = ['pid' => (int) $match[1], 'pgid' => (int) $match[2]];
+                $found = ['pid' => (int) $match[1], 'pgid' => (int) $match[2], 'proc_start' => 0];
                 break;
             }
             usleep(20000);
@@ -326,8 +404,57 @@ PHP;
         if ($found === null || $found['pid'] <= 1 || $found['pgid'] <= 1) {
             throw new \RuntimeException('Could not start the OpenCode worker.');
         }
+        $startDeadline = microtime(true) + 1.0;
+        while (microtime(true) < $startDeadline) {
+            $info = self::readProc($found['pid']);
+            if ($info !== null) {
+                $found['proc_start'] = $info['start'];
+                break;
+            }
+            usleep(20000);
+        }
+        if ($found['proc_start'] < 1) {
+            self::signalGroup($found['pgid'], 9);
+            throw new \RuntimeException('Could not start the OpenCode worker.');
+        }
 
         return $found;
+    }
+
+    private static function signalGroup(int $pgid, int $signal): bool
+    {
+        if (function_exists('posix_kill')) {
+            return posix_kill(-$pgid, $signal);
+        }
+        if (!is_executable('/bin/kill')) {
+            return false;
+        }
+        $name = $signal === 9 ? '-KILL' : '-TERM';
+        $proc = proc_open(['/bin/kill', $name, '-' . $pgid], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        if (!is_resource($proc)) {
+            return false;
+        }
+
+        return proc_close($proc) === 0;
+    }
+
+    private static function groupAlive(int $pgid): bool
+    {
+        if ($pgid <= 1) {
+            return false;
+        }
+        if (function_exists('posix_kill')) {
+            return posix_kill(-$pgid, 0);
+        }
+        if (!is_executable('/bin/kill')) {
+            return false;
+        }
+        $proc = proc_open(['/bin/kill', '-0', '-' . $pgid], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        if (!is_resource($proc)) {
+            return false;
+        }
+
+        return proc_close($proc) === 0;
     }
 
     private static function allowedEnv(string $key, string $value): bool

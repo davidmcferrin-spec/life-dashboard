@@ -38,10 +38,11 @@ final class OpenCodeJobs
     /**
      * @param array{binary: string, model: string, port: int, concurrency: int, password: string, repos?: list<array{name: string, path: string}>}|callable(): array{binary: string, model: string, port: int, concurrency: int, password: string, repos?: list<array{name: string, path: string}>} $config
      * @param null|callable(string, list<string>, int, array<string, string>): array{code: int, out: string, err: string, running?: bool, record?: array<string, mixed>, summary?: string, diff?: string} $runner
-     * @param null|callable(int, int, array<string, mixed>): array{pid: int, pgid: int} $spawner
+     * @param null|callable(int, int, array<string, mixed>): array{pid: int, pgid: int, proc_start: int} $spawner
      * @param null|callable(int): void $killer
      * @param null|callable(string): string $resolve
      * @param null|callable(array<string, mixed>): array{record: array<string, mixed>, summary: string, diff: string}|null $preflight
+     * @param null|callable(int, int, int): bool $identity
      */
     public function __construct(
         private readonly AgentLedger $ledger,
@@ -52,6 +53,7 @@ final class OpenCodeJobs
         private readonly mixed $killer = null,
         private readonly mixed $resolve = null,
         private readonly mixed $preflight = null,
+        private readonly mixed $identity = null,
     ) {}
 
     /**
@@ -380,14 +382,15 @@ final class OpenCodeJobs
             return;
         }
         $this->ledger->saveJob($userId, (int) $job['id'], [
-            'pid'  => $proc['pid'],
-            'pgid' => $proc['pgid'],
+            'pid'        => $proc['pid'],
+            'pgid'       => $proc['pgid'],
+            'proc_start' => $proc['proc_start'],
         ]);
     }
 
     /**
      * @param array<string, mixed> $plan
-     * @return array{pid: int, pgid: int}
+     * @return array{pid: int, pgid: int, proc_start: int}
      */
     private function spawn(int $userId, int $jobId, array $plan): array
     {
@@ -398,11 +401,12 @@ final class OpenCodeJobs
         }
         $pid = (int) ($proc['pid'] ?? 0);
         $pgid = (int) ($proc['pgid'] ?? 0);
-        if ($pid <= 1 || $pgid <= 1) {
+        $start = (int) ($proc['proc_start'] ?? 0);
+        if ($pid <= 1 || $pgid <= 1 || $start < 1) {
             throw new \RuntimeException('Could not start the OpenCode worker.');
         }
 
-        return ['pid' => $pid, 'pgid' => $pgid];
+        return ['pid' => $pid, 'pgid' => $pgid, 'proc_start' => $start];
     }
 
     /**
@@ -534,9 +538,10 @@ final class OpenCodeJobs
         $preflightBefore = $this->preflightBefore();
         foreach ($this->ledger->listStale($codeBefore, $preflightBefore) as $job) {
             $pgid = (int) ($job['pgid'] ?? 0);
-            if ($pgid > 1) {
-                $this->killGroup($pgid);
+            if ($pgid <= 1 || !$this->sameWorker($job)) {
+                continue;
             }
+            $this->killGroup($pgid);
         }
         $failed = $this->ledger->failStale(0, $codeBefore, self::STALE_ERROR, $preflightBefore);
         if ($failed === []) {
@@ -565,6 +570,21 @@ final class OpenCodeJobs
                 'external_id' => 'job-' . (int) $job['id'],
             ]);
         }
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     */
+    private function sameWorker(array $job): bool
+    {
+        $pid = (int) ($job['pid'] ?? 0);
+        $id = (int) ($job['id'] ?? 0);
+        $start = (int) ($job['proc_start'] ?? 0);
+        if ($this->identity !== null) {
+            return (bool) ($this->identity)($pid, $id, $start);
+        }
+
+        return Command::workerMatches($pid, $id, $start);
     }
 
     private function killGroup(int $pgid): void

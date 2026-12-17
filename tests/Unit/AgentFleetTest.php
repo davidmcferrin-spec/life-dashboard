@@ -301,7 +301,7 @@ final class AgentFleetTest extends TestCase
         ]);
         $listed = $jobs->list(1, 10);
         self::assertSame(0, $calls);
-        self::assertContains(4242, $this->killed);
+        self::assertSame([], $this->killed);
         self::assertSame('failed', $jobs->get(1, $stale['id'])['status']);
         self::assertSame(124, $jobs->get(1, $stale['id'])['exit_code']);
         self::assertSame(OpenCodeJobs::STALE_ERROR, $jobs->get(1, $stale['id'])['error']);
@@ -662,6 +662,119 @@ final class AgentFleetTest extends TestCase
         Command::cliBinary(['/usr/sbin/php-fpm8.3'], static fn (): bool => true);
     }
 
+    public function testDetachRunsAWorkerScript(): void
+    {
+        $dir = sys_get_temp_dir() . '/ld-worker-' . bin2hex(random_bytes(4));
+        if (!mkdir($dir) && !is_dir($dir)) {
+            self::fail('Could not create the worker directory.');
+        }
+        $marker = $dir . '/ran';
+        $script = $dir . '/opencode-worker.php';
+        file_put_contents($script, "<?php\nfile_put_contents(" . var_export($marker, true) . ", 'ran');\nsleep(8);\n");
+        $proc = null;
+        try {
+            $proc = Command::detach(3, 9, $script);
+            $deadline = microtime(true) + 2;
+            $body = '';
+            while (microtime(true) < $deadline) {
+                $raw = @file_get_contents($marker);
+                if (is_string($raw) && $raw !== '') {
+                    $body = $raw;
+                    break;
+                }
+                usleep(20000);
+            }
+            self::assertSame('ran', $body);
+            self::assertGreaterThan(1, $proc['pid']);
+            self::assertGreaterThan(1, $proc['pgid']);
+            self::assertGreaterThan(0, $proc['proc_start']);
+            self::assertTrue(Command::workerMatches($proc['pid'], 9, $proc['proc_start']));
+            self::assertFalse(Command::workerMatches($proc['pid'], 8, $proc['proc_start']));
+            self::assertFalse(Command::workerMatches($proc['pid'], 9, $proc['proc_start'] + 1));
+        } finally {
+            if (is_array($proc) && function_exists('posix_kill')) {
+                posix_kill(-((int) $proc['pgid']), 9);
+                posix_kill((int) $proc['pid'], 9);
+            }
+            @unlink($marker);
+            @unlink($script);
+            @rmdir($dir);
+        }
+    }
+
+    public function testStaleSweepSkipsAMismatchedProcessAndKillsAMatch(): void
+    {
+        $ledger = new MemoryAgentLedger();
+        $signals = [];
+        $jobs = $this->make($ledger, static fn (): array => ['code' => 0, 'out' => '', 'err' => ''], 1, null, function (int $pgid) use (&$signals): void {
+            $signals[] = $pgid;
+        }, static fn (int $pid, int $jobId, int $start): bool => $pid === 80 && $jobId > 0 && $start === 55555);
+        $cutoff = time() - OpenCodeJobs::TIMEOUT - OpenCodeJobs::GRACE;
+        $mismatch = $ledger->insertJob(1, [
+            'kind' => 'code', 'title' => 'Other', 'prompt' => 'old', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+            'started_at' => gmdate('Y-m-d H:i:s', $cutoff - 5),
+            'pid' => 81, 'pgid' => 9001, 'proc_start' => 1,
+        ]);
+        $match = $ledger->insertJob(1, [
+            'kind' => 'code', 'title' => 'Mine', 'prompt' => 'old', 'status' => 'running',
+            'model' => 'ollama/lifedash-coder', 'provider' => 'ollama',
+            'started_at' => gmdate('Y-m-d H:i:s', $cutoff - 5),
+            'pid' => 80, 'pgid' => 9002, 'proc_start' => 55555,
+        ]);
+        $jobs->sweep(1);
+        self::assertSame([9002], $signals);
+        self::assertSame('failed', $jobs->get(1, $mismatch['id'])['status']);
+        self::assertSame(124, $jobs->get(1, $mismatch['id'])['exit_code']);
+        self::assertSame('failed', $jobs->get(1, $match['id'])['status']);
+        self::assertSame(124, $jobs->get(1, $match['id'])['exit_code']);
+    }
+
+    public function testWorkerIdentityAndKillWait(): void
+    {
+        $rest = array_fill(0, 19, '1');
+        $rest[0] = 'S';
+        $rest[19] = '55555';
+        self::assertSame(55555, Command::procStart('42 (php (worker)) ' . implode(' ', $rest)));
+        self::assertSame(0, Command::procStart('nope'));
+        $cmd = 'php' . "\0" . '/tmp/opencode-worker.php' . "\0" . '3' . "\0" . '9';
+        $read = static fn (int $pid): ?array => $pid === 50 ? ['cmdline' => $cmd, 'start' => 100] : null;
+        self::assertTrue(Command::workerMatches(50, 9, 100, $read));
+        self::assertFalse(Command::workerMatches(50, 9, 101, $read));
+        self::assertFalse(Command::workerMatches(50, 8, 100, $read));
+        self::assertFalse(Command::workerMatches(51, 9, 100, $read));
+        self::assertFalse(Command::workerMatches(50, 9, 100, static fn (): ?array => [
+            'cmdline' => 'php' . "\0" . '/tmp/other.php' . "\0" . '3' . "\0" . '9',
+            'start'   => 100,
+        ]));
+
+        $signals = [];
+        $paused = 0;
+        Command::killGroup(40, function (int $pgid, int $signal) use (&$signals): bool {
+            $signals[] = [$pgid, $signal];
+
+            return true;
+        }, static fn (): bool => false, function () use (&$paused): void {
+            $paused++;
+        });
+        self::assertSame([[40, 15]], $signals);
+        self::assertSame(0, $paused);
+
+        $signals = [];
+        Command::killGroup(41, function (int $pgid, int $signal) use (&$signals): bool {
+            $signals[] = [$pgid, $signal];
+
+            return true;
+        }, static fn (): bool => true, function () use (&$paused): void {
+            $paused++;
+        });
+        self::assertSame([[41, 15], [41, 9]], $signals);
+        self::assertSame(1, $paused);
+        Command::killGroup(2147483646, null, static fn (): bool => false, static function (): void {
+            self::fail('A dead process group should not wait for SIGKILL.');
+        });
+    }
+
     public function testPinnedBinaryRejectsAPathOutsideTheDataDir(): void
     {
         $command = new Command(static function (): array {
@@ -742,8 +855,9 @@ final class AgentFleetTest extends TestCase
      * @param callable(string, list<string>, int, array<string, string>): array{code: int, out: string, err: string} $runner
      * @param array<string, mixed>|null $config
      * @param null|callable(int): void $killer
+     * @param null|callable(int, int, int): bool $identity
      */
-    private function make(AgentLedger $ledger, callable $runner, int $cap = 1, ?array $config = null, ?callable $killer = null): OpenCodeJobs
+    private function make(AgentLedger $ledger, callable $runner, int $cap = 1, ?array $config = null, ?callable $killer = null, ?callable $identity = null): OpenCodeJobs
     {
         $this->spawned = [];
         $this->killed = [];
@@ -756,10 +870,12 @@ final class AgentFleetTest extends TestCase
             function (int $userId, int $id, array $plan): array {
                 $this->spawned[] = ['user' => $userId, 'id' => $id, 'plan' => $plan];
 
-                return ['pid' => 4100 + $id, 'pgid' => 5100 + $id];
+                return ['pid' => 4100 + $id, 'pgid' => 5100 + $id, 'proc_start' => 9000 + $id];
             },
             $killer,
             static fn (string $path): string => $path,
+            null,
+            $identity,
         );
     }
 
