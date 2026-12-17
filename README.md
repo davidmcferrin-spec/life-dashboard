@@ -310,6 +310,10 @@ opencode --version
 
 `sudo hermes` drops to the `lifedash` user. `opencode` reads `/etc/lifedash/opencode.json`. The model pull is a background oneshot (`lifedash-agent-model.service`) and does not hold setup.
 
+`lifedash-preflight` is the on-box gate before a review handoff. It checks the changed files in a detached worktree of the exact head, then, when those checks are green, runs `opencode run --agent pr-reviewer` from `/etc/lifedash/opencode-review`. That config denies every tool except `read`, `glob`, `grep`, and `list`, and it blocks `.env` files. Deploy does not copy it over `/etc/lifedash/opencode.json`. Each run writes `record.json` (`preflight.run.v1`) and `summary.md` under `/var/lib/lifedash/preflight`. One run holds the lock, at `nice -n 10`, so a CPU Ollama job does not starve the dashboard.
+
+`opencode-serve.service` listens on `127.0.0.1:4096` only. Deploy installs the unit and leaves it stopped until `/etc/lifedash/opencode-serve.env` has `OPENCODE_SERVER_PASSWORD`. Reach it with `ssh -L`. The port is not added to cloudflared or OpenTunnel. Details: [docs/deploy/opencode-preflight.md](docs/deploy/opencode-preflight.md).
+
 ### 7. Offsite backups (when you choose S3 or Dropbox)
 
 ```bash

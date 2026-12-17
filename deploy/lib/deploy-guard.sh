@@ -132,6 +132,7 @@ lifedash_install_runtime_units() {
         lifedash-hermes-gateway.service \
         lifedash-agent-model.service \
         lifedash-agent-model.timer \
+        opencode-serve.service \
         lifedash-digest.service \
         lifedash-digest.timer
     do
@@ -149,6 +150,8 @@ lifedash_install_runtime_units() {
     fi
 
     systemctl daemon-reload
+    # opencode-serve.service is copied above and left stopped. A missing
+    # password file must not fail deploy, and the port stays off the tunnel.
     systemctl enable --now lifedash-deploy.path >/dev/null
     systemctl enable --now lifedash-service.path >/dev/null
     systemctl enable --now lifedash-spotify.timer >/dev/null

@@ -99,6 +99,10 @@ case ":${basedir}:" in
     *) fail "open_basedir must allow the openclaw home" ;;
 esac
 case ":${basedir}:" in
+    *:/var/lib/lifedash/preflight:*) ;;
+    *) fail "open_basedir must allow the preflight state dir" ;;
+esac
+case ":${basedir}:" in
     *:/etc/lifedash:*) ;;
     *) fail "open_basedir must allow the agent config dir" ;;
 esac
@@ -118,6 +122,9 @@ for tunnel in "$root/deploy/bin/lifedash-cloudflared" "$root/deploy/systemd/clou
     [[ -f "$tunnel" ]] || fail "missing $tunnel"
     if grep -q '8642' "$tunnel"; then
         fail "the tunnel must not mention the Hermes port"
+    fi
+    if grep -q '4096' "$tunnel"; then
+        fail "the tunnel must not mention the OpenCode serve port"
     fi
 done
 

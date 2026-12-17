@@ -1,0 +1,379 @@
+#!/usr/bin/env bash
+# Local pre-flight gate: repo checks first, then a read-only OpenCode first-pass review.
+# Writes a JSON + Markdown bundle for the Director review handoff (Coding Rules v6).
+#
+# Usage:
+#   preflight.sh --repo PATH [--base REF] [--head REF] [--pr N] [--ci-run ID]
+#                [--reviewed-head SHA] [--changes "a; b"] [--no-review] [--allow-no-checks]
+#
+# Exit codes: 0 checks green (review ran or skipped), 1 checks failed, none ran, or a needed tool is missing,
+#             2 usage or setup error, 3 lock timeout, 4 review failed or invalid.
+set -euo pipefail
+
+STATE_DIR=${PREFLIGHT_STATE_DIR:-/var/lib/lifedash/preflight}
+LOCK_WAIT=${PREFLIGHT_LOCK_WAIT:-3600}
+OPENCODE_BIN=${PREFLIGHT_OPENCODE:-/usr/local/bin/opencode}
+REVIEW_CONFIG_DIR=${PREFLIGHT_CONFIG_DIR:-/etc/lifedash/opencode-review}
+REVIEW_MODEL=${PREFLIGHT_MODEL:-ollama/lifedash-coder}
+REVIEW_AGENT="pr-reviewer"
+REVIEW_TIMEOUT=${PREFLIGHT_REVIEW_TIMEOUT:-1800}
+DIFF_CHAR_LIMIT=${PREFLIGHT_DIFF_CHAR_LIMIT:-120000}
+CHECK_TIMEOUT=${PREFLIGHT_CHECK_TIMEOUT:-1800}
+NICE=(nice -n 10)
+
+repo="" base="" head_ref="HEAD" pr="" ci_run="" reviewed_head="" changes="" run_review=1 allow_no_checks=0
+
+usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; }
+
+need() {
+    [[ -n ${2:-} ]] || { echo "preflight: $1 needs a value" >&2; exit 2; }
+}
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --repo) need "$1" "${2:-}"; repo=$2; shift 2 ;;
+        --base) need "$1" "${2:-}"; base=$2; shift 2 ;;
+        --head) need "$1" "${2:-}"; head_ref=$2; shift 2 ;;
+        --pr) need "$1" "${2:-}"; pr=$2; shift 2 ;;
+        --ci-run) need "$1" "${2:-}"; ci_run=$2; shift 2 ;;
+        --reviewed-head) need "$1" "${2:-}"; reviewed_head=$2; shift 2 ;;
+        --changes) need "$1" "${2:-}"; changes=$2; shift 2 ;;
+        --no-review) run_review=0; shift ;;
+        --allow-no-checks) allow_no_checks=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "preflight: unknown argument $1" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+[[ -n $repo ]] || { echo "preflight: --repo is required" >&2; exit 2; }
+for tool in jq flock git; do
+    command -v "$tool" >/dev/null || { echo "preflight: $tool is required" >&2; exit 2; }
+done
+repo=$(cd "$repo" && pwd)
+git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || { echo "preflight: $repo is not a git checkout" >&2; exit 2; }
+
+if [[ -z $base ]]; then
+    for candidate in origin/main origin/master main master; do
+        if git -C "$repo" rev-parse --verify -q "$candidate^{commit}" >/dev/null; then base=$candidate; break; fi
+    done
+fi
+[[ -n $base ]] || { echo "preflight: cannot find a base branch; pass --base" >&2; exit 2; }
+
+head_sha=$(git -C "$repo" rev-parse "$head_ref^{commit}")
+merge_base=$(git -C "$repo" merge-base "$base" "$head_sha")
+repo_name=$(basename "$repo")
+started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+run_id="$(date -u +%Y%m%dT%H%M%SZ)-${repo_name}-${head_sha:0:8}"
+run_dir="$STATE_DIR/runs/$run_id"
+mkdir -p "$run_dir" "$STATE_DIR/worktrees"
+
+# One pre-flight at a time on the host, so CPU-only Ollama and test runs never
+# compete with each other or starve Life-Dashboard.
+exec 9>"$STATE_DIR/preflight.lock"
+if ! flock -w "$LOCK_WAIT" 9; then
+    echo "preflight: another pre-flight run holds $STATE_DIR/preflight.lock" >&2
+    exit 3
+fi
+
+# Checks run in a detached worktree of the exact head, so the caller's checkout
+# and any uncommitted work are left alone.
+worktree="$STATE_DIR/worktrees/$run_id"
+git -C "$repo" worktree add -q --detach "$worktree" "$head_sha"
+# Invoked by the EXIT trap, including after a failed check.
+# shellcheck disable=SC2317,SC2329
+cleanup() { git -C "$repo" worktree remove --force "$worktree" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+
+git -C "$repo" diff --no-color "$merge_base" "$head_sha" > "$run_dir/diff.patch"
+git -C "$repo" diff --no-color --stat "$merge_base" "$head_sha" > "$run_dir/diff.stat"
+git -C "$repo" diff --name-status "$merge_base" "$head_sha" > "$run_dir/changed-files.txt"
+if [[ -n $reviewed_head ]] && git -C "$repo" rev-parse --verify -q "$reviewed_head^{commit}" >/dev/null; then
+    git -C "$repo" range-diff --no-color "$merge_base" "$reviewed_head" "$head_sha" \
+        > "$run_dir/range-diff.txt" 2>/dev/null || printf 'range-diff unavailable\n' > "$run_dir/range-diff.txt"
+else
+    printf 'initial review (base %s)\n' "$merge_base" > "$run_dir/range-diff.txt"
+fi
+
+checks_json="$run_dir/checks.jsonl"
+: > "$checks_json"
+checks_failed=0
+checks_run=0
+checks_skipped=0
+
+changed() { git -C "$worktree" diff --name-only "$merge_base" "$head_sha" -- "$@" | grep -q .; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+record_check() {
+    jq -cn --arg name "$1" --arg status "$2" --argjson exit_code "$3" \
+        --argjson seconds "$4" --arg log "$5" \
+        '{name: $name, status: $status, exit_code: $exit_code, seconds: $seconds, log: $log}' >> "$checks_json"
+}
+
+run_check() {
+    local name=$1; shift
+    local log="$run_dir/check-${name//[^A-Za-z0-9_.-]/_}.log"
+    local start=$SECONDS code=0
+    checks_run=$((checks_run + 1))
+    (cd "$worktree" && timeout "$CHECK_TIMEOUT" "${NICE[@]}" "$@") > "$log" 2>&1 || code=$?
+    if [[ $code -eq 0 ]]; then
+        record_check "$name" pass 0 $((SECONDS - start)) "$log"
+    else
+        record_check "$name" fail "$code" $((SECONDS - start)) "$log"
+        checks_failed=1
+    fi
+}
+
+# A missing tool for a language the diff touches leaves the gate incomplete, not green.
+skip_check() { record_check "$1" skipped 0 0 ""; checks_skipped=1; }
+
+# Python
+if changed '*.py'; then
+    # ruff only where the repo configures it; Nex repos install from APT and do not use it.
+    if grep -qs '\[tool\.ruff' "$worktree/pyproject.toml" || [[ -f $worktree/ruff.toml || -f $worktree/.ruff.toml ]]; then
+        if have ruff; then
+            run_check ruff-check ruff check --quiet .
+            run_check ruff-format ruff format --check --quiet .
+        else
+            skip_check ruff
+        fi
+    fi
+fi
+if find "$worktree" \( -name 'test_*.py' -o -name '*_test.py' \) -not -path '*/.git/*' | grep -q .; then
+    if [[ -d $worktree/test && ! -d $worktree/tests ]] && grep -qs 'unittest' "$worktree/Makefile"; then
+        run_check python-unittest env PYTHONPATH=worker python3 -m unittest discover -s test -p 'test_*.py'
+    elif python3 -c 'import pytest' 2>/dev/null; then
+        run_check pytest python3 -m pytest -q
+    else
+        skip_check pytest
+    fi
+fi
+
+# PHP
+if changed '*.php'; then
+    if have php; then
+        # shellcheck disable=SC2016
+        run_check php-lint bash -c 'rc=0; while IFS= read -r -d "" f; do php -l "$f" >/dev/null || rc=1; done < <(find . \( -path ./vendor -o -path ./node_modules \) -prune -o -name "*.php" -print0); exit $rc'
+    else
+        skip_check php-lint
+    fi
+    if [[ -x $worktree/vendor/bin/pint ]]; then
+        run_check pint vendor/bin/pint --test
+    fi
+    if [[ -x $worktree/vendor/bin/phpunit ]]; then
+        run_check phpunit vendor/bin/phpunit
+    elif [[ -f $worktree/tests/run.php ]]; then
+        run_check php-tests php tests/run.php
+    elif compgen -G "$worktree/test/test_*.php" >/dev/null; then
+        # shellcheck disable=SC2016
+        run_check php-tests bash -c 'for f in test/test_*.php; do php "$f" || exit 1; done'
+    fi
+fi
+
+# JavaScript
+if changed '*.js' '*.cjs' '*.mjs'; then
+    if have node; then
+        # shellcheck disable=SC2016
+        run_check node-check bash -c 'rc=0; while IFS= read -r -d "" f; do case "$f" in *.bundle.js|*.min.js) continue;; esac; node --check "$f" || rc=1; done < <(find . \( -path ./node_modules -o -path ./vendor -o -path ./.git \) -prune -o \( -name "*.js" -o -name "*.cjs" -o -name "*.mjs" \) -print0); exit $rc'
+        if compgen -G "$worktree/tests/js/*.cjs" >/dev/null; then
+            run_check node-test bash -c 'node --test tests/js/*.cjs'
+        fi
+    else
+        skip_check node-check
+    fi
+fi
+
+# Shell
+if changed '*.sh'; then
+    # shellcheck disable=SC2016
+    run_check bash-syntax bash -c 'rc=0; while IFS= read -r -d "" f; do bash -n "$f" || rc=1; done < <(git ls-files -z "*.sh"); exit $rc'
+    if have shellcheck; then
+        run_check shellcheck bash -c 'git ls-files -z "*.sh" | xargs -0 -r shellcheck -x'
+    fi
+fi
+
+checks_status=green
+if [[ $checks_failed -eq 1 ]]; then
+    checks_status=failed
+elif [[ $checks_run -eq 0 && $allow_no_checks -eq 0 ]]; then
+    checks_status=no_checks
+elif [[ $checks_skipped -eq 1 && $allow_no_checks -eq 0 ]]; then
+    checks_status=incomplete
+fi
+
+review_status=skipped
+review_verdict=""
+session_id=""
+tokens_in=0
+tokens_out=0
+tool_calls=0
+tool_errors=0
+
+if [[ $checks_status == green && $run_review -eq 1 ]]; then
+    if [[ ! -x $OPENCODE_BIN ]]; then
+        review_status=unavailable
+    else
+        prompt_file="$run_dir/review-prompt.txt"
+        {
+            echo "Review this pull request. Repository: $repo_name. Base: $merge_base. Head: $head_sha."
+            echo
+            echo "Changed files:"
+            cat "$run_dir/changed-files.txt"
+            echo
+            echo "Local check results:"
+            jq -r '"- \(.name): \(.status)"' "$checks_json"
+            echo
+            echo "Diff (merge base to head):"
+            if [[ $(wc -c < "$run_dir/diff.patch") -gt $DIFF_CHAR_LIMIT ]]; then
+                head -c "$DIFF_CHAR_LIMIT" "$run_dir/diff.patch"
+                echo
+                echo "[diff truncated at $DIFF_CHAR_LIMIT characters; read the remaining changed files directly]"
+            else
+                cat "$run_dir/diff.patch"
+            fi
+        } > "$prompt_file"
+
+        review_code=0
+        # Project config is disabled so a repo cannot redefine the reviewer or loosen
+        # its permissions. OPENCODE_PERMISSION is a second read-only layer in case the
+        # agent name is missing and OpenCode falls back to the default agent. The diff
+        # goes in on stdin. --auto is never passed: headless run rejects "ask" requests.
+        (cd "$worktree" && timeout "$REVIEW_TIMEOUT" "${NICE[@]}" env \
+            OPENCODE_CONFIG_DIR="$REVIEW_CONFIG_DIR" \
+            OPENCODE_DISABLE_PROJECT_CONFIG=1 \
+            OPENCODE_DISABLE_AUTOUPDATE=1 \
+            OPENCODE_PERMISSION='{"*":"deny","read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"glob":"allow","grep":"allow","list":"allow"}' \
+            "$OPENCODE_BIN" run --agent "$REVIEW_AGENT" --model "$REVIEW_MODEL" \
+            --format json --title "preflight $run_id" < "$prompt_file") \
+            > "$run_dir/opencode-events.jsonl" 2> "$run_dir/opencode-stderr.log" || review_code=$?
+
+        ev="$run_dir/opencode-events.jsonl"
+        jq -r 'select(.type == "text") | .part.text' "$ev" > "$run_dir/review.txt" 2>/dev/null || : > "$run_dir/review.txt"
+        session_id=$(jq -r 'select(.sessionID != null) | .sessionID' "$ev" 2>/dev/null | head -n1 || true)
+        tokens_in=$(jq -s '[.[] | select(.type == "step_finish") | .part.tokens.input] | add // 0' "$ev" 2>/dev/null || echo 0)
+        tokens_out=$(jq -s '[.[] | select(.type == "step_finish") | .part.tokens.output] | add // 0' "$ev" 2>/dev/null || echo 0)
+        tool_calls=$(jq -s '[.[] | select(.type == "tool_use")] | length' "$ev" 2>/dev/null || echo 0)
+        tool_errors=$(jq -s '[.[] | select(.type == "tool_use") | select(.part.state.status == "error")] | length' "$ev" 2>/dev/null || echo 0)
+
+        if [[ $review_code -ne 0 ]]; then
+            review_status=error
+        elif grep -q 'Falling back to default agent' "$run_dir/opencode-stderr.log"; then
+            review_status=wrong_agent
+        elif grep -q '^REVIEW_BEGIN' "$run_dir/review.txt" && grep -q '^REVIEW_END' "$run_dir/review.txt"; then
+            review_status="done"
+            review_verdict=$(sed -n 's/^VERDICT:[[:space:]]*//p' "$run_dir/review.txt" | head -n1 | tr -d '\r')
+        else
+            review_status=unparsed
+        fi
+    fi
+fi
+
+finished_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+jq -n \
+    --arg run_id "$run_id" \
+    --arg repo "$repo_name" \
+    --arg repo_path "$repo" \
+    --arg pr "$pr" \
+    --arg base "$base" \
+    --arg merge_base "$merge_base" \
+    --arg head_sha "$head_sha" \
+    --arg ci_run "$ci_run" \
+    --arg reviewed_head "$reviewed_head" \
+    --arg changes "$changes" \
+    --arg started_at "$started_at" \
+    --arg finished_at "$finished_at" \
+    --arg checks_status "$checks_status" \
+    --arg review_status "$review_status" \
+    --arg review_verdict "$review_verdict" \
+    --arg model "$REVIEW_MODEL" \
+    --arg agent "$REVIEW_AGENT" \
+    --arg session_id "$session_id" \
+    --argjson tokens_in "${tokens_in:-0}" \
+    --argjson tokens_out "${tokens_out:-0}" \
+    --argjson tool_calls "${tool_calls:-0}" \
+    --argjson tool_errors "${tool_errors:-0}" \
+    --slurpfile checks "$checks_json" \
+    --arg run_dir "$run_dir" \
+    '{
+        schema: "preflight.run.v1",
+        run_id: $run_id,
+        kind: "preflight",
+        repo: $repo,
+        repo_path: $repo_path,
+        pr: (if $pr == "" then null else ($pr | tonumber? // $pr) end),
+        base: $base,
+        merge_base: $merge_base,
+        head_sha: $head_sha,
+        ci_run_id: (if $ci_run == "" then null else $ci_run end),
+        last_reviewed_head: (if $reviewed_head == "" then null else $reviewed_head end),
+        changes: (if $changes == "" then [] else ($changes | split("; ")) end),
+        started_at: $started_at,
+        finished_at: $finished_at,
+        checks: {status: $checks_status, results: $checks},
+        review: {
+            status: $review_status,
+            verdict: (if $review_verdict == "" then null else $review_verdict end),
+            agent: $agent,
+            model: $model,
+            session_id: (if $session_id == "" then null else $session_id end),
+            tokens: {input: $tokens_in, output: $tokens_out},
+            cost_usd: 0,
+            tool_calls: $tool_calls,
+            tool_errors: $tool_errors
+        },
+        artifacts: {
+            dir: $run_dir,
+            diff: ($run_dir + "/diff.patch"),
+            stat: ($run_dir + "/diff.stat"),
+            changed_files: ($run_dir + "/changed-files.txt"),
+            range_diff: ($run_dir + "/range-diff.txt"),
+            summary: ($run_dir + "/summary.md"),
+            review: ($run_dir + "/review.txt"),
+            events: ($run_dir + "/opencode-events.jsonl")
+        }
+    }' > "$run_dir/record.json"
+
+{
+    echo "# Pre-flight: $repo_name${pr:+ #$pr}"
+    echo
+    echo "- PR: ${pr:-n/a}"
+    echo "- Head SHA: $head_sha"
+    echo "- CI run ID: ${ci_run:-n/a}"
+    echo "- Range-diff: $run_dir/range-diff.txt"
+    echo "- Changes: ${changes:-see $run_dir/diff.stat}"
+    echo "- Checks: $checks_status"
+    echo "- First-pass review: $review_status${review_verdict:+ ($review_verdict)}"
+    echo
+    echo "## Checks"
+    echo
+    if [[ -s $checks_json ]]; then
+        jq -r '"- \(.name): \(.status)\(if .status == "fail" then " (exit \(.exit_code), log \(.log))" else "" end)"' "$checks_json"
+    else
+        echo "- none detected"
+    fi
+    echo
+    echo "## Diff stat"
+    echo
+    echo '```'
+    cat "$run_dir/diff.stat"
+    echo '```'
+    if [[ -s $run_dir/review.txt ]]; then
+        echo
+        echo "## OpenCode first-pass review"
+        echo
+        echo '```'
+        sed -n '/^REVIEW_BEGIN/,/^REVIEW_END/p' "$run_dir/review.txt"
+        echo '```'
+    fi
+} > "$run_dir/summary.md"
+
+ln -sfn "$run_dir" "$STATE_DIR/latest-$repo_name"
+printf '%s\n' "$run_dir/summary.md"
+
+case $checks_status in
+    failed|no_checks|incomplete) exit 1 ;;
+esac
+case $review_status in
+    error|wrong_agent|unparsed|unavailable) exit 4 ;;
+esac
+exit 0
