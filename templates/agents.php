@@ -7,7 +7,7 @@ $pageTitle = 'Agents';
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main mx-auto py-6 platform-page" id="agents-app">
     <?php $pageEyebrow = 'Fleet'; $pageHeading = 'Agents'; require __DIR__ . '/partials/page-heading.php'; ?>
-    <p class="platform-lead">OpenCode, Ollama, and Hermes on this machine. Status and the cost log are read-only. An OpenCode job runs only after you approve it, and the web UI is on the LAN at port 4096, with basic auth. A connecting key needs an agents grant. A run also needs confirm.</p>
+    <p class="platform-lead">OpenCode, Claude Code, Grok CLI, Ollama, and Hermes on this machine. Status and the cost log are read-only. A coding job runs only after you approve it, and the OpenCode web UI is on the LAN at port 4096, with basic auth. A connecting key needs an agents grant. A run also needs confirm.</p>
     <p id="agents-error" class="ld-error hidden"></p>
 
     <article class="platform-card" id="agents-unified">
@@ -20,6 +20,14 @@ $pageTitle = 'Agents';
             <section>
                 <h2 class="agents-section-title"><span class="agents-mark" aria-hidden="true"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/gauge.svg'); ?></span>Ollama</h2>
                 <div id="agents-ollama" class="platform-meta">Loading…</div>
+            </section>
+            <section>
+                <h2 class="agents-section-title"><span class="agents-mark" aria-hidden="true"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/command.svg'); ?></span>Claude Code</h2>
+                <div id="agents-claude" class="platform-meta">Loading…</div>
+            </section>
+            <section>
+                <h2 class="agents-section-title"><span class="agents-mark" aria-hidden="true"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/sparkles.svg'); ?></span>Grok CLI</h2>
+                <div id="agents-grok" class="platform-meta">Loading…</div>
             </section>
             <section>
                 <h2 class="agents-section-title"><span class="agents-mark" aria-hidden="true"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/bot.svg'); ?></span>Hermes</h2>
@@ -52,20 +60,35 @@ $pageTitle = 'Agents';
     </section>
 
     <section class="platform-card" id="agents-jobs">
-        <p class="platform-kicker">OpenCode jobs</p>
-        <p class="platform-meta">Queue a coding job, a read-only review, or a preflight lint and test. Nothing runs until you check approve and submit. The cap is on the status card.</p>
+        <p class="platform-kicker">Coding jobs</p>
+        <p class="platform-meta">Queue a coding job, a read-only review, or a preflight lint and test. Nothing runs until you check approve and submit. The cap is on the status card. Review and preflight stay on OpenCode.</p>
         <form class="platform-form" id="agents-queue">
             <label class="block ld-field">
                 <span>Repo</span>
                 <select class="input" name="repo" id="agents-repo" required></select>
             </label>
+            <div class="ld-form-grid">
+                <label class="block ld-field">
+                    <span>Worker</span>
+                    <select class="input" name="backend" id="agents-backend">
+                        <option value="opencode">OpenCode</option>
+                        <option value="claude">Claude Code</option>
+                        <option value="grok">Grok CLI</option>
+                    </select>
+                </label>
+                <label class="block ld-field">
+                    <span>Kind</span>
+                    <select class="input" name="kind">
+                        <option value="code">Coding</option>
+                        <option value="review">Read-only review</option>
+                        <option value="preflight">Preflight lint and test</option>
+                    </select>
+                </label>
+            </div>
             <label class="block ld-field">
-                <span>Kind</span>
-                <select class="input" name="kind">
-                    <option value="code">Coding</option>
-                    <option value="review">Read-only review</option>
-                    <option value="preflight">Preflight lint and test</option>
-                </select>
+                <span>Model</span>
+                <input class="input" name="model" id="agents-model" list="agents-models" maxlength="161" spellcheck="false" placeholder="Leave blank to use the default">
+                <datalist id="agents-models"></datalist>
             </label>
             <label class="block ld-field">
                 <span>Title</span>
@@ -73,7 +96,7 @@ $pageTitle = 'Agents';
             </label>
             <label class="block ld-field">
                 <span>Prompt</span>
-                <textarea class="input" name="prompt" maxlength="8000" required placeholder="What should OpenCode do?"></textarea>
+                <textarea class="input" name="prompt" maxlength="8000" required placeholder="What should this job do?"></textarea>
             </label>
             <button class="btn" type="submit"><span class="agents-mark" aria-hidden="true"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/terminal.svg'); ?></span>Queue for approval</button>
         </form>

@@ -49,7 +49,7 @@ final class AgentActivity
             'kind'                => $kind,
             'title'               => self::line($input['title'] ?? '', 200),
             'provider'            => self::line($input['provider'] ?? '', 40),
-            'model'               => self::line($input['model'] ?? '', 80),
+            'model'               => self::line($input['model'] ?? '', 161),
             'status'              => $status,
             'steps'               => self::bounded($input['steps'] ?? 0, 100000, 'steps'),
             'duration_ms'         => self::bounded($input['duration_ms'] ?? 0, 86400000, 'duration_ms'),

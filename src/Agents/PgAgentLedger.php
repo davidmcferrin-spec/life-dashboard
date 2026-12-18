@@ -109,8 +109,8 @@ final class PgAgentLedger implements AgentLedger
     public function insertJob(int $userId, array $row): array
     {
         $inserted = $this->db->fetchOne(
-            'INSERT INTO opencode_jobs (user_id, kind, title, prompt, status, model, provider, repo, work_dir)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            'INSERT INTO opencode_jobs (user_id, kind, title, prompt, status, model, provider, backend, repo, work_dir)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              RETURNING *',
             [
                 $userId,
@@ -120,6 +120,7 @@ final class PgAgentLedger implements AgentLedger
                 $row['status'],
                 $row['model'],
                 $row['provider'],
+                (string) ($row['backend'] ?? 'opencode'),
                 (string) ($row['repo'] ?? ''),
                 (string) ($row['work_dir'] ?? ''),
             ]

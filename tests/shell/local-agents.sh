@@ -48,6 +48,28 @@ printf '%s\n' "$opencode" | grep -q '"hostname": "127.0.0.1"' || fail "opencode 
 printf '%s\n' "$opencode" | grep -qi 'opentunnel' && fail "opencode config must not use OpenTunnel"
 printf '%s\n' "$opencode" | grep -qi 'cloudflare' && fail "opencode config must not use Cloudflare"
 
+merge_src=$(mktemp)
+cat > "$merge_src" <<'EOF'
+{
+  "model": "anthropic/claude-sonnet-4-5",
+  "provider": {
+    "anthropic": {
+      "options": {"apiKey": "sk-ant-keep-this"}
+    },
+    "ollama": {
+      "options": {"apiKey": "ollama-keep", "baseURL": "http://example.invalid/v1"}
+    }
+  }
+}
+EOF
+merged=$(lifedash_opencode_merged "$merge_src")
+printf '%s\n' "$merged" | python3 -m json.tool >/dev/null || fail "merged opencode config must be json"
+printf '%s\n' "$merged" | grep -q 'sk-ant-keep-this' || fail "merge must keep a non-ollama provider key"
+printf '%s\n' "$merged" | grep -q 'ollama-keep' || fail "merge must keep ollama auth"
+printf '%s\n' "$merged" | grep -q 'http://127.0.0.1:11434/v1' || fail "merge must refresh the ollama url"
+printf '%s\n' "$merged" | grep -q 'anthropic/claude-sonnet-4-5' || fail "merge must keep a non-ollama default model"
+rm -f "$merge_src"
+
 openclaw=$(lifedash_openclaw_config)
 printf '%s\n' "$openclaw" | python3 -m json.tool >/dev/null || fail "openclaw config must be json"
 printf '%s\n' "$openclaw" | grep -q 'http://127.0.0.1:11434"' || fail "openclaw uses the native ollama url"

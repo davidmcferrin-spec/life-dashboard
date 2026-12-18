@@ -45,6 +45,8 @@ final class FleetStatus
         $sessions = $this->sessionList($userId);
         $running = $this->ledger->countRunning();
         $ollama = $this->ollama !== null ? ($this->ollama)() : $this->ollamaLive();
+        $providers = CliWorker::providers($binary, $installed, $ollama['models'] ?? []);
+        $workers = CliWorker::status($this->config);
 
         return [
             'opencode' => [
@@ -64,7 +66,11 @@ final class FleetStatus
                 'cloudflare' => false,
                 'detail'     => (string) ($this->config['detail'] ?? OpenCodeSettings::present([])['detail']),
                 'repos'      => is_array($this->config['repos'] ?? null) ? $this->config['repos'] : [],
+                'providers'  => $providers,
+                'backend'    => (string) ($this->config['backend'] ?? 'opencode'),
             ],
+            'claude' => $workers['claude'],
+            'grok' => $workers['grok'],
             'ollama' => [
                 'reachable' => (bool) ($ollama['reachable'] ?? false),
                 'models'    => array_values(array_filter(

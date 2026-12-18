@@ -506,8 +506,8 @@ final class DevRepos
             return true;
         }
         if ($key === 'core.bare') {
-            // git init writes core.bare=false. Only a bare repository is refused.
-            return strtolower($value) === 'true';
+            // git init writes core.bare=false. yes, on, and 1 are bare too.
+            return strtolower(trim($value)) !== 'false';
         }
         if (in_array($key, [
             'extensions.worktreeconfig',

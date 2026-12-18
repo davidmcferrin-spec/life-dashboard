@@ -60,7 +60,7 @@ final class OpenCodeSettings
     /**
      * What a job needs. The password is for the process environment only.
      *
-     * @return array{binary: string, model: string, port: int, concurrency: int, password: string, repos: list<array{name: string, path: string}>}
+     * @return array{binary: string, model: string, port: int, concurrency: int, password: string, repos: list<array{name: string, path: string}>, backend: string, claude_model: string, grok_model: string, claude_binary: string, grok_binary: string, anthropic_api_key: string, xai_api_key: string}
      */
     public function runtime(): array
     {
@@ -68,12 +68,19 @@ final class OpenCodeSettings
         $view = self::present($stored);
 
         return [
-            'binary'      => $view['binary'],
-            'model'       => $view['model'],
-            'port'        => $view['port'],
-            'concurrency' => $view['concurrency'],
-            'password'    => (string) ($stored['password'] ?? ''),
-            'repos'       => $view['repos'],
+            'binary'            => $view['binary'],
+            'model'             => $view['model'],
+            'port'              => $view['port'],
+            'concurrency'       => $view['concurrency'],
+            'password'          => (string) ($stored['password'] ?? ''),
+            'repos'             => $view['repos'],
+            'backend'           => $view['backend'],
+            'claude_model'      => $view['claude_model'],
+            'grok_model'        => $view['grok_model'],
+            'claude_binary'     => $view['claude_binary'],
+            'grok_binary'       => $view['grok_binary'],
+            'anthropic_api_key' => (string) ($stored['anthropic_api_key'] ?? ''),
+            'xai_api_key'       => (string) ($stored['xai_api_key'] ?? ''),
         ];
     }
 
@@ -115,9 +122,19 @@ final class OpenCodeSettings
             $model = 'ollama/lifedash-coder';
         }
         self::rejectRemote($model, 'model');
-        if (preg_match('/^ollama\/[A-Za-z0-9][A-Za-z0-9._:-]{0,64}$/', $model) !== 1) {
-            throw ValidationException::withFields(['model' => 'Use an ollama/ model name.']);
+        if (!CliWorker::modelOk('opencode', $model)) {
+            throw ValidationException::withFields(['model' => 'Use a provider/model name, such as ollama/lifedash-coder.']);
         }
+        $backend = array_key_exists('backend', $input) ? trim((string) $input['backend']) : (string) ($stored['backend'] ?? 'opencode');
+        if (!in_array($backend, CliWorker::BACKENDS, true)) {
+            throw ValidationException::withFields(['backend' => 'Choose OpenCode, Claude Code, or Grok CLI.']);
+        }
+        $claudeModel = self::optionalModel('claude', 'claude_model', $stored, $input);
+        $grokModel = self::optionalModel('grok', 'grok_model', $stored, $input);
+        $claudeBinary = self::optionalBinary('claude', $stored, $input);
+        $grokBinary = self::optionalBinary('grok', $stored, $input);
+        $anthropic = self::optionalSecret('anthropic_api_key', $stored, $input);
+        $xai = self::optionalSecret('xai_api_key', $stored, $input);
         $port = array_key_exists('port', $input) ? $input['port'] : self::DEFAULT_PORT;
         if (is_string($port) && preg_match('/^\d+$/', $port) === 1) {
             $port = (int) $port;
@@ -156,15 +173,79 @@ final class OpenCodeSettings
             : self::publicRepos($stored['repos'] ?? []);
 
         return [
-            'binary'      => $binary,
-            'model'       => $model,
-            'port'        => $port,
-            'concurrency' => $cap,
-            'password'    => $password,
-            'repos'       => $repos,
-            'access'      => 'lan',
-            'bind'        => '0.0.0.0',
+            'binary'            => $binary,
+            'model'             => $model,
+            'port'              => $port,
+            'concurrency'       => $cap,
+            'password'          => $password,
+            'repos'             => $repos,
+            'access'            => 'lan',
+            'bind'              => '0.0.0.0',
+            'backend'           => $backend,
+            'claude_model'      => $claudeModel,
+            'grok_model'        => $grokModel,
+            'claude_binary'     => $claudeBinary,
+            'grok_binary'       => $grokBinary,
+            'anthropic_api_key' => $anthropic,
+            'xai_api_key'       => $xai,
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $stored
+     * @param array<string, mixed> $input
+     */
+    private static function optionalModel(string $backend, string $field, array $stored, array $input): string
+    {
+        $model = array_key_exists($field, $input) ? trim((string) $input[$field]) : (string) ($stored[$field] ?? '');
+        if ($model === '') {
+            return '';
+        }
+        self::rejectRemote($model, $field);
+        if (!CliWorker::modelOk($backend, $model)) {
+            throw ValidationException::withFields([$field => 'That model name is not allowed.']);
+        }
+
+        return $model;
+    }
+
+    /**
+     * @param array<string, mixed> $stored
+     * @param array<string, mixed> $input
+     */
+    private static function optionalBinary(string $backend, array $stored, array $input): string
+    {
+        $field = $backend . '_binary';
+        $path = array_key_exists($field, $input) ? trim((string) $input[$field]) : (string) ($stored[$field] ?? '');
+        if ($path === '') {
+            return '';
+        }
+        self::rejectRemote($path, $field);
+        if (!CliWorker::pathOk($path, $backend)) {
+            throw ValidationException::withFields([$field => 'That binary path is not allowed.']);
+        }
+
+        return $path;
+    }
+
+    /**
+     * A blank field keeps the saved key. The key is never returned to the browser.
+     *
+     * @param array<string, mixed> $stored
+     * @param array<string, mixed> $input
+     */
+    private static function optionalSecret(string $field, array $stored, array $input): string
+    {
+        $secret = array_key_exists($field, $input) ? trim((string) $input[$field]) : '';
+        if ($secret === '') {
+            return (string) ($stored[$field] ?? '');
+        }
+        if (strlen($secret) < 8 || strlen($secret) > 200 || preg_match('/\s/', $secret) === 1 || str_starts_with($secret, '-')) {
+            throw ValidationException::withFields([$field => 'Use an API key of 8 to 200 characters on one line.']);
+        }
+        self::rejectRemote($secret, $field);
+
+        return $secret;
     }
 
     /**
@@ -268,19 +349,31 @@ final class OpenCodeSettings
         $merged = $stored === [] ? self::merge([], []) : $stored;
         $port = self::DEFAULT_PORT;
 
+        $backend = (string) ($merged['backend'] ?? 'opencode');
+        if (!in_array($backend, CliWorker::BACKENDS, true)) {
+            $backend = 'opencode';
+        }
+
         return [
-            'binary'        => (string) ($merged['binary'] ?? Command::OPENCODE),
-            'model'         => (string) ($merged['model'] ?? 'ollama/lifedash-coder'),
-            'port'          => $port,
-            'concurrency'   => (int) ($merged['concurrency'] ?? self::DEFAULT_CONCURRENCY),
-            'access'        => 'lan',
-            'bind'          => '0.0.0.0',
-            'relay'         => 'none',
-            'cloudflare'    => false,
-            'password_hint' => SecretMask::hint((string) ($stored['password'] ?? '')),
-            'repos'         => self::publicRepos($merged['repos'] ?? []),
-            'local_url'     => 'http://127.0.0.1:' . $port,
-            'detail'        => 'The web UI listens on 0.0.0.0 port ' . $port . ' with basic auth. Reach it on the LAN at that port. Coding jobs still attach to 127.0.0.1. OpenTunnel and Cloudflare are not used.',
+            'binary'                 => (string) ($merged['binary'] ?? Command::OPENCODE),
+            'model'                  => (string) ($merged['model'] ?? 'ollama/lifedash-coder'),
+            'port'                   => $port,
+            'concurrency'            => (int) ($merged['concurrency'] ?? self::DEFAULT_CONCURRENCY),
+            'access'                 => 'lan',
+            'bind'                   => '0.0.0.0',
+            'relay'                  => 'none',
+            'cloudflare'             => false,
+            'password_hint'          => SecretMask::hint((string) ($stored['password'] ?? '')),
+            'repos'                  => self::publicRepos($merged['repos'] ?? []),
+            'local_url'              => 'http://127.0.0.1:' . $port,
+            'detail'                 => 'The web UI listens on 0.0.0.0 port ' . $port . ' with basic auth. Reach it on the LAN at that port. Coding jobs still attach to 127.0.0.1. OpenTunnel and Cloudflare are not used.',
+            'backend'                => $backend,
+            'claude_model'           => (string) ($merged['claude_model'] ?? ''),
+            'grok_model'             => (string) ($merged['grok_model'] ?? ''),
+            'claude_binary'          => (string) ($merged['claude_binary'] ?? ''),
+            'grok_binary'            => (string) ($merged['grok_binary'] ?? ''),
+            'anthropic_api_key_hint' => SecretMask::hint((string) ($stored['anthropic_api_key'] ?? '')),
+            'xai_api_key_hint'       => SecretMask::hint((string) ($stored['xai_api_key'] ?? '')),
         ];
     }
 

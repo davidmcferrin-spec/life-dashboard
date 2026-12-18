@@ -7,6 +7,7 @@ namespace Dashboard\Tests\Unit;
 use Dashboard\Agents\AgentActivity;
 use Dashboard\Agents\AgentLedger;
 use Dashboard\Api\V1\Scope;
+use Dashboard\Agents\CliWorker;
 use Dashboard\Agents\Command;
 use Dashboard\Agents\FleetStatus;
 use Dashboard\Agents\LocalAgents;
@@ -221,6 +222,123 @@ final class AgentFleetTest extends TestCase
         $sql = (string) file_get_contents($root . '/database/pgsql/0076_opencode_job_output.sql');
         self::assertStringContainsString('ADD COLUMN output_text', $sql);
         self::assertStringNotContainsString('DROP ', $sql);
+        $backend = (string) file_get_contents($root . '/database/pgsql/0077_agent_job_backend.sql');
+        self::assertStringContainsString('ADD COLUMN backend', $backend);
+        self::assertStringNotContainsString('DROP ', $backend);
+    }
+
+    public function testProviderModelsCliCommandsAndRedaction(): void
+    {
+        foreach (['anthropic/claude-sonnet-4-5', 'github-copilot/gpt-4.1', 'xai/grok-4', 'opencode/big-pickle', 'openai/gpt'] as $model) {
+            $saved = OpenCodeSettings::merge([], ['model' => $model]);
+            self::assertSame($model, $saved['model']);
+            self::assertSame(substr($model, 0, (int) strpos($model, '/')), CliWorker::providerOf('opencode', $model));
+        }
+        $key = 'sk-ant-test-secret';
+        $xai = 'xai-test-secret-key';
+        $cfg = $this->opencodeConfig();
+        $cfg['claude_binary'] = '/usr/local/bin/claude';
+        $cfg['grok_binary'] = '/usr/local/bin/grok';
+        $cfg['anthropic_api_key'] = $key;
+        $cfg['xai_api_key'] = $xai;
+        $cfg['claude_model'] = 'claude-sonnet-4-5';
+        $claude = OpenCodeJobs::command('code', array_merge($cfg, [
+            'backend' => 'claude',
+            'model' => 'claude-sonnet-4-5',
+        ]), '/srv/dev/demo', 'edit the readme');
+        self::assertSame('/usr/local/bin/claude', $claude['binary']);
+        self::assertSame('-p', $claude['args'][0]);
+        self::assertSame('edit the readme', $claude['args'][1]);
+        self::assertContains('stream-json', $claude['args']);
+        self::assertContains('--verbose', $claude['args']);
+        self::assertContains('claude-sonnet-4-5', $claude['args']);
+        self::assertNotContains($key, $claude['args']);
+        self::assertSame($key, $claude['env']['ANTHROPIC_API_KEY']);
+        self::assertArrayNotHasKey('XAI_API_KEY', $claude['env']);
+        self::assertSame('/srv/dev/demo', $claude['cwd']);
+        $grok = OpenCodeJobs::command('code', array_merge($cfg, [
+            'backend' => 'grok',
+            'model' => 'grok-4',
+        ]), '/srv/dev/demo', 'edit the readme');
+        self::assertSame(['-p', 'edit the readme', '--model', 'grok-4'], $grok['args']);
+        self::assertSame($xai, $grok['env']['XAI_API_KEY']);
+        self::assertNotContains($xai, $grok['args']);
+        $env = Command::environment('/usr/local/bin/claude', ['ANTHROPIC_API_KEY' => $key, 'PATH' => '/tmp']);
+        self::assertSame($key, $env['ANTHROPIC_API_KEY']);
+        self::assertStringStartsWith('/usr/local/bin:', $env['PATH']);
+        $dropped = Command::environment('/usr/local/bin/grok', ['XAI_API_KEY' => "bad\nkey"]);
+        self::assertArrayNotHasKey('XAI_API_KEY', $dropped);
+        self::assertFalse(CliWorker::pathOk('/tmp/claude', 'claude'));
+        self::assertFalse(CliWorker::installed('claude', ['claude_binary' => '/tmp/claude'], static fn (): bool => true));
+        self::assertTrue(CliWorker::installed('grok', [], static fn (string $path): bool => $path === '/usr/bin/grok'));
+
+        $jobs = $this->make(new MemoryAgentLedger(), static fn (): array => [
+            'code' => 0,
+            'out' => implode("\n", [
+                '{"type":"assistant","message":{"content":[{"type":"text","text":"Edited ' . $key . '"}]}}',
+                '{"type":"result","result":"Edited ' . $key . '","num_turns":2,"total_cost_usd":0.01,"usage":{"input_tokens":3,"output_tokens":4}}',
+            ]),
+            'err' => $key,
+        ], 1, $cfg);
+        $queued = $jobs->queue(1, ['kind' => 'code', 'prompt' => 'edit', 'repo' => 'demo', 'backend' => 'claude']);
+        self::assertSame('claude', $queued['backend']);
+        self::assertSame('claude-sonnet-4-5', $queued['model']);
+        self::assertSame('anthropic', $queued['provider']);
+        $jobs->approve(1, $queued['id'], true);
+        $plan = $this->spawned[0]['plan'];
+        self::assertNotContains($key, $plan['args']);
+        self::assertSame($key, $plan['env']['ANTHROPIC_API_KEY']);
+        $jobs->perform(1, $queued['id']);
+        $done = $jobs->get(1, $queued['id']);
+        self::assertSame('completed', $done['status']);
+        self::assertStringContainsString('[redacted]', $done['output']);
+        self::assertStringNotContainsString($key, $done['output']);
+        self::assertStringNotContainsString($key, $done['error']);
+        self::assertSame(2, $done['steps']);
+        self::assertSame(7, $done['total_tokens']);
+        self::assertSame('0.010000', $done['cost_usd']);
+        $plain = CliWorker::parse('grok', "hello from grok\n");
+        self::assertSame('hello from grok', $plain['text']);
+        $json = CliWorker::parse('grok', '{"response":"done","usage":{"input_tokens":1,"output_tokens":1}}');
+        self::assertSame('done', $json['text']);
+        self::assertSame(2, $json['total_tokens']);
+
+        $missing = $this->make(
+            new MemoryAgentLedger(),
+            static fn (): array => ['code' => 0, 'out' => '', 'err' => ''],
+            1,
+            $cfg,
+            null,
+            null,
+            static fn (string $backend): bool => $backend === 'opencode'
+        );
+        try {
+            $missing->queue(1, ['kind' => 'code', 'prompt' => 'no', 'repo' => 'demo', 'backend' => 'grok', 'model' => 'grok-4']);
+            self::fail('A missing Grok CLI should be refused.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('not installed', $e->getMessage());
+        }
+        try {
+            $jobs->queue(1, ['kind' => 'review', 'prompt' => 'look', 'repo' => 'demo', 'backend' => 'claude']);
+            self::fail('Review on Claude Code should be refused.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('backend', $e->fields());
+        }
+        $view = OpenCodeSettings::present(OpenCodeSettings::merge([], [
+            'anthropic_api_key' => $key,
+            'xai_api_key' => $xai,
+        ]));
+        $encoded = json_encode($view, JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString($key, $encoded);
+        self::assertStringNotContainsString($xai, $encoded);
+        self::assertNotSame('', $view['anthropic_api_key_hint']);
+        $providers = CliWorker::providers(Command::OPENCODE, true, [], static fn (): array => [
+            'code' => 0,
+            'out' => "anthropic/claude-sonnet-4-5\nollama/lifedash-coder\n",
+        ]);
+        self::assertSame('anthropic', $providers[0]['provider']);
+        $fallback = CliWorker::providers(Command::OPENCODE, true, ['lifedash-coder'], static fn (): array => ['code' => 1, 'out' => '']);
+        self::assertSame(['ollama/lifedash-coder'], $fallback[0]['models']);
     }
 
     public function testQueueDoesNotRunAndApprovalIsRequired(): void
@@ -688,7 +806,9 @@ final class AgentFleetTest extends TestCase
             ['tunnel' => 'https://example.trycloudflare.com'],
             ['access' => 'public'],
             ['binary' => '/tmp/opencode'],
-            ['model' => 'openai/gpt'],
+            ['model' => 'OPENAI/gpt'],
+            ['model' => 'ollama/../secret'],
+            ['backend' => 'shell'],
             ['concurrency' => 0],
             ['concurrency' => 8],
             ['port' => 80],
@@ -744,6 +864,10 @@ final class AgentFleetTest extends TestCase
         self::assertStringContainsString('LAN', $status['access']['detail']);
         self::assertStringNotContainsString('ssh -L', $status['access']['detail']);
         self::assertStringNotContainsString($secret, json_encode($status, JSON_THROW_ON_ERROR));
+        self::assertFalse($status['claude']['installed']);
+        self::assertFalse($status['grok']['installed']);
+        self::assertSame('ollama', $status['opencode']['providers'][0]['provider']);
+        self::assertContains('ollama/lifedash-coder', $status['opencode']['providers'][0]['models']);
     }
 
     public function testHermesPollRecordsUsageOnce(): void
@@ -1211,7 +1335,7 @@ PHP;
      * @param null|callable(int): void $killer
      * @param null|callable(int, int, int): bool $identity
      */
-    private function make(AgentLedger $ledger, callable $runner, int $cap = 1, ?array $config = null, ?callable $killer = null, ?callable $identity = null): OpenCodeJobs
+    private function make(AgentLedger $ledger, callable $runner, int $cap = 1, ?array $config = null, ?callable $killer = null, ?callable $identity = null, ?callable $ready = null): OpenCodeJobs
     {
         $this->spawned = [];
         $this->killed = [];
@@ -1230,6 +1354,7 @@ PHP;
             static fn (string $path): string => $path,
             null,
             $identity,
+            $ready ?? static fn (string $backend, array $cfg): bool => true,
         );
     }
 

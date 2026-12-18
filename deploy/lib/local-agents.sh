@@ -111,6 +111,86 @@ lifedash_opencode_config() {
 EOF
 }
 
+# Refresh the Ollama block and leave every other provider, including its auth, in place.
+# A default model that is not ollama/ is kept.
+lifedash_opencode_merged() {
+    local dest=$1 fresh
+    fresh=$(lifedash_opencode_config)
+    python3 - "$dest" "$fresh" <<'PY'
+import json, sys
+dest, fresh_raw = sys.argv[1], sys.argv[2]
+fresh = json.loads(fresh_raw)
+try:
+    with open(dest, encoding="utf-8") as handle:
+        loaded = json.load(handle)
+except FileNotFoundError:
+    loaded = {}
+except (OSError, json.JSONDecodeError):
+    sys.exit(1)
+if not isinstance(loaded, dict):
+    sys.exit(1)
+providers = loaded.get("provider")
+if not isinstance(providers, dict):
+    providers = {}
+fresh_providers = fresh.get("provider") if isinstance(fresh.get("provider"), dict) else {}
+fresh_ollama = fresh_providers.get("ollama") if isinstance(fresh_providers.get("ollama"), dict) else {}
+old = providers.get("ollama")
+if isinstance(old, dict):
+    merged = dict(old)
+    for key, value in fresh_ollama.items():
+        if key not in ("options", "models"):
+            merged[key] = value
+    old_opts = old.get("options") if isinstance(old.get("options"), dict) else {}
+    new_opts = dict(old_opts)
+    fresh_opts = fresh_ollama.get("options") if isinstance(fresh_ollama.get("options"), dict) else {}
+    new_opts.update(fresh_opts)
+    merged["options"] = new_opts
+    old_models = old.get("models") if isinstance(old.get("models"), dict) else {}
+    new_models = dict(old_models)
+    fresh_models = fresh_ollama.get("models") if isinstance(fresh_ollama.get("models"), dict) else {}
+    new_models.update(fresh_models)
+    merged["models"] = new_models
+    providers["ollama"] = merged
+else:
+    providers["ollama"] = fresh_ollama
+loaded["provider"] = providers
+model = loaded.get("model")
+if not isinstance(model, str) or model == "" or model.startswith("ollama/"):
+    loaded["model"] = fresh.get("model")
+server = loaded.get("server")
+if not isinstance(server, dict):
+    server = {}
+fresh_server = fresh.get("server") if isinstance(fresh.get("server"), dict) else {}
+server["hostname"] = fresh_server.get("hostname", "127.0.0.1")
+server["port"] = fresh_server.get("port", 4096)
+loaded["server"] = server
+if "$schema" not in loaded and "$schema" in fresh:
+    loaded["$schema"] = fresh["$schema"]
+json.dump(loaded, sys.stdout, indent=2)
+sys.stdout.write("\n")
+PY
+}
+
+# Write a new file as-is. An existing file is merged so other providers stay.
+lifedash_opencode_write() {
+    local dest=$1 tmp
+    if [[ ! -e $dest ]]; then
+        lifedash_opencode_config > "$dest"
+        return 0
+    fi
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "opencode: python3 is missing, so $dest was left in place" >&2
+        return 0
+    fi
+    tmp=$(mktemp)
+    if ! lifedash_opencode_merged "$dest" > "$tmp"; then
+        rm -f "$tmp"
+        echo "opencode: could not merge providers, so $dest was left in place" >&2
+        return 0
+    fi
+    mv "$tmp" "$dest"
+}
+
 # OpenClaw talks to Ollama's native API, not the OpenAI-compatible /v1 URL.
 # The gateway block is loopback-only and this installer does not start it.
 # ollama-local is the documented placeholder for a local daemon, not a secret.
@@ -442,7 +522,7 @@ lifedash_local_agents_ensure() {
     fi
     lifedash_hermes_config > "$hermes_home/config.yaml"
     lifedash_hermes_env "$key" > "$envfile"
-    lifedash_opencode_config > /etc/lifedash/opencode.json
+    lifedash_opencode_write /etc/lifedash/opencode.json
     chmod 0640 "$hermes_home/config.yaml"
     chmod 0600 "$envfile"
     chmod 0644 /etc/lifedash/opencode.json

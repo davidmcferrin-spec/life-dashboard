@@ -407,6 +407,17 @@ final class ApiRunner
         if ($path === '/api/v1/repos' || str_starts_with($path, '/api/v1/repos/')) {
             $extra = array_merge($extra, self::reposAudit($payload));
         }
+        if (str_contains($path, '/api/v1/agents/opencode')) {
+            $extra['entity'] = 'opencode';
+            $backend = $payload['backend'] ?? null;
+            if (is_string($backend) && in_array($backend, ['opencode', 'claude', 'grok'], true)) {
+                $extra['backend'] = $backend;
+            }
+            $model = $payload['model'] ?? null;
+            if (is_string($model) && preg_match('/^[A-Za-z0-9][A-Za-z0-9._:@\/-]{0,160}$/', $model) === 1 && !str_contains($model, '..')) {
+                $extra['model'] = $model;
+            }
+        }
         if ($entity === 'wake_hub') {
             if (isset($payload['device_id']) && is_numeric($payload['device_id'])) {
                 $extra['device_id'] = (int) $payload['device_id'];

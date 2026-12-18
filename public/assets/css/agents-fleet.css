@@ -36,6 +36,16 @@
     border-top: 1px solid var(--border);
     padding-top: var(--sp-3);
 }
+.agents-badge {
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+    margin-right: 0.35rem;
+    padding: 0 0.45rem;
+}
 .agents-diff {
     max-height: 16rem;
     overflow: auto;

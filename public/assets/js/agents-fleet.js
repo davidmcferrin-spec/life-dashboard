@@ -82,6 +82,7 @@
             open.installed ? 'Installed' : 'Not installed on this machine yet.',
             open.version ? 'Version ' + open.version : 'Version not reported.',
             'Model ' + (open.model || 'ollama/lifedash-coder'),
+            providerLine(open.providers),
             'Web UI on the LAN, port 4096, with basic auth.',
             server.detail || open.detail || '',
             'Running ' + (cap.running || 0) + ' of ' + (cap.limit || 1) + ' on this machine.',
@@ -91,6 +92,9 @@
             ollama.detail || 'No Ollama detail.',
             models.length ? 'Models: ' + models.join(', ') : 'No models reported.',
         ]);
+        paintCli('agents-claude', data.claude, 'Claude Code');
+        paintCli('agents-grok', data.grok, 'Grok CLI');
+        fillModels(open.providers);
         document.getElementById('agents-hermes').innerHTML = lines([
             gateway.detail || 'No gateway detail.',
             hermes.version ? 'Version ' + hermes.version : 'Version not reported.',
@@ -117,6 +121,43 @@
                 '</td><td>' + esc(model || '—') + '</td><td>' + esc(row.total_tokens == null ? '—' : String(row.total_tokens)) +
                 '</td><td>' + esc(money(row.cost_usd)) + '</td></tr>';
         }).join('');
+    }
+
+    function providerLine(providers) {
+        const names = (providers || []).map(function (row) { return row.provider; }).filter(Boolean);
+        return names.length ? 'Providers: ' + names.join(', ') : '';
+    }
+
+    function paintCli(id, row, label) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        row = row || {};
+        el.innerHTML = lines([
+            row.installed ? 'Installed' : 'Not installed on this machine yet.',
+            row.version ? 'Version ' + row.version : 'Version not reported.',
+            row.model ? 'Model ' + row.model : 'Uses its own default model when a job leaves the model blank.',
+        ]);
+        if (label) el.dataset.label = label;
+    }
+
+    function fillModels(providers) {
+        const list = document.getElementById('agents-models');
+        if (!list) return;
+        const ids = [];
+        (providers || []).forEach(function (row) {
+            (row.models || []).forEach(function (model) {
+                if (ids.indexOf(model) === -1) ids.push(model);
+            });
+        });
+        const joined = ids.join('\n');
+        if (list.dataset.models === joined) return;
+        list.textContent = '';
+        ids.forEach(function (model) {
+            const option = node('option');
+            option.value = model;
+            list.appendChild(option);
+        });
+        list.dataset.models = joined;
     }
 
     function fillRepos(repos) {
@@ -247,7 +288,7 @@
             box.type = 'checkbox';
             box.name = 'confirm';
             label.appendChild(box);
-            label.appendChild(document.createTextNode(' I approve this OpenCode run'));
+            label.appendChild(document.createTextNode(' I approve this run'));
             const button = node('button', 'Run');
             button.className = 'btn';
             button.type = 'submit';
@@ -271,6 +312,10 @@
         article.className = 'agents-job';
         article.dataset.job = String(job.id);
         const title = node('p');
+        const badge = node('span', backendLabel(job.backend));
+        badge.className = 'agents-badge';
+        badge.dataset.field = 'badge';
+        title.appendChild(badge);
         title.appendChild(node('strong', job.title || job.kind));
         title.appendChild(document.createTextNode(' · ' + (job.kind || '')));
         const status = node('span', job.status || '');
@@ -291,8 +336,17 @@
         return article;
     }
 
+    function backendLabel(backend) {
+        if (backend === 'claude') return 'Claude Code';
+        if (backend === 'grok') return 'Grok CLI';
+        return 'OpenCode';
+    }
+
     function jobMeta(job) {
-        return (job.model || '') +
+        const model = job.model || '';
+        const provider = job.provider || '';
+        const named = model.indexOf('/') >= 0 ? model : [provider, model].filter(Boolean).join('/');
+        return named +
             (job.duration_ms ? ' · ' + duration(job.duration_ms) : '') +
             (job.total_tokens != null ? ' · ' + String(job.total_tokens) + ' tokens' : '') +
             (job.cost_usd ? ' · ' + money(job.cost_usd) : '');
@@ -322,6 +376,7 @@
                 list.appendChild(article);
             }
             setText(article, 'status', job.status || '');
+            setText(article, 'badge', backendLabel(job.backend));
             setText(article, 'meta', jobMeta(job));
             const err = article.querySelector('[data-field="error"]');
             if (err) {
@@ -341,12 +396,16 @@
     document.getElementById('agents-queue').addEventListener('submit', function (event) {
         event.preventDefault();
         const form = new FormData(event.target);
-        window.LD.api.post('/agents/opencode/jobs', {
+        const body = {
             kind: form.get('kind'),
             title: form.get('title'),
             repo: form.get('repo'),
             prompt: form.get('prompt'),
-        }).then(function () {
+            backend: form.get('backend') || 'opencode',
+        };
+        const model = form.get('model');
+        if (model) body.model = model;
+        window.LD.api.post('/agents/opencode/jobs', body).then(function () {
             event.target.reset();
             return load(true);
         }).catch(fail);
