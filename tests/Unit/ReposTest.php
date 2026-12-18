@@ -37,6 +37,16 @@ final class ReposTest extends TestCase
         Config::overlay('APP_SECRET', null);
     }
 
+    public function testReposPageLoadsTheApiClientBeforeReposJs(): void
+    {
+        $page = (string) file_get_contents(ROOT_DIR . '/templates/repos.php');
+        $api = strpos($page, '<script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>');
+        $repos = strpos($page, '<script src="/assets/js/repos.js?v=<?= e($assetVer) ?>"></script>');
+        self::assertNotFalse($api);
+        self::assertNotFalse($repos);
+        self::assertLessThan($repos, $api);
+    }
+
     public function testScopesStayExplicitAndNonAdminsCannotReceiveThem(): void
     {
         self::assertSame('repos:read', Scope::forPath('/api/v1/repos', false));

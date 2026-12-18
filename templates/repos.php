@@ -37,6 +37,7 @@ $pageTitle = 'Repositories';
 </main>
 <?php require __DIR__ . '/partials/app-shell-close.php'; ?>
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
+<script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/repos.js?v=<?= e($assetVer) ?>"></script>
 </body>
 </html>
