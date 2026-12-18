@@ -309,8 +309,9 @@ $router->get('/wake', function () use ($auth): void {
     require VIEWS_DIR . '/wake.php';
 });
 
-$router->get('/repos', function () use ($auth): void {
+$router->get('/repos', function () use ($auth, $db): void {
     $user = $auth->requireAdmin();
+    $github = (new \Dashboard\Repos\GitHubSettings($db))->view();
     require VIEWS_DIR . '/repos.php';
 });
 

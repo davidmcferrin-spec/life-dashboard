@@ -30,3 +30,21 @@ test('push sends confirm true and the page does not draw its own icons', () => {
     assert.match(script, /data-built/);
     assert.match(script, /refresh\(article, name\)/);
 });
+
+test('GitHub token help points at fine-grained and classic token pages', () => {
+    const help = fs.readFileSync(path.join(root, 'templates/partials/github-token-help.php'), 'utf8');
+    const repos = fs.readFileSync(path.join(root, 'templates/repos.php'), 'utf8');
+    const settings = fs.readFileSync(path.join(root, 'templates/settings/agents.php'), 'utf8');
+    assert.match(help, /https:\/\/github.com\/settings\/personal-access-tokens\/new/);
+    assert.match(help, /https:\/\/github.com\/settings\/tokens/);
+    assert.match(help, /target="_blank"/);
+    assert.match(help, /rel="noopener noreferrer"/);
+    assert.match(help, /Contents: Read and write for the selected repositories/);
+    assert.match(help, /external-link\.svg/);
+    assert.equal(help.includes('<svg'), false);
+    assert.match(repos, /github-token-help\.php/);
+    assert.match(repos, /token_set/);
+    assert.match(repos, /\/settings\/agents#github-repos/);
+    assert.match(settings, /id="github-repos"/);
+    assert.match(settings, /github-token-help\.php/);
+});

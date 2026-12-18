@@ -253,6 +253,7 @@ require __DIR__ . '/_shell-top.php';
                     Only the owners listed here can be cloned.
                     <a class="nav-link" href="/repos">Open repositories</a>
                 </p>
+                <?php require __DIR__ . '/../partials/github-token-help.php'; ?>
                 <?php if ((int) ($user['is_admin'] ?? 0) === 1): ?>
                 <form method="POST" action="/settings/agents/github" class="mt-3 space-y-3" autocomplete="off">
                     <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
