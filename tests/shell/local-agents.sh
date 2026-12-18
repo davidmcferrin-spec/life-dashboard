@@ -82,6 +82,8 @@ lifedash_opencode_write "$write_dir/opencode.json"
 grep -q 'sk-ant-keep-this' "$write_dir/opencode.json" || fail "write must keep the other provider"
 compgen -G "$write_dir/.opencode.*" >/dev/null && fail "temp file was left beside the config"
 rm -rf "$write_dir"
+# The pattern is a literal snippet of the installer, not a command to expand.
+# shellcheck disable=SC2016
 grep -F 'mktemp "$(dirname "$dest")/.opencode.XXXXXX"' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "temp file must be created beside the config"
 grep -F 'chmod 0640 /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "opencode.json mode"
 grep -F 'chown root:lifedash /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "opencode.json owner"
