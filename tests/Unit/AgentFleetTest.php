@@ -1306,6 +1306,8 @@ PHP;
         self::assertSame('agents:read', Scope::forPath('/api/v1/agents/opencode/jobs', false));
         self::assertSame('agents:read', Scope::forPath('/api/v1/agents/opencode/jobs/4', false));
         self::assertSame('agents:write', Scope::forPath('/api/v1/agents/opencode/jobs/pump', true));
+        self::assertSame('agents:read', Scope::forPath('/api/v1/opencode/models', false));
+        self::assertSame('agents:read', Scope::forPath('/api/v1/agents/opencode/models', false));
         self::assertSame('agents:read', Scope::forPath('/api/v1/agents/opencode/settings', false));
         self::assertSame('agents:write', Scope::forPath('/api/v1/agents/opencode/settings', true));
         self::assertStringContainsString("post('/api/v1/agents/opencode/settings'", $src);

@@ -443,10 +443,134 @@ const FilesystemBrowser = (function () {
     };
 })();
 
+const OpenCodeModelField = (function () {
+    function groupsOf(payload) {
+        const groups = [];
+        const rows = payload && Array.isArray(payload.providers) ? payload.providers : [];
+        rows.forEach((row) => {
+            const provider = String(row && row.provider || '');
+            const models = [];
+            (row && row.models || []).forEach((model) => {
+                if (typeof model === 'string' && model && models.indexOf(model) === -1) models.push(model);
+            });
+            if (provider && models.length) groups.push({ provider: provider, models: models });
+        });
+        return groups;
+    }
+
+    function plan(saved, payload) {
+        const groups = groupsOf(payload);
+        const models = [];
+        groups.forEach((group) => group.models.forEach((model) => models.push(model)));
+        const reachable = !!(payload && payload.reachable && models.length);
+        if (!reachable) {
+            const detail = payload && typeof payload.detail === 'string' && payload.detail
+                ? payload.detail
+                : 'OpenCode is not answering on 127.0.0.1:4096.';
+            return { mode: 'fallback', reason: 'unreachable', groups: groups, note: detail };
+        }
+        if (models.indexOf(saved) === -1) {
+            return {
+                mode: 'fallback',
+                reason: 'missing',
+                groups: groups,
+                note: 'Saved model is not in the live list. Type a provider/model, or pick one below.',
+            };
+        }
+        return {
+            mode: 'select',
+            reason: 'listed',
+            groups: groups,
+            note: 'Models from the OpenCode server on 127.0.0.1:4096.',
+        };
+    }
+
+    function fill(select, groups) {
+        select.replaceChildren();
+        groups.forEach((group) => {
+            const optgroup = document.createElement('optgroup');
+            optgroup.label = group.provider;
+            group.models.forEach((model) => {
+                const option = document.createElement('option');
+                option.value = model;
+                option.textContent = model;
+                optgroup.appendChild(option);
+            });
+            select.appendChild(optgroup);
+        });
+    }
+
+    function show(node, visible) {
+        node.hidden = !visible;
+        node.classList.toggle('hidden', !visible);
+    }
+
+    function apply(field, payload) {
+        const select = field.querySelector('[data-opencode-model-select]');
+        const text = field.querySelector('[data-opencode-model-text]');
+        const note = field.querySelector('[data-opencode-models-note]');
+        const saved = text.value;
+        const next = plan(saved, payload);
+        if (next.mode === 'select') {
+            fill(select, next.groups);
+            select.value = saved;
+            select.setAttribute('name', 'model');
+            select.required = true;
+            text.removeAttribute('name');
+            text.required = false;
+            show(select, true);
+            show(text, false);
+        } else {
+            if (next.reason === 'missing') fill(select, next.groups);
+            select.removeAttribute('name');
+            select.required = false;
+            text.setAttribute('name', 'model');
+            text.required = true;
+            show(select, next.reason === 'missing');
+            show(text, true);
+        }
+        if (note) note.textContent = next.note;
+        return next;
+    }
+
+    function bind(field, load) {
+        const button = field.querySelector('[data-opencode-models-refresh]');
+        const select = field.querySelector('[data-opencode-model-select]');
+        const text = field.querySelector('[data-opencode-model-text]');
+        if (!button || !select || !text) return;
+        if (typeof select.addEventListener !== 'function' || typeof button.addEventListener !== 'function') return;
+        select.addEventListener('change', () => {
+            if (text.getAttribute('name') === 'model' && select.value) text.value = select.value;
+        });
+        async function refresh() {
+            button.disabled = true;
+            try {
+                apply(field, await load());
+            } catch (err) {
+                apply(field, {
+                    reachable: false,
+                    providers: [],
+                    detail: (err && err.message) || 'OpenCode is not answering on 127.0.0.1:4096.',
+                });
+            } finally {
+                button.disabled = false;
+            }
+        }
+        button.addEventListener('click', (event) => {
+            event.preventDefault();
+            refresh();
+        });
+        refresh();
+    }
+
+    return { plan: plan, apply: apply, bind: bind };
+})();
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = AgentScopes;
     module.exports.FilesystemRows = FilesystemRows;
     module.exports.FilesystemBrowser = FilesystemBrowser;
+    module.exports.OpenCodeModelField = OpenCodeModelField;
 }
 
 if (typeof document !== 'undefined') {
@@ -460,6 +584,11 @@ if (typeof document !== 'undefined') {
                 load: (directory) => window.LD.api.get('/settings/filesystem/browse?path=' + encodeURIComponent(directory || '')),
             });
         }
+    }
+
+    const modelField = document.getElementById('opencode-model-field');
+    if (modelField && window.LD && window.LD.api) {
+        OpenCodeModelField.bind(modelField, () => window.LD.api.get('/opencode/models'));
     }
 
     const { api, esc } = window.LD;

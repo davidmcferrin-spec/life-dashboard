@@ -227,9 +227,20 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "opencode_list_models",
+        "description": (
+            "Models the local OpenCode server is advertising on 127.0.0.1:4096, grouped by provider. "
+            "Needs agents:read. The web password is not returned. "
+            "reachable is false when that server does not answer, and providers is then empty."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
         "name": "opencode_get_settings",
         "description": (
             "OpenCode binary, model, port, cap, allowlisted repos, and the Claude Code and Grok CLI defaults. "
+            "repos is the merged allowlist. discovered_repos are the git checkouts from /repos. "
+            "additional_repos is the saved list for other directories. "
             "The web password and API keys are masked. This does not start a job."
         ),
         "inputSchema": _EMPTY,
@@ -240,7 +251,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
             "Save OpenCode settings and the Claude Code and Grok CLI defaults. "
             "Needs agents:write and Allow MCP updates. "
             "Leave password and API keys blank to keep them. "
-            "repos is a list of {name, path} under the allowlist. "
+            "repos is the additional list of {name, path}. Git checkouts on /repos are included automatically. "
             "The web UI listens on the LAN at port 4096 with basic auth. A different port is refused."
         ),
         "inputSchema": {
@@ -403,6 +414,9 @@ def resolve_agent(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, 
         if args.get("confirm") is not True:
             raise ValueError("opencode_pump_jobs requires confirm true and does not run without it.")
         return "POST", "/api/v1/agents/opencode/jobs/pump", {"confirm": True}
+    if name == "opencode_list_models":
+        _empty(name, args)
+        return "GET", "/api/v1/opencode/models", None
     if name == "opencode_get_settings":
         _empty(name, args)
         return "GET", "/api/v1/agents/opencode/settings", None

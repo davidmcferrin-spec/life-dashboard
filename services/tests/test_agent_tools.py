@@ -33,6 +33,7 @@ def test_agent_tools_are_in_the_catalog():
         "opencode_queue_job",
         "opencode_approve_job",
         "opencode_pump_jobs",
+        "opencode_list_models",
         "opencode_get_settings",
         "opencode_save_settings",
         "opencode_reject_job",
@@ -89,6 +90,7 @@ def test_hermes_and_openclaw_routes():
     )
     method, path, body = resolve("opencode_pump_jobs", {"confirm": True})
     assert (method, path, body) == ("POST", "/api/v1/agents/opencode/jobs/pump", {"confirm": True})
+    assert resolve("opencode_list_models", {}) == ("GET", "/api/v1/opencode/models", None)
     assert resolve("opencode_get_settings", {})[1] == "/api/v1/agents/opencode/settings"
     method, path, body = resolve("opencode_save_settings", {"port": 4096, "password": "local-secret"})
     assert (method, path, body["port"], body["password"]) == (
@@ -126,6 +128,8 @@ def test_agent_tools_reject_shell_and_bad_ids():
         resolve("hermes_thread", {"command": "ls"})
     with pytest.raises(ValueError):
         resolve("openclaw_ask", {"prompt": "ok", "model": "other"})
+    with pytest.raises(ValueError):
+        resolve("opencode_list_models", {"command": "bash"})
     with pytest.raises(ValueError):
         resolve("opencode_status", {"command": "bash"})
     with pytest.raises(ValueError):
