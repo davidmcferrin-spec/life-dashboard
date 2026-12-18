@@ -16,6 +16,7 @@ use Dashboard\Support\ValidationException;
  * agents:read and agents:write are the same kind of grant: a token lists them
  * on their own. read, write, and "*" do not include them.
  * fs:read and fs:write follow that same rule.
+ * repos:read and repos:write follow that same rule.
  */
 final class Scope
 {
@@ -75,7 +76,7 @@ final class Scope
      * An existing key stays as it was until someone adds these on AI connections.
      * write includes read for the same area.
      */
-    public const PRIVILEGED = ['agents', 'fs'];
+    public const PRIVILEGED = ['agents', 'fs', 'repos'];
 
     /**
      * Strava is not implied by read, write, "*", or a full core token.
@@ -125,6 +126,7 @@ final class Scope
         'host',
         'assist',
         'fs',
+        'repos',
     ];
 
     /**
@@ -217,8 +219,11 @@ final class Scope
         if ($path === '/api/v1/fs' || str_starts_with($path, '/api/v1/fs/')) {
             return 'fs' . ($write ? ':write' : ':read');
         }
+        if ($path === '/api/v1/repos' || str_starts_with($path, '/api/v1/repos/')) {
+            return 'repos' . ($write ? ':write' : ':read');
+        }
         foreach (array_merge(self::HOMELAB, self::GUARDED, self::PRIVILEGED) as $area) {
-            if ($area === 'fs') {
+            if ($area === 'fs' || $area === 'repos') {
                 continue;
             }
             if (str_contains($path, '/' . $area)) {
@@ -389,6 +394,9 @@ final class Scope
         }
         if (self::allows($granted, 'fs:read')) {
             $allow[] = 'fs';
+        }
+        if (self::allows($granted, 'repos:read')) {
+            $allow[] = 'repos';
         }
         if ($entity !== null && !in_array($entity, $allow, true)) {
             throw new ForbiddenException('This token cannot read that audit entity.');

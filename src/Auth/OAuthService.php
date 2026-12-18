@@ -115,12 +115,7 @@ final class OAuthService
         if ($requested === [] && $client['registered_scopes'] !== []) {
             $requested = $client['registered_scopes'];
         }
-        if (!$admin) {
-            $requested = array_values(array_filter(
-                $requested,
-                static fn (string $scope): bool => !in_array($scope, Scope::EXPLICIT, true)
-            ));
-        }
+        $requested = OAuthRules::withoutAdminOnly($requested, $admin);
         $allowed = self::allowedOf($client);
         $requested = OAuthRules::capRequest($requested, $allowed);
         if ($allowed !== null && $requested === []) {
@@ -179,8 +174,8 @@ final class OAuthService
         }
         $requested = is_array($request['requested'] ?? null) ? $request['requested'] : [];
         $allowed = self::allowedOf($client);
-        $requested = OAuthRules::capRequest($requested, $allowed);
-        $selected = OAuthRules::capRequest($selected, $allowed);
+        $requested = OAuthRules::withoutAdminOnly(OAuthRules::capRequest($requested, $allowed), $admin);
+        $selected = OAuthRules::withoutAdminOnly(OAuthRules::capRequest($selected, $allowed), $admin);
         $scopes = OAuthRules::grantScopes($client['registered_scopes'], $requested, $selected, $admin);
         $now = $this->now();
         $this->store->bindClient((int) $client['id'], $userId, $scopes, $now);

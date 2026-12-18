@@ -94,10 +94,10 @@ final class SettingsRailTest extends TestCase
         self::assertSame(1, substr_count($agents, 'name="privileged_scope" value="agents:write"'));
         self::assertSame(1, substr_count($agents, 'name="privileged_scope" value="fs:read"'));
         self::assertSame(1, substr_count($agents, 'name="privileged_scope" value="fs:write"'));
-        self::assertStringContainsString('>Local agents and MCP filesystem</legend>', $agents);
+        self::assertStringContainsString('>Local agents, MCP filesystem, and repos</legend>', $agents);
         self::assertStringContainsString('Not included in Read and write or Read only. <span class="mono">agents:write</span> includes <span class="mono">agents:read</span> and covers OpenCode, Hermes, and OpenClaw.', $agents);
         self::assertStringContainsString('<span class="mono">fs:write</span> includes <span class="mono">fs:read</span> and covers the allowlisted MCP filesystem.', $agents);
-        self::assertStringContainsString('data-privileged="[&quot;agents&quot;,&quot;fs&quot;]"', $agents);
+        self::assertStringContainsString('data-privileged="[&quot;agents&quot;,&quot;fs&quot;,&quot;repos&quot;]"', $agents);
         self::assertStringContainsString('id="filesystem"', $agents);
         self::assertStringNotContainsString('action="/settings/agents/filesystem"', $agents);
 
@@ -106,7 +106,7 @@ final class SettingsRailTest extends TestCase
         self::assertSame(3, substr_count($admin, 'name="privileged_scope" value="agents:write"'));
         self::assertSame(3, substr_count($admin, 'name="privileged_scope" value="fs:read"'));
         self::assertSame(3, substr_count($admin, 'name="privileged_scope" value="fs:write"'));
-        self::assertSame(3, substr_count($admin, '>Local agents and MCP filesystem</legend>'));
+        self::assertSame(3, substr_count($admin, '>Local agents, MCP filesystem, and repos</legend>'));
         self::assertStringContainsString('action="/settings/agents/filesystem"', $admin);
         self::assertStringContainsString('writable by lifedash', $admin);
         self::assertStringContainsString('id="agent-edit"', $admin);

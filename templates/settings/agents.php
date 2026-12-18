@@ -23,6 +23,7 @@ if (session_status() === PHP_SESSION_ACTIVE && isset($_SESSION['settings_flash']
 }
 $opencode = $opencode ?? \Dashboard\Agents\OpenCodeSettings::present([]);
 $filesystem = $filesystem ?? \Dashboard\Mcp\FilesystemSettings::present([]);
+$github = $github ?? ['token_set' => false, 'token_hint' => '', 'owners' => ['davidmcferrin-spec']];
 
 require __DIR__ . '/_shell-top.php';
 ?>
@@ -195,6 +196,37 @@ require __DIR__ . '/_shell-top.php';
                     <?php endforeach; ?>
                 </ul>
                 <?php endif; ?>
+                <?php endif; ?>
+            </section>
+
+            <section class="settings-block mb-4" id="github-repos">
+                <h2 class="section-title">GitHub repositories</h2>
+                <p class="text-muted text-sm mt-1">
+                    Clones live in <span class="mono">/srv/dev</span>.
+                    The token is encrypted and is not shown again.
+                    Only the owners listed here can be cloned.
+                    <a class="nav-link" href="/repos">Open repositories</a>
+                </p>
+                <?php if ((int) ($user['is_admin'] ?? 0) === 1): ?>
+                <form method="POST" action="/settings/agents/github" class="mt-3 space-y-3" autocomplete="off">
+                    <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                    <label class="block ld-field">
+                        <span>GitHub token</span>
+                        <input class="input w-full" name="token" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= !empty($github['token_set']) ? 'Saved. Leave blank to keep it.' : 'Paste a token' ?>">
+                        <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if (!empty($github['token_hint'])): ?> <span class="secret-field-mask"><?= e((string) $github['token_hint'] === 'set' ? '••••••••' : '•••••••• ' . (string) $github['token_hint']) ?></span><?php endif; ?></p>
+                    </label>
+                    <label class="flex items-center gap-2 text-sm text-primary">
+                        <input type="checkbox" name="clear_token" value="1"> Clear the saved token
+                    </label>
+                    <label class="block ld-field">
+                        <span>Owner allowlist</span>
+                        <textarea class="input w-full" name="owners" rows="3" spellcheck="false"><?= e(implode("\n", $github['owners'] ?? [])) ?></textarea>
+                        <p class="text-muted text-xs">One GitHub owner per line. The default is davidmcferrin-spec.</p>
+                    </label>
+                    <button type="submit" class="btn text-sm">Save GitHub</button>
+                </form>
+                <?php else: ?>
+                <p class="text-muted text-xs mt-2">An admin saves the token and the owner allowlist. The token is not shown on this page.</p>
                 <?php endif; ?>
             </section>
 

@@ -1,0 +1,20 @@
+.repo-page { display: flex; flex-direction: column; gap: var(--sp-4); }
+.repo-layout { display: grid; gap: var(--sp-4); grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr); align-items: start; }
+.repo-list { display: flex; flex-direction: column; gap: var(--sp-2); }
+.repo-card { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 12px; padding: var(--sp-3); }
+.repo-card.is-open { border-color: var(--text-secondary); }
+.repo-card-head { align-items: center; background: transparent; border: 0; color: inherit; cursor: pointer; display: grid; gap: var(--sp-3); grid-template-columns: 1.25rem minmax(0, 1fr); padding: 0; text-align: left; width: 100%; }
+.repo-card-head > span { display: block; min-width: 0; }
+.repo-icon { color: var(--text-secondary); display: block; height: 18px; width: 18px; }
+.repo-icon svg { height: 18px; width: 18px; }
+.repo-name { display: block; font-size: 15px; }
+.repo-meta { color: var(--text-secondary); display: flex; flex-wrap: wrap; font-size: 12px; gap: var(--sp-2); margin-top: 2px; }
+.repo-detail { display: grid; gap: var(--sp-3); margin-top: var(--sp-3); }
+.repo-actions { align-items: center; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.repo-actions .input { max-width: 16rem; }
+.repo-diff { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45; margin: 0; max-height: 24rem; overflow: auto; white-space: pre-wrap; }
+.repo-note { color: var(--text-secondary); font-size: 13px; min-height: 1.2em; }
+.repo-files { font-size: 13px; margin: 0; padding-left: 1.1rem; }
+@media (max-width: 800px) {
+    .repo-layout { grid-template-columns: 1fr; }
+}

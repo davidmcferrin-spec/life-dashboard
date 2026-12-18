@@ -297,6 +297,7 @@ final class ApiV1
             'ttl'   => RealtimeToken::TTL_SECONDS,
         ]));
 
+        (new ReposApi($this->runner, $this->svc))->register($r);
         (new SpotifyApi($this->runner))->register($r);
         (new ExtendedApi($this->runner, $this->svc))->register($r);
     }

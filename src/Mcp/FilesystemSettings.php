@@ -47,6 +47,37 @@ final class FilesystemSettings
     }
 
     /**
+     * Adds one directory without re-checking roots that are already stored.
+     *
+     * @param list<string>|null $prefixes
+     */
+    public function includeRoot(string $name, string $path, bool $write, int $userId, ?array $prefixes = null): void
+    {
+        if (preg_match('/^[A-Za-z0-9._-]{1,64}$/', $name) !== 1) {
+            throw ValidationException::withFields(['name' => 'Use a directory name of letters, numbers, dots, underscores, or hyphens.']);
+        }
+        $existing = $this->roots();
+        if (count($existing) >= self::MAX_ROOTS) {
+            throw ValidationException::withFields(['roots' => 'Keep the allowlist to ' . self::MAX_ROOTS . ' directories.']);
+        }
+        $checked = self::checkedPath($path, $prefixes ?? self::PREFIXES, self::probe(...));
+        foreach ($existing as $root) {
+            if ($root['name'] === $name && $root['path'] === $checked) {
+                return;
+            }
+            if ($root['name'] === $name || $root['path'] === $checked) {
+                throw ValidationException::withFields(['name' => 'That directory is already on the filesystem allowlist under a different name.']);
+            }
+        }
+        $existing[] = [
+            'name' => $name,
+            'path' => $checked,
+            'write' => $write,
+        ];
+        (new SystemSettingsRepository($this->db))->setJson(self::KEY, ['roots' => $existing], $userId);
+    }
+
+    /**
      * @return list<array{name: string, path: string, write: bool}>
      */
     public function roots(): array

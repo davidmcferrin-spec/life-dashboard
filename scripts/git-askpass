@@ -1,0 +1,16 @@
+#!/bin/sh
+# Git prompts this process. The token is only in this process's environment.
+set -e
+prompt=${1-}
+case "$prompt" in
+  *[Uu]sername*)
+    printf '%s\n' 'x-access-token'
+    ;;
+  *)
+    token=${LIFEDASH_GIT_TOKEN-}
+    if [ -z "$token" ]; then
+      exit 1
+    fi
+    printf '%s\n' "$token"
+    ;;
+esac

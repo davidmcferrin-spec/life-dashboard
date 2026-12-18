@@ -92,6 +92,7 @@ if (!function_exists('settings_nav_groups')) {
             ['Health', '/health'],
             ['Morning brief', '/brief'],
             ['Agents', '/agents'],
+            ['Repos', '/repos'],
             ['Links', '/graph'],
             ['Grok Digest', '/digest'],
             ['Knowledge vault', '/brain'],

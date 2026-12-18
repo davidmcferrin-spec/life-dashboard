@@ -309,6 +309,11 @@ $router->get('/wake', function () use ($auth): void {
     require VIEWS_DIR . '/wake.php';
 });
 
+$router->get('/repos', function () use ($auth): void {
+    $user = $auth->requireAdmin();
+    require VIEWS_DIR . '/repos.php';
+});
+
 $router->get('/homelab', function () use ($auth): void {
     $user = $auth->requireAuth();
     $homelabServices = \Dashboard\Homelab\Catalog::SERVICES;
@@ -1632,12 +1637,35 @@ $router->post('/settings/agents/filesystem', function () use ($auth, $db): void 
     redirect('/settings/agents#filesystem');
 });
 
+$router->post('/settings/agents/github', function () use ($auth, $db): void {
+    validateCsrf();
+    $user = $auth->requireAdmin();
+    $userId = (int) $user['id'];
+    try {
+        $owners = preg_split('/[\s,]+/', trim((string) ($_POST['owners'] ?? ''))) ?: [];
+        (new \Dashboard\Repos\GitHubSettings($db))->save([
+            'token' => (string) ($_POST['token'] ?? ''),
+            'clear_token' => (string) ($_POST['clear_token'] ?? '') === '1',
+            'owners' => $owners,
+        ], $userId);
+        (new \Dashboard\Audit\AuditLog($db))->record($userId, 'user', null, 'POST', '/settings/agents/github', [
+            'entity' => 'repos',
+            'action' => 'settings',
+        ]);
+        $_SESSION['settings_flash'] = 'GitHub repository settings saved.';
+    } catch (\Dashboard\Support\ValidationException $e) {
+        $_SESSION['settings_flash'] = $e->getMessage();
+    }
+    redirect('/settings/agents#github-repos');
+});
+
 $router->get('/settings/agents', function () use ($auth, $db): void {
     $user = $auth->requireAuth();
     $oauthClients = (new \Dashboard\Auth\OAuthService(new \Dashboard\Auth\PgOAuthStore($db)))->listClients((int) $user['id']);
     $plainHttp = (new \Dashboard\Mcp\PlainHttpSettings($db))->state();
     $opencode = (new \Dashboard\Agents\OpenCodeSettings($db))->view();
     $filesystem = (new \Dashboard\Mcp\FilesystemSettings($db))->view();
+    $github = (new \Dashboard\Repos\GitHubSettings($db))->view();
     require VIEWS_DIR . '/settings/agents.php';
 });
 

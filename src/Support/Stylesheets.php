@@ -55,6 +55,7 @@ final class Stylesheets
             '/assets/css/projects.css',
             '/assets/css/host.css',
             '/assets/css/assist.css',
+            '/assets/css/repos.css',
         ];
     }
 

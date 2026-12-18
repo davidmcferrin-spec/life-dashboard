@@ -404,6 +404,9 @@ final class ApiRunner
         if ($path === '/api/v1/fs' || str_starts_with($path, '/api/v1/fs/')) {
             $extra = array_merge($extra, self::filesystemAudit($payload));
         }
+        if ($path === '/api/v1/repos' || str_starts_with($path, '/api/v1/repos/')) {
+            $extra = array_merge($extra, self::reposAudit($payload));
+        }
         if ($entity === 'wake_hub') {
             if (isset($payload['device_id']) && is_numeric($payload['device_id'])) {
                 $extra['device_id'] = (int) $payload['device_id'];
@@ -517,8 +520,63 @@ final class ApiRunner
         return $out;
     }
 
+    /**
+     * Repo name, branch, and sanitized remote only. Tokens, diffs, and file contents stay out.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public static function reposAudit(array $payload): array
+    {
+        $out = ['entity' => 'repos'];
+        foreach (['name', 'branch', 'action', 'owner', 'repo', 'remote', 'which', 'ref'] as $key) {
+            $value = $payload[$key] ?? null;
+            if (!is_string($value) || $value === '') {
+                continue;
+            }
+            $value = \Dashboard\Repos\GitProcess::redact($value);
+            if (preg_match('/^[A-Za-z0-9._:\/@-]{1,300}$/', $value) !== 1) {
+                continue;
+            }
+            $out[$key] = $value;
+        }
+        if (isset($payload['paths']) && is_array($payload['paths'])) {
+            $paths = [];
+            foreach ($payload['paths'] as $path) {
+                if (is_string($path) && preg_match('#^[A-Za-z0-9._/-]{1,300}$#', $path) === 1) {
+                    $paths[] = $path;
+                }
+            }
+            if ($paths !== []) {
+                $out['paths'] = array_slice($paths, 0, 40);
+            }
+        }
+        if (array_key_exists('allowlisted', $payload)) {
+            $out['allowlisted'] = $payload['allowlisted'] === true;
+        }
+        if (array_key_exists('token_set', $payload)) {
+            $out['token_set'] = $payload['token_set'] === true;
+        }
+        if (isset($payload['owners']) && is_array($payload['owners'])) {
+            $owners = [];
+            foreach ($payload['owners'] as $owner) {
+                if (is_string($owner) && preg_match('/^[A-Za-z0-9-]{1,40}$/', $owner) === 1) {
+                    $owners[] = $owner;
+                }
+            }
+            if ($owners !== []) {
+                $out['owners'] = array_slice($owners, 0, 20);
+            }
+        }
+
+        return $out;
+    }
+
     public static function entityFromPath(string $path): ?string
     {
+        if ($path === '/api/v1/repos' || str_starts_with($path, '/api/v1/repos/')) {
+            return 'repos';
+        }
         if (str_contains($path, '/health/medications/') && str_contains($path, '/doses')) {
             return 'medication_dose';
         }
