@@ -1,5 +1,187 @@
 'use strict';
 
+const AgentScopes = (function () {
+    const CORE = ['metrics', 'widgets', 'life', 'pages', 'money', 'invest', 'search'];
+
+    function listOf(scopes) {
+        return Array.isArray(scopes) ? scopes : [];
+    }
+
+    function hasCore(scopes, verb, core) {
+        const areas = core && core.length ? core : CORE;
+        const list = listOf(scopes);
+        return areas.every((area) => list.indexOf(area + ':' + verb) !== -1);
+    }
+
+    function healthReadGranted(scopes, core) {
+        const list = listOf(scopes);
+        if (list.indexOf('health:read') !== -1 || list.indexOf('*') !== -1 || list.indexOf('health:write') !== -1) {
+            return true;
+        }
+        return hasCore(list, 'write', core) || hasCore(list, 'read', core);
+    }
+
+    function isPresetNoise(scope, ignored) {
+        if (scope === 'system:read' || scope === 'system:deploy' || scope === 'spotify:playback' || scope === 'pages:bulk') {
+            return true;
+        }
+        if (scope === 'agents:read' || scope === 'agents:write') {
+            return true;
+        }
+        return !!(ignored && typeof ignored.has === 'function' && ignored.has(scope));
+    }
+
+    function checksFor(scopes, areas, ignored) {
+        const list = listOf(scopes);
+        const set = new Set(list);
+        const rest = list.filter((scope) => !isPresetNoise(scope, ignored));
+        const checks = {
+            all: false,
+            read: false,
+            reddit: false,
+            money: false,
+            todos: false,
+            spotify: false,
+            system_read: set.has('system:read'),
+            system_deploy: set.has('system:deploy'),
+            spotify_playback: set.has('spotify:playback'),
+            pages_bulk: set.has('pages:bulk'),
+        };
+        if (rest.indexOf('*') !== -1) {
+            checks.all = true;
+            checks.spotify_playback = true;
+            return checks;
+        }
+        const areaList = areas || [];
+        const readOnly = areaList.length > 0
+            && rest.length === areaList.length
+            && areaList.every((area) => rest.indexOf(area + ':read') !== -1);
+        if (readOnly) {
+            checks.read = true;
+            return checks;
+        }
+        checks.reddit = set.has('reddit:read') || set.has('reddit:write');
+        checks.money = set.has('money:read') || set.has('money:write');
+        checks.todos = set.has('todos:read') || set.has('todos:write');
+        checks.spotify = set.has('spotify:read') || set.has('spotify:write');
+        return checks;
+    }
+
+    function healthReadBox(form) {
+        return form.querySelector('input[name="guarded_scope"][value="health:read"]');
+    }
+
+    function healthWriteBox(form) {
+        return form.querySelector('input[name="guarded_scope"][value="health:write"]');
+    }
+
+    function broadPreset(form) {
+        let broad = false;
+        form.querySelectorAll('[data-access]').forEach((box) => {
+            if (box.checked && (box.value === 'all' || box.value === 'read')) broad = true;
+        });
+        const select = form.elements && form.elements.access;
+        if (select && (select.value === 'all' || select.value === 'read')) broad = true;
+        return broad;
+    }
+
+    function reflectHealthRead(form) {
+        if (!form) return;
+        const box = healthReadBox(form);
+        if (!box) return;
+        const write = healthWriteBox(form);
+        if (broadPreset(form) || (write && write.checked)) {
+            box.checked = true;
+            box.disabled = true;
+            return;
+        }
+        box.disabled = false;
+        box.checked = box.dataset.explicit === '1';
+    }
+
+    function restoreHealthRead(form, scopes, core) {
+        if (!form) return;
+        const box = healthReadBox(form);
+        if (!box) return;
+        const list = listOf(scopes);
+        const without = list.filter((scope) => scope !== 'health:read');
+        // normalize(['read']) stores health:read beside the expanded reads. That is not a separate choice.
+        box.dataset.explicit = list.indexOf('health:read') !== -1 && !healthReadGranted(without, core) ? '1' : '0';
+        reflectHealthRead(form);
+        if (!box.checked && healthReadGranted(list, core)) {
+            box.checked = true;
+            box.disabled = true;
+        }
+    }
+
+    function bindHealthRead(form) {
+        if (!form) return;
+        const box = healthReadBox(form);
+        if (box && box.dataset.healthBound !== '1') {
+            box.dataset.healthBound = '1';
+            box.addEventListener('change', () => {
+                if (!box.disabled) box.dataset.explicit = box.checked ? '1' : '0';
+            });
+        }
+        form.querySelectorAll('[data-access]').forEach((access) => {
+            if (access.dataset.healthPresetBound === '1') return;
+            access.dataset.healthPresetBound = '1';
+            access.addEventListener('change', () => reflectHealthRead(form));
+        });
+        const select = form.elements && form.elements.access;
+        if (select && select.addEventListener && select.dataset.healthPresetBound !== '1') {
+            select.dataset.healthPresetBound = '1';
+            select.addEventListener('change', () => reflectHealthRead(form));
+        }
+        const write = healthWriteBox(form);
+        if (write && write.dataset.healthWriteBound !== '1') {
+            write.dataset.healthWriteBound = '1';
+            write.addEventListener('change', () => reflectHealthRead(form));
+        }
+    }
+
+    function appendGuarded(form, scopes) {
+        form.querySelectorAll('input[name="homelab_scope"]:checked, input[name="guarded_scope"]:checked, input[name="privileged_scope"]:checked').forEach((box) => {
+            if (box.value === 'health:read' && box.disabled) return;
+            scopes.push(box.value);
+        });
+    }
+
+    function scopesFromEdit(form) {
+        const scopes = [];
+        form.querySelectorAll('[data-access]:checked').forEach((box) => {
+            if (box.value === 'all') scopes.push('*');
+            else if (box.value === 'read') scopes.push('read');
+            else if (box.value === 'reddit') scopes.push('reddit:read', 'reddit:write');
+            else if (box.value === 'money') scopes.push('money:read', 'money:write');
+            else if (box.value === 'todos') scopes.push('todos:read', 'todos:write');
+            else if (box.value === 'spotify') scopes.push('spotify:read', 'spotify:write');
+        });
+        if (form.elements.spotify_playback && form.elements.spotify_playback.checked) scopes.push('spotify:playback');
+        if (form.elements.system_read && form.elements.system_read.checked) scopes.push('system:read');
+        if (form.elements.system_deploy && form.elements.system_deploy.checked) scopes.push('system:deploy');
+        if (form.elements.pages_bulk && form.elements.pages_bulk.checked) scopes.push('pages:bulk');
+        appendGuarded(form, scopes);
+        return scopes;
+    }
+
+    return {
+        CORE: CORE,
+        healthReadGranted: healthReadGranted,
+        checksFor: checksFor,
+        reflectHealthRead: reflectHealthRead,
+        restoreHealthRead: restoreHealthRead,
+        bindHealthRead: bindHealthRead,
+        appendGuarded: appendGuarded,
+        scopesFromEdit: scopesFromEdit,
+    };
+})();
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = AgentScopes;
+}
+
+if (typeof document !== 'undefined') {
 (function () {
     const { api, esc } = window.LD;
     const modal = document.getElementById('agent-token-modal');
@@ -10,6 +192,8 @@
     const tokenRoot = document.getElementById('agent-tokens');
     const admin = tokenRoot.dataset.admin === '1';
     const areas = JSON.parse(tokenRoot.dataset.areas || '[]');
+    const parsedCore = JSON.parse(tokenRoot.dataset.core || '[]');
+    const coreAreas = Array.isArray(parsedCore) && parsedCore.length ? parsedCore : AgentScopes.CORE;
     const homelabAreas = JSON.parse(tokenRoot.dataset.homelab || '[]');
     const guardedAreas = JSON.parse(tokenRoot.dataset.guarded || '[]');
     const privilegedAreas = JSON.parse(tokenRoot.dataset.privileged || '[]');
@@ -71,37 +255,7 @@
     }
 
     function checksFor(scopes) {
-        const set = new Set(scopes || []);
-        const rest = (scopes || []).filter((scope) => scope !== 'system:read' && scope !== 'system:deploy' && scope !== 'spotify:playback' && scope !== 'pages:bulk' && !homelabScopeNames.has(scope));
-        const checks = {
-            all: false,
-            read: false,
-            reddit: false,
-            money: false,
-            todos: false,
-            spotify: false,
-            system_read: set.has('system:read'),
-            system_deploy: set.has('system:deploy'),
-            spotify_playback: set.has('spotify:playback'),
-            pages_bulk: set.has('pages:bulk'),
-        };
-        if (rest.indexOf('*') !== -1) {
-            checks.all = true;
-            checks.spotify_playback = true;
-            return checks;
-        }
-        const readOnly = areas.length > 0
-            && rest.length === areas.length
-            && areas.every((area) => rest.indexOf(area + ':read') !== -1);
-        if (readOnly) {
-            checks.read = true;
-            return checks;
-        }
-        checks.reddit = set.has('reddit:read') || set.has('reddit:write');
-        checks.money = set.has('money:read') || set.has('money:write');
-        checks.todos = set.has('todos:read') || set.has('todos:write');
-        checks.spotify = set.has('spotify:read') || set.has('spotify:write');
-        return checks;
+        return AgentScopes.checksFor(scopes, areas, homelabScopeNames);
     }
 
     function openModal(el) {
@@ -185,13 +339,16 @@
             if (data.get('system_read')) scopes.push('system:read');
             if (data.get('system_deploy')) scopes.push('system:deploy');
             if (data.get('pages_bulk')) scopes.push('pages:bulk');
-            explicitScopeBoxes(form, true).forEach((box) => scopes.push(box.value));
+            AgentScopes.appendGuarded(form, scopes);
             const res = await api.post('/tokens', { name: String(data.get('name')), scopes });
             const token = res.token && res.token.token;
             if (!token) {
                 throw new Error('The server did not return a token.');
             }
             form.reset();
+            const createdHealth = form.querySelector('input[name="guarded_scope"][value="health:read"]');
+            if (createdHealth) createdHealth.dataset.explicit = '0';
+            AgentScopes.reflectHealthRead(form);
             openTokenModal(token);
             await load();
         } catch (err) {
@@ -265,21 +422,7 @@
     }
 
     function scopesFromEdit(form) {
-        const scopes = [];
-        form.querySelectorAll('[data-access]:checked').forEach((box) => {
-            if (box.value === 'all') scopes.push('*');
-            else if (box.value === 'read') scopes.push('read');
-            else if (box.value === 'reddit') scopes.push('reddit:read', 'reddit:write');
-            else if (box.value === 'money') scopes.push('money:read', 'money:write');
-            else if (box.value === 'todos') scopes.push('todos:read', 'todos:write');
-            else if (box.value === 'spotify') scopes.push('spotify:read', 'spotify:write');
-        });
-        if (form.elements.spotify_playback && form.elements.spotify_playback.checked) scopes.push('spotify:playback');
-        if (form.elements.system_read.checked) scopes.push('system:read');
-        if (form.elements.system_deploy.checked) scopes.push('system:deploy');
-        if (form.elements.pages_bulk && form.elements.pages_bulk.checked) scopes.push('pages:bulk');
-        explicitScopeBoxes(form, true).forEach((box) => scopes.push(box.value));
-        return scopes;
+        return AgentScopes.scopesFromEdit(form);
     }
 
     function explicitScopeBoxes(root, checkedOnly) {
@@ -294,10 +437,12 @@
         explicitScopeBoxes(form, false).forEach((box) => {
             box.checked = set.has(box.value);
         });
+        AgentScopes.restoreHealthRead(form, scopes, coreAreas);
     }
 
     if (editModal) {
         bindExclusive(editModal);
+        AgentScopes.bindHealthRead(document.getElementById('agent-edit'));
         editModal.addEventListener('click', (e) => {
             if (e.target.closest('[data-close]')) closeModal(editModal);
         });
@@ -408,6 +553,7 @@
 
     if (oauthModal) {
         bindExclusive(oauthModal);
+        AgentScopes.bindHealthRead(document.getElementById('oauth-edit'));
         oauthModal.querySelectorAll('[data-access], input[name="spotify_playback"], input[name="system_read"], input[name="system_deploy"], input[name="pages_bulk"], input[name="homelab_scope"], input[name="guarded_scope"], input[name="privileged_scope"]').forEach((box) => {
             box.addEventListener('change', () => {
                 document.getElementById('oauth-edit').dataset.touched = '1';
@@ -440,6 +586,10 @@
         });
     }
 
+    const createForm = document.getElementById('agent-create');
+    AgentScopes.bindHealthRead(createForm);
+    AgentScopes.reflectHealthRead(createForm);
+
     document.getElementById('agent-copy-prompt').addEventListener('click', async () => {
         await navigator.clipboard.writeText(document.getElementById('agent-prompt').value);
     });
@@ -448,3 +598,4 @@
         document.getElementById('agent-tokens').textContent = err.message;
     });
 })();
+}

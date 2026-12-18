@@ -1,6 +1,7 @@
 <?php
 /**
- * These scopes are explicit. Read and write does not check them.
+ * Homelab, vault bulk, Strava, and local agents are explicit.
+ * health:read is included in Read and write and Read only.
  */
 ?>
 <fieldset class="homelab-scopes">
@@ -20,7 +21,7 @@
 </fieldset>
 <fieldset class="homelab-scopes">
     <legend class="text-sm text-primary mb-1">Health and Strava</legend>
-    <p class="text-muted text-xs">Not included in Read and write or Read only. Write includes read for that same area.</p>
+    <p class="text-muted text-xs">health:read is included in Read and write and Read only. health:write, strava:read, and strava:write are granted explicitly. Write includes read for that same area.</p>
     <div class="homelab-scope-grid">
         <?php foreach (\Dashboard\Api\V1\Scope::GUARDED as $guardedArea): ?>
         <label class="flex items-center gap-2 text-sm text-primary"><input type="checkbox" name="guarded_scope" value="<?= e($guardedArea) ?>:read"> <span class="mono"><?= e($guardedArea) ?>:read</span></label>

@@ -68,6 +68,14 @@ final class SettingsRailTest extends TestCase
         self::assertStringContainsString('class="page-title">AI connections</h1>', $agents);
         self::assertStringContainsString('name="access"', $agents);
         self::assertStringContainsString('>Read and write</option>', $agents);
+        self::assertStringContainsString(
+            'health:read is included in Read and write and Read only. health:write, strava:read, and strava:write are granted explicitly.',
+            $agents
+        );
+        self::assertStringNotContainsString(
+            'Not included in Read and write or Read only. Write includes read for that same area.',
+            $agents
+        );
         self::assertStringContainsString('Revoke cuts off that client', $agents);
         $agentJs = file_get_contents(ROOT_DIR . '/public/assets/js/settings-agents.js');
         self::assertIsString($agentJs);
