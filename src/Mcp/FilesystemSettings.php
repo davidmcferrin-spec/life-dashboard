@@ -165,7 +165,11 @@ final class FilesystemSettings
             return $missing;
         }
         $real = realpath($path);
-        if (!is_string($real) || !self::lexical($real, $prefixes)) {
+        if (!is_string($real)) {
+            return $missing;
+        }
+        $real = rtrim($real, '/');
+        if ($real !== $path || !self::lexical($real, $prefixes)) {
             return $missing;
         }
 

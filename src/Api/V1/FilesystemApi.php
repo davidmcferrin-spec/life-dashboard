@@ -85,12 +85,10 @@ final class FilesystemApi
 
     private function assertAdmin(int $userId): void
     {
-        if ($this->runner->grantedScopes() !== null) {
-            return;
-        }
+        // A bearer or OAuth token is not an admin grant. The user on the token has to still be an admin.
         $flag = $this->svc->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]);
         if ((int) $flag !== 1) {
-            throw new ForbiddenException('The MCP filesystem requires an admin session.');
+            throw new ForbiddenException('The MCP filesystem requires an admin.');
         }
     }
 

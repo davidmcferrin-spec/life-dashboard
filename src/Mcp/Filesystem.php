@@ -97,6 +97,17 @@ final class Filesystem
         }
         $absolute = $located['absolute'];
         $dir = is_dir($absolute);
+        $file = is_file($absolute);
+        // filesize() and hash_file() block on a FIFO. A socket or device is the same kind of wait.
+        if (!$dir && !$file) {
+            return $this->stamp($located['name'], $located['rel'], 0, null, [
+                'exists'   => true,
+                'type'     => 'other',
+                'size'     => 0,
+                'mtime'    => (int) filemtime($absolute),
+                'writable' => false,
+            ]);
+        }
         $size = $dir ? 0 : (int) filesize($absolute);
         $hash = !$dir && $size <= self::MAX_BYTES ? hash_file('sha256', $absolute) : null;
         $hash = is_string($hash) ? $hash : null;
@@ -283,6 +294,17 @@ final class Filesystem
                 continue;
             }
             $isDir = is_dir($child);
+            $isFile = is_file($child);
+            if (!$isDir && !$isFile) {
+                $entries[] = [
+                    'name'  => $name,
+                    'path'  => $childRel,
+                    'type'  => 'other',
+                    'size'  => 0,
+                    'mtime' => (int) filemtime($child),
+                ];
+                continue;
+            }
             $entries[] = [
                 'name'  => $name,
                 'path'  => $childRel,
@@ -381,7 +403,9 @@ final class Filesystem
             throw ValidationException::withFields(['root' => 'That root directory was not found.']);
         }
         $real = realpath($path);
-        if (!is_string($real) || !FilesystemSettings::lexical($real, $this->prefixes) || FilesystemSettings::gitSegment($real)) {
+        $real = is_string($real) ? rtrim($real, '/') : $real;
+        // An ancestor symlink makes realpath differ from the saved path. Follow that and the root can move.
+        if (!is_string($real) || $real !== $path || !FilesystemSettings::lexical($real, $this->prefixes) || FilesystemSettings::gitSegment($real)) {
             throw ValidationException::withFields(['root' => 'That root leaves the allowlist.']);
         }
 
@@ -707,7 +731,11 @@ final class Filesystem
     {
         $name = strtolower($name);
 
-        return $name === '.git' || $name === '.env' || str_ends_with($name, '.env') || str_contains($name, '.env.');
+        return $name === '.git'
+            || $name === '.env'
+            || str_starts_with($name, '.env')
+            || str_ends_with($name, '.env')
+            || str_contains($name, '.env.');
     }
 
     /**

@@ -5,14 +5,22 @@ declare(strict_types=1);
 namespace Dashboard\Tests\Unit;
 
 use Dashboard\Api\V1\ApiRunner;
+use Dashboard\Api\V1\FilesystemApi;
 use Dashboard\Api\V1\Scope;
+use Dashboard\Auth\ApiTokenService;
+use Dashboard\Auth\Auth;
 use Dashboard\Auth\OAuthRules;
+use Dashboard\Audit\AuditLog;
+use Dashboard\DB\Database;
 use Dashboard\Mcp\Filesystem;
 use Dashboard\Mcp\FilesystemSettings;
+use Dashboard\Router\Router;
+use Dashboard\Support\CapturedResponse;
 use Dashboard\Support\ConflictException;
 use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
+use Dashboard\Tracking\Services;
 use PHPUnit\Framework\TestCase;
 
 final class FilesystemTest extends TestCase
@@ -176,16 +184,25 @@ final class FilesystemTest extends TestCase
         file_put_contents($dev . '/.ENV', "TOKEN=1\n");
         file_put_contents($dev . '/foo.ENV', "A=1\n");
         file_put_contents($dev . '/.ENV.local', "B=1\n");
+        file_put_contents($dev . '/.envrc', "C=1\n");
+        file_put_contents($dev . '/.env-prod', "D=1\n");
+        file_put_contents($dev . '/.env_local', "E=1\n");
         mkdir($dev . '/.GIT');
         file_put_contents($dev . '/.GIT/config', "secret\n");
 
         $this->rejects(static fn () => $fs->readFile('dev', '.ENV'));
         $this->rejects(static fn () => $fs->readFile('dev', 'foo.ENV'));
         $this->rejects(static fn () => $fs->readFile('dev', '.ENV.local'));
+        $this->rejects(static fn () => $fs->readFile('dev', '.envrc'));
+        $this->rejects(static fn () => $fs->readFile('dev', '.env-prod'));
+        $this->rejects(static fn () => $fs->readFile('dev', '.env_local'));
         $this->rejects(static fn () => $fs->readFile('dev', '.GIT/config'));
         $this->rejects(static fn () => $fs->writeFile('dev', '.ENV', 'nope'));
         $names = array_column($fs->listDir('dev', '')['entries'], 'name');
         self::assertNotContains('.ENV', $names);
+        self::assertNotContains('.envrc', $names);
+        self::assertNotContains('.env-prod', $names);
+        self::assertNotContains('.env_local', $names);
         self::assertNotContains('foo.ENV', $names);
         self::assertNotContains('.GIT', $names);
 
@@ -244,6 +261,15 @@ final class FilesystemTest extends TestCase
             'sha256' => hash('sha256', 'hello'),
         ], $detail);
         self::assertStringNotContainsString('hello', json_encode($detail, JSON_THROW_ON_ERROR));
+        $large = ApiRunner::filesystemAudit([
+            'root'  => 'dev',
+            'path'  => 'over.txt',
+            'bytes' => 1048577,
+        ]);
+        self::assertSame(1048577, $large['bytes']);
+        self::assertContains('fs', Scope::AUDIT_ENTITIES);
+        self::assertSame(['fs'], Scope::auditEntityAllow(['fs:read'], 'fs'));
+        self::assertSame(['fs'], Scope::auditEntityAllow(['fs:write'], 'fs'));
     }
 
     public function testSettingsRejectPathsOutsideTheAllowlist(): void
@@ -327,6 +353,146 @@ final class FilesystemTest extends TestCase
         self::assertFalse(OAuthRules::withinAllowed('fs:write', ['*']));
         self::assertFalse(OAuthRules::withinAllowed('agents:read', ['*']));
         self::assertTrue(OAuthRules::withinAllowed('fs:read', ['*', 'fs:write']));
+        ApiTokenService::assertAssignable(['fs:read', 'fs:write'], true);
+        try {
+            ApiTokenService::assertAssignable(['todos:read', 'fs:write'], false);
+            self::fail('A non-admin granted fs:write.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('admin', $e->getMessage());
+        }
+        try {
+            ApiTokenService::assertAssignable(['fs:read'], false);
+            self::fail('A non-admin granted fs:read.');
+        } catch (ValidationException) {
+            self::assertTrue(true);
+        }
+    }
+
+    public function testNonAdminBearerWithFilesystemWriteIsForbidden(): void
+    {
+        $db = new class extends Database {
+            public function __construct() {}
+
+            public function fetchOne(string $sql, array $params = []): ?array
+            {
+                if (!str_contains($sql, 'api_tokens')) {
+                    return null;
+                }
+
+                return [
+                    'id'         => 4,
+                    'user_id'    => 9,
+                    'name'       => 'member',
+                    'scopes'     => 'fs:write',
+                    'revoked_at' => null,
+                    'expires_at' => null,
+                ];
+            }
+
+            public function fetchScalar(string $sql, array $params = []): mixed
+            {
+                if (str_contains($sql, 'is_admin')) {
+                    return 0;
+                }
+
+                return null;
+            }
+
+            public function execute(string $sql, array $params = []): int
+            {
+                return 1;
+            }
+
+            public function fetchAll(string $sql, array $params = []): array
+            {
+                return [];
+            }
+        };
+        $services = Services::fromDatabase($db);
+        $runner = new ApiRunner(new Auth($db), new ApiTokenService($db), new AuditLog($db));
+        $api = new FilesystemApi($runner, $services);
+        $router = new Router();
+        $api->register($router);
+        $saved = [
+            'REQUEST_METHOD' => $_SERVER['REQUEST_METHOD'] ?? null,
+            'REQUEST_URI' => $_SERVER['REQUEST_URI'] ?? null,
+            'HTTP_AUTHORIZATION' => $_SERVER['HTTP_AUTHORIZATION'] ?? null,
+        ];
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $_SERVER['REQUEST_URI'] = '/api/v1/fs/roots';
+        $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ld_memberfilesystemtoken';
+        $capture = getenv('LIFEDASH_TEST_CAPTURE');
+        putenv('LIFEDASH_TEST_CAPTURE=1');
+        try {
+            $router->dispatch();
+            self::fail('A non-admin bearer reached the filesystem.');
+        } catch (CapturedResponse $response) {
+            self::assertSame(403, $response->status);
+            self::assertIsArray($response->payload);
+            self::assertStringContainsString('admin', (string) $response->payload['error']);
+        } finally {
+            foreach ($saved as $key => $value) {
+                if ($value === null) {
+                    unset($_SERVER[$key]);
+                } else {
+                    $_SERVER[$key] = $value;
+                }
+            }
+            if ($capture === false) {
+                putenv('LIFEDASH_TEST_CAPTURE');
+            } else {
+                putenv('LIFEDASH_TEST_CAPTURE=' . $capture);
+            }
+        }
+    }
+
+    public function testFifoStatAndListDoNotBlock(): void
+    {
+        if (!function_exists('posix_mkfifo')) {
+            self::markTestSkipped('posix_mkfifo is not available.');
+        }
+        [$fs, $dev] = $this->sandbox();
+        $fifo = $dev . '/pipe';
+        self::assertTrue(posix_mkfifo($fifo, 0600));
+        $this->armFifoAlarm();
+        try {
+            $stat = $fs->stat('dev', 'pipe');
+            $listed = $fs->listDir('dev', '');
+        } finally {
+            $this->disarmFifoAlarm();
+        }
+        self::assertSame('other', $stat['type']);
+        self::assertSame(0, $stat['size']);
+        self::assertNull($stat['sha256']);
+        self::assertSame(0, $stat['bytes']);
+        $pipe = null;
+        foreach ($listed['entries'] as $entry) {
+            if ($entry['name'] === 'pipe') {
+                $pipe = $entry;
+            }
+        }
+        self::assertIsArray($pipe);
+        self::assertSame('other', $pipe['type']);
+        self::assertSame(0, $pipe['size']);
+    }
+
+    public function testAncestorSymlinkOnASavedRootIsRefused(): void
+    {
+        [$fs, $dev] = $this->sandbox();
+        unset($fs);
+        mkdir($dev . '/actual/project', 0777, true);
+        file_put_contents($dev . '/actual/project/note.txt', 'secret');
+        symlink($dev . '/actual', $dev . '/alias');
+        $drifted = new Filesystem([
+            ['name' => 'drift', 'path' => $dev . '/alias/project', 'write' => true],
+        ], [$this->base . '/srv/']);
+        $this->rejects(static fn () => $drifted->readFile('drift', 'note.txt'));
+        $this->rejects(static fn () => $drifted->stat('drift', 'note.txt'));
+        self::assertSame('secret', (string) file_get_contents($dev . '/actual/project/note.txt'));
+        $status = FilesystemSettings::liveStatus($dev . '/alias/project', [$this->base . '/srv/']);
+        self::assertFalse($status['exists']);
+        self::assertFalse($status['readable']);
+        self::assertTrue(FilesystemSettings::liveStatus($dev . '/actual/project', [$this->base . '/srv/'])['exists']);
     }
 
     /**
@@ -361,6 +527,25 @@ final class FilesystemTest extends TestCase
         }
     }
 
+    private function armFifoAlarm(): void
+    {
+        if (!function_exists('pcntl_async_signals') || !function_exists('pcntl_alarm')) {
+            return;
+        }
+        pcntl_async_signals(true);
+        pcntl_signal(SIGALRM, static function (): void {
+            throw new \RuntimeException('A filesystem call blocked on a FIFO.');
+        });
+        pcntl_alarm(2);
+    }
+
+    private function disarmFifoAlarm(): void
+    {
+        if (function_exists('pcntl_alarm')) {
+            pcntl_alarm(0);
+        }
+    }
+
     private function wipe(string $path): void
     {
         if (is_link($path)) {
@@ -382,7 +567,7 @@ final class FilesystemTest extends TestCase
 
             return;
         }
-        if (is_file($path)) {
+        if (is_file($path) || file_exists($path)) {
             unlink($path);
         }
     }

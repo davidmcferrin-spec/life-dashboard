@@ -249,6 +249,11 @@ final class ApiTokenService
                     'scopes' => 'Only an admin can grant system:read or system:deploy.',
                 ]);
             }
+            if ($scope === 'fs:read' || $scope === 'fs:write') {
+                throw ValidationException::withFields([
+                    'scopes' => 'Only an admin can grant fs:read or fs:write.',
+                ]);
+            }
         }
     }
 

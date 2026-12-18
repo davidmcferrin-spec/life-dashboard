@@ -124,6 +124,7 @@ final class Scope
         'deploy',
         'host',
         'assist',
+        'fs',
     ];
 
     /**
@@ -385,6 +386,9 @@ final class Scope
         }
         if (self::allows($granted, 'assist:read')) {
             $allow[] = 'assist';
+        }
+        if (self::allows($granted, 'fs:read')) {
+            $allow[] = 'fs';
         }
         if ($entity !== null && !in_array($entity, $allow, true)) {
             throw new ForbiddenException('This token cannot read that audit entity.');

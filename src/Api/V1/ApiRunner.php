@@ -506,7 +506,7 @@ final class ApiRunner
         if (is_string($rel) && preg_match('#^[A-Za-z0-9._/-]{0,300}$#', $rel) === 1) {
             $out['path'] = $rel;
         }
-        if (isset($payload['bytes']) && is_int($payload['bytes']) && $payload['bytes'] >= 0 && $payload['bytes'] <= 1048576) {
+        if (isset($payload['bytes']) && is_int($payload['bytes']) && $payload['bytes'] >= 0) {
             $out['bytes'] = $payload['bytes'];
         }
         $sha = $payload['sha256'] ?? null;
