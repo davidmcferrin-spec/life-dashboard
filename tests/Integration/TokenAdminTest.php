@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dashboard\Tests\Integration;
 
+use Dashboard\Api\V1\ApiRunner;
 use Dashboard\Api\V1\Scope;
 use Dashboard\Audit\AuditLog;
 use Dashboard\Auth\ApiTokenService;
@@ -160,5 +161,41 @@ final class TokenAdminTest extends PgsqlTestCase
             "SELECT to_regclass('public.sector_grants')"
         );
         self::assertNull($table);
+    }
+
+    public function testAgentsScopesPersistOnCreateAndUpdateAndStayInTheAuditLog(): void
+    {
+        $created = $this->svc->tokens->create($this->member, 'Local', ['agents:read', 'agents:write'], null, false);
+        self::assertSame(['agents:read', 'agents:write'], $created['scopes']);
+        self::assertArrayNotHasKey('token_hash', $created);
+
+        $adminCreated = $this->svc->tokens->create($this->admin, 'Coder', ['read', 'agents:read'], null, true);
+        self::assertContains('agents:read', $adminCreated['scopes']);
+        self::assertNotContains('agents:write', $adminCreated['scopes']);
+        self::assertNotContains('*', $adminCreated['scopes']);
+        self::assertContains('pages:read', $adminCreated['scopes']);
+
+        $edited = $this->svc->tokens->update($this->admin, $adminCreated['id'], 'Coder', ['*', 'agents:write']);
+        self::assertSame(['*', 'agents:write'], $edited['token']['scopes']);
+        self::assertContains('agents:read', $edited['previous_scopes']);
+        self::assertNotContains('agents:write', $edited['previous_scopes']);
+        $auth = $this->svc->tokens->authenticate((string) $adminCreated['token']);
+        self::assertNotNull($auth);
+        self::assertSame(['*', 'agents:write'], $auth['scopes']);
+        self::assertTrue(Scope::allows($auth['scopes'], 'agents:read'));
+        self::assertTrue(Scope::allows($auth['scopes'], 'agents:write'));
+        self::assertFalse(Scope::allows(['*'], 'agents:write'));
+
+        $detail = ApiRunner::tokenChangeDetail($edited);
+        $audit = new AuditLog($this->db);
+        $audit->record($this->admin, 'user', null, 'POST', '/api/v1/tokens/' . $adminCreated['id'] . '/update', $detail);
+        $events = $audit->recent($this->admin, 5);
+        self::assertSame('POST', $events[0]['action']);
+        self::assertSame('/api/v1/tokens/' . $adminCreated['id'] . '/update', $events[0]['resource']);
+        self::assertSame(['*', 'agents:write'], $events[0]['detail']['scopes']);
+        self::assertContains('agents:read', $events[0]['detail']['previous_scopes']);
+        self::assertSame('Coder', $events[0]['detail']['token_name']);
+        $stored = json_encode($events[0]['detail'], JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString((string) $adminCreated['token'], $stored);
     }
 }

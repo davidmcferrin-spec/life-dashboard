@@ -42,4 +42,32 @@ final class TokenAdminTest extends TestCase
         self::assertTrue(Scope::sessionOnly('/api/v1/tokens/4/delete'));
         self::assertTrue(Scope::sessionOnly('/api/v1/tokens/4/revoke'));
     }
+
+    public function testAgentScopesStayExplicitOnCreateAndUpdatePayloads(): void
+    {
+        self::assertSame(['agents:read'], Scope::normalize(['agents:read']));
+        self::assertSame(['agents:write'], Scope::normalize(['agents:write']));
+        self::assertSame(['*', 'agents:read', 'agents:write'], Scope::normalize(['*', 'agents:read', 'agents:write']));
+        self::assertNotContains('agents:read', Scope::normalize(['*']));
+        self::assertNotContains('agents:write', Scope::normalize(['read']));
+        self::assertNotContains('agents:write', Scope::normalize(['write']));
+        $withRead = Scope::normalize(['read', 'agents:write']);
+        self::assertContains('agents:write', $withRead);
+        self::assertNotContains('agents:read', $withRead);
+        self::assertNotContains('*', $withRead);
+
+        $detail = ApiRunner::tokenChangeDetail([
+            'previous_name' => 'Coder',
+            'previous_scopes' => ['*', 'agents:read'],
+            'token' => [
+                'id' => 4,
+                'name' => 'Coder',
+                'scopes' => ['*', 'agents:write'],
+                'token' => 'ld_' . str_repeat('ab', 24),
+            ],
+        ]);
+        self::assertSame(['*', 'agents:write'], $detail['scopes']);
+        self::assertSame(['*', 'agents:read'], $detail['previous_scopes']);
+        self::assertStringNotContainsString('ld_ab', json_encode($detail, JSON_THROW_ON_ERROR));
+    }
 }
