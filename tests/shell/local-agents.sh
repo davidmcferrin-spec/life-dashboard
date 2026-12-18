@@ -117,6 +117,10 @@ case ":${basedir}:" in
     *:/var/lib/lifedash/repos:*) ;;
     *) fail "open_basedir must allow the repo allowlist" ;;
 esac
+case ":${basedir}:" in
+    *:/proc:*) ;;
+    *) fail "open_basedir must allow /proc for OpenCode worker identity" ;;
+esac
 grep -q 'install-cli.sh' "$root/deploy/lib/local-agents.sh" || fail "ensure must install openclaw"
 grep -q -- '--no-onboard' "$root/deploy/lib/local-agents.sh" || fail "openclaw install skips onboarding"
 if grep -E '(^|[[:space:]])--onboard([[:space:]]|$)' "$root/deploy/lib/local-agents.sh"; then

@@ -677,6 +677,7 @@ final class AgentFleetTest extends TestCase
         self::assertStringNotContainsString('fpm', strtolower(basename($live)));
         self::assertTrue(is_executable($live));
         $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Missing CLI PHP binary.');
         Command::cliBinary(['/usr/sbin/php-fpm8.3'], static fn (): bool => true);
     }
 
@@ -717,6 +718,143 @@ final class AgentFleetTest extends TestCase
             @unlink($marker);
             @unlink($script);
             @rmdir($dir);
+        }
+    }
+
+    public function testPoolOpenBasedirIncludesProc(): void
+    {
+        $pool = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/php/lifedash-pool.conf');
+        $basedir = '';
+        foreach (explode("\n", $pool) as $line) {
+            if (preg_match('/^php_admin_value\[open_basedir\]\s*=\s*(.*)$/', $line, $match) === 1) {
+                $basedir = trim($match[1]);
+            }
+        }
+        self::assertNotSame('', $basedir);
+        self::assertContains('/proc', explode(':', $basedir));
+        self::assertStringContainsString('Command::readProc()', $pool);
+        self::assertStringContainsString('/proc/<pid>/stat', $pool);
+        self::assertStringContainsString('/proc/<pid>/cmdline', $pool);
+    }
+
+    public function testDetachFailureMessages(): void
+    {
+        $this->assertDetachMessage(static fn (): array => Command::detach(0, 1), 'Invalid OpenCode worker request.');
+        $this->assertDetachMessage(static fn (): array => Command::detach(1, 0), 'Invalid OpenCode worker request.');
+        $missing = sys_get_temp_dir() . '/ld-missing-worker/opencode-worker.php';
+        $this->assertDetachMessage(
+            static fn (): array => Command::detach(1, 1, $missing),
+            'Missing OpenCode worker script.'
+        );
+        $this->assertDetachMessage(
+            static fn (): array => Command::detach(1, 1, sys_get_temp_dir() . '/other.php'),
+            'OpenCode worker script is not allowed.'
+        );
+        $this->assertDetachMessage(
+            static fn (): array => Command::detach(1, 1, sys_get_temp_dir() . "/opencode-worker.php\0extra"),
+            'OpenCode worker script is not allowed.'
+        );
+
+        $dir = sys_get_temp_dir() . '/ld-detach-fail-' . bin2hex(random_bytes(4));
+        if (!mkdir($dir) && !is_dir($dir)) {
+            self::fail('Could not create the worker directory.');
+        }
+        $script = $dir . '/opencode-worker.php';
+        file_put_contents($script, "<?php\n");
+        $temps = [];
+        try {
+            $this->assertDetachMessage(
+                static fn (): array => Command::detach(1, 1, $script, static fn (): false => false),
+                'Could not create the OpenCode worker PID file.'
+            );
+            $seen = [];
+            $this->assertDetachMessage(
+                function () use ($script, &$seen): array {
+                    return Command::detach(1, 1, $script, null, function (array $command) use (&$seen): false {
+                        $seen = $command;
+
+                        return false;
+                    });
+                },
+                'Could not launch the OpenCode worker process.'
+            );
+            self::assertSame('-r', $seen[1] ?? null);
+            self::assertSame($script, $seen[5] ?? null);
+            self::assertSame('1', $seen[6] ?? null);
+            self::assertSame('1', $seen[7] ?? null);
+
+            $empty = tempnam(sys_get_temp_dir(), 'ldoc');
+            self::assertIsString($empty);
+            $temps[] = $empty;
+            $this->assertDetachMessage(
+                static fn (): array => Command::detach(
+                    1,
+                    1,
+                    $script,
+                    static fn (): string => $empty,
+                    static function (): mixed {
+                        $pipes = [];
+
+                        return proc_open(
+                            ['/bin/true'],
+                            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+                            $pipes
+                        );
+                    }
+                ),
+                'OpenCode worker did not report a PID.'
+            );
+            self::assertFileDoesNotExist($empty);
+
+            $stale = tempnam(sys_get_temp_dir(), 'ldoc');
+            self::assertIsString($stale);
+            $temps[] = $stale;
+            file_put_contents($stale, "4321 4321\n");
+            $signaled = [];
+            $this->assertDetachMessage(
+                function () use ($script, $stale, &$signaled): array {
+                    return Command::detach(
+                        1,
+                        1,
+                        $script,
+                        static fn (): string => $stale,
+                        static function (): mixed {
+                            $pipes = [];
+
+                            return proc_open(
+                                ['/bin/true'],
+                                [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+                                $pipes
+                            );
+                        },
+                        static fn (): null => null,
+                        function (int $pgid, int $signal) use (&$signaled): bool {
+                            $signaled[] = [$pgid, $signal];
+
+                            return true;
+                        }
+                    );
+                },
+                'Could not read the OpenCode worker /proc start time.'
+            );
+            self::assertSame([[4321, 9]], $signaled);
+            self::assertFileDoesNotExist($stale);
+        } finally {
+            @unlink($script);
+            foreach ($temps as $temp) {
+                @unlink($temp);
+            }
+            @rmdir($dir);
+        }
+    }
+
+    private function assertDetachMessage(callable $run, string $message): void
+    {
+        try {
+            $run();
+            self::fail($message);
+        } catch (\RuntimeException $e) {
+            self::assertSame($message, $e->getMessage());
         }
     }
 
