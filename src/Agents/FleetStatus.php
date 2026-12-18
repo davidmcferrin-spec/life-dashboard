@@ -35,7 +35,7 @@ final class FleetStatus
     public function snapshot(int $userId): array
     {
         $binary = (string) ($this->config['binary'] ?? Command::OPENCODE);
-        $port = (int) ($this->config['port'] ?? OpenCodeSettings::DEFAULT_PORT);
+        $port = OpenCodeSettings::DEFAULT_PORT;
         $installed = is_file($binary) && is_executable($binary);
         $server = $this->server !== null
             ? ($this->server)($port)
@@ -59,7 +59,7 @@ final class FleetStatus
                     'url'       => 'http://127.0.0.1:' . $port,
                     'detail'    => (string) ($server['detail'] ?? ''),
                 ],
-                'access'     => 'local',
+                'access'     => 'lan',
                 'relay'      => 'none',
                 'cloudflare' => false,
                 'detail'     => (string) ($this->config['detail'] ?? OpenCodeSettings::present([])['detail']),
@@ -85,11 +85,12 @@ final class FleetStatus
                 'running' => $running,
             ],
             'access' => [
-                'web'        => 'local',
-                'bind'       => '127.0.0.1',
+                'web'        => 'lan',
+                // The serve unit listens on every interface. Probes still use 127.0.0.1.
+                'bind'       => '0.0.0.0',
                 'relay'      => 'none',
                 'cloudflare' => false,
-                'detail'     => 'OpenCode\'s web UI listens on 127.0.0.1 only. Reach it on the LAN or through UniFi Teleport with ssh -L. OpenTunnel and Cloudflare are not used.',
+                'detail'     => 'OpenCode\'s web UI listens on 0.0.0.0 port ' . $port . ' with basic auth. Reach it on the LAN at that port. OpenTunnel and Cloudflare are not used.',
             ],
         ];
     }

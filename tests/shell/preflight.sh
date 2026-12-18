@@ -64,9 +64,17 @@ fi
 grep -q '0.0.0.0' "$cfg" && fail "reviewer config must not publish 0.0.0.0"
 printf '%s\n' "$(lifedash_opencode_config)" | grep -q 'pr-reviewer' && fail "interactive config must not pin the reviewer"
 
-grep -q -- '--hostname 127.0.0.1' "$unit" || fail "serve unit must bind loopback"
+grep -q -- '--hostname 0.0.0.0' "$unit" || fail "serve unit must bind the LAN"
 grep -q -- '--port 4096' "$unit" || fail "serve unit must use port 4096"
-grep -q '0.0.0.0' "$unit" && fail "serve unit must not publish 0.0.0.0"
+grep -q -- '--hostname 127.0.0.1' "$unit" && fail "serve unit must not bind loopback only"
+# shellcheck source=deploy/lib/ollama.sh
+source "$root/deploy/lib/ollama.sh"
+lifedash_ollama_bind_ok "$(lifedash_ollama_dropin)" || fail "ollama stays on loopback"
+grep -F -q 'to any port 4096 proto tcp' "$root/deploy/provision.sh" || fail "ufw must allow 4096 from the LAN CIDR"
+grep -q 'lifedash_opencode_cidr_wildcard' "$root/deploy/provision.sh" || fail "provision must reject a wildcard OpenCode source"
+if grep -q '4096' "$root/deploy/cloudflared/config.yml.template" "$root/deploy/bin/lifedash-cloudflared" "$root/deploy/systemd/cloudflared.service"; then
+    fail "cloudflared must not publish 4096"
+fi
 grep -q 'User=lifedash' "$unit" || fail "serve unit must run as lifedash"
 grep -q 'EnvironmentFile=/etc/lifedash/opencode-serve.env' "$unit" || fail "serve unit must require the password file"
 # shellcheck disable=SC2016 # the dollar is the unit line, not a shell expansion

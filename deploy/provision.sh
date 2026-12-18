@@ -80,6 +80,8 @@ step() { STEP=$((STEP + 1)); echo; echo "==> [$STEP] $*"; }
 info() { echo "    $*"; }
 warn() { echo "    ! $*" >&2; }
 die()  { echo "ERROR: $*" >&2; exit 1; }
+# shellcheck source=deploy/lib/local-agents.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/local-agents.sh"
 
 # -----------------------------------------------------------------------------
 step "Preflight"
@@ -93,6 +95,9 @@ SCRIPT_APP_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 command -v systemctl >/dev/null || die "systemd required"
 CIDR_RE='^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$'
 for c in $LAN_CIDR $ALLOW_CIDRS; do
+    if lifedash_opencode_cidr_wildcard "$c"; then
+        die "OpenCode port 4096 cannot be allowed from $c"
+    fi
     [[ $c =~ $CIDR_RE ]] || die "not an IPv4 CIDR: $c"
 done
 if [[ -n $UI_HOST ]]; then
@@ -427,6 +432,12 @@ else
         LAN_CIDR=$(ip -4 route show dev "$IFACE" proto kernel scope link | awk '{print $1; exit}')
     fi
     [[ $LAN_CIDR =~ ^[0-9.]+/[0-9]+$ ]] || die "could not detect LAN CIDR — pass --lan-cidr 192.168.1.0/24"
+    for src in $LAN_CIDR $ALLOW_CIDRS; do
+        if lifedash_opencode_cidr_wildcard "$src"; then
+            die "OpenCode port 4096 cannot be allowed from $src"
+        fi
+        lifedash_opencode_lan_cidr_ok "$src" || die "OpenCode port 4096 cannot be allowed from $src"
+    done
     sed -i "s|^LAN_CIDR=.*|LAN_CIDR=$(printf '%q' "$LAN_CIDR")|" "$PROVISION_CONF"
     ufw --force default deny incoming >/dev/null
     ufw --force default allow outgoing >/dev/null
@@ -434,6 +445,8 @@ else
         for port in 22 80 443; do
             ufw allow from "$src" to any port "$port" proto tcp comment "lifedash: $port from $src" >/dev/null
         done
+        # 4096 is opencode serve. Same sources as SSH and the dashboard, never a wildcard.
+        ufw allow from "$src" to any port 4096 proto tcp comment "lifedash: 4096 from $src" >/dev/null
     done
     if $WITH_TS && ip link show tailscale0 >/dev/null 2>&1; then
         ufw allow in on tailscale0 comment 'lifedash: tailnet' >/dev/null
@@ -441,7 +454,7 @@ else
         ufw delete allow in on tailscale0 >/dev/null 2>&1 || true   # left by an earlier default install
     fi
     ufw --force enable >/dev/null
-    info "UFW: deny inbound except 22/80/443 from: $LAN_CIDR${ALLOW_CIDRS:+ $ALLOW_CIDRS}$($WITH_TS && echo ' + tailscale0')"
+    info "UFW: deny inbound except 22/80/443/4096 from: $LAN_CIDR${ALLOW_CIDRS:+ $ALLOW_CIDRS}$($WITH_TS && echo ' + tailscale0')"
     [[ -n $ALLOW_CIDRS ]] || warn "no --allow-cidr given: if UniFi Teleport clients get their own subnet, add it or remote access will be blocked"
 fi
 systemctl enable --now fail2ban >/dev/null

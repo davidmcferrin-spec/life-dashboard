@@ -4,6 +4,8 @@
 # shellcheck shell=bash
 # shellcheck source=deploy/lib/ollama.sh
 source "$(dirname "${BASH_SOURCE[0]}")/ollama.sh"
+# shellcheck source=deploy/lib/local-agents.sh
+source "$(dirname "${BASH_SOURCE[0]}")/local-agents.sh"
 
 # Fixed refspec so a stale refs/remotes/origin/main cannot survive the fetch.
 # timeout bounds a hung remote. 124 is timeout's exit; 137 is the follow-up SIGKILL.
@@ -116,11 +118,25 @@ lifedash_cloudflared_is_ours() {
 lifedash_install_runtime_units() {
     local app=${1:-/srv/lifedash/app}
     local group=${2:-lifedash}
-    local unit src active=0 ours=0 token=0 action
+    local prefix=${LIFEDASH_UNIT_ROOT:-}
+    local unit src unit_dir active=0 ours=0 token=0 action
     [[ -d $app/deploy/systemd ]] || return 0
+    unit_dir="${prefix}/etc/systemd/system"
 
-    lifedash_install_spool /var/lib/lifedash/deploy "$group"
-    lifedash_install_spool /var/lib/lifedash/service "$group"
+    if [[ -z $prefix ]]; then
+        lifedash_install_spool /var/lib/lifedash/deploy "$group"
+        lifedash_install_spool /var/lib/lifedash/service "$group"
+    else
+        install -d -m 0755 "$unit_dir"
+    fi
+
+    # lifedash-local-agents-ensure compares this file again after the copy.
+    # Mark a difference first, or a running serve never restarts.
+    if [[ -f $app/deploy/systemd/opencode-serve.service ]]; then
+        lifedash_opencode_mark_unit_change \
+            "$app/deploy/systemd/opencode-serve.service" \
+            "$unit_dir/opencode-serve.service"
+    fi
 
     for unit in \
         lifedash-service.service \
@@ -138,8 +154,14 @@ lifedash_install_runtime_units() {
     do
         src=$app/deploy/systemd/$unit
         [[ -f $src ]] || continue
-        install -m 0644 "$src" /etc/systemd/system/"$unit"
+        install -m 0644 "$src" "$unit_dir/$unit"
     done
+
+    # Tests pass LIFEDASH_UNIT_ROOT and stop before enable --now.
+    if [[ -n $prefix ]]; then
+        systemctl daemon-reload
+        return 0
+    fi
 
     systemctl is-active --quiet cloudflared && active=1
     lifedash_cloudflared_is_ours && ours=1
@@ -150,8 +172,10 @@ lifedash_install_runtime_units() {
     fi
 
     systemctl daemon-reload
-    # opencode-serve.service is copied above and left stopped. A missing
-    # password file must not fail deploy, and the port stays off the tunnel.
+    # opencode-serve.service is copied above. A running serve is restarted
+    # later by lifedash-local-agents-ensure, which sees the mark written
+    # before this copy. A missing password file must not fail deploy, and
+    # the port stays off the tunnel.
     systemctl enable --now lifedash-deploy.path >/dev/null
     systemctl enable --now lifedash-service.path >/dev/null
     systemctl enable --now lifedash-spotify.timer >/dev/null

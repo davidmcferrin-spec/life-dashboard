@@ -633,7 +633,7 @@ final class OpenCodeJobs
         return [
             'binary'      => $binary,
             'model'       => (string) ($cfg['model'] ?? 'ollama/lifedash-coder'),
-            'port'        => (int) ($cfg['port'] ?? OpenCodeSettings::DEFAULT_PORT),
+            'port'        => OpenCodeSettings::DEFAULT_PORT,
             'concurrency' => max(1, min(OpenCodeSettings::MAX_CONCURRENCY, (int) ($cfg['concurrency'] ?? 1))),
             'password'    => (string) ($cfg['password'] ?? ''),
             'repos'       => $repos,

@@ -231,6 +231,8 @@ final class LocalAgentsTest extends TestCase
         self::assertStringNotContainsString('opencode_ask', $prompt);
         self::assertStringNotContainsString('opencode_run', $prompt);
         self::assertStringContainsString('confirm is true', $prompt);
+        self::assertStringContainsString('basic auth', $prompt);
+        self::assertStringNotContainsString('web UI stays on 127.0.0.1', $prompt);
     }
 
     /**

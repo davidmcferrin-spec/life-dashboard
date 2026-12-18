@@ -82,7 +82,7 @@
             open.installed ? 'Installed' : 'Not installed on this machine yet.',
             open.version ? 'Version ' + open.version : 'Version not reported.',
             'Model ' + (open.model || 'ollama/lifedash-coder'),
-            server.url ? 'Web UI ' + server.url : 'Web UI is local only.',
+            'Web UI on the LAN, port 4096, with basic auth.',
             server.detail || open.detail || '',
             'Running ' + (cap.running || 0) + ' of ' + (cap.limit || 1) + ' on this machine.',
         ]);

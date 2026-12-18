@@ -14,13 +14,13 @@
 
 ## Serve unit
 
-`opencode serve` binds `127.0.0.1:4096` and reads `OPENCODE_SERVER_PASSWORD` from `/etc/lifedash/opencode-serve.env` (mode 0640, filled on the host from the password manager). Copy the example, set the password, then:
+`opencode serve` binds `0.0.0.0:4096` and reads `OPENCODE_SERVER_PASSWORD` from `/etc/lifedash/opencode-serve.env` (mode 0640, filled on the host from the password manager). Copy the example, set the password, then:
 
 ```bash
 sudo systemctl enable --now opencode-serve
 ```
 
-Reach it from another device with `ssh -L 4096:127.0.0.1:4096`. Do not publish the port with cloudflared or OpenTunnel.
+On the LAN, open `http://<lan-host>:4096` and sign in with basic auth. This machine still reaches it at `http://127.0.0.1:4096`. `deploy/provision.sh` allows TCP 4096 from the detected LAN CIDR and any `--allow-cidr`, the same sources as ports 22, 80, and 443. `0.0.0.0/0` and `::/0` are refused for that port. A later deploy adds the same allow when UFW is already active and a non-wildcard LAN CIDR is known, and it restarts `opencode-serve` when the service is running and the unit changed, including when that file was already copied earlier in the same deploy. If UFW is active and no safe CIDR can be found, deploy prints a warning and does not open the port. Do not publish the port with cloudflared or OpenTunnel. Ollama stays on `127.0.0.1:11434`. The interactive config at `/etc/lifedash/opencode.json` keeps `server.hostname` on `127.0.0.1`; the unit's `--hostname` is what opens the LAN listener. The dashboard port is 4096. Settings refuses any other value.
 
 The unit's `EnvironmentFile=` is required, so a start without that file fails closed. `ExecStartPre` also refuses a file whose `OPENCODE_SERVER_PASSWORD` is empty. Deploy never starts the unit, which is why a missing file does not fail deploy.
 

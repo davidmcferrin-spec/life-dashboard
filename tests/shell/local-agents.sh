@@ -129,7 +129,7 @@ grep -q 'OPENCLAW_HOME=/var/lib/lifedash/openclaw' "$root/deploy/bin/lifedash-op
 page=$root/templates/hermes.php
 grep -q 'lifedash-coder' "$page" || fail "the chat page names the model"
 grep -q '65536' "$page" || fail "the chat page names the context"
-for tunnel in "$root/deploy/bin/lifedash-cloudflared" "$root/deploy/systemd/cloudflared.service"; do
+for tunnel in "$root/deploy/bin/lifedash-cloudflared" "$root/deploy/systemd/cloudflared.service" "$root/deploy/cloudflared/config.yml.template"; do
     [[ -f "$tunnel" ]] || fail "missing $tunnel"
     if grep -q '8642' "$tunnel"; then
         fail "the tunnel must not mention the Hermes port"
@@ -138,5 +138,168 @@ for tunnel in "$root/deploy/bin/lifedash-cloudflared" "$root/deploy/systemd/clou
         fail "the tunnel must not mention the OpenCode serve port"
     fi
 done
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+grep -q 'try-restart opencode-serve.service' "$root/deploy/lib/local-agents.sh" || fail "a changed unit must try-restart a running serve"
+grep -q 'lifedash_opencode_ufw_ensure' "$root/deploy/lib/local-agents.sh" || fail "ensure must open 4096 when UFW is active"
+lifedash_opencode_cidr_wildcard '0.0.0.0/0' || fail "0.0.0.0/0 is a wildcard"
+lifedash_opencode_cidr_wildcard '::/0' || fail "::/0 is a wildcard"
+lifedash_opencode_cidr_wildcard '10.1.0.0/24' && fail "a LAN CIDR is not a wildcard"
+lifedash_opencode_lan_cidr_ok '10.1.0.0/24' || fail "a LAN CIDR should be accepted"
+lifedash_opencode_lan_cidr_ok '0.0.0.0/0' && fail "a /0 network is not a LAN"
+
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/systemctl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$SYSTEMCTL_LOG"
+if [ "$1" = is-active ]; then
+    exit "${SYSTEMCTL_ACTIVE:-0}"
+fi
+if [ "$1" = try-restart ]; then
+    exit "${SYSTEMCTL_RESTART:-0}"
+fi
+exit 0
+EOF
+chmod 755 "$tmp/bin/systemctl"
+restart_log=$tmp/restart.log
+: > "$restart_log"
+SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=0 OPENCODE_SERVE_RESTART_STAMP=$tmp/absent-stamp PATH="$tmp/bin:$PATH" \
+    lifedash_opencode_serve_refresh 1 >"$tmp/restart.out"
+grep -q 'try-restart opencode-serve.service' "$restart_log" || fail "an active changed unit must try-restart"
+grep -q 'restarted on 0.0.0.0:4096' "$tmp/restart.out" || fail "restart log must name the LAN bind"
+: > "$restart_log"
+SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=0 OPENCODE_SERVE_RESTART_STAMP=$tmp/absent-stamp PATH="$tmp/bin:$PATH" \
+    lifedash_opencode_serve_refresh 0 >"$tmp/unchanged.out"
+grep -q 'try-restart' "$restart_log" && fail "an unchanged unit must stay running"
+grep -q 'left running on 0.0.0.0:4096' "$tmp/unchanged.out" || fail "an unchanged unit should say it was left running"
+: > "$restart_log"
+SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=3 OPENCODE_SERVE_RESTART_STAMP=$tmp/absent-stamp PATH="$tmp/bin:$PATH" \
+    lifedash_opencode_serve_refresh 1 >"$tmp/stopped.out"
+grep -q 'try-restart' "$restart_log" && fail "a stopped unit must not be started"
+grep -q 'left stopped' "$tmp/stopped.out" || fail "a stopped unit should stay stopped"
+
+cat > "$tmp/bin/ufw" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$UFW_LOG"
+exit 0
+EOF
+chmod 755 "$tmp/bin/ufw"
+printf 'LAN_CIDR=%s\nALLOW_CIDRS=%s\n' '10.1.0.0/24' '0.0.0.0/0' > "$tmp/provision.conf"
+cat > "$tmp/ufw-status" <<'EOF'
+Status: active
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW       10.1.0.0/24
+80/tcp                     ALLOW       10.1.0.0/24
+443/tcp                    ALLOW       10.1.0.0/24
+EOF
+ufw_log=$tmp/ufw.log
+: > "$ufw_log"
+UFW_LOG=$ufw_log OPENCODE_UFW_CONF=$tmp/provision.conf OPENCODE_UFW_STATUS_FILE=$tmp/ufw-status \
+    PATH="$tmp/bin:$PATH" lifedash_opencode_ufw_ensure >"$tmp/ufw.out" 2>"$tmp/ufw.err"
+grep -q 'allow from 10.1.0.0/24 to any port 4096 proto tcp' "$ufw_log" || fail "active UFW should allow 4096 from the LAN CIDR"
+grep -q 'refusing UFW allow for 4096 from 0.0.0.0/0' "$tmp/ufw.err" || fail "a wildcard source must be refused"
+grep -q '0.0.0.0/0' "$ufw_log" && fail "ufw must not be asked to allow a wildcard"
+: > "$ufw_log"
+printf 'Status: active\n\n22/tcp ALLOW 10.2.0.0/24\n' > "$tmp/ufw-from-rules"
+UFW_LOG=$ufw_log OPENCODE_UFW_CONF=$tmp/missing.conf OPENCODE_UFW_STATUS_FILE=$tmp/ufw-from-rules \
+    PATH="$tmp/bin:$PATH" lifedash_opencode_ufw_ensure >"$tmp/ufw-rules.out" 2>"$tmp/ufw-rules.err"
+grep -q 'allow from 10.2.0.0/24 to any port 4096 proto tcp' "$ufw_log" || fail "4096 should follow an existing LAN allow"
+: > "$ufw_log"
+printf 'Status: active\n' > "$tmp/ufw-empty"
+UFW_LOG=$ufw_log OPENCODE_UFW_CONF=$tmp/missing.conf OPENCODE_UFW_STATUS_FILE=$tmp/ufw-empty \
+    PATH="$tmp/bin:$PATH" lifedash_opencode_ufw_ensure >"$tmp/ufw-empty.out" 2>"$tmp/ufw-empty.err"
+[[ ! -s $ufw_log ]] || fail "UFW with no LAN CIDR must not be changed"
+grep -q 'port 4096 has no LAN allow' "$tmp/ufw-empty.err" || fail "UFW with no LAN CIDR must warn"
+: > "$ufw_log"
+printf 'Status: inactive\n' > "$tmp/ufw-off"
+UFW_LOG=$ufw_log OPENCODE_UFW_CONF=$tmp/provision.conf OPENCODE_UFW_STATUS_FILE=$tmp/ufw-off \
+    PATH="$tmp/bin:$PATH" lifedash_opencode_ufw_ensure >"$tmp/ufw-off.out" 2>"$tmp/ufw-off.err"
+[[ ! -s $ufw_log ]] || fail "inactive UFW must be left alone"
+grep -q 'no LAN allow' "$tmp/ufw-off.err" && fail "inactive UFW must not warn"
+
+# printf %q stores two CIDRs as backslash-space. Both must be allowed.
+printf 'ALLOW_CIDRS=%s\n' '100.64.0.0/10\ 10.8.0.0/24' > "$tmp/two.conf"
+mapfile -t cidrs < <(lifedash_opencode_conf_cidrs "$tmp/two.conf")
+[[ ${#cidrs[@]} -eq 2 ]] || fail "escaped ALLOW_CIDRS must split into two CIDRs"
+[[ ${cidrs[0]} == '100.64.0.0/10' && ${cidrs[1]} == '10.8.0.0/24' ]] || fail "escaped ALLOW_CIDRS parsed the wrong ranges"
+: > "$ufw_log"
+printf 'Status: active\n' > "$tmp/ufw-two"
+UFW_LOG=$ufw_log OPENCODE_UFW_CONF=$tmp/two.conf OPENCODE_UFW_STATUS_FILE=$tmp/ufw-two \
+    PATH="$tmp/bin:$PATH" lifedash_opencode_ufw_ensure >"$tmp/ufw-two.out" 2>"$tmp/ufw-two.err"
+grep -q 'allow from 100.64.0.0/10 to any port 4096 proto tcp' "$ufw_log" || fail "the first escaped CIDR must be allowed"
+grep -q 'allow from 10.8.0.0/24 to any port 4096 proto tcp' "$ufw_log" || fail "the second escaped CIDR must be allowed"
+
+# Deploy copies the unit in lifedash_install_runtime_units, then ensure
+# compares again. An active serve must still reload and try-restart.
+# shellcheck source=deploy/lib/deploy-guard.sh
+source "$root/deploy/lib/deploy-guard.sh"
+prefix=$tmp/unit-root
+mkdir -p "$prefix/etc/systemd/system"
+printf '%s\n' '[Service]' 'ExecStart=/usr/bin/opencode serve --hostname 127.0.0.1 --port 4096' \
+    > "$prefix/etc/systemd/system/opencode-serve.service"
+stamp=$tmp/unit-changed
+: > "$restart_log"
+SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=0 \
+    LIFEDASH_UNIT_ROOT=$prefix OPENCODE_SERVE_RESTART_STAMP=$stamp \
+    PATH="$tmp/bin:$PATH" \
+    lifedash_install_runtime_units "$root" lifedash
+[[ -f $stamp ]] || fail "a unit that differed before the copy must be marked"
+grep -q -- '--hostname 0.0.0.0' "$prefix/etc/systemd/system/opencode-serve.service" || fail "the copied unit must listen on the LAN"
+: > "$restart_log"
+printf '%s\n' 'opencode serve --hostname 127.0.0.1 --port 4096' > "$tmp/cmdline"
+SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=0 \
+    OPENCODE_SERVE_RESTART_STAMP=$stamp OPENCODE_SERVE_CMDLINE_FILE=$tmp/cmdline \
+    OPENCODE_SERVE_FORCE_REFRESH=1 PATH="$tmp/bin:$PATH" \
+    lifedash_opencode_review_install "$root" "$prefix" >"$tmp/after-copy.out"
+grep -q 'daemon-reload' "$restart_log" || fail "review install must reload after the earlier copy"
+grep -q 'try-restart opencode-serve.service' "$restart_log" || fail "an active serve must restart after the unit was copied earlier"
+grep -q 'restarted on 0.0.0.0:4096' "$tmp/after-copy.out" || fail "the log must say the LAN listener was restarted"
+[[ ! -e $stamp ]] || fail "the restart mark must be cleared"
+unset OPENCODE_SERVE_FORCE_REFRESH
+
+: > "$restart_log"
+SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=0 \
+    OPENCODE_SERVE_RESTART_STAMP=$tmp/absent-stamp OPENCODE_SERVE_CMDLINE_FILE=$tmp/cmdline \
+    PATH="$tmp/bin:$PATH" \
+    lifedash_opencode_serve_refresh 0 >"$tmp/cmdline-restart.out"
+grep -q 'try-restart opencode-serve.service' "$restart_log" || fail "a process still on 127.0.0.1 must restart"
+
+cat > "$tmp/bin/systemctl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$SYSTEMCTL_LOG"
+if [ "$1" = is-active ]; then
+    exit "${SYSTEMCTL_ACTIVE:-0}"
+fi
+if [ "$1" = show ]; then
+    case "$3" in
+        NeedDaemonReload) printf '%s\n' "${SYSTEMCTL_NEED_RELOAD:-no}" ;;
+    esac
+    exit 0
+fi
+if [ "$1" = try-restart ]; then
+    exit "${SYSTEMCTL_RESTART:-0}"
+fi
+exit 0
+EOF
+chmod 755 "$tmp/bin/systemctl"
+printf '%s\n' 'opencode serve --hostname 0.0.0.0 --port 4096' > "$tmp/cmdline"
+: > "$restart_log"
+SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=0 SYSTEMCTL_NEED_RELOAD=yes \
+    OPENCODE_SERVE_RESTART_STAMP=$tmp/absent-stamp OPENCODE_SERVE_CMDLINE_FILE=$tmp/cmdline \
+    PATH="$tmp/bin:$PATH" \
+    lifedash_opencode_serve_refresh 0 >"$tmp/reload-restart.out"
+grep -q 'daemon-reload' "$restart_log" || fail "NeedDaemonReload must still reload"
+grep -q 'try-restart opencode-serve.service' "$restart_log" || fail "NeedDaemonReload must restart a running serve"
+: > "$restart_log"
+SYSTEMCTL_NEED_RELOAD=no \
+    SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=0 \
+    OPENCODE_SERVE_RESTART_STAMP=$tmp/absent-stamp OPENCODE_SERVE_CMDLINE_FILE=$tmp/cmdline \
+    PATH="$tmp/bin:$PATH" \
+    lifedash_opencode_serve_refresh 0 >"$tmp/already.out"
+grep -q 'try-restart' "$restart_log" && fail "a serve already on 0.0.0.0 must stay running"
+grep -q 'left running on 0.0.0.0:4096' "$tmp/already.out" || fail "an already-bound serve should say it was left running"
 
 echo ok

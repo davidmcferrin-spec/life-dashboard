@@ -7,7 +7,7 @@ $pageTitle = 'Agents';
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main mx-auto py-6 platform-page" id="agents-app">
     <?php $pageEyebrow = 'Fleet'; $pageHeading = 'Agents'; require __DIR__ . '/partials/page-heading.php'; ?>
-    <p class="platform-lead">OpenCode, Ollama, and Hermes on this machine. Status and the cost log are read-only. An OpenCode job runs only after you approve it, and the web UI stays on 127.0.0.1. A connecting key needs an agents grant. A run also needs confirm.</p>
+    <p class="platform-lead">OpenCode, Ollama, and Hermes on this machine. Status and the cost log are read-only. An OpenCode job runs only after you approve it, and the web UI is on the LAN at port 4096, with basic auth. A connecting key needs an agents grant. A run also needs confirm.</p>
     <p id="agents-error" class="ld-error hidden"></p>
 
     <article class="platform-card" id="agents-unified">

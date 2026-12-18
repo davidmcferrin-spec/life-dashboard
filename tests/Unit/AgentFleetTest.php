@@ -444,7 +444,7 @@ final class AgentFleetTest extends TestCase
         $jobs->get(9, $queued['id']);
     }
 
-    public function testSettingsStayLocalAndMaskThePassword(): void
+    public function testSettingsListenOnTheLanAndMaskThePassword(): void
     {
         $stored = OpenCodeSettings::merge([], [
             'binary'      => Command::OPENCODE,
@@ -458,22 +458,33 @@ final class AgentFleetTest extends TestCase
         self::assertSame(Command::OPENCODE, $view['binary']);
         self::assertSame('ollama/lifedash-coder', $view['model']);
         self::assertSame(1, $view['concurrency']);
-        self::assertSame('local', $view['access']);
-        self::assertSame('127.0.0.1', $view['bind']);
+        self::assertSame('lan', $stored['access']);
+        self::assertSame('0.0.0.0', $stored['bind']);
+        self::assertSame('lan', $view['access']);
+        self::assertSame('0.0.0.0', $view['bind']);
         self::assertFalse($view['cloudflare']);
         self::assertSame('none', $view['relay']);
         self::assertSame('orse', $view['password_hint']);
         self::assertStringNotContainsString('correct-horse', json_encode($view, JSON_THROW_ON_ERROR));
         self::assertStringContainsString('OpenTunnel', $view['detail']);
+        self::assertStringContainsString('port 4096', $view['detail']);
+        self::assertStringContainsString('basic auth', $view['detail']);
+        self::assertSame('http://127.0.0.1:4096', $view['local_url']);
         $kept = OpenCodeSettings::merge($stored, ['password' => '   ']);
         self::assertSame('correct-horse', $kept['password']);
-        $cleared = OpenCodeSettings::merge($stored, ['port' => 4100]);
-        self::assertSame(4100, $cleared['port']);
-        self::assertSame('', $cleared['password']);
-        $replaced = OpenCodeSettings::merge($stored, ['port' => 4100, 'password' => 'new-secret-1']);
-        self::assertSame('new-secret-1', $replaced['password']);
+        try {
+            OpenCodeSettings::merge($stored, ['port' => 4100]);
+            self::fail('A port other than 4096 should be refused.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('port', $e->fields());
+            self::assertStringContainsString('4096', $e->fields()['port']);
+        }
         $samePort = OpenCodeSettings::merge($stored, ['port' => '4096']);
         self::assertSame('correct-horse', $samePort['password']);
+        self::assertSame(4096, $samePort['port']);
+        $stale = $stored;
+        $stale['port'] = 4100;
+        self::assertSame(4096, OpenCodeSettings::present($stale)['port']);
     }
 
     public function testCapIsMachineWideAndPreflightReadsTheRunRecord(): void
@@ -595,13 +606,20 @@ final class AgentFleetTest extends TestCase
         self::assertSame('1.19.5', $status['opencode']['version']);
         self::assertSame('ollama/lifedash-coder', $status['opencode']['model']);
         self::assertSame('http://127.0.0.1:4096', $status['opencode']['server']['url']);
+        self::assertSame('lan', $status['opencode']['access']);
         self::assertFalse($status['opencode']['cloudflare']);
         self::assertSame('none', $status['opencode']['relay']);
         self::assertSame(['lifedash-coder'], $status['ollama']['models']);
         self::assertSame('Dashboard', $status['hermes']['sessions'][0]['title']);
         self::assertSame(1, $status['concurrency']['limit']);
         self::assertSame(1, $status['concurrency']['running']);
-        self::assertStringContainsString('ssh -L', $status['access']['detail']);
+        self::assertSame('lan', $status['access']['web']);
+        self::assertSame('0.0.0.0', $status['access']['bind']);
+        self::assertSame(4096, $status['opencode']['server']['port']);
+        self::assertStringContainsString('port 4096', $status['access']['detail']);
+        self::assertStringContainsString('basic auth', $status['access']['detail']);
+        self::assertStringContainsString('LAN', $status['access']['detail']);
+        self::assertStringNotContainsString('ssh -L', $status['access']['detail']);
         self::assertStringNotContainsString($secret, json_encode($status, JSON_THROW_ON_ERROR));
     }
 

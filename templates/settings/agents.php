@@ -86,14 +86,14 @@ require __DIR__ . '/_shell-top.php';
                     Coding jobs run <span class="mono">opencode run --attach</span> against that loopback address, and only after you approve them.
                     A review uses <span class="mono">/etc/lifedash/opencode-review</span> and does not attach.
                     Preflight runs <span class="mono">lifedash-preflight</span>.
-                    Changing the port clears the saved password unless you type a new one.
+                    The server port is 4096. A different port is refused.
                     The concurrency cap defaults to 1 so a local model does not stack on this machine.
                 </p>
                 <?php if ((int) ($user['is_admin'] ?? 0) === 1): ?>
                 <?php $hint = (string) ($opencode['password_hint'] ?? ''); ?>
                 <form method="POST" action="/settings/agents/opencode" class="mt-3 space-y-3" autocomplete="off">
                     <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
-                    <input type="hidden" name="access" value="local">
+                    <input type="hidden" name="access" value="<?= e((string) $opencode['access']) ?>">
                     <label class="block ld-field">
                         <span>Binary</span>
                         <input class="input w-full" name="binary" required maxlength="180" spellcheck="false" value="<?= e((string) $opencode['binary']) ?>">
@@ -104,8 +104,9 @@ require __DIR__ . '/_shell-top.php';
                     </label>
                     <div class="ld-form-grid">
                         <label class="block ld-field">
-                            <span>Local port</span>
-                            <input class="input w-full" name="port" required inputmode="numeric" value="<?= e((string) $opencode['port']) ?>">
+                            <span>LAN port</span>
+                            <input class="input w-full" name="port" required inputmode="numeric" readonly value="4096">
+                            <p class="text-muted text-xs">Fixed. systemd and UFW use 4096.</p>
                         </label>
                         <label class="block ld-field">
                             <span>Job cap</span>
@@ -123,10 +124,10 @@ require __DIR__ . '/_shell-top.php';
                     </label>
                     <label class="block ld-field">
                         <span>Web UI password</span>
-                        <input class="input w-full" name="password" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($hint === '' ? 'Optional. Leave blank to keep the saved password.' : 'Saved. Leave blank to keep it. A new port clears it.') ?>">
+                        <input class="input w-full" name="password" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($hint === '' ? 'Optional. Leave blank to keep the saved password.' : 'Saved. Leave blank to keep it.') ?>">
                         <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($hint !== ''): ?> <span class="secret-field-mask"><?= e($hint === 'set' ? '••••••••' : '•••••••• ' . $hint) ?></span><?php endif; ?></p>
                     </label>
-                    <p class="text-muted text-xs">Access is local only. This form cannot turn on OpenTunnel or a Cloudflare tunnel.</p>
+                    <p class="text-muted text-xs">The web UI is on the LAN at port 4096, with basic auth. This form cannot turn on OpenTunnel or a Cloudflare tunnel.</p>
                     <button type="submit" class="btn text-sm">Save OpenCode</button>
                 </form>
                 <?php else: ?>
