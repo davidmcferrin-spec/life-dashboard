@@ -82,6 +82,18 @@ final class SettingsRailTest extends TestCase
         );
         self::assertSame(2, substr_count($agents, 'class="settings-step-name">AI connections</span>'));
         self::assertStringContainsString('class="settings-step-name">Audit</span>', $agents);
+        self::assertSame(1, substr_count($agents, 'name="privileged_scope" value="agents:read"'));
+        self::assertSame(1, substr_count($agents, 'name="privileged_scope" value="agents:write"'));
+        self::assertStringContainsString('>Local agents</legend>', $agents);
+        self::assertStringContainsString('Not included in Read and write or Read only. <span class="mono">agents:write</span> includes <span class="mono">agents:read</span> and covers OpenCode, Hermes, and OpenClaw.', $agents);
+        self::assertStringContainsString('data-privileged="[&quot;agents&quot;]"', $agents);
+
+        $admin = $this->render('settings/agents.php', '/settings/agents', 1);
+        self::assertSame(3, substr_count($admin, 'name="privileged_scope" value="agents:read"'));
+        self::assertSame(3, substr_count($admin, 'name="privileged_scope" value="agents:write"'));
+        self::assertSame(3, substr_count($admin, '>Local agents</legend>'));
+        self::assertStringContainsString('id="agent-edit"', $admin);
+        self::assertStringContainsString('id="oauth-edit"', $admin);
 
         $audit = $this->render('settings/audit.php', '/settings/audit');
         self::assertStringContainsString('class="page-title">Audit</h1>', $audit);
@@ -142,7 +154,7 @@ final class SettingsRailTest extends TestCase
         self::assertStringNotContainsString('aria-label="Settings"', $html, $uri);
     }
 
-    private function render(string $view, string $uri): string
+    private function render(string $view, string $uri, int $admin = 0): string
     {
         $runner = sys_get_temp_dir() . '/settings-rail-' . bin2hex(random_bytes(4)) . '.php';
         $root = ROOT_DIR;
@@ -164,7 +176,7 @@ if (!function_exists('csrfToken')) {
 if (is_string(\$query) && \$query !== '') {
     parse_str(\$query, \$_GET);
 }
-\$user = ['username' => 'dm', 'is_admin' => 0];
+\$user = ['username' => 'dm', 'is_admin' => {$admin}];
 \$themePref = 'dark';
 \$starfieldPref = false;
 \$clockFormat = '12h';

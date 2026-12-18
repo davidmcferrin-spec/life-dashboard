@@ -1,0 +1,287 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const root = path.join(__dirname, '..', '..');
+const script = fs.readFileSync(path.join(root, 'public/assets/js/settings-agents.js'), 'utf8');
+
+function classList() {
+    const names = new Set(['hidden']);
+    return {
+        add(name) { names.add(name); },
+        remove(name) { names.delete(name); },
+        contains(name) { return names.has(name); },
+    };
+}
+
+function element(id) {
+    const listeners = {};
+    return {
+        id,
+        listeners,
+        classList: classList(),
+        dataset: {},
+        value: '',
+        textContent: '',
+        innerHTML: '',
+        disabled: false,
+        action: '',
+        addEventListener(type, fn) {
+            listeners[type] = fn;
+        },
+        querySelector() {
+            return { disabled: false, textContent: '' };
+        },
+        querySelectorAll() {
+            return [];
+        },
+        focus() {},
+        select() {},
+        insertAdjacentHTML() {},
+    };
+}
+
+function checkable(fields) {
+    const listeners = {};
+    return {
+        ...fields,
+        checked: false,
+        addEventListener(type, fn) {
+            (listeners[type] ||= []).push(fn);
+        },
+        fire(type) {
+            (listeners[type] || []).forEach((fn) => fn());
+        },
+    };
+}
+
+function scopeForm(id) {
+    const access = ['all', 'read', 'reddit', 'money', 'todos', 'spotify'].map((value) => checkable({ value }));
+    const explicit = [
+        ['homelab_scope', 'sonarr:read'],
+        ['homelab_scope', 'sonarr:write'],
+        ['guarded_scope', 'health:read'],
+        ['guarded_scope', 'health:write'],
+        ['privileged_scope', 'agents:read'],
+        ['privileged_scope', 'agents:write'],
+    ].map(([name, value]) => checkable({ name, value }));
+    const flags = {
+        spotify_playback: checkable({ name: 'spotify_playback' }),
+        system_read: checkable({ name: 'system_read' }),
+        system_deploy: checkable({ name: 'system_deploy' }),
+        pages_bulk: checkable({ name: 'pages_bulk' }),
+    };
+    const form = element(id);
+    form.elements = {
+        name: { value: '', focus() {} },
+        system_read: flags.system_read,
+        system_deploy: flags.system_deploy,
+        pages_bulk: flags.pages_bulk,
+        spotify_playback: flags.spotify_playback,
+    };
+    form.boxes = { access, explicit, flags };
+    form.fields = {};
+    form.querySelectorAll = (selector) => selectBoxes(selector, form.boxes);
+    form.reset = () => {
+        form.fields = {};
+        access.forEach((box) => { box.checked = false; });
+        explicit.forEach((box) => { box.checked = false; });
+    };
+    return form;
+}
+
+function selectBoxes(selector, boxes) {
+    if (selector === '[data-access]') return boxes.access;
+    if (selector === '[data-access]:checked') return boxes.access.filter((box) => box.checked);
+    if (selector.includes('[data-access]') && selector.includes('privileged_scope')) {
+        return [
+            ...boxes.access,
+            boxes.flags.spotify_playback,
+            boxes.flags.system_read,
+            boxes.flags.system_deploy,
+            boxes.flags.pages_bulk,
+            ...boxes.explicit,
+        ];
+    }
+    if (selector.includes('privileged_scope')) {
+        return selector.includes(':checked')
+            ? boxes.explicit.filter((box) => box.checked)
+            : boxes.explicit;
+    }
+    return [];
+}
+
+function box(boxes, value) {
+    return boxes.explicit.find((item) => item.value === value);
+}
+
+test('create, edit, and oauth client forms keep agents scopes', async () => {
+    const posts = [];
+    const nodes = {};
+    const get = (id) => {
+        if (!nodes[id]) nodes[id] = element(id);
+        return nodes[id];
+    };
+    const createForm = scopeForm('agent-create');
+    const editForm = scopeForm('agent-edit');
+    const oauthForm = scopeForm('oauth-edit');
+    nodes['agent-create'] = createForm;
+    nodes['agent-edit'] = editForm;
+    nodes['oauth-edit'] = oauthForm;
+    const editModal = element('agent-edit-modal');
+    const oauthModal = element('oauth-edit-modal');
+    editModal.querySelectorAll = (selector) => selectBoxes(selector, editForm.boxes);
+    oauthModal.querySelectorAll = (selector) => selectBoxes(selector, oauthForm.boxes);
+    nodes['agent-edit-modal'] = editModal;
+    nodes['oauth-edit-modal'] = oauthModal;
+    const tokenRoot = element('agent-tokens');
+    tokenRoot.dataset = {
+        admin: '1',
+        areas: JSON.stringify(['metrics', 'pages']),
+        homelab: JSON.stringify(['sonarr']),
+        guarded: JSON.stringify(['health', 'strava']),
+        privileged: JSON.stringify(['agents']),
+    };
+    nodes['agent-tokens'] = tokenRoot;
+    nodes['oauth-clients'] = element('oauth-clients');
+
+    const areas = ['metrics', 'pages'];
+    const sandbox = {
+        Promise,
+        console,
+        document: {
+            body: { classList: classList() },
+            getElementById: get,
+            addEventListener(type, fn) {
+                get('document').listeners[type] = fn;
+            },
+        },
+        window: {},
+        FormData: class {
+            constructor(form) { this.form = form; }
+            get(name) { return Object.prototype.hasOwnProperty.call(this.form.fields, name) ? this.form.fields[name] : null; }
+        },
+        navigator: { clipboard: { writeText: async () => {} } },
+        setTimeout,
+        location: { assign() {} },
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    sandbox.window.LD = {
+        api: {
+            get: async (url) => {
+                if (url === '/tokens') {
+                    return {
+                        tokens: [
+                            {
+                                id: 1,
+                                name: 'Wide',
+                                prefix: 'ld_wide',
+                                revoked: false,
+                                scopes: ['*', 'sonarr:write', 'health:write', 'pages:bulk', 'agents:read'],
+                                expires_at: null,
+                                last_transport: 'https',
+                            },
+                            {
+                                id: 2,
+                                name: 'Read',
+                                prefix: 'ld_read',
+                                revoked: false,
+                                scopes: [...areas.map((area) => area + ':read'), 'agents:write'],
+                                expires_at: null,
+                                last_transport: null,
+                            },
+                        ],
+                    };
+                }
+                if (url === '/audit') return { events: [] };
+                if (url === '/agent-prompt') return { prompt: '' };
+                return {};
+            },
+            post: async (url, body) => {
+                posts.push({ url, body });
+                if (url === '/tokens') return { token: { token: 'ld_created' } };
+                return { token: { scopes: body.scopes } };
+            },
+        },
+        esc: (value) => String(value),
+    };
+    sandbox.window.DashboardEmpty = { html: () => '' };
+
+    vm.runInNewContext(script, sandbox);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    tokenRoot.listeners.click({
+        target: {
+            closest(selector) {
+                return selector === '[data-edit]' ? { dataset: { edit: '1' } } : null;
+            },
+        },
+    });
+    assert.equal(editForm.boxes.access.find((item) => item.value === 'all').checked, true);
+    assert.equal(editForm.elements.pages_bulk.checked, true);
+    assert.equal(box(editForm.boxes, 'sonarr:write').checked, true);
+    assert.equal(box(editForm.boxes, 'health:write').checked, true);
+    assert.equal(box(editForm.boxes, 'agents:read').checked, true);
+    assert.equal(box(editForm.boxes, 'agents:write').checked, false);
+
+    tokenRoot.listeners.click({
+        target: {
+            closest(selector) {
+                return selector === '[data-edit]' ? { dataset: { edit: '2' } } : null;
+            },
+        },
+    });
+    assert.equal(editForm.boxes.access.find((item) => item.value === 'read').checked, true);
+    assert.equal(editForm.boxes.access.find((item) => item.value === 'all').checked, false);
+    assert.equal(box(editForm.boxes, 'agents:write').checked, true);
+    assert.equal(box(editForm.boxes, 'agents:read').checked, false);
+
+    editForm.boxes.access.forEach((item) => { item.checked = item.value === 'read'; });
+    editForm.boxes.explicit.forEach((item) => { item.checked = item.value === 'agents:write'; });
+    editForm.elements.pages_bulk.checked = false;
+    editForm.elements.name.value = 'Read';
+    await editForm.listeners.submit({ preventDefault() {}, target: editForm });
+    assert.equal(JSON.stringify(posts.at(-1)), JSON.stringify({
+        url: '/tokens/2/update',
+        body: { name: 'Read', scopes: ['read', 'agents:write'] },
+    }));
+
+    createForm.fields = { name: 'Coder', access: 'all', pages_bulk: '1' };
+    box(createForm.boxes, 'agents:read').checked = true;
+    box(createForm.boxes, 'agents:write').checked = true;
+    box(createForm.boxes, 'sonarr:read').checked = true;
+    await createForm.listeners.submit({ preventDefault() {}, target: createForm });
+    assert.equal(JSON.stringify(posts.at(-1).body.scopes), JSON.stringify(['*', 'pages:bulk', 'sonarr:read', 'agents:read', 'agents:write']));
+
+    nodes['oauth-clients'].listeners.click({
+        target: {
+            closest(selector) {
+                if (selector !== '[data-oauth-edit]') return null;
+                return {
+                    dataset: {
+                        oauthEdit: '9',
+                        oauthName: 'Claude',
+                        oauthLimited: '1',
+                        oauthScopes: JSON.stringify(['agents:write', 'sonarr:read']),
+                    },
+                };
+            },
+        },
+    });
+    assert.equal(box(oauthForm.boxes, 'agents:write').checked, true);
+    assert.equal(box(oauthForm.boxes, 'sonarr:read').checked, true);
+    assert.equal(box(oauthForm.boxes, 'agents:read').checked, false);
+    oauthForm.dataset.touched = '0';
+    box(oauthForm.boxes, 'agents:read').checked = true;
+    box(oauthForm.boxes, 'agents:read').fire('change');
+    assert.equal(oauthForm.dataset.touched, '1');
+    oauthForm.elements.name.value = 'Claude';
+    oauthForm.boxes.access.forEach((item) => { item.checked = false; });
+    await oauthForm.listeners.submit({ preventDefault() {}, target: oauthForm });
+    assert.equal(JSON.stringify(posts.at(-1).body.scopes), JSON.stringify(['sonarr:read', 'agents:read', 'agents:write']));
+});

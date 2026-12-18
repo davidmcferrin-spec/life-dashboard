@@ -12,12 +12,17 @@
     const areas = JSON.parse(tokenRoot.dataset.areas || '[]');
     const homelabAreas = JSON.parse(tokenRoot.dataset.homelab || '[]');
     const guardedAreas = JSON.parse(tokenRoot.dataset.guarded || '[]');
+    const privilegedAreas = JSON.parse(tokenRoot.dataset.privileged || '[]');
     const homelabScopeNames = new Set();
     homelabAreas.forEach((area) => {
         homelabScopeNames.add(area + ':read');
         homelabScopeNames.add(area + ':write');
     });
     guardedAreas.forEach((area) => {
+        homelabScopeNames.add(area + ':read');
+        homelabScopeNames.add(area + ':write');
+    });
+    privilegedAreas.forEach((area) => {
         homelabScopeNames.add(area + ':read');
         homelabScopeNames.add(area + ':write');
     });
@@ -180,7 +185,7 @@
             if (data.get('system_read')) scopes.push('system:read');
             if (data.get('system_deploy')) scopes.push('system:deploy');
             if (data.get('pages_bulk')) scopes.push('pages:bulk');
-            form.querySelectorAll('input[name="homelab_scope"]:checked, input[name="guarded_scope"]:checked').forEach((box) => scopes.push(box.value));
+            explicitScopeBoxes(form, true).forEach((box) => scopes.push(box.value));
             const res = await api.post('/tokens', { name: String(data.get('name')), scopes });
             const token = res.token && res.token.token;
             if (!token) {
@@ -273,13 +278,20 @@
         if (form.elements.system_read.checked) scopes.push('system:read');
         if (form.elements.system_deploy.checked) scopes.push('system:deploy');
         if (form.elements.pages_bulk && form.elements.pages_bulk.checked) scopes.push('pages:bulk');
-        form.querySelectorAll('input[name="homelab_scope"]:checked, input[name="guarded_scope"]:checked').forEach((box) => scopes.push(box.value));
+        explicitScopeBoxes(form, true).forEach((box) => scopes.push(box.value));
         return scopes;
+    }
+
+    function explicitScopeBoxes(root, checkedOnly) {
+        const selector = checkedOnly
+            ? 'input[name="homelab_scope"]:checked, input[name="guarded_scope"]:checked, input[name="privileged_scope"]:checked'
+            : 'input[name="homelab_scope"], input[name="guarded_scope"], input[name="privileged_scope"]';
+        return root.querySelectorAll(selector);
     }
 
     function applyHomelab(form, scopes) {
         const set = new Set(scopes || []);
-        form.querySelectorAll('input[name="homelab_scope"], input[name="guarded_scope"]').forEach((box) => {
+        explicitScopeBoxes(form, false).forEach((box) => {
             box.checked = set.has(box.value);
         });
     }
@@ -396,7 +408,7 @@
 
     if (oauthModal) {
         bindExclusive(oauthModal);
-        oauthModal.querySelectorAll('[data-access], input[name="spotify_playback"], input[name="system_read"], input[name="system_deploy"], input[name="pages_bulk"], input[name="homelab_scope"], input[name="guarded_scope"]').forEach((box) => {
+        oauthModal.querySelectorAll('[data-access], input[name="spotify_playback"], input[name="system_read"], input[name="system_deploy"], input[name="pages_bulk"], input[name="homelab_scope"], input[name="guarded_scope"], input[name="privileged_scope"]').forEach((box) => {
             box.addEventListener('change', () => {
                 document.getElementById('oauth-edit').dataset.touched = '1';
             });

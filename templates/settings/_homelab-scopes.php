@@ -1,6 +1,6 @@
 <?php
 /**
- * Homelab scopes are explicit. Read and write does not check these.
+ * These scopes are explicit. Read and write does not check them.
  */
 ?>
 <fieldset class="homelab-scopes">
@@ -25,6 +25,16 @@
         <?php foreach (\Dashboard\Api\V1\Scope::GUARDED as $guardedArea): ?>
         <label class="flex items-center gap-2 text-sm text-primary"><input type="checkbox" name="guarded_scope" value="<?= e($guardedArea) ?>:read"> <span class="mono"><?= e($guardedArea) ?>:read</span></label>
         <label class="flex items-center gap-2 text-sm text-primary"><input type="checkbox" name="guarded_scope" value="<?= e($guardedArea) ?>:write"> <span class="mono"><?= e($guardedArea) ?>:write</span></label>
+        <?php endforeach; ?>
+    </div>
+</fieldset>
+<fieldset class="homelab-scopes">
+    <legend class="text-sm text-primary mb-1">Local agents</legend>
+    <p class="text-muted text-xs">Not included in Read and write or Read only. <span class="mono">agents:write</span> includes <span class="mono">agents:read</span> and covers OpenCode, Hermes, and OpenClaw.</p>
+    <div class="homelab-scope-grid">
+        <?php foreach (\Dashboard\Api\V1\Scope::PRIVILEGED as $privilegedArea): ?>
+        <label class="flex items-center gap-2 text-sm text-primary"><input type="checkbox" name="privileged_scope" value="<?= e($privilegedArea) ?>:read"> <span class="mono"><?= e($privilegedArea) ?>:read</span></label>
+        <label class="flex items-center gap-2 text-sm text-primary"><input type="checkbox" name="privileged_scope" value="<?= e($privilegedArea) ?>:write"> <span class="mono"><?= e($privilegedArea) ?>:write</span></label>
         <?php endforeach; ?>
     </div>
 </fieldset>
