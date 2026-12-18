@@ -71,6 +71,7 @@ function matches(el, selector) {
     if (selector === 'input[name="confirm"]') return el.tag === 'input' && el.name === 'confirm';
     if (selector === 'details.agents-diff-wrap') return el.tag === 'details' && el.className === 'agents-diff-wrap';
     if (selector === 'details.agents-tests-wrap') return el.tag === 'details' && el.className === 'agents-tests-wrap';
+    if (selector === 'details.agents-output-wrap') return el.tag === 'details' && el.className === 'agents-output-wrap';
     if (selector === 'pre') return el.tag === 'pre';
     return false;
 }
@@ -113,6 +114,7 @@ test('agents poll patches a job and keeps the approval checkbox and an open diff
         model: 'ollama/lifedash-coder',
         diff: 'diff --git a/a b/a',
         tests: '',
+        output: 'Wrote hello.c',
         error: '',
         repo: 'demo',
     }];
@@ -153,7 +155,7 @@ test('agents poll patches a job and keeps the approval checkbox and an open diff
     const diff = article.querySelector('details.agents-diff-wrap');
     box.checked = true;
     diff.open = true;
-    jobs = [{ ...jobs[0], status: 'pending_approval', diff: 'diff --git a/a b/a\n+line' }];
+    jobs = [{ ...jobs[0], status: 'pending_approval', diff: 'diff --git a/a b/a\n+line', output: 'Wrote hello.c\nagain' }];
     document.hidden = true;
     interval();
     await new Promise((resolve) => setImmediate(resolve));
@@ -166,6 +168,7 @@ test('agents poll patches a job and keeps the approval checkbox and an open diff
     assert.equal(box.checked, true);
     assert.equal(diff.open, true);
     assert.equal(diff.querySelector('pre').textContent, 'diff --git a/a b/a\n+line');
+    assert.equal(article.querySelector('details.agents-output-wrap').querySelector('pre').textContent, 'Wrote hello.c\nagain');
     assert.equal(article.querySelector('[data-field="status"]').textContent, 'pending_approval');
     assert.match(ids['agents-totals'].textContent, /^All time:/);
     assert.equal(document.hidden, false);

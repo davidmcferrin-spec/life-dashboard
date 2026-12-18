@@ -159,6 +159,16 @@ for tunnel in "$root/deploy/bin/lifedash-cloudflared" "$root/deploy/systemd/clou
     fi
 done
 
+unit=$root/deploy/systemd/opencode-serve.service
+grep -q '^ProtectSystem=strict$' "$unit" || fail "serve unit must keep ProtectSystem=strict"
+grep -q '^ProtectHome=yes$' "$unit" || fail "serve unit must keep ProtectHome=yes"
+grep -q '^ReadWritePaths=/var/lib/lifedash/opencode /srv/dev /var/lib/lifedash/repos$' "$unit" || fail "serve unit must write the repo allowlist"
+grep -q 'lifedash_install_runtime_units' "$root/deploy/bin/lifedash-deploy" || fail "deploy must install the serve unit"
+grep -q 'lifedash-local-agents-ensure' "$root/deploy/bin/lifedash-deploy" || fail "deploy must refresh a running serve"
+grep -q 'lifedash-local-agents-ensure' "$root/deploy/provision.sh" || fail "provision must install the serve unit"
+grep -q 'daemon-reload' "$root/deploy/lib/local-agents.sh" || fail "a changed serve unit must reload systemd"
+grep -q 'try-restart opencode-serve.service' "$root/deploy/lib/local-agents.sh" || fail "a changed unit must try-restart a running serve"
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 grep -q 'try-restart opencode-serve.service' "$root/deploy/lib/local-agents.sh" || fail "a changed unit must try-restart a running serve"

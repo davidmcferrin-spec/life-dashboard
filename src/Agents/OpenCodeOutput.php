@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Dashboard\Agents;
 
-/** Pulls a diff, test text, and reported token usage out of `opencode run --format json`. */
+/** Pulls a diff, reply, tool errors, and token usage out of `opencode run --format json`. */
 final class OpenCodeOutput
 {
     /**
@@ -12,6 +12,8 @@ final class OpenCodeOutput
      *   diff: string,
      *   tests: string,
      *   text: string,
+     *   tool_output: string,
+     *   tool_errors: string,
      *   steps: int,
      *   prompt_tokens: ?int,
      *   completion_tokens: ?int,
@@ -31,7 +33,7 @@ final class OpenCodeOutput
                 $decoded = null;
             }
             if (is_array($decoded) && !array_is_list($decoded)) {
-                return self::clip(self::fromObject($decoded, $empty));
+                return self::clip(self::collapse(self::fromObject($decoded, $empty)));
             }
         }
 
@@ -43,7 +45,7 @@ final class OpenCodeOutput
             $decoded = null;
             if ($line !== '' && $line[0] === '{') {
                 try {
-                    $decoded = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
+                    $decoded = json_decode($line, true, 64, JSON_THROW_ON_ERROR);
                 } catch (\JsonException) {
                     $decoded = null;
                 }
@@ -68,7 +70,8 @@ final class OpenCodeOutput
         if ($parsed['text'] === '') {
             $parsed['text'] = trim(implode("\n", $text));
         }
-        if ($parsed['tests'] === '' && self::looksLikeTests($parsed['text'])) {
+        $parsed = self::collapse($parsed);
+        if ($parsed['tests'] === '' && self::looksLikeTests((string) $parsed['text'])) {
             $parsed['tests'] = $parsed['text'];
         }
 
@@ -95,23 +98,146 @@ final class OpenCodeOutput
             $base['text'] = trim($text);
         }
         $type = (string) ($object['type'] ?? '');
-        if (in_array($type, ['step', 'step_finish', 'step_start'], true)) {
+        $part = $object['part'] ?? null;
+        $partType = is_array($part) ? (string) ($part['type'] ?? '') : '';
+        if (self::isStep($type) || (!self::isStep($type) && self::isStep($partType))) {
             $base['steps'] = (int) $base['steps'] + 1;
         }
         if (isset($object['steps']) && is_int($object['steps']) && $object['steps'] >= 0) {
             $base['steps'] = $object['steps'];
         }
+        $sawUsage = false;
         $usage = $object['usage'] ?? $object['tokens'] ?? null;
         if (is_array($usage)) {
             $base = self::applyUsage($base, $usage);
+            $sawUsage = true;
         }
+        $sawCost = array_key_exists('cost', $object) || array_key_exists('cost_usd', $object);
         $cost = $object['cost'] ?? $object['cost_usd'] ?? null;
         $formatted = self::money($cost);
         if ($formatted !== null) {
             $base['cost_usd'] = self::add($base['cost_usd'], $formatted);
         }
+        if (is_array($part) && !array_is_list($part)) {
+            $base = self::applyPart($base, $type !== '' ? $type : $partType, $part, $sawUsage, $sawCost);
+        }
 
         return $base;
+    }
+
+    /**
+     * @param array<string, mixed> $base
+     * @param array<string, mixed> $part
+     * @return array<string, mixed>
+     */
+    private static function applyPart(array $base, string $type, array $part, bool $sawUsage, bool $sawCost): array
+    {
+        $partType = (string) ($part['type'] ?? $type);
+        if ($type === 'text' || $partType === 'text') {
+            $text = $part['text'] ?? null;
+            if (is_string($text) && trim($text) !== '') {
+                $base = self::rememberText($base, $part, trim($text));
+            }
+        }
+        if (in_array($type, ['tool_use', 'tool', 'tool_result'], true) || in_array($partType, ['tool', 'tool_use', 'tool_result'], true)) {
+            $state = $part['state'] ?? null;
+            if (is_array($state) && !array_is_list($state)) {
+                $base = self::applyTool($base, $part, $state);
+            }
+        }
+        if (!$sawUsage) {
+            $usage = $part['tokens'] ?? $part['usage'] ?? null;
+            if (is_array($usage)) {
+                $base = self::applyUsage($base, $usage);
+            }
+        }
+        if (!$sawCost) {
+            $formatted = self::money($part['cost'] ?? $part['cost_usd'] ?? null);
+            if ($formatted !== null) {
+                $base['cost_usd'] = self::add($base['cost_usd'], $formatted);
+            }
+        }
+
+        return $base;
+    }
+
+    /**
+     * Later events for the same part id replace the text, because OpenCode resends the whole part.
+     *
+     * @param array<string, mixed> $base
+     * @param array<string, mixed> $part
+     * @return array<string, mixed>
+     */
+    private static function rememberText(array $base, array $part, string $text): array
+    {
+        $id = $part['id'] ?? null;
+        if (is_string($id) && $id !== '') {
+            if (!isset($base['text_by_id'][$id])) {
+                $base['text_order'][] = $id;
+            }
+            $base['text_by_id'][$id] = $text;
+
+            return $base;
+        }
+        $current = (string) $base['text'];
+        if ($current === '' || str_starts_with($text, $current)) {
+            $base['text'] = $text;
+        } elseif (!str_contains($current, $text)) {
+            $base['text'] = $current . "\n" . $text;
+        }
+
+        return $base;
+    }
+
+    /**
+     * @param array<string, mixed> $base
+     * @param array<string, mixed> $part
+     * @param array<string, mixed> $state
+     * @return array<string, mixed>
+     */
+    private static function applyTool(array $base, array $part, array $state): array
+    {
+        $id = $part['id'] ?? $part['callID'] ?? null;
+        if (!is_string($id) || $id === '') {
+            $base['tool_seq'] = (int) ($base['tool_seq'] ?? 0) + 1;
+            $id = 'anon' . $base['tool_seq'];
+        }
+        $tool = $part['tool'] ?? 'tool';
+        $tool = is_string($tool) ? trim(str_replace(["\r", "\n", "\0"], ' ', $tool)) : 'tool';
+        if ($tool === '') {
+            $tool = 'tool';
+        }
+        $tool = mb_substr($tool, 0, 40);
+        $status = (string) ($state['status'] ?? '');
+        $error = self::toolMessage($state['error'] ?? null);
+        if ($status === 'error' || $error !== '') {
+            $base['tool_errors_by_id'][$id] = $tool . ': ' . ($error !== '' ? $error : 'failed');
+        } elseif ($status === 'completed') {
+            unset($base['tool_errors_by_id'][$id]);
+        }
+        $output = self::toolMessage($state['output'] ?? null);
+        if ($output !== '' && ($status === '' || $status === 'completed' || $status === 'error')) {
+            $base['tool_output_by_id'][$id] = $tool . ': ' . $output;
+        }
+
+        return $base;
+    }
+
+    private static function toolMessage(mixed $value): string
+    {
+        if (is_array($value)) {
+            $value = $value['message'] ?? $value['error'] ?? '';
+        }
+        if (!is_string($value)) {
+            return '';
+        }
+
+        return trim(str_replace("\0", '', $value));
+    }
+
+    private static function isStep(string $type): bool
+    {
+        return in_array($type, ['step', 'step_finish', 'step_start', 'step-finish', 'step-start'], true);
     }
 
     /**
@@ -150,6 +276,12 @@ final class OpenCodeOutput
             'diff'                => '',
             'tests'               => '',
             'text'                => '',
+            'tool_output'         => '',
+            'tool_errors'         => '',
+            'text_order'          => [],
+            'text_by_id'          => [],
+            'tool_output_by_id'   => [],
+            'tool_errors_by_id'   => [],
             'steps'               => 0,
             'prompt_tokens'       => null,
             'completion_tokens'   => null,
@@ -164,10 +296,60 @@ final class OpenCodeOutput
      */
     private static function clip(array $parsed): array
     {
-        foreach (['diff', 'tests', 'text'] as $key) {
-            $parsed[$key] = mb_substr((string) $parsed[$key], 0, 12000);
+        foreach (['diff', 'tests', 'text', 'tool_output', 'tool_errors'] as $key) {
+            $parsed[$key] = mb_substr((string) ($parsed[$key] ?? ''), 0, 12000);
         }
         $parsed['steps'] = max(0, min(100000, (int) $parsed['steps']));
+        unset(
+            $parsed['text_order'],
+            $parsed['text_by_id'],
+            $parsed['tool_output_by_id'],
+            $parsed['tool_errors_by_id'],
+            $parsed['tool_seq']
+        );
+
+        return $parsed;
+    }
+
+    /**
+     * @param array<string, mixed> $parsed
+     * @return array<string, mixed>
+     */
+    private static function collapse(array $parsed): array
+    {
+        $order = $parsed['text_order'] ?? [];
+        $byId = $parsed['text_by_id'] ?? [];
+        if (is_array($order) && is_array($byId) && $order !== []) {
+            $chunks = [];
+            foreach ($order as $id) {
+                $chunk = $byId[$id] ?? '';
+                if (is_string($chunk) && $chunk !== '') {
+                    $chunks[] = $chunk;
+                }
+            }
+            $joined = trim(implode("\n", $chunks));
+            if ($joined !== '') {
+                $parsed['text'] = $joined;
+            }
+        }
+        $outputs = [];
+        foreach (is_array($parsed['tool_output_by_id'] ?? null) ? $parsed['tool_output_by_id'] : [] as $line) {
+            if (is_string($line) && $line !== '') {
+                $outputs[] = $line;
+            }
+        }
+        if ($outputs !== []) {
+            $parsed['tool_output'] = implode("\n", $outputs);
+        }
+        $errors = [];
+        foreach (is_array($parsed['tool_errors_by_id'] ?? null) ? $parsed['tool_errors_by_id'] : [] as $line) {
+            if (is_string($line) && $line !== '') {
+                $errors[] = $line;
+            }
+        }
+        if ($errors !== []) {
+            $parsed['tool_errors'] = implode("\n", $errors);
+        }
 
         return $parsed;
     }

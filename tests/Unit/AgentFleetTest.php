@@ -14,6 +14,7 @@ use Dashboard\Agents\MemoryAgentLedger;
 use Dashboard\Agents\OpenCodeJobs;
 use Dashboard\Agents\OpenCodeOutput;
 use Dashboard\Agents\OpenCodeSettings;
+use Dashboard\Agents\OpenCodeWorkspace;
 use Dashboard\Hermes\ChatMemory;
 use Dashboard\Hermes\Gateway;
 use Dashboard\Support\NotFoundException;
@@ -98,6 +99,128 @@ final class AgentFleetTest extends TestCase
         self::assertSame('0.125000', $parsed['cost_usd']);
         self::assertStringContainsString('diff --git', $parsed['diff']);
         self::assertStringContainsString('OK (1 test)', $parsed['text']);
+        self::assertSame('', $parsed['tool_errors']);
+    }
+
+    public function testOutputParserReadsNestedParts(): void
+    {
+        $parsed = OpenCodeOutput::parse(implode("\n", [
+            '{"type":"step_start"}',
+            '{"type":"text","part":{"id":"p1","type":"text","text":"Hel"}}',
+            '{"type":"text","part":{"id":"p1","type":"text","text":"Wrote hello.c"}}',
+            '{"type":"tool_use","part":{"id":"t1","type":"tool","tool":"write","state":{"status":"error","error":"EROFS: read-only file system"}}}',
+            '{"type":"tool_use","part":{"id":"t2","type":"tool","tool":"bash","state":{"status":"completed","output":"gcc: hello.c: No such file"}}}',
+            '{"type":"step_finish","part":{"tokens":{"input":11,"output":4,"reasoning":0},"cost":0.01}}',
+        ]));
+        self::assertSame(2, $parsed['steps']);
+        self::assertSame('Wrote hello.c', $parsed['text']);
+        self::assertStringContainsString('write: EROFS: read-only file system', $parsed['tool_errors']);
+        self::assertStringContainsString('bash: gcc: hello.c: No such file', $parsed['tool_output']);
+        self::assertSame(11, $parsed['prompt_tokens']);
+        self::assertSame(4, $parsed['completion_tokens']);
+        self::assertSame(15, $parsed['total_tokens']);
+        self::assertSame('0.010000', $parsed['cost_usd']);
+    }
+
+    public function testCodeJobStoresTheReplyToolErrorAndWorkspaceFiles(): void
+    {
+        $dir = sys_get_temp_dir() . '/ld-oc-' . bin2hex(random_bytes(4));
+        $outside = sys_get_temp_dir() . '/ld-oc-out-' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        mkdir($outside);
+        try {
+            file_put_contents($dir . '/keep.txt', 'a');
+            file_put_contents($dir . '/gone.txt', 'g');
+            file_put_contents($outside . '/secret.txt', 'hidden');
+            $before = OpenCodeWorkspace::snapshot($dir);
+            file_put_contents($dir . '/keep.txt', 'b');
+            file_put_contents($dir . '/hello.c', "int main(void){return 0;}\n");
+            unlink($dir . '/gone.txt');
+            mkdir($dir . '/sub');
+            file_put_contents($dir . '/sub/new.txt', "n\n");
+            symlink($outside . '/secret.txt', $dir . '/escape');
+            $diff = OpenCodeWorkspace::changes($dir, $before);
+            self::assertStringContainsString('created hello.c', $diff);
+            self::assertStringContainsString('modified keep.txt', $diff);
+            self::assertStringContainsString('deleted gone.txt', $diff);
+            self::assertStringContainsString('created sub/new.txt', $diff);
+            self::assertStringContainsString('created escape', $diff);
+            self::assertStringNotContainsString('secret.txt', $diff);
+            self::assertStringNotContainsString('diff --git', $diff);
+            $keys = array_keys(OpenCodeWorkspace::snapshot($dir)['files']);
+            self::assertNotContains('secret.txt', $keys);
+            self::assertNotContains('escape/secret.txt', $keys);
+        } finally {
+            $this->removeTree($dir);
+            $this->removeTree($outside);
+        }
+
+        $stdout = implode("\n", [
+            '{"type":"text","part":{"id":"p1","type":"text","text":"Wrote hello.c"}}',
+            '{"type":"tool_use","part":{"id":"t1","type":"tool","tool":"write","state":{"status":"error","error":"EROFS: read-only file system"}}}',
+            '{"type":"step_finish","part":{"tokens":{"input":3,"output":1}}}',
+        ]);
+        $jobs = $this->jobs(static fn (): array => ['code' => 0, 'out' => $stdout, 'err' => '']);
+        $queued = $jobs->queue(7, ['kind' => 'code', 'prompt' => 'Write hello.c', 'title' => 'GCC Hello World test', 'repo' => 'demo']);
+        $jobs->approve(7, $queued['id'], true);
+        $jobs->perform(7, $queued['id']);
+        $done = $jobs->get(7, $queued['id']);
+        self::assertSame('completed', $done['status']);
+        self::assertSame(0, $done['exit_code']);
+        self::assertStringContainsString('Wrote hello.c', $done['output']);
+        self::assertStringContainsString('EROFS: read-only file system', $done['error']);
+        self::assertStringContainsString('EROFS: read-only file system', $done['output']);
+        self::assertSame(4, $done['total_tokens']);
+    }
+
+    public function testGitWorkspaceRecordsStatusAndDiff(): void
+    {
+        $git = is_executable('/usr/bin/git') ? '/usr/bin/git' : (is_executable('/bin/git') ? '/bin/git' : '');
+        if ($git === '') {
+            self::markTestSkipped('git is not installed');
+        }
+        $dir = sys_get_temp_dir() . '/ld-oc-git-' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        try {
+            $this->git($git, $dir, ['init', '-q', '-b', 'main']);
+            $this->git($git, $dir, ['config', 'user.email', 'test@example.com']);
+            $this->git($git, $dir, ['config', 'user.name', 'Test']);
+            file_put_contents($dir . '/keep.txt', "a\n");
+            $this->git($git, $dir, ['add', 'keep.txt']);
+            $this->git($git, $dir, ['commit', '-q', '-m', 'start']);
+            $before = OpenCodeWorkspace::snapshot($dir);
+            file_put_contents($dir . '/keep.txt', "b\n");
+            file_put_contents($dir . '/hello.c', "int main(void){return 0;}\n");
+            $diff = OpenCodeWorkspace::changes($dir, $before);
+            self::assertStringContainsString('keep.txt', $diff);
+            self::assertStringContainsString('hello.c', $diff);
+            self::assertStringContainsString('diff --git', $diff);
+        } finally {
+            $this->removeTree($dir);
+        }
+    }
+
+    public function testServeUnitWritesTheRepoAllowlist(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $unit = (string) file_get_contents($root . '/deploy/systemd/opencode-serve.service');
+        self::assertStringContainsString("ProtectSystem=strict\n", $unit);
+        self::assertStringContainsString("ProtectHome=yes\n", $unit);
+        self::assertStringContainsString(
+            'ReadWritePaths=/var/lib/lifedash/opencode /srv/dev /var/lib/lifedash/repos',
+            $unit
+        );
+        $deploy = (string) file_get_contents($root . '/deploy/bin/lifedash-deploy');
+        self::assertStringContainsString('lifedash_install_runtime_units', $deploy);
+        self::assertStringContainsString('lifedash-local-agents-ensure', $deploy);
+        $provision = (string) file_get_contents($root . '/deploy/provision.sh');
+        self::assertStringContainsString('lifedash-local-agents-ensure', $provision);
+        $agents = (string) file_get_contents($root . '/deploy/lib/local-agents.sh');
+        self::assertStringContainsString('systemctl daemon-reload', $agents);
+        self::assertStringContainsString('systemctl try-restart opencode-serve.service', $agents);
+        $sql = (string) file_get_contents($root . '/database/pgsql/0076_opencode_job_output.sql');
+        self::assertStringContainsString('ADD COLUMN output_text', $sql);
+        self::assertStringNotContainsString('DROP ', $sql);
     }
 
     public function testQueueDoesNotRunAndApprovalIsRequired(): void
@@ -1108,6 +1231,47 @@ PHP;
             null,
             $identity,
         );
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    private function git(string $binary, string $dir, array $args): void
+    {
+        $pipes = [];
+        $proc = proc_open(array_merge([$binary, '-C', $dir], $args), [
+            0 => ['file', '/dev/null', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ], $pipes);
+        self::assertIsResource($proc);
+        $err = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($proc);
+        self::assertSame(0, $code, (string) $err);
+    }
+
+    private function removeTree(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        $items = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($items as $item) {
+            if (!$item instanceof \SplFileInfo) {
+                continue;
+            }
+            if ($item->isLink() || !$item->isDir()) {
+                unlink($item->getPathname());
+            } else {
+                rmdir($item->getPathname());
+            }
+        }
+        rmdir($dir);
     }
 
     /**

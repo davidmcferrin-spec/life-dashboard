@@ -218,6 +218,12 @@ final class OpenCodeJobs
             return;
         }
         $started = hrtime(true);
+        $workspace = null;
+        $workDir = '';
+        if ((string) $job['kind'] === 'code') {
+            $workDir = (string) $plan['dir'];
+            $workspace = OpenCodeWorkspace::snapshot($workDir);
+        }
         $result = $this->execute($plan);
         if ((string) $job['kind'] === 'preflight') {
             $result = $this->applyPreflight($result, $plan);
@@ -226,7 +232,7 @@ final class OpenCodeJobs
         if (!empty($result['running'])) {
             return;
         }
-        $this->finish($userId, $job, $cfg, $result, $elapsed);
+        $this->finish($userId, $job, $cfg, $result, $elapsed, $workspace, $workDir);
         $this->pump($userId);
     }
 
@@ -413,8 +419,9 @@ final class OpenCodeJobs
      * @param array<string, mixed> $job
      * @param array{binary: string, model: string, port: int, concurrency: int, password: string} $cfg
      * @param array{code: int, out: string, err: string} $result
+     * @param array{files?: array<string, string>, truncated?: bool, git?: ?string}|null $workspace
      */
-    private function finish(int $userId, array $job, array $cfg, array $result, int $elapsed): void
+    private function finish(int $userId, array $job, array $cfg, array $result, int $elapsed, ?array $workspace = null, string $workDir = ''): void
     {
         $secret = (string) ($cfg['password'] ?? '');
         $out = self::redact((string) ($result['out'] ?? ''), $secret);
@@ -429,8 +436,17 @@ final class OpenCodeJobs
         $error = '';
         if (!$ok) {
             $error = trim($err) !== '' ? trim($err) : ($code === 124 ? 'OpenCode did not finish in time.' : 'OpenCode did not finish.');
-            $error = mb_substr($error, 0, 300);
         }
+        $toolErrors = trim((string) ($parsed['tool_errors'] ?? ''));
+        if ($toolErrors !== '') {
+            $error = $error === '' ? $toolErrors : $error . "\n" . $toolErrors;
+        }
+        $error = mb_substr(trim($error), 0, 300);
+        $diff = (string) $parsed['diff'];
+        if ($diff === '' && $workspace !== null && $workDir !== '' && (string) $job['kind'] === 'code') {
+            $diff = OpenCodeWorkspace::changes($workDir, $workspace);
+        }
+        $output = self::storedOutput($parsed);
         $id = (int) $job['id'];
         $moved = $this->ledger->transition($userId, $id, ['running'], [
             'status'              => $ok ? 'completed' : 'failed',
@@ -442,8 +458,9 @@ final class OpenCodeJobs
             'total_tokens'        => $parsed['total_tokens'],
             'cost_usd'            => $parsed['cost_usd'],
             'exit_code'           => $code,
-            'diff_text'           => $parsed['diff'],
+            'diff_text'           => mb_substr($diff, 0, 12000),
             'test_output'         => mb_substr($tests, 0, 12000),
+            'output_text'         => mb_substr($output, 0, 12000),
             'error'               => $error,
             'finished_at'         => gmdate('Y-m-d H:i:s'),
         ]);
@@ -722,6 +739,7 @@ final class OpenCodeJobs
             'exit_code'          => isset($row['exit_code']) && $row['exit_code'] !== '' && $row['exit_code'] !== null ? (int) $row['exit_code'] : null,
             'diff'               => (string) ($row['diff_text'] ?? ''),
             'tests'              => (string) ($row['test_output'] ?? ''),
+            'output'             => (string) ($row['output_text'] ?? ''),
             'error'              => (string) ($row['error'] ?? ''),
             'pid'                => isset($row['pid']) && $row['pid'] !== '' && $row['pid'] !== null ? (int) $row['pid'] : null,
             'pgid'               => isset($row['pgid']) && $row['pgid'] !== '' && $row['pgid'] !== null ? (int) $row['pgid'] : null,
@@ -730,6 +748,28 @@ final class OpenCodeJobs
             'started_at'         => isset($row['started_at']) ? (string) $row['started_at'] : '',
             'finished_at'        => isset($row['finished_at']) ? (string) $row['finished_at'] : '',
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $parsed
+     */
+    private static function storedOutput(array $parsed): string
+    {
+        $text = trim((string) ($parsed['text'] ?? ''));
+        $tools = trim((string) ($parsed['tool_output'] ?? ''));
+        $errors = trim((string) ($parsed['tool_errors'] ?? ''));
+        $parts = [];
+        if ($text !== '') {
+            $parts[] = $text;
+        }
+        if ($tools !== '' && !str_contains($text, $tools)) {
+            $parts[] = $tools;
+        }
+        if ($errors !== '' && !str_contains($text, $errors)) {
+            $parts[] = $errors;
+        }
+
+        return implode("\n\n", $parts);
     }
 
     private static function redact(string $text, string $secret): string

@@ -210,7 +210,12 @@
         if (!block) {
             block = node('details');
             block.className = className;
-            const summary = node('summary', className === 'agents-diff-wrap' ? 'Diff' : 'Tests');
+            const labels = {
+                'agents-diff-wrap': 'Diff',
+                'agents-tests-wrap': 'Tests',
+                'agents-output-wrap': 'Output',
+            };
+            const summary = node('summary', labels[className] || 'Details');
             const pre = node('pre', text);
             pre.className = 'platform-pre agents-diff';
             block.appendChild(summary);
@@ -324,6 +329,7 @@
                 err.hidden = !job.error;
             }
             ensureBlock(article, 'agents-diff-wrap', job.diff || '');
+            ensureBlock(article, 'agents-output-wrap', job.output || '');
             ensureBlock(article, 'agents-tests-wrap', job.tests || '');
             ensureActions(article, job);
         });
