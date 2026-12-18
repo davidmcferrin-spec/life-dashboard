@@ -188,12 +188,18 @@ require __DIR__ . '/_shell-top.php';
                 <p class="text-muted text-sm mt-1">
                     Directories an agent can read through <span class="mono">fs:read</span>.
                     A directory marked read and write also needs <span class="mono">fs:write</span> before a file can change.
-                    Each path has to be a real directory under <span class="mono">/srv/dev</span> or <span class="mono">/var/lib/lifedash/repos</span>.
+                    Any real directory can be listed, including <span class="mono">/</span>.
+                    When one directory sits inside another, the longer path decides read and write.
                     Symlinks, <span class="mono">.git</span>, and <span class="mono">.env</span> files are refused.
                     Each saved directory shows whether it exists, is readable, is writable by lifedash, and is inside open_basedir.
                 </p>
                 <?php
-                $fsRoots = $filesystem['roots'] ?? [];
+                $fsOld = null;
+                if (session_status() === PHP_SESSION_ACTIVE && isset($_SESSION['old_filesystem_roots']) && is_array($_SESSION['old_filesystem_roots'])) {
+                    $fsOld = $_SESSION['old_filesystem_roots'];
+                    unset($_SESSION['old_filesystem_roots']);
+                }
+                $fsRoots = is_array($fsOld) ? $fsOld : ($filesystem['roots'] ?? []);
                 $fsMax = \Dashboard\Mcp\FilesystemSettings::MAX_ROOTS;
                 $fsSlots = $fsRoots;
                 if (count($fsSlots) < $fsMax) {
@@ -214,7 +220,10 @@ require __DIR__ . '/_shell-top.php';
                             </label>
                             <label class="block ld-field">
                                 <span>Directory</span>
-                                <input class="input w-full" data-fs-field="path" name="roots[<?= (int) $fsIndex ?>][path]" maxlength="300" spellcheck="false" value="<?= e($fsPath) ?>" placeholder="/srv/dev/life-dashboard">
+                                <span class="fs-path">
+                                    <input class="input w-full" data-fs-field="path" name="roots[<?= (int) $fsIndex ?>][path]" maxlength="300" spellcheck="false" value="<?= e($fsPath) ?>" placeholder="/mnt/data">
+                                    <button type="button" class="btn text-sm fs-browse" data-fs-browse><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/folder-open.svg'); ?>Browse</button>
+                                </span>
                             </label>
                             <label class="block ld-field">
                                 <span>Access</span>
@@ -224,7 +233,7 @@ require __DIR__ . '/_shell-top.php';
                                 </select>
                             </label>
                             <button type="button" class="ld-icon-btn ld-danger" data-fs-remove aria-label="Remove directory"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/trash-2.svg'); ?></button>
-                            <?php if ($fsPath !== ''): ?>
+                            <?php if ($fsPath !== '' && array_key_exists('exists', $fsRoot)): ?>
                             <p class="fs-row-status text-muted text-xs">
                                 <?= !empty($fsRoot['exists']) ? 'Exists' : 'Missing' ?>
                                 · <?= !empty($fsRoot['readable']) ? 'Readable' : 'Not readable' ?>
@@ -243,7 +252,10 @@ require __DIR__ . '/_shell-top.php';
                             </label>
                             <label class="block ld-field">
                                 <span>Directory</span>
-                                <input class="input w-full" data-fs-field="path" maxlength="300" spellcheck="false" value="" placeholder="/srv/dev/life-dashboard">
+                                <span class="fs-path">
+                                    <input class="input w-full" data-fs-field="path" maxlength="300" spellcheck="false" value="" placeholder="/mnt/data">
+                                    <button type="button" class="btn text-sm fs-browse" data-fs-browse><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/folder-open.svg'); ?>Browse</button>
+                                </span>
                             </label>
                             <label class="block ld-field">
                                 <span>Access</span>
@@ -255,13 +267,34 @@ require __DIR__ . '/_shell-top.php';
                             <button type="button" class="ld-icon-btn ld-danger" data-fs-remove aria-label="Remove directory"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/trash-2.svg'); ?></button>
                         </div>
                     </template>
-                    <p class="text-muted text-xs">Blank rows are ignored. At most <?= (int) $fsMax ?> directories. A path with .. is refused, and the saved path is the resolved directory.</p>
+                    <p class="text-muted text-xs">Blank rows are ignored. At most <?= (int) $fsMax ?> directories. A path with .. is refused, and the saved path is the resolved directory. Browse picks a folder, or type any path.</p>
                     <div class="fs-actions">
                         <button type="submit" class="btn text-sm">Save filesystem</button>
                         <button type="button" class="btn text-sm" data-fs-add<?= $fsCount >= $fsMax ? ' disabled' : '' ?>><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/plus.svg'); ?>Add directory</button>
                         <p class="fs-count text-muted text-xs" data-fs-count><?= (int) $fsCount ?> / <?= (int) $fsMax ?></p>
                     </div>
                 </form>
+                <div id="fs-browse-modal" class="app-modal hidden" role="dialog" aria-modal="true" aria-labelledby="fs-browse-title">
+                    <div class="app-modal-backdrop" data-fs-browse-close aria-hidden="true"></div>
+                    <div class="app-modal-panel surface fs-browse-panel">
+                        <div class="flex items-center justify-between gap-2 mb-3">
+                            <h3 id="fs-browse-title" class="section-title text-sm">Choose a directory</h3>
+                            <button type="button" class="app-modal-close" data-fs-browse-close aria-label="Close"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/x.svg'); ?></button>
+                        </div>
+                        <div class="fs-browse-bar">
+                            <button type="button" class="btn text-sm" data-fs-browse-up>Up</button>
+                            <nav class="fs-browse-crumbs" data-fs-browse-crumbs aria-label="Path"></nav>
+                        </div>
+                        <p class="fs-browse-current mono text-xs" data-fs-browse-current></p>
+                        <ul class="fs-browse-list" data-fs-browse-list></ul>
+                        <p class="text-muted text-xs" data-fs-browse-note></p>
+                        <p class="ld-field-error" data-fs-browse-error role="alert"></p>
+                        <div class="flex flex-wrap gap-2 mt-3">
+                            <button type="button" class="btn-primary text-sm" data-fs-browse-select>Select this folder</button>
+                            <button type="button" class="btn text-sm" data-fs-browse-close>Cancel</button>
+                        </div>
+                    </div>
+                </div>
                 <?php else: ?>
                 <?php if ($fsRoots === []): ?>
                 <p class="text-muted text-xs mt-2">No directories are allowlisted. An admin adds them here.</p>

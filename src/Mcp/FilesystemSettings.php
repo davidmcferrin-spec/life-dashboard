@@ -18,8 +18,7 @@ final class FilesystemSettings
 
     public const MAX_ROOTS = 20;
 
-    /** A root has to live under one of these. The app tree and runtime dirs are not included. */
-    public const PREFIXES = ['/srv/dev/', '/var/lib/lifedash/repos/'];
+    public const BROWSE_LIMIT = 500;
 
     public function __construct(private readonly Database $db) {}
 
@@ -62,7 +61,7 @@ final class FilesystemSettings
         if (count($existing) >= self::MAX_ROOTS) {
             throw ValidationException::withFields(['roots' => 'Keep the allowlist to ' . self::MAX_ROOTS . ' directories.']);
         }
-        $checked = self::checkedPath($path, $prefixes ?? self::PREFIXES, self::probe(...));
+        $checked = self::checkedPath($path, self::activePrefixes($prefixes), self::probe(...));
         foreach ($existing as $root) {
             if ($root['name'] === $name && $root['path'] === $checked) {
                 return;
@@ -103,7 +102,7 @@ final class FilesystemSettings
      */
     public static function normalizeRoots(mixed $input, ?array $prefixes = null, ?callable $probe = null): array
     {
-        $prefixes ??= self::PREFIXES;
+        $prefixes = self::activePrefixes($prefixes);
         $probe ??= self::probe(...);
         $rows = self::rows($input);
         if (count($rows) > self::MAX_ROOTS) {
@@ -126,11 +125,10 @@ final class FilesystemSettings
                 throw ValidationException::withFields(['roots' => 'Each directory can only be listed once.']);
             }
             $paths[$resolved] = true;
-            $write = $row['write'] ?? false;
             $out[] = [
                 'name'  => $name,
                 'path'  => $resolved,
-                'write' => $write === true || $write === 1 || $write === '1',
+                'write' => self::writeFlag($row['write'] ?? false),
             ];
         }
 
@@ -144,12 +142,12 @@ final class FilesystemSettings
     public static function checkedPath(string $path, array $prefixes, callable $probe): string
     {
         // trim() strips NUL, so the byte has to be refused before that.
-        if (str_contains($path, "\0")) {
-            throw ValidationException::withFields(['path' => 'That directory is not under /srv/dev or /var/lib/lifedash/repos.']);
+        if (str_contains($path, "\0") || !self::shape(self::canonical($path)) || self::gitSegment($path)) {
+            throw ValidationException::withFields(['path' => 'That directory path is not allowed.']);
         }
-        $path = rtrim(trim($path), '/');
-        if (!self::lexical($path, $prefixes) || self::gitSegment($path)) {
-            throw ValidationException::withFields(['path' => 'That directory is not under /srv/dev or /var/lib/lifedash/repos.']);
+        $path = self::canonical($path);
+        if (!self::lexical($path, $prefixes)) {
+            throw ValidationException::withFields(['path' => 'That directory path is not allowed.']);
         }
         $seen = $probe($path);
         if (($seen['link'] ?? false) === true) {
@@ -162,7 +160,7 @@ final class FilesystemSettings
         if (!is_string($real)) {
             throw ValidationException::withFields(['path' => 'That directory was not found.']);
         }
-        $real = rtrim($real, '/');
+        $real = self::canonical($real);
         // realpath can land on a sibling such as /srv/devX, or inside .git, when the check is only a string prefix.
         if (!self::lexical($real, $prefixes) || self::gitSegment($real)) {
             throw ValidationException::withFields(['path' => 'That directory leaves the allowlist.']);
@@ -191,17 +189,17 @@ final class FilesystemSettings
      */
     public static function liveStatus(string $path, ?array $prefixes = null): array
     {
-        $prefixes ??= self::PREFIXES;
-        $path = rtrim($path, '/');
+        $prefixes = self::activePrefixes($prefixes);
+        $path = self::canonical($path);
         $missing = ['exists' => false, 'readable' => false, 'writable' => false, 'open_basedir' => false];
-        if ($path === '' || is_link($path) || !is_dir($path)) {
+        if (!self::shape($path) || is_link($path) || !is_dir($path)) {
             return $missing;
         }
         $real = realpath($path);
         if (!is_string($real)) {
             return $missing;
         }
-        $real = rtrim($real, '/');
+        $real = self::canonical($real);
         if ($real !== $path || !self::lexical($real, $prefixes)) {
             return $missing;
         }
@@ -220,13 +218,16 @@ final class FilesystemSettings
         if (!is_string($basedir) || $basedir === '') {
             return true;
         }
-        $path = rtrim($path, '/');
+        $path = self::canonical($path);
+        if ($path === '') {
+            return false;
+        }
         foreach (explode(PATH_SEPARATOR, $basedir) as $entry) {
-            $entry = rtrim($entry, '/');
+            $entry = self::canonical($entry);
             if ($entry === '') {
                 continue;
             }
-            if ($path === $entry || str_starts_with($path, $entry . '/')) {
+            if ($entry === '/' || $path === $entry || str_starts_with($path, $entry . '/')) {
                 return true;
             }
         }
@@ -250,20 +251,211 @@ final class FilesystemSettings
      */
     public static function lexical(string $path, array $prefixes): bool
     {
-        if ($path === '' || strlen($path) > 300 || str_contains($path, "\0") || str_contains($path, '..') || str_contains($path, '//')) {
-            return false;
-        }
-        if (preg_match('#^/[A-Za-z0-9._/-]+$#', $path) !== 1) {
+        if (!self::shape($path)) {
             return false;
         }
         foreach ($prefixes as $prefix) {
-            $prefix = rtrim($prefix, '/') . '/';
-            if (str_starts_with($path, $prefix)) {
+            $prefix = self::canonical((string) $prefix);
+            if ($prefix === '/') {
+                return true;
+            }
+            if ($prefix !== '' && ($path === $prefix || str_starts_with($path, $prefix . '/'))) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * null means any absolute directory. A list still limits roots to those prefixes.
+     *
+     * @param list<string>|null $prefixes
+     * @return list<string>
+     */
+    public static function activePrefixes(?array $prefixes): array
+    {
+        return $prefixes ?? ['/'];
+    }
+
+    public static function writeFlag(mixed $write): bool
+    {
+        return $write === true || $write === 1 || $write === '1';
+    }
+
+    /**
+     * Keep `/` as `/`. rtrim('/', '/') is empty and would make every later join wrong.
+     */
+    public static function canonical(string $path): string
+    {
+        $path = trim($path);
+        if ($path === '/') {
+            return '/';
+        }
+
+        return rtrim($path, '/');
+    }
+
+    public static function shape(string $path): bool
+    {
+        if ($path === '/') {
+            return true;
+        }
+        if ($path === '' || strlen($path) > 300) {
+            return false;
+        }
+        if (str_contains($path, "\0") || str_contains($path, '..') || str_contains($path, '//') || str_contains($path, '\\')) {
+            return false;
+        }
+        if (preg_match('/[[:cntrl:]]/', $path) === 1) {
+            return false;
+        }
+
+        return str_starts_with($path, '/');
+    }
+
+    /**
+     * Rows the filesystem form can show again after a validation error.
+     *
+     * @return list<array{name: string, path: string, write: bool}>
+     */
+    public static function submittedRoots(mixed $input): array
+    {
+        if (!is_array($input)) {
+            return [];
+        }
+        $out = [];
+        foreach ($input as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $name = trim((string) ($row['name'] ?? ''));
+            $path = trim((string) ($row['path'] ?? ''));
+            if ($name === '' && $path === '') {
+                continue;
+            }
+            $out[] = [
+                'name'  => mb_substr($name, 0, 64),
+                'path'  => mb_substr($path, 0, 300),
+                'write' => self::writeFlag($row['write'] ?? false),
+            ];
+            if (count($out) >= self::MAX_ROOTS) {
+                break;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return array{path: string, parent: ?string, breadcrumbs: list<array{label: string, path: string}>, dirs: list<array{name: string, path: string, readable: bool, writable: bool}>, truncated: bool, readable: bool}
+     */
+    public static function browse(string $path): array
+    {
+        if (str_contains($path, "\0")) {
+            throw ValidationException::withFields(['path' => 'That directory path is not allowed.']);
+        }
+        if (trim($path) === '') {
+            $path = self::browseStart();
+        }
+        $path = self::canonical($path);
+        if (!self::shape($path) || self::gitSegment($path)) {
+            throw ValidationException::withFields(['path' => 'That directory path is not allowed.']);
+        }
+        if (is_link($path)) {
+            throw ValidationException::withFields(['path' => 'That directory is a symlink.']);
+        }
+        if (!is_dir($path)) {
+            throw ValidationException::withFields(['path' => 'That directory was not found.']);
+        }
+        $real = realpath($path);
+        if (!is_string($real) || self::canonical($real) !== $path) {
+            throw ValidationException::withFields(['path' => 'That directory is a symlink.']);
+        }
+        $readable = is_readable($path);
+        $dirs = [];
+        $truncated = false;
+        if ($readable) {
+            $names = scandir($path);
+            if (!is_array($names)) {
+                $readable = false;
+            } else {
+                sort($names, SORT_STRING);
+                foreach ($names as $name) {
+                    if ($name === '.' || $name === '..' || strtolower($name) === '.git') {
+                        continue;
+                    }
+                    $child = $path === '/' ? '/' . $name : $path . '/' . $name;
+                    if (is_link($child) || !is_dir($child)) {
+                        continue;
+                    }
+                    if (count($dirs) >= self::BROWSE_LIMIT) {
+                        $truncated = true;
+                        break;
+                    }
+                    $dirs[] = [
+                        'name'     => $name,
+                        'path'     => $child,
+                        'readable' => is_readable($child),
+                        'writable' => is_writable($child),
+                    ];
+                }
+            }
+        }
+
+        return [
+            'path'         => $path,
+            'parent'       => self::parentOf($path),
+            'breadcrumbs'  => self::breadcrumbs($path),
+            'dirs'         => $dirs,
+            'truncated'    => $truncated,
+            'readable'     => $readable,
+        ];
+    }
+
+    public static function browseStart(): string
+    {
+        if (is_dir('/srv/dev') && !is_link('/srv/dev')) {
+            $real = realpath('/srv/dev');
+            if (is_string($real) && self::canonical($real) === '/srv/dev') {
+                return '/srv/dev';
+            }
+        }
+
+        return '/';
+    }
+
+    public static function parentOf(string $path): ?string
+    {
+        $path = self::canonical($path);
+        if ($path === '/' || $path === '') {
+            return null;
+        }
+        $parent = dirname($path);
+
+        return $parent === '' || $parent === '.' ? '/' : self::canonical($parent);
+    }
+
+    /**
+     * @return list<array{label: string, path: string}>
+     */
+    public static function breadcrumbs(string $path): array
+    {
+        $path = self::canonical($path);
+        $crumbs = [['label' => '/', 'path' => '/']];
+        if ($path === '/' || $path === '') {
+            return $crumbs;
+        }
+        $acc = '';
+        foreach (explode('/', trim($path, '/')) as $part) {
+            if ($part === '') {
+                continue;
+            }
+            $acc .= '/' . $part;
+            $crumbs[] = ['label' => $part, 'path' => $acc];
+        }
+
+        return $crumbs;
     }
 
     /**
@@ -316,11 +508,10 @@ final class FilesystemSettings
             if ($name === '' || $path === '') {
                 continue;
             }
-            $write = $root['write'] ?? false;
             $out[] = [
                 'name'  => $name,
                 'path'  => $path,
-                'write' => $write === true || $write === 1 || $write === '1',
+                'write' => self::writeFlag($root['write'] ?? false),
             ];
         }
 

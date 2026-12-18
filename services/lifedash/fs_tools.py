@@ -18,16 +18,18 @@ FS_TOOLS: list[dict[str, Any]] = [
     {
         "name": "fs_list_roots",
         "description": (
-            "Allowlisted MCP filesystem roots, with the write flag and whether each directory "
-            "exists, is readable, is writable by lifedash, and sits inside open_basedir. "
-            "Needs fs:read."
+            "Allowlisted MCP filesystem roots. A root can be any real directory, including /. "
+            "When one root sits inside another, the longer path decides write. "
+            "Each row has the write flag and whether the directory exists, is readable, "
+            "is writable by lifedash, and sits inside open_basedir. Needs fs:read."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "fs_list_dir",
         "description": (
-            "List one allowlisted directory. Entries have name, path, type, size, and mtime. "
+            "List one allowlisted directory. Pass root plus a relative path, or an absolute path. "
+            "Overlapping roots use the longest match. Entries have name, path, type, size, and mtime. "
             "max_depth is 1 to 5. The list stops at 1000 entries. "
             ".git and .env files are omitted. Needs fs:read."
         ),
@@ -45,7 +47,7 @@ FS_TOOLS: list[dict[str, Any]] = [
         "name": "fs_stat",
         "description": (
             "Stat one allowlisted path: exists, type, size, mtime, writable, and sha256 for a regular file up to 1 MiB. "
-            "Pass root plus a relative path, or an absolute path inside one root. Needs fs:read."
+            "Pass root plus a relative path, or an absolute path. writable follows the longest matching root. Needs fs:read."
         ),
         "inputSchema": {
             "type": "object",
@@ -76,7 +78,7 @@ FS_TOOLS: list[dict[str, Any]] = [
     {
         "name": "fs_write_file",
         "description": (
-            "Write up to 1 MiB into a root marked read and write. Needs fs:write. "
+            "Write up to 1 MiB when the longest matching root is marked read and write. Needs fs:write. "
             "encoding is utf-8 or base64. expected_sha256 refuses the write when the current file differs. "
             "create_parents makes missing parent directories. The write is a temp file in the same directory plus rename."
         ),
@@ -97,7 +99,7 @@ FS_TOOLS: list[dict[str, Any]] = [
     {
         "name": "fs_mkdir",
         "description": (
-            "Create a directory inside a root marked read and write. Needs fs:write. "
+            "Create a directory when the longest matching root is marked read and write. Needs fs:write. "
             "recursive creates missing parents. The root directory itself is not created here."
         ),
         "inputSchema": {
@@ -113,8 +115,9 @@ FS_TOOLS: list[dict[str, Any]] = [
     {
         "name": "fs_delete",
         "description": (
-            "Delete a file or directory inside a root marked read and write. Needs fs:write and confirm true. "
-            "A directory must be empty unless recursive is true. The root directory itself is refused."
+            "Delete a file or directory when the longest matching root is marked read and write. Needs fs:write and confirm true. "
+            "A directory must be empty unless recursive is true. recursive is refused when a read-only root sits inside that directory. "
+            "The root directory itself is refused."
         ),
         "inputSchema": {
             "type": "object",

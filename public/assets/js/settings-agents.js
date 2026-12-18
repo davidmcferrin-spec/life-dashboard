@@ -278,15 +278,176 @@ const FilesystemRows = (function () {
     };
 })();
 
+const FilesystemBrowser = (function () {
+    function defaultName(directory) {
+        const trimmed = String(directory || '').trim().replace(/\/+$/, '');
+        if (trimmed === '' || trimmed === '/') return 'root';
+        const base = trimmed.split('/').pop() || 'root';
+        const cleaned = base.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64);
+        return cleaned || 'root';
+    }
+
+    function applyPath(row, directory) {
+        if (!row || !row.querySelector) return;
+        const input = row.querySelector('[data-fs-field="path"]');
+        const name = row.querySelector('[data-fs-field="name"]');
+        if (input) input.value = directory;
+        if (name && String(name.value || '').trim() === '') name.value = defaultName(directory);
+    }
+
+    function clear(node) {
+        if (!node) return;
+        while (node.firstChild) node.removeChild(node.firstChild);
+    }
+
+    function bind(form, modal, deps) {
+        if (!form || !modal || !form.addEventListener || form.dataset.fsBrowseBound === '1') return;
+        const load = deps && deps.load;
+        if (typeof load !== 'function') return;
+        form.dataset.fsBrowseBound = '1';
+        const crumbs = modal.querySelector('[data-fs-browse-crumbs]');
+        const list = modal.querySelector('[data-fs-browse-list]');
+        const current = modal.querySelector('[data-fs-browse-current]');
+        const note = modal.querySelector('[data-fs-browse-note]');
+        const error = modal.querySelector('[data-fs-browse-error]');
+        const up = modal.querySelector('[data-fs-browse-up]');
+        let row = null;
+        let listing = null;
+        let ticket = 0;
+
+        function open() {
+            modal.classList.remove('hidden');
+            document.body.classList.add('app-modal-open');
+            const select = modal.querySelector('[data-fs-browse-select]');
+            if (select && select.focus) select.focus();
+        }
+
+        function close() {
+            modal.classList.add('hidden');
+            document.body.classList.remove('app-modal-open');
+            row = null;
+        }
+
+        function paint(data) {
+            listing = data;
+            if (current) current.textContent = data.path || '';
+            if (up) up.hidden = data.parent == null;
+            if (note) {
+                note.textContent = data.truncated ? 'Showing the first 500 folders.' : (data.readable === false ? 'That folder could not be read.' : '');
+            }
+            clear(crumbs);
+            (data.breadcrumbs || []).forEach((crumb) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = crumb.label;
+                button.addEventListener('click', () => show(crumb.path));
+                crumbs.appendChild(button);
+            });
+            clear(list);
+            const dirs = data.dirs || [];
+            if (dirs.length === 0 && data.readable !== false) {
+                const empty = document.createElement('li');
+                empty.className = 'text-muted text-xs';
+                empty.textContent = 'No subfolders.';
+                list.appendChild(empty);
+            }
+            dirs.forEach((dir) => {
+                const item = document.createElement('li');
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'fs-browse-dir';
+                const label = document.createElement('span');
+                label.textContent = dir.name;
+                button.appendChild(label);
+                const hints = [];
+                if (dir.readable === false) hints.push('not readable');
+                if (dir.writable === false) hints.push('not writable');
+                if (hints.length) {
+                    const hint = document.createElement('span');
+                    hint.className = 'text-muted text-xs';
+                    hint.textContent = hints.join(' · ');
+                    button.appendChild(hint);
+                }
+                button.addEventListener('click', () => show(dir.path));
+                item.appendChild(button);
+                list.appendChild(item);
+            });
+        }
+
+        function show(directory) {
+            const mine = ++ticket;
+            if (error) error.textContent = '';
+            return Promise.resolve(load(directory == null ? '' : directory)).then((data) => {
+                if (mine !== ticket) return;
+                paint(data || {});
+            }).catch((err) => {
+                if (mine !== ticket) return;
+                if (error) error.textContent = (err && err.message) ? err.message : 'That directory could not be opened.';
+            });
+        }
+
+        form.addEventListener('click', (event) => {
+            const target = event.target;
+            if (!target || !target.closest) return;
+            const browse = target.closest('[data-fs-browse]');
+            if (!browse || !form.contains(browse)) return;
+            event.preventDefault();
+            row = browse.closest('[data-fs-row]');
+            const input = row && row.querySelector('[data-fs-field="path"]');
+            open();
+            show(input && input.value ? input.value : '');
+        });
+
+        modal.addEventListener('click', (event) => {
+            const target = event.target;
+            if (!target || !target.closest) return;
+            if (target.closest('[data-fs-browse-close]')) {
+                event.preventDefault();
+                close();
+                return;
+            }
+            if (target.closest('[data-fs-browse-up]')) {
+                event.preventDefault();
+                if (listing && listing.parent != null) show(listing.parent);
+                return;
+            }
+            if (target.closest('[data-fs-browse-select]')) {
+                event.preventDefault();
+                if (row && listing && listing.path) applyPath(row, listing.path);
+                close();
+            }
+        });
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && !modal.classList.contains('hidden')) close();
+        });
+    }
+
+    return {
+        defaultName: defaultName,
+        applyPath: applyPath,
+        bind: bind,
+    };
+})();
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = AgentScopes;
     module.exports.FilesystemRows = FilesystemRows;
+    module.exports.FilesystemBrowser = FilesystemBrowser;
 }
 
 if (typeof document !== 'undefined') {
 (function () {
     const fsForm = document.getElementById('filesystem-form');
-    if (fsForm) FilesystemRows.bind(fsForm);
+    if (fsForm) {
+        FilesystemRows.bind(fsForm);
+        const browseModal = document.getElementById('fs-browse-modal');
+        if (browseModal && window.LD && window.LD.api) {
+            FilesystemBrowser.bind(fsForm, browseModal, {
+                load: (directory) => window.LD.api.get('/settings/filesystem/browse?path=' + encodeURIComponent(directory || '')),
+            });
+        }
+    }
 
     const { api, esc } = window.LD;
     const modal = document.getElementById('agent-token-modal');

@@ -25,11 +25,11 @@ final class Filesystem
 
     /**
      * @param list<array{name: string, path: string, write: bool}> $roots
-     * @param list<string> $prefixes
+     * @param list<string>|null $prefixes null allows any absolute directory
      */
     public function __construct(
         private readonly array $roots,
-        private readonly array $prefixes = FilesystemSettings::PREFIXES,
+        private readonly ?array $prefixes = null,
     ) {}
 
     /**
@@ -44,7 +44,7 @@ final class Filesystem
             }
             $name = (string) ($root['name'] ?? '');
             $path = (string) ($root['path'] ?? '');
-            $write = ($root['write'] ?? false) === true || ($root['write'] ?? false) === 1 || ($root['write'] ?? false) === '1';
+            $write = FilesystemSettings::writeFlag($root['write'] ?? false);
             if ($name === '' || $path === '') {
                 continue;
             }
@@ -52,7 +52,7 @@ final class Filesystem
                 'name'  => $name,
                 'path'  => $path,
                 'write' => $write,
-            ] + FilesystemSettings::liveStatus($path, $this->prefixes);
+            ] + FilesystemSettings::liveStatus($path, $this->allowedPrefixes());
         }
 
         return $this->stamp('', '', 0, null, ['roots' => $rows]);
@@ -249,6 +249,9 @@ final class Filesystem
             if ($children !== [] && $recursive !== true) {
                 throw ValidationException::withFields(['path' => 'That directory is not empty.']);
             }
+            if ($recursive === true) {
+                $this->assertNoReadOnlyDescendant($absolute);
+            }
             // A parent delete must not remove .git, .env, or a symlink underneath it.
             $this->assertDeletableTree($absolute);
             $this->purge($located['root'], $absolute);
@@ -285,7 +288,7 @@ final class Filesystem
 
                 return;
             }
-            $child = $dir . '/' . $name;
+            $child = ($dir === '/' ? '' : $dir) . '/' . $name;
             if (is_link($child)) {
                 continue;
             }
@@ -332,10 +335,13 @@ final class Filesystem
             throw ValidationException::withFields(['root' => 'Name a root or pass an absolute path.']);
         }
         if ($rootName !== '') {
-            $live = $this->checkedRoot($this->named($rootName));
-            $candidate = $absoluteInput ? rtrim($path, '/') : $this->join($live['path'], $path);
-
-            return $this->finish($live, $candidate, $allowMissing);
+            $named = $this->checkedRoot($this->named($rootName));
+            $candidate = $absoluteInput ? FilesystemSettings::canonical($path) : $this->join($named['path'], $path);
+            if (!$this->inside($named['path'], $candidate)) {
+                throw ValidationException::withFields(['path' => 'That path leaves the root.']);
+            }
+        } else {
+            $candidate = FilesystemSettings::canonical($path);
         }
         $matches = [];
         foreach ($this->roots as $root) {
@@ -347,7 +353,6 @@ final class Filesystem
             } catch (ValidationException) {
                 continue;
             }
-            $candidate = rtrim($path, '/');
             if ($this->inside($live['path'], $candidate)) {
                 $matches[] = $live;
             }
@@ -363,7 +368,7 @@ final class Filesystem
             }
         }
 
-        return $this->finish($best, rtrim($path, '/'), $allowMissing);
+        return $this->finish($best, $candidate, $allowMissing);
     }
 
     /**
@@ -392,8 +397,9 @@ final class Filesystem
     private function checkedRoot(array $root): array
     {
         $name = (string) ($root['name'] ?? '');
-        $path = rtrim((string) ($root['path'] ?? ''), '/');
-        if (!FilesystemSettings::lexical($path, $this->prefixes) || FilesystemSettings::gitSegment($path)) {
+        $path = FilesystemSettings::canonical((string) ($root['path'] ?? ''));
+        $allowed = $this->allowedPrefixes();
+        if (!FilesystemSettings::lexical($path, $allowed) || FilesystemSettings::gitSegment($path)) {
             throw ValidationException::withFields(['root' => 'That root leaves the allowlist.']);
         }
         if (is_link($path)) {
@@ -403,16 +409,16 @@ final class Filesystem
             throw ValidationException::withFields(['root' => 'That root directory was not found.']);
         }
         $real = realpath($path);
-        $real = is_string($real) ? rtrim($real, '/') : $real;
+        $real = is_string($real) ? FilesystemSettings::canonical($real) : $real;
         // An ancestor symlink makes realpath differ from the saved path. Follow that and the root can move.
-        if (!is_string($real) || $real !== $path || !FilesystemSettings::lexical($real, $this->prefixes) || FilesystemSettings::gitSegment($real)) {
+        if (!is_string($real) || $real !== $path || !FilesystemSettings::lexical($real, $allowed) || FilesystemSettings::gitSegment($real)) {
             throw ValidationException::withFields(['root' => 'That root leaves the allowlist.']);
         }
 
         return [
             'name'  => $name,
-            'path'  => rtrim($real, '/'),
-            'write' => ($root['write'] ?? false) === true || ($root['write'] ?? false) === 1 || ($root['write'] ?? false) === '1',
+            'path'  => $real,
+            'write' => FilesystemSettings::writeFlag($root['write'] ?? false),
         ];
     }
 
@@ -422,7 +428,7 @@ final class Filesystem
      */
     private function finish(array $live, string $candidate, bool $allowMissing): array
     {
-        $candidate = rtrim($candidate, '/');
+        $candidate = FilesystemSettings::canonical($candidate);
         if (!$this->inside($live['path'], $candidate) || strlen($candidate) > self::MAX_PATH) {
             throw ValidationException::withFields(['path' => 'That path leaves the root.']);
         }
@@ -446,13 +452,13 @@ final class Filesystem
             foreach ($missing as $part) {
                 $this->assertComponent($part);
             }
-            $absolute = $real . '/' . implode('/', $missing);
+            $absolute = ($real === '/' ? '' : $real) . '/' . implode('/', $missing);
             if (!$this->inside($live['path'], $absolute) || strlen($absolute) > self::MAX_PATH) {
                 throw ValidationException::withFields(['path' => 'That path leaves the root.']);
             }
             $exists = false;
         }
-        $rel = $absolute === $live['path'] ? '' : substr($absolute, strlen($live['path']) + 1);
+        $rel = $this->relativeTo($live['path'], $absolute);
         foreach ($rel === '' ? [] : explode('/', $rel) as $part) {
             $this->assertComponent($part);
         }
@@ -497,9 +503,12 @@ final class Filesystem
         if ($existing === $root) {
             return;
         }
-        $rel = substr($existing, strlen($root) + 1);
-        $acc = $root;
+        $rel = $this->relativeTo($root, $existing);
+        $acc = $root === '/' ? '' : $root;
         foreach (explode('/', $rel) as $part) {
+            if ($part === '') {
+                continue;
+            }
             $acc .= '/' . $part;
             if (is_link($acc)) {
                 throw ValidationException::withFields(['path' => 'Symlinks are not allowed.']);
@@ -509,7 +518,7 @@ final class Filesystem
 
     private function assertLexical(string $path): void
     {
-        if (preg_match('#^/[A-Za-z0-9._/-]+$#', $path) !== 1 || str_contains($path, '..') || str_contains($path, '//')) {
+        if (!FilesystemSettings::shape($path)) {
             throw ValidationException::withFields(['path' => 'That path is not allowed.']);
         }
     }
@@ -527,19 +536,48 @@ final class Filesystem
     private function join(string $root, string $rel): string
     {
         $rel = trim($rel);
+        $root = FilesystemSettings::canonical($root);
         if ($rel === '' || $rel === '.') {
             return $root;
         }
+        if ($root === '/') {
+            return '/' . $rel;
+        }
 
-        return rtrim($root, '/') . '/' . $rel;
+        return $root . '/' . $rel;
     }
 
     private function inside(string $root, string $path): bool
     {
-        $root = rtrim($root, '/');
-        $path = rtrim($path, '/');
+        $root = FilesystemSettings::canonical($root);
+        $path = FilesystemSettings::canonical($path);
+        if ($root === '/') {
+            return $path === '/' || str_starts_with($path, '/');
+        }
 
         return $path === $root || str_starts_with($path, $root . '/');
+    }
+
+    private function relativeTo(string $root, string $absolute): string
+    {
+        $root = FilesystemSettings::canonical($root);
+        $absolute = FilesystemSettings::canonical($absolute);
+        if ($absolute === $root) {
+            return '';
+        }
+        if ($root === '/') {
+            return ltrim(substr($absolute, 1), '/');
+        }
+
+        return substr($absolute, strlen($root) + 1);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function allowedPrefixes(): array
+    {
+        return FilesystemSettings::activePrefixes($this->prefixes);
     }
 
     /**
@@ -599,9 +637,12 @@ final class Filesystem
         if (!$this->inside($root, $parent)) {
             throw ValidationException::withFields(['path' => 'That path leaves the root.']);
         }
-        $rel = substr($parent, strlen($root) + 1);
-        $acc = $root;
+        $rel = $this->relativeTo($root, $parent);
+        $acc = $root === '/' ? '' : FilesystemSettings::canonical($root);
         foreach (explode('/', $rel) as $part) {
+            if ($part === '') {
+                continue;
+            }
             $this->assertComponent($part);
             $acc .= '/' . $part;
             if (is_link($acc)) {
@@ -697,9 +738,28 @@ final class Filesystem
         }
     }
 
+    private function assertNoReadOnlyDescendant(string $absolute): void
+    {
+        $absolute = FilesystemSettings::canonical($absolute);
+        foreach ($this->roots as $root) {
+            if (!is_array($root) || FilesystemSettings::writeFlag($root['write'] ?? false)) {
+                continue;
+            }
+            $path = FilesystemSettings::canonical((string) ($root['path'] ?? ''));
+            if ($path === '' || $path === $absolute) {
+                continue;
+            }
+            if ($this->inside($absolute, $path)) {
+                throw ValidationException::withFields(['path' => 'A read-only directory is inside that path.']);
+            }
+        }
+    }
+
     private function purge(string $root, string $absolute): void
     {
-        if (!$this->inside($root, $absolute) || $absolute === rtrim($root, '/')) {
+        $root = FilesystemSettings::canonical($root);
+        $absolute = FilesystemSettings::canonical($absolute);
+        if (!$this->inside($root, $absolute) || $absolute === $root) {
             throw ValidationException::withFields(['path' => 'Refusing to delete a filesystem root.']);
         }
         if (is_link($absolute) || self::blocked(basename($absolute))) {
