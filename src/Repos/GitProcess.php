@@ -46,9 +46,12 @@ final class GitProcess
         $hooks = $this->privateDir('lifedash-git-hooks');
         $full = array_merge([
             '-c', 'credential.helper=',
+            '-c', 'core.fsmonitor=false',
             '-c', 'core.hooksPath=' . $hooks,
+            '-c', 'diff.external=',
+            '-c', 'core.pager=cat',
             '-c', 'safe.directory=' . $cwd,
-        ], $args);
+        ], $this->guardDiff($args));
         if ($token !== null && $token !== '' && self::argsContain($full, $token)) {
             throw ValidationException::withFields(['token' => 'Refusing to put the GitHub token on the git command line.']);
         }
@@ -119,14 +122,93 @@ final class GitProcess
         return ROOT_DIR . '/scripts/git-askpass';
     }
 
+    /**
+     * @param list<string> $args
+     * @return list<string>
+     */
+    private function guardDiff(array $args): array
+    {
+        $i = 0;
+        $count = count($args);
+        while ($i < $count) {
+            $arg = $args[$i];
+            if ($arg === '-c' || $arg === '-C') {
+                $i += 2;
+                continue;
+            }
+            if ($arg === '--') {
+                break;
+            }
+            if (str_starts_with($arg, '-')) {
+                $i++;
+                continue;
+            }
+            break;
+        }
+        if (($args[$i] ?? '') !== 'diff') {
+            return $args;
+        }
+        array_splice($args, $i + 1, 0, ['--no-ext-diff', '--no-textconv']);
+
+        return $args;
+    }
+
     private function privateDir(string $name): string
     {
-        $dir = sys_get_temp_dir() . '/' . $name;
-        if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) {
+        // A shared temp path can be planted as a symlink by another local user.
+        if (preg_match('/^[a-z0-9-]{1,40}$/', $name) !== 1) {
             throw ValidationException::withFields(['git' => 'Could not prepare git.']);
         }
+        $dir = $this->privateRoot() . '/' . $name;
+        $this->preparePrivate($dir);
 
         return $dir;
+    }
+
+    private function privateRoot(): string
+    {
+        $storage = ROOT_DIR . '/storage';
+        if (is_link($storage)) {
+            throw ValidationException::withFields(['git' => 'Could not prepare git.']);
+        }
+        if (!is_dir($storage) && !@mkdir($storage, 0700) && !is_dir($storage)) {
+            throw ValidationException::withFields(['git' => 'Could not prepare git.']);
+        }
+        $root = $storage . '/git-private';
+        $this->preparePrivate($root);
+
+        return $root;
+    }
+
+    private function preparePrivate(string $dir): void
+    {
+        if (is_link($dir)) {
+            throw ValidationException::withFields(['git' => 'Could not prepare git.']);
+        }
+        if (!is_dir($dir) && !@mkdir($dir, 0700) && !is_dir($dir)) {
+            throw ValidationException::withFields(['git' => 'Could not prepare git.']);
+        }
+        clearstatcache(true, $dir);
+        if (is_link($dir) || !is_dir($dir)) {
+            throw ValidationException::withFields(['git' => 'Could not prepare git.']);
+        }
+        $stat = stat($dir);
+        if (!is_array($stat) || (int) $stat['uid'] !== posix_geteuid()) {
+            throw ValidationException::withFields(['git' => 'Could not prepare git.']);
+        }
+        if (((int) $stat['mode'] & 0777) !== 0700 && !@chmod($dir, 0700)) {
+            throw ValidationException::withFields(['git' => 'Could not prepare git.']);
+        }
+        clearstatcache(true, $dir);
+        $stat = stat($dir);
+        if (
+            !is_array($stat)
+            || is_link($dir)
+            || (int) $stat['uid'] !== posix_geteuid()
+            || ((int) $stat['mode'] & 0777) !== 0700
+        ) {
+            throw ValidationException::withFields(['git' => 'Could not prepare git.']);
+        }
     }
 
     /**

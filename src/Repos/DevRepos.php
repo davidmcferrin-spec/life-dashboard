@@ -161,6 +161,7 @@ final class DevRepos
     {
         $branch = self::branchName($branch);
         $path = $this->existing($name);
+        $this->assertConfig($path);
         $this->gitOk($path, ['checkout', $branch], false, 20);
 
         return $this->summary($path, self::dirName($name)) + ['action' => 'checkout'];
@@ -173,6 +174,7 @@ final class DevRepos
     {
         $branch = self::branchName($branch);
         $path = $this->existing($name);
+        $this->assertConfig($path);
         $this->gitOk($path, ['checkout', '-b', $branch], false, 20);
 
         return $this->summary($path, self::dirName($name)) + ['action' => 'branch'];
@@ -184,6 +186,7 @@ final class DevRepos
     public function diff(string $name, string $which, string $ref): array
     {
         $path = $this->existing($name);
+        $this->assertConfig($path);
         $which = $which === '' ? 'unstaged' : $which;
         if ($which === 'staged') {
             $args = ['diff', '--cached', '--'];
@@ -223,6 +226,7 @@ final class DevRepos
             throw ValidationException::withFields(['message' => 'A commit message is required.']);
         }
         $path = $this->existing($name);
+        $this->assertConfig($path);
         $clean = [];
         foreach ($paths as $rel) {
             if (!is_string($rel)) {
@@ -238,6 +242,7 @@ final class DevRepos
         } else {
             $this->gitOk($path, array_merge(['add', '--'], $clean), false, 20);
         }
+        $this->assertStagedFiles($path);
         $args = [
             '-c', 'user.name=Life Dashboard',
             '-c', 'user.email=lifedash@localhost',
@@ -330,6 +335,7 @@ final class DevRepos
     private function summary(string $path, string $name): array
     {
         $this->workTree($path);
+        $this->assertConfig($path);
         $status = $this->gitOk($path, ['status', '--porcelain=v1', '-b', '--untracked-files=all'], false, 20);
         $parsed = $this->parseStatus($status);
         $head = $this->head($path);
@@ -400,12 +406,40 @@ final class DevRepos
 
     private function githubRemote(string $path): string
     {
+        $this->assertConfig($path);
         $clean = $this->remote($path, true);
-        if ($clean === null || preg_match('#^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(?:\.git)?$#', $clean) !== 1) {
+        if ($clean === null) {
             throw ValidationException::withFields(['remote' => 'Origin has to be an https://github.com repository.']);
         }
+        $this->assertAllowlistedGithub($clean);
+        $push = $this->resolvedPushUrl($path, $clean);
+        $this->assertAllowlistedGithub($push);
 
         return $clean;
+    }
+
+    private function resolvedPushUrl(string $path, string $fetch): string
+    {
+        $stored = $this->configValue($path, 'pushurl');
+        $result = $this->git->run($path, ['remote', 'get-url', '--push', 'origin'], null, 10);
+        $fromGit = $result['code'] === 0 ? GitProcess::sanitizeRemote(trim($result['out'])) : '';
+        $fromFile = $stored === null ? '' : GitProcess::sanitizeRemote($stored);
+        if ($fromFile !== '' && $fromFile !== $fetch) {
+            return $fromFile;
+        }
+        if ($fromGit !== '' && $fromGit !== $fetch) {
+            return $fromGit;
+        }
+
+        return $fromGit !== '' ? $fromGit : $fetch;
+    }
+
+    private function assertAllowlistedGithub(string $url): void
+    {
+        if (preg_match('#^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/[A-Za-z0-9._-]+(?:\.git)?$#', $url, $match) !== 1) {
+            throw ValidationException::withFields(['remote' => 'Origin has to be an https://github.com repository.']);
+        }
+        $this->allowedOwner($match[1]);
     }
 
     private function assertConfig(string $path): void
@@ -429,9 +463,85 @@ final class DevRepos
         if (!is_string($text)) {
             throw ValidationException::withFields(['name' => 'That git config could not be read.']);
         }
-        if (preg_match('/^\s*(insteadof|include|includeif|helper)\b/im', $text) === 1) {
-            throw ValidationException::withFields(['name' => 'That repository git config cannot rewrite the remote.']);
+        $section = '';
+        foreach (preg_split("/\r\n|\n|\r/", $text) ?: [] as $line) {
+            $trim = trim($line);
+            if ($trim === '' || str_starts_with($trim, '#') || str_starts_with($trim, ';')) {
+                continue;
+            }
+            if (preg_match('/^\[([^\]]+)\]$/', $trim, $header) === 1) {
+                $section = strtolower(trim($header[1]));
+                $name = strtolower((string) (preg_split('/\s+/', $section)[0] ?? ''));
+                if (in_array($name, ['include', 'includeif', 'url', 'credential', 'alias'], true)) {
+                    throw ValidationException::withFields(['name' => 'That repository git config is not allowed.']);
+                }
+                continue;
+            }
+            if (preg_match('/^([A-Za-z0-9_.-]+)\s*=/', $trim, $key) !== 1) {
+                continue;
+            }
+            if ($this->configKeyBlocked($section, strtolower($key[1]))) {
+                throw ValidationException::withFields(['name' => 'That repository git config is not allowed.']);
+            }
         }
+    }
+
+    private function configKeyBlocked(string $section, string $key): bool
+    {
+        $name = strtolower((string) (preg_split('/\s+/', $section)[0] ?? ''));
+        if (in_array($key, ['insteadof', 'pushinsteadof', 'pushurl', 'helper', 'fsmonitor', 'hookspath', 'sshcommand', 'askpass', 'textconv'], true)) {
+            return true;
+        }
+        if ($name === 'core' && in_array($key, ['fsmonitor', 'hookspath', 'sshcommand', 'askpass', 'pager', 'editor'], true)) {
+            return true;
+        }
+        if ($name === 'sequence' && $key === 'editor') {
+            return true;
+        }
+        if ($name === 'filter' && in_array($key, ['clean', 'smudge', 'process'], true)) {
+            return true;
+        }
+        if ($name === 'diff' && in_array($key, ['textconv', 'command', 'external'], true)) {
+            return true;
+        }
+        if ($name === 'merge' && $key === 'driver') {
+            return true;
+        }
+
+        return $name === 'credential' || $name === 'alias' || $name === 'url' || $name === 'include' || $name === 'includeif';
+    }
+
+    private function configValue(string $path, string $key): ?string
+    {
+        $config = $path . '/.git/config';
+        if (is_link($config) || !is_file($config)) {
+            return null;
+        }
+        $text = file_get_contents($config);
+        if (!is_string($text)) {
+            return null;
+        }
+        $origin = false;
+        $want = strtolower($key);
+        foreach (preg_split("/\r\n|\n|\r/", $text) ?: [] as $line) {
+            $trim = trim($line);
+            if ($trim === '' || str_starts_with($trim, '#') || str_starts_with($trim, ';')) {
+                continue;
+            }
+            if (preg_match('/^\[([^\]]+)\]$/', $trim, $header) === 1) {
+                $section = strtolower(trim($header[1]));
+                $origin = str_starts_with($section, 'remote') && str_contains($section, '"origin"');
+                continue;
+            }
+            if (!$origin || preg_match('/^([A-Za-z0-9_.-]+)\s*=\s*(\S+)/', $trim, $match) !== 1) {
+                continue;
+            }
+            if (strtolower($match[1]) === $want) {
+                return $match[2];
+            }
+        }
+
+        return null;
     }
 
     private function assertConfigClean(string $path): void
@@ -532,6 +642,13 @@ final class DevRepos
         return $clean;
     }
 
+    private function assertStagedFiles(string $path): void
+    {
+        foreach ($this->stagedPaths($path) as $rel) {
+            $this->commitPath($path, $rel);
+        }
+    }
+
     private function commitPath(string $repo, string $rel): string
     {
         $rel = str_replace('\\', '/', $rel);
@@ -558,6 +675,9 @@ final class DevRepos
             if (file_exists($cursor) && !is_dir($cursor) && !is_file($cursor)) {
                 throw ValidationException::withFields(['paths' => 'That file is not a regular file.']);
             }
+        }
+        if (is_dir($cursor)) {
+            throw ValidationException::withFields(['paths' => 'Commit a file, not a directory.']);
         }
 
         return $rel;

@@ -398,6 +398,221 @@ PHP);
         self::assertSame($base . '/demo', $roots[0]['path']);
     }
 
+    public function testDirectoryPathsCannotCommitSecrets(): void
+    {
+        if (!is_executable('/usr/bin/git')) {
+            self::markTestSkipped('git is not installed.');
+        }
+        $root = $this->scratch();
+        $base = $root . '/srv/dev';
+        mkdir($base, 0777, true);
+        $repo = $base . '/demo';
+        $this->git(['init', '-b', 'main', $repo]);
+        $this->git(['-C', $repo, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '--allow-empty', '-m', 'init']);
+        $head = trim($this->gitOut(['-C', $repo, 'rev-parse', 'HEAD']));
+        mkdir($repo . '/sub');
+        file_put_contents($repo . '/sub/.env', "TOKEN=1\n");
+        $repos = new DevRepos($base, new GitHubSettings(new RepoMemoryDatabase()), new GitProcess());
+        try {
+            $repos->commit('demo', 'sneak a directory', ['sub']);
+            self::fail('An untracked secret under a directory was committed.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('directory', $e->getMessage());
+        }
+        self::assertSame($head, trim($this->gitOut(['-C', $repo, 'rev-parse', 'HEAD'])));
+        self::assertStringNotContainsString('.env', $this->gitOut(['-C', $repo, 'diff', '--cached', '--name-only']));
+
+        $this->git(['-C', $repo, 'add', '--', 'sub/.env']);
+        try {
+            $repos->commit('demo', 'sneak a staged directory', ['sub']);
+            self::fail('A directory with a staged secret was committed.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('directory', $e->getMessage());
+        }
+        try {
+            $repos->commit('demo', 'sneak staged secrets', []);
+            self::fail('A staged secret was committed.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('blocked', $e->getMessage());
+        }
+        self::assertSame($head, trim($this->gitOut(['-C', $repo, 'rev-parse', 'HEAD'])));
+        self::assertStringNotContainsString('.env', $this->gitOut(['-C', $repo, 'ls-tree', '-r', '--name-only', 'HEAD']));
+    }
+
+    public function testHostileGitConfigDoesNotRunOrRedirect(): void
+    {
+        if (!is_executable('/usr/bin/git')) {
+            self::markTestSkipped('git is not installed.');
+        }
+        $root = $this->scratch();
+        $base = $root . '/srv/dev';
+        mkdir($base, 0777, true);
+        $repo = $base . '/demo';
+        $this->git(['init', '-b', 'main', $repo]);
+        $this->git(['-C', $repo, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '--allow-empty', '-m', 'init']);
+        $this->git(['-C', $repo, 'checkout', '-b', 'feature']);
+        $this->git(['-C', $repo, 'remote', 'add', 'origin', 'https://github.com/davidmcferrin-spec/demo.git']);
+        file_put_contents($repo . '/README.md', "hello\n");
+        file_put_contents($repo . '/.gitattributes', "* filter=secret diff=evil\n");
+        $marker = $root . '/marker';
+        $script = $root . '/run.sh';
+        $included = $root . '/included.gitconfig';
+        file_put_contents($script, "#!/bin/sh\ntouch " . escapeshellarg($marker) . "\n");
+        chmod($script, 0755);
+        file_put_contents($included, "[core]\n\tfsmonitor = {$script}\n");
+        $config = $repo . '/.git/config';
+        $original = (string) file_get_contents($config);
+        $ran = false;
+        $git = new GitProcess(function (string $cwd, array $args, ?string $token) use (&$ran): ?array {
+            foreach (['push', 'fetch', 'pull', 'commit', 'add', 'diff', 'status'] as $cmd) {
+                if (in_array($cmd, $args, true)) {
+                    $ran = true;
+                }
+            }
+
+            return null;
+        });
+        $db = new RepoMemoryDatabase();
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $settings = new GitHubSettings($db);
+        $settings->save(['token' => 'ghp_unitTestTokenValue1234567890', 'owners' => ['davidmcferrin-spec']], 1);
+        $repos = new DevRepos($base, $settings, $git);
+        $blocks = [
+            'status' => "[include]\n\tpath = {$included}\n",
+            'status-if' => "[includeIf \"gitdir:/\"]\n\tpath = {$included}\n",
+            'status-watch' => "[core]\n\tfsmonitor = {$script}\n",
+            'commit' => "[filter \"secret\"]\n\tclean = {$script}\n",
+            'diff' => "[diff \"evil\"]\n\ttextconv = {$script}\n",
+            'push' => "[remote \"origin\"]\n\tpushurl = https://127.0.0.1:9/evil.git\n",
+            'fetch' => "[remote \"origin\"]\n\tpushurl = https://127.0.0.1:9/evil.git\n",
+            'pull' => "[remote \"origin\"]\n\tpushurl = https://127.0.0.1:9/evil.git\n",
+        ];
+        foreach ($blocks as $kind => $extra) {
+            file_put_contents($config, $original . "\n" . $extra);
+            @unlink($marker);
+            $ran = false;
+            try {
+                if ($kind === 'commit') {
+                    $repos->commit('demo', 'should not run the filter', ['README.md']);
+                } elseif ($kind === 'diff') {
+                    $repos->diff('demo', 'unstaged', '');
+                } elseif ($kind === 'push') {
+                    $repos->push('demo', true, false, '');
+                } elseif ($kind === 'fetch') {
+                    $repos->fetch('demo');
+                } elseif ($kind === 'pull') {
+                    $repos->pull('demo');
+                } else {
+                    $repos->status('demo');
+                }
+                self::fail($kind . ' accepted a hostile git config.');
+            } catch (ValidationException $e) {
+                self::assertTrue(
+                    str_contains($e->getMessage(), 'not allowed') || str_contains($e->getMessage(), 'github.com'),
+                    $kind . ' ' . $e->getMessage()
+                );
+            }
+            self::assertFileDoesNotExist($marker, $kind);
+            self::assertFalse($ran, $kind);
+        }
+        file_put_contents($config, $original);
+    }
+
+    public function testGitInvocationDisablesRepoCommands(): void
+    {
+        $seen = [];
+        $git = new GitProcess(function (string $cwd, array $args, ?string $token) use (&$seen): array {
+            $seen = $args;
+
+            return ['code' => 0, 'out' => '', 'err' => '', 'truncated' => false];
+        });
+        $git->run(sys_get_temp_dir(), ['diff', '--', 'README.md'], null, 5);
+        self::assertContains('core.fsmonitor=false', $seen);
+        self::assertContains('diff.external=', $seen);
+        self::assertContains('core.pager=cat', $seen);
+        self::assertContains('credential.helper=', $seen);
+        $hooks = '';
+        foreach ($seen as $arg) {
+            if (str_starts_with($arg, 'core.hooksPath=')) {
+                $hooks = substr($arg, strlen('core.hooksPath='));
+            }
+        }
+        self::assertNotSame('', $hooks);
+        self::assertStringStartsWith(ROOT_DIR . '/storage/git-private/', $hooks);
+        self::assertStringNotContainsString('/tmp/lifedash-git', $hooks);
+        $diffAt = array_search('diff', $seen, true);
+        self::assertIsInt($diffAt);
+        self::assertSame('--no-ext-diff', $seen[$diffAt + 1]);
+        self::assertSame('--no-textconv', $seen[$diffAt + 2]);
+        self::assertFalse(is_link($hooks));
+        self::assertSame(0700, fileperms($hooks) & 0777);
+        self::assertSame(posix_geteuid(), fileowner($hooks));
+    }
+
+    public function testPrivateGitDirectoryRejectsASymlink(): void
+    {
+        $root = ROOT_DIR . '/storage/git-private';
+        $backup = ROOT_DIR . '/storage/git-private-backup-' . bin2hex(random_bytes(3));
+        $moved = false;
+        if (is_link($root)) {
+            unlink($root);
+        } elseif (is_dir($root)) {
+            rename($root, $backup);
+            $moved = true;
+        }
+        if (!is_dir(dirname($root))) {
+            mkdir(dirname($root), 0755, true);
+        }
+        symlink(sys_get_temp_dir(), $root);
+        $git = new GitProcess(function (): array {
+            return ['code' => 0, 'out' => '', 'err' => '', 'truncated' => false];
+        });
+        try {
+            try {
+                $git->run(sys_get_temp_dir(), ['status'], null, 5);
+                self::fail('A symlinked private directory was accepted.');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('prepare git', $e->getMessage());
+            }
+        } finally {
+            if (is_link($root)) {
+                unlink($root);
+            }
+            if ($moved && is_dir($backup)) {
+                rename($backup, $root);
+            }
+        }
+
+        if (!is_dir($root)) {
+            mkdir($root, 0700, true);
+        }
+        $hooks = $root . '/lifedash-git-hooks';
+        $hookBackup = $hooks . '-backup';
+        $hookMoved = false;
+        if (is_link($hooks)) {
+            unlink($hooks);
+        } elseif (file_exists($hooks)) {
+            rename($hooks, $hookBackup);
+            $hookMoved = true;
+        }
+        symlink(sys_get_temp_dir(), $hooks);
+        try {
+            try {
+                $git->run(sys_get_temp_dir(), ['status'], null, 5);
+                self::fail('A symlinked hooks directory was accepted.');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('prepare git', $e->getMessage());
+            }
+        } finally {
+            if (is_link($hooks)) {
+                unlink($hooks);
+            }
+            if ($hookMoved) {
+                rename($hookBackup, $hooks);
+            }
+        }
+    }
+
     public function testPoolAllowsTheRepoDirectoryAndGit(): void
     {
         $pool = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/php/lifedash-pool.conf');
