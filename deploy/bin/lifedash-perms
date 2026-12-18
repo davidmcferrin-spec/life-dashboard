@@ -6,6 +6,8 @@
 #   app/ (code)                  root:lifedash, group read, no access for others
 #   app/public/                  world-readable — Apache (www-data) serves static assets
 #   app/storage/                 lifedash:lifedash, writable by the app only
+#   /srv/dev                     traversable by lifedash; files inside are left alone
+#   /srv/dev/sandbox             lifedash group, 2775, so clones can be created there
 #
 # www-data is deliberately NOT in the lifedash group, so it can never read code
 # outside public/, the .env symlink target, or storage/.
@@ -64,6 +66,26 @@ lifedash_allow_fetch() {
     fi
 }
 
+# The sandbox is the GitHub checkout root. Only these two directory inodes
+# change: the parent stays traversable, and the sandbox is group-writable
+# setgid. Nothing inside either directory is chowned or chmodded.
+lifedash_prepare_dev_dir() {
+    local dir=${LIFEDASH_DEV_DIR:-/srv/dev/sandbox}
+    local parent=${LIFEDASH_DEV_PARENT:-$(dirname "$dir")}
+    if [[ -L $parent || -L $dir ]]; then
+        echo "lifedash-perms: $dir is a symlink" >&2
+        return 1
+    fi
+    if [[ ! -d $parent ]]; then
+        install -d "$parent"
+    fi
+    chgrp "$USER_" "$parent"
+    chmod g+rx,o+x "$parent"
+    install -d "$dir"
+    chgrp "$USER_" "$dir"
+    chmod 2775 "$dir"
+}
+
 # Porcelain of tracked changes, including file-mode changes. Empty when clean.
 lifedash_tracked_dirt() {
     local app=$1
@@ -105,6 +127,8 @@ if [[ $before_dirt != "$after_dirt" ]]; then
     echo "$after_dirt" >&2
     exit 1
 fi
+
+lifedash_prepare_dev_dir
 
 lifedash_expose_venv "$BASE/venv" "$USER_"
 

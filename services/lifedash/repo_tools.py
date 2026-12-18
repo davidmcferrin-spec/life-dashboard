@@ -1,4 +1,4 @@
-"""MCP tools for GitHub repositories under /srv/dev.
+"""MCP tools for GitHub repositories under /srv/dev/sandbox.
 
 PHP checks repos:read or repos:write, the admin flag, and the owner allowlist.
 The GitHub token is not an argument to these tools.
@@ -18,17 +18,30 @@ REPO_TOOLS: list[dict[str, Any]] = [
     {
         "name": "repo_list",
         "description": (
-            "Git repositories under /srv/dev. Each row has branch, clean or dirty, "
+            "Git repositories under /srv/dev/sandbox. Each row has branch, clean or dirty, "
             "a short HEAD sha, ahead and behind, and a remote URL with credentials removed. "
             "Needs repos:read. The caller has to be an admin."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
+        "name": "repo_github",
+        "description": (
+            "GitHub repositories the saved token can see, filtered to the owner allowlist. "
+            "Each row says whether that repository is already cloned under /srv/dev/sandbox. "
+            "Optional q filters by name or description. The token is not returned. Needs repos:read."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"q": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "repo_status",
         "description": (
             "Branch, HEAD, ahead and behind, staged, unstaged, and untracked files for one "
-            "repository under /srv/dev. The remote URL has credentials removed. Needs repos:read."
+            "repository under /srv/dev/sandbox. The remote URL has credentials removed. Needs repos:read."
         ),
         "inputSchema": {
             "type": "object",
@@ -40,7 +53,7 @@ REPO_TOOLS: list[dict[str, Any]] = [
     {
         "name": "repo_clone",
         "description": (
-            "Clone an allowlisted owner/repo into /srv/dev. Refuses an existing directory. "
+            "Clone an allowlisted owner/repo into /srv/dev/sandbox. Refuses an existing directory. "
             "add_to_allowlist adds that directory to the MCP filesystem allowlist. Needs repos:write."
         ),
         "inputSchema": {
@@ -56,8 +69,42 @@ REPO_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "repo_delete",
+        "description": (
+            "Delete one repository directory directly inside /srv/dev/sandbox. Requires confirm true. "
+            "Refuses the repo directory itself, symlinks, and paths that leave it. Needs repos:write."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "confirm": {"type": "boolean"},
+            },
+            "required": ["name", "confirm"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "repo_move",
+        "description": (
+            "Rename a repository inside /srv/dev/sandbox, or move it into a writable filesystem allowlist directory. "
+            "Requires confirm true. Refuses collisions, symlinks, and paths that leave those directories. Needs repos:write."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "new_name": {"type": "string"},
+                "destination": {"type": "string"},
+                "confirm": {"type": "boolean"},
+            },
+            "required": ["name", "confirm"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "repo_fetch",
-        "description": "Fetch origin for one repository under /srv/dev. Needs repos:write.",
+        "description": "Fetch origin for one repository under /srv/dev/sandbox. Needs repos:write.",
         "inputSchema": {
             "type": "object",
             "properties": {"name": {"type": "string"}},
@@ -68,7 +115,7 @@ REPO_TOOLS: list[dict[str, Any]] = [
     {
         "name": "repo_pull",
         "description": (
-            "Fast-forward pull for one repository under /srv/dev. Refused when the working tree is dirty. "
+            "Fast-forward pull for one repository under /srv/dev/sandbox. Refused when the working tree is dirty. "
             "Needs repos:write."
         ),
         "inputSchema": {
@@ -80,7 +127,7 @@ REPO_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "repo_checkout",
-        "description": "Check out a branch in one repository under /srv/dev. Needs repos:write.",
+        "description": "Check out a branch in one repository under /srv/dev/sandbox. Needs repos:write.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -167,13 +214,15 @@ REPO_TOOLS: list[dict[str, Any]] = [
     {
         "name": "repo_save_settings",
         "description": (
-            "Save the GitHub owner allowlist. A token value replaces the saved token. "
-            "clear_token removes it when no new token is sent. The token is not returned. Needs repos:write."
+            "Save the GitHub owner allowlist and the checkout directory. A token value replaces the saved token. "
+            "clear_token removes it when no new token is sent. The directory defaults to /srv/dev/sandbox. "
+            "The token is not returned. Needs repos:write."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "owners": {"type": "array", "items": {"type": "string"}},
+                "root": {"type": "string"},
                 "token": {"type": "string"},
                 "clear_token": {"type": "boolean"},
             },
@@ -187,6 +236,16 @@ def resolve_repo(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, A
     if name == "repo_list":
         _empty(name, args)
         return "GET", "/api/v1/repos", None
+    if name == "repo_github":
+        _known(name, args, {"q"})
+        path = "/api/v1/repos/github"
+        if "q" in args:
+            query = args["q"]
+            if not isinstance(query, str) or len(query) > 200 or "\x00" in query or "\n" in query:
+                raise ValueError("q must be a short search string.")
+            if query != "":
+                path += "?q=" + quote(query)
+        return "GET", path, None
     if name == "repo_settings":
         _empty(name, args)
         return "GET", "/api/v1/repos/settings", None
@@ -220,6 +279,28 @@ def resolve_repo(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, A
                 raise ValueError("add_to_allowlist must be true or false.")
             body["add_to_allowlist"] = args["add_to_allowlist"]
         return "POST", "/api/v1/repos/clone", body
+    if name == "repo_delete":
+        repo = _repo(name, args, {"name", "confirm"})
+        if args.get("confirm") is not True:
+            raise ValueError("repo_delete requires confirm true and does not delete without it.")
+        return "POST", "/api/v1/repos/" + quote(repo) + "/delete", {"confirm": True}
+    if name == "repo_move":
+        repo = _repo(name, args, {"name", "confirm", "new_name", "destination"})
+        if args.get("confirm") is not True:
+            raise ValueError("repo_move requires confirm true and does not move without it.")
+        body = {"confirm": True}
+        if "new_name" in args:
+            if not isinstance(args["new_name"], str) or not _dir(args["new_name"]):
+                raise ValueError("new_name must be a directory name.")
+            body["name"] = args["new_name"]
+        if "destination" in args:
+            destination = args["destination"]
+            if not isinstance(destination, str) or not destination.startswith("/") or ".." in destination or "\x00" in destination:
+                raise ValueError("destination must be an absolute directory.")
+            body["destination"] = destination
+        if "name" not in body and "destination" not in body:
+            raise ValueError("repo_move needs a new name or a destination.")
+        return "POST", "/api/v1/repos/" + quote(repo) + "/move", body
     if name == "repo_fetch":
         return "POST", "/api/v1/repos/" + quote(_repo(name, args, {"name"})) + "/fetch", {}
     if name == "repo_pull":
@@ -263,13 +344,24 @@ def resolve_repo(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, A
             body["refspec"] = refspec
         return "POST", "/api/v1/repos/" + quote(repo) + "/push", body
     if name == "repo_save_settings":
-        _known(name, args, {"owners", "token", "clear_token"})
+        _known(name, args, {"owners", "root", "token", "clear_token"})
         body = {}
         if "owners" in args:
             owners = args["owners"]
             if not isinstance(owners, list) or owners == [] or any(not isinstance(owner, str) or _OWNER.fullmatch(owner) is None for owner in owners):
                 raise ValueError("owners must be GitHub usernames.")
             body["owners"] = owners
+        if "root" in args:
+            root = args["root"]
+            parts = root.split("/") if isinstance(root, str) else []
+            if (
+                not isinstance(root, str)
+                or re.fullmatch(r"/srv/dev(?:/[A-Za-z0-9._-]{1,64})+", root) is None
+                or ".." in root
+                or any(part in {".", ".."} for part in parts)
+            ):
+                raise ValueError("root must be a directory under /srv/dev.")
+            body["root"] = root
         if "token" in args:
             token = args["token"]
             if not isinstance(token, str) or any(ch.isspace() for ch in token) or "://" in token or "@" in token:
@@ -280,7 +372,7 @@ def resolve_repo(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, A
                 raise ValueError("clear_token must be true or false.")
             body["clear_token"] = args["clear_token"]
         if not body:
-            raise ValueError("repo_save_settings needs owners, token, or clear_token.")
+            raise ValueError("repo_save_settings needs owners, root, token, or clear_token.")
         return "POST", "/api/v1/repos/settings", body
     if name.startswith("repo_"):
         raise ValueError(f"Unknown tool {name}")

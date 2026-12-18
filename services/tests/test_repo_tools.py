@@ -5,8 +5,11 @@ import pytest
 
 NAMES = [
     "repo_list",
+    "repo_github",
     "repo_status",
     "repo_clone",
+    "repo_delete",
+    "repo_move",
     "repo_fetch",
     "repo_pull",
     "repo_checkout",
@@ -28,6 +31,8 @@ def test_repo_tools_are_named_and_scoped_in_the_description():
 
 def test_repo_routes():
     assert resolve_repo("repo_list", {}) == ("GET", "/api/v1/repos", None)
+    assert resolve_repo("repo_github", {}) == ("GET", "/api/v1/repos/github", None)
+    assert resolve_repo("repo_github", {"q": "life dash"}) == ("GET", "/api/v1/repos/github?q=life%20dash", None)
     assert resolve_repo("repo_settings", {}) == ("GET", "/api/v1/repos/settings", None)
     assert resolve_repo("fs_list_roots", {}) is None
     assert resolve_repo("repo_status", {"name": "demo"}) == ("GET", "/api/v1/repos/demo", None)
@@ -47,6 +52,18 @@ def test_repo_routes():
     assert body["message"] == "Save the note"
     assert body["paths"] == ["README.md"]
     assert resolve_repo("repo_push", {"name": "demo", "confirm": True})[2] == {"confirm": True}
+    assert resolve_repo("repo_delete", {"name": "demo", "confirm": True}) == (
+        "POST",
+        "/api/v1/repos/demo/delete",
+        {"confirm": True},
+    )
+    method, path, body = resolve_repo(
+        "repo_move",
+        {"name": "demo", "confirm": True, "new_name": "demo-2", "destination": "/srv/dev/sandbox"},
+    )
+    assert method == "POST"
+    assert path == "/api/v1/repos/demo/move"
+    assert body == {"confirm": True, "name": "demo-2", "destination": "/srv/dev/sandbox"}
 
 
 def test_repo_push_and_names_are_refused():
@@ -72,6 +89,25 @@ def test_repo_push_and_names_are_refused():
         resolve_repo("repo_push", {"name": "demo", "confirm": True, "refspec": "+feature"})
     with pytest.raises(ValueError):
         resolve_repo("repo_clone", {"owner": "not an owner", "repo": "demo"})
+    with pytest.raises(ValueError):
+        resolve_repo("repo_github", {"q": "x" * 201})
+    with pytest.raises(ValueError):
+        resolve_repo("repo_delete", {"name": "demo", "confirm": False})
+    with pytest.raises(ValueError):
+        resolve_repo("repo_delete", {"name": "demo"})
+    with pytest.raises(ValueError):
+        resolve_repo("repo_move", {"name": "demo", "confirm": True})
+    with pytest.raises(ValueError):
+        resolve_repo("repo_move", {"name": "demo", "confirm": True, "destination": "../etc"})
+    with pytest.raises(ValueError):
+        resolve_repo("repo_save_settings", {"root": "/etc/passwd"})
+    with pytest.raises(ValueError):
+        resolve_repo("repo_save_settings", {"root": "/srv/dev/."})
+    with pytest.raises(ValueError):
+        resolve_repo("repo_save_settings", {"root": "/srv/dev/./sandbox"})
+    with pytest.raises(ValueError):
+        resolve_repo("repo_save_settings", {"root": "/srv/dev/sandbox/."})
+    assert resolve_repo("repo_save_settings", {"root": "/srv/dev/my.repo"})[2]["root"] == "/srv/dev/my.repo"
     with pytest.raises(ValueError):
         resolve_repo("repo_missing", {})
 

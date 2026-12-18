@@ -311,7 +311,7 @@ require __DIR__ . '/_shell-top.php';
             <section class="settings-block mb-4" id="github-repos">
                 <h2 class="section-title">GitHub repositories</h2>
                 <p class="text-muted text-sm mt-1">
-                    Clones live in <span class="mono">/srv/dev</span>.
+                    Clones live in <span class="mono"><?= e((string) ($github['root'] ?? '/srv/dev/sandbox')) ?></span>.
                     The token is encrypted and is not shown again.
                     Only the owners listed here can be cloned.
                     <a class="nav-link" href="/repos">Open repositories</a>
@@ -327,6 +327,11 @@ require __DIR__ . '/_shell-top.php';
                     </label>
                     <label class="flex items-center gap-2 text-sm text-primary">
                         <input type="checkbox" name="clear_token" value="1"> Clear the saved token
+                    </label>
+                    <label class="block ld-field">
+                        <span>Directory</span>
+                        <input class="input w-full" name="root" spellcheck="false" autocomplete="off" value="<?= e((string) ($github['root'] ?? '/srv/dev/sandbox')) ?>">
+                        <p class="text-muted text-xs">Checkouts are stored here. The default is /srv/dev/sandbox. An empty value uses that default. The directory has to stay under /srv/dev.</p>
                     </label>
                     <label class="block ld-field">
                         <span>Owner allowlist</span>
