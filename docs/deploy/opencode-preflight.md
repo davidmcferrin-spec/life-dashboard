@@ -24,6 +24,8 @@ On the LAN, open `http://<lan-host>:4096` and sign in with basic auth. This mach
 
 The unit's `EnvironmentFile=` is required, so a start without that file fails closed. `ExecStartPre` also refuses a file whose `OPENCODE_SERVER_PASSWORD` is empty. Deploy never starts the unit, which is why a missing file does not fail deploy.
 
+The working directory is `/srv/dev/sandbox`. The leading `-` on `WorkingDirectory` means a missing directory does not fail the start with `200/CHDIR`. `HOME` stays `/var/lib/lifedash/opencode`, and `ReadWritePaths` still includes that directory and `/srv/dev`. `lifedash-perms` creates the sandbox (mode 2775, group `lifedash`) before `provision.sh` or `lifedash-deploy` installs or restarts the unit.
+
 ## Running preflight
 
 ```bash

@@ -398,6 +398,7 @@ PHP);
         }
         $cloned = $repos->clone('davidmcferrin-spec', 'demo', '', true);
         self::assertSame('demo', $cloned['name']);
+        self::assertSame($base . '/demo', $cloned['path']);
         self::assertTrue($cloned['allowlisted']);
         $config = (string) file_get_contents($base . '/demo/.git/config');
         self::assertStringNotContainsString($token, $config);
@@ -700,9 +701,17 @@ PHP);
         mkdir($base, 0777, true);
         $repo = $base . '/demo';
         $this->git(['init', '-b', 'topic', $repo]);
-        $status = (new DevRepos($base, new GitHubSettings(new RepoMemoryDatabase()), new GitProcess()))->status('demo');
+        $repos = new DevRepos($base, new GitHubSettings(new RepoMemoryDatabase()), new GitProcess());
+        $status = $repos->status('demo');
         self::assertSame('topic', $status['branch']);
         self::assertNull($status['head']);
+        self::assertSame($repo, $status['path']);
+        $listed = $repos->list();
+        self::assertSame($repo, $listed['repos'][0]['path']);
+        file_put_contents($repo . '/.git/config.worktree', "blocked\n");
+        $broken = $repos->list();
+        self::assertSame($repo, $broken['repos'][0]['path']);
+        self::assertArrayHasKey('error', $broken['repos'][0]);
     }
 
     public function testGitInvocationDisablesRepoCommands(): void

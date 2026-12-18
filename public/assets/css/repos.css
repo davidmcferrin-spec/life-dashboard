@@ -5,7 +5,7 @@
 .repo-github-head { align-items: center; display: flex; gap: var(--sp-3); justify-content: space-between; }
 .repo-github-head .section-title { margin: 0; }
 .repo-card-row { align-items: flex-start; display: flex; gap: var(--sp-2); justify-content: space-between; }
-.repo-card-row .repo-card-head { flex: 1; }
+.repo-card-row .repo-card-head { flex: 1; min-width: 0; }
 .repo-card-tools { display: flex; flex: none; gap: var(--sp-2); }
 .repo-icon-btn { align-items: center; display: inline-flex; gap: 0.35rem; }
 .repo-icon-btn .repo-icon { height: 14px; width: 14px; }
@@ -20,6 +20,8 @@
 .repo-icon { color: var(--text-secondary); display: block; height: 18px; width: 18px; }
 .repo-icon svg { height: 18px; width: 18px; }
 .repo-name { display: block; font-size: 15px; }
+.repo-path { color: var(--text-secondary); display: block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.35; margin-top: 2px; min-width: 0; overflow-wrap: anywhere; }
+.repo-path[hidden] { display: none; }
 .repo-meta { color: var(--text-secondary); display: flex; flex-wrap: wrap; font-size: 12px; gap: var(--sp-2); margin-top: 2px; }
 .repo-detail { display: grid; gap: var(--sp-3); margin-top: var(--sp-3); }
 .repo-actions { align-items: center; display: flex; flex-wrap: wrap; gap: var(--sp-2); }

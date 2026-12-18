@@ -159,6 +159,18 @@ unit=$root/deploy/systemd/opencode-serve.service
 grep -q '^ProtectSystem=strict$' "$unit" || fail "serve unit must keep ProtectSystem=strict"
 grep -q '^ProtectHome=yes$' "$unit" || fail "serve unit must keep ProtectHome=yes"
 grep -q '^ReadWritePaths=/var/lib/lifedash/opencode -/srv/dev -/var/lib/lifedash/repos$' "$unit" || fail "serve unit must write the repo allowlist"
+grep -q '^WorkingDirectory=-/srv/dev/sandbox$' "$unit" || fail "serve unit working directory is not the sandbox"
+grep -q '^Environment=HOME=/var/lib/lifedash/opencode$' "$unit" || fail "serve unit must keep the opencode home"
+grep -q 'WorkingDirectory=/var/lib/lifedash/opencode' "$unit" && fail "serve unit still uses the opencode home as its working directory"
+perms_before_ensure() {
+    local file=$1
+    local perms ensure
+    perms=$(grep -m 1 -n 'deploy/bin/lifedash-perms' "$file" | cut -d: -f1)
+    ensure=$(grep -m 1 -n 'lifedash-local-agents-ensure' "$file" | cut -d: -f1)
+    [[ -n $perms && -n $ensure && $perms -lt $ensure ]] || fail "$file restarts opencode before the sandbox exists"
+}
+perms_before_ensure "$root/deploy/bin/lifedash-deploy"
+perms_before_ensure "$root/deploy/provision.sh"
 grep -q 'lifedash_install_runtime_units' "$root/deploy/bin/lifedash-deploy" || fail "deploy must install the serve unit"
 grep -q 'lifedash-local-agents-ensure' "$root/deploy/bin/lifedash-deploy" || fail "deploy must refresh a running serve"
 grep -q 'lifedash-local-agents-ensure' "$root/deploy/provision.sh" || fail "provision must install the serve unit"

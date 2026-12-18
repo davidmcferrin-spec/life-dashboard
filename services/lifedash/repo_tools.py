@@ -19,8 +19,8 @@ REPO_TOOLS: list[dict[str, Any]] = [
         "name": "repo_list",
         "description": (
             "Git repositories under /srv/dev/sandbox. Each row has branch, clean or dirty, "
-            "a short HEAD sha, ahead and behind, and a remote URL with credentials removed. "
-            "Needs repos:read. The caller has to be an admin."
+            "a short HEAD sha, ahead and behind, a remote URL with credentials removed, "
+            "and the full local path. Needs repos:read. The caller has to be an admin."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
@@ -41,7 +41,8 @@ REPO_TOOLS: list[dict[str, Any]] = [
         "name": "repo_status",
         "description": (
             "Branch, HEAD, ahead and behind, staged, unstaged, and untracked files for one "
-            "repository under /srv/dev/sandbox. The remote URL has credentials removed. Needs repos:read."
+            "repository under /srv/dev/sandbox. The remote URL has credentials removed. "
+            "The result includes the full local path. Needs repos:read."
         ),
         "inputSchema": {
             "type": "object",
@@ -54,7 +55,8 @@ REPO_TOOLS: list[dict[str, Any]] = [
         "name": "repo_clone",
         "description": (
             "Clone an allowlisted owner/repo into /srv/dev/sandbox. Refuses an existing directory. "
-            "add_to_allowlist adds that directory to the MCP filesystem allowlist. Needs repos:write."
+            "add_to_allowlist adds that directory to the MCP filesystem allowlist. "
+            "The result includes the full local path. Needs repos:write."
         ),
         "inputSchema": {
             "type": "object",

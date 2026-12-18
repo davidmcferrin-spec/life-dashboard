@@ -112,6 +112,17 @@ def test_repo_push_and_names_are_refused():
         resolve_repo("repo_missing", {})
 
 
+def test_repo_list_status_and_clone_include_the_local_path():
+    by_name = {tool["name"]: tool["description"] for tool in REPO_TOOLS}
+    assert "full local path" in by_name["repo_list"]
+    assert "full local path" in by_name["repo_status"]
+    assert "full local path" in by_name["repo_clone"]
+    assert resolve_repo("repo_list", {}) == ("GET", "/api/v1/repos", None)
+    assert resolve_repo("repo_status", {"name": "demo"}) == ("GET", "/api/v1/repos/demo", None)
+    method, path, body = resolve_repo("repo_clone", {"owner": "davidmcferrin-spec", "repo": "demo"})
+    assert (method, path, body) == ("POST", "/api/v1/repos/clone", {"owner": "davidmcferrin-spec", "repo": "demo"})
+
+
 def test_repo_scopes_are_not_implied_by_a_full_grant():
     assert not call_allowed(["*"], "repos:read")
     assert not call_allowed(["*"], "repos:write")
