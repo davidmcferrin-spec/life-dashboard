@@ -33,7 +33,7 @@ final class GitProcess
      * @param list<string> $args
      * @return array{code: int, out: string, err: string, truncated: bool}
      */
-    public function run(string $cwd, array $args, ?string $token, int $timeout): array
+    public function run(string $cwd, array $args, ?string $token, int $timeout, bool $raw = false): array
     {
         if ($cwd === '' || str_contains($cwd, "\0") || str_contains($cwd, "\n")) {
             throw ValidationException::withFields(['path' => 'That directory is not allowed.']);
@@ -46,6 +46,10 @@ final class GitProcess
         $hooks = $this->privateDir('lifedash-git-hooks');
         $full = array_merge([
             '-c', 'credential.helper=',
+            '-c', 'commit.gpgsign=false',
+            '-c', 'submodule.recurse=false',
+            '-c', 'protocol.file.allow=never',
+            '-c', 'protocol.ext.allow=never',
             '-c', 'core.fsmonitor=false',
             '-c', 'core.hooksPath=' . $hooks,
             '-c', 'diff.external=',
@@ -58,14 +62,15 @@ final class GitProcess
         if ($this->runner !== null) {
             $handled = ($this->runner)($cwd, $full, $token);
             if ($handled !== null) {
-                return $this->sanitize($handled, $token);
+                return $raw ? $this->unsanitized($handled) : $this->sanitize($handled, $token);
             }
         }
         if (!is_file($this->binary) || !is_executable($this->binary)) {
             throw ValidationException::withFields(['git' => 'git is not available.']);
         }
+        $result = $this->exec($cwd, $full, $token, $timeout);
 
-        return $this->sanitize($this->exec($cwd, $full, $token, $timeout), $token);
+        return $raw ? $this->unsanitized($result) : $this->sanitize($result, $token);
     }
 
     /**
@@ -86,7 +91,7 @@ final class GitProcess
             '--no-includes',
             '--list',
             '--null',
-        ], null, 10);
+        ], null, 10, true);
     }
 
     public static function redact(string $text, string $token = ''): string
@@ -330,6 +335,20 @@ final class GitProcess
         proc_close($proc);
 
         return ['code' => 127, 'out' => $out, 'err' => $err, 'truncated' => $truncated];
+    }
+
+    /**
+     * @param array{code: int, out: string, err: string, truncated?: bool} $result
+     * @return array{code: int, out: string, err: string, truncated: bool}
+     */
+    private function unsanitized(array $result): array
+    {
+        return [
+            'code' => (int) $result['code'],
+            'out' => (string) $result['out'],
+            'err' => (string) $result['err'],
+            'truncated' => ($result['truncated'] ?? false) === true,
+        ];
     }
 
     /**

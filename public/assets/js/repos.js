@@ -105,6 +105,7 @@
             }
             if (detail.getAttribute('data-built') === name) {
                 detail.hidden = false;
+                refresh(article, name, true);
                 return;
             }
             detail.hidden = false;
@@ -130,6 +131,7 @@
                 + '</form>'
                 + '<pre class="repo-diff platform-card" data-diff></pre>';
             bind(article, name);
+            refresh(article, name);
         });
     }
 
@@ -233,12 +235,6 @@
         });
         listNote.textContent = repos.length ? '' : 'No repositories in /srv/dev yet.';
         paintOpen();
-        if (!openName) return;
-        var open = listEl.querySelector('[data-repo="' + CSS.escape(openName) + '"]');
-        var detail = open && open.querySelector('[data-detail]');
-        if (detail && detail.getAttribute('data-built') === openName) {
-            refresh(open, openName, true);
-        }
     }
 
     function load() {

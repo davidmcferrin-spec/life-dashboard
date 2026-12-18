@@ -28,4 +28,5 @@ test('push sends confirm true and the page does not draw its own icons', () => {
     assert.equal(script.includes('window.alert'), false);
     assert.match(script, /setInterval\(load, 4000\)/);
     assert.match(script, /data-built/);
+    assert.match(script, /refresh\(article, name\)/);
 });

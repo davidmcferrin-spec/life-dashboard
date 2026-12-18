@@ -297,6 +297,8 @@ final class DevRepos
             preg_match('/^[A-Za-z0-9._-]{1,64}$/', $name) !== 1
             || $name === '.'
             || $name === '..'
+            || $name === 'settings'
+            || $name === 'clone'
             || str_starts_with($name, '-')
             || str_contains($name, '..')
         ) {
@@ -372,7 +374,7 @@ final class DevRepos
     private function remote(string $path, bool $repair): ?string
     {
         $this->assertConfig($path);
-        // git output is redacted before it returns, so the config file is what shows a stored credential.
+        // Listed values are not redacted, so a stored credential still differs from the clean URL.
         $stored = $this->configRemote($path);
         $result = $this->git->run($path, ['remote', 'get-url', 'origin'], null, 10);
         if ($result['code'] !== 0 && $stored === null) {
@@ -392,16 +394,7 @@ final class DevRepos
 
     private function configRemote(string $path): ?string
     {
-        $config = $path . '/.git/config';
-        if (is_link($config) || !is_file($config)) {
-            return null;
-        }
-        $text = file_get_contents($config);
-        if (!is_string($text) || preg_match('/^\s*url\s*=\s*(\S+)/m', $text, $match) !== 1) {
-            return null;
-        }
-
-        return $match[1];
+        return $this->originSetting($path, 'remote.origin.url');
     }
 
     private function githubRemote(string $path): string
@@ -420,7 +413,7 @@ final class DevRepos
 
     private function resolvedPushUrl(string $path, string $fetch): string
     {
-        $stored = $this->configValue($path, 'pushurl');
+        $stored = $this->originSetting($path, 'remote.origin.pushurl');
         $result = $this->git->run($path, ['remote', 'get-url', '--push', 'origin'], null, 10);
         $fromGit = $result['code'] === 0 ? GitProcess::sanitizeRemote(trim($result['out'])) : '';
         $fromFile = $stored === null ? '' : GitProcess::sanitizeRemote($stored);
@@ -468,19 +461,20 @@ final class DevRepos
         if ($listed['code'] !== 0 || $listed['truncated']) {
             throw ValidationException::withFields(['name' => 'That repository git config is not allowed.']);
         }
-        foreach ($this->configEntries($listed['out']) as $key) {
-            if ($this->listedKeyBlocked($key)) {
+        $entries = $this->configEntries($listed['out']);
+        foreach ($entries as $key => $value) {
+            if ($this->listedKeyBlocked($key, $value)) {
                 throw ValidationException::withFields(['name' => 'That repository git config is not allowed.']);
             }
         }
     }
 
     /**
-     * @return list<string>
+     * @return array<string, string>
      */
     private function configEntries(string $out): array
     {
-        $keys = [];
+        $entries = [];
         foreach (explode("\0", $out) as $record) {
             if ($record === '') {
                 continue;
@@ -489,13 +483,13 @@ final class DevRepos
             if ($break === false || $break === 0) {
                 throw ValidationException::withFields(['name' => 'That repository git config is not allowed.']);
             }
-            $keys[] = strtolower(substr($record, 0, $break));
+            $entries[strtolower(substr($record, 0, $break))] = substr($record, $break + 1);
         }
 
-        return $keys;
+        return $entries;
     }
 
-    private function listedKeyBlocked(string $key): bool
+    private function listedKeyBlocked(string $key, string $value): bool
     {
         if (
             str_starts_with($key, 'include.')
@@ -504,11 +498,26 @@ final class DevRepos
             || str_starts_with($key, 'credential.')
             || str_starts_with($key, 'alias.')
             || str_starts_with($key, 'url.')
+            || str_starts_with($key, 'http.')
+            || str_starts_with($key, 'gpg.')
+            || str_starts_with($key, 'protocol.')
+            || str_starts_with($key, 'submodule.')
         ) {
             return true;
         }
+        if ($key === 'core.bare') {
+            // git init writes core.bare=false. Only a bare repository is refused.
+            return strtolower($value) === 'true';
+        }
         if (in_array($key, [
             'extensions.worktreeconfig',
+            'commit.gpgsign',
+            'tag.gpgsign',
+            'core.worktree',
+            'core.gitproxy',
+            'core.alternaterefscommand',
+            'core.excludesfile',
+            'core.attributesfile',
             'core.fsmonitor',
             'core.hookspath',
             'core.sshcommand',
@@ -519,7 +528,7 @@ final class DevRepos
         ], true)) {
             return true;
         }
-        if (preg_match('/^remote\..+\.pushurl$/', $key) === 1) {
+        if (preg_match('/^remote\..+\.(?:pushurl|proxy|uploadpack|receivepack)$/', $key) === 1) {
             return true;
         }
         if (str_starts_with($key, 'diff.') && preg_match('/\.(?:textconv|command|external)$/', $key) === 1) {
@@ -532,37 +541,23 @@ final class DevRepos
         return str_ends_with($key, '.insteadof') || str_ends_with($key, '.pushinsteadof');
     }
 
-    private function configValue(string $path, string $key): ?string
+    private function originSetting(string $path, string $key): ?string
     {
         $config = $path . '/.git/config';
         if (is_link($config) || !is_file($config)) {
             return null;
         }
-        $text = file_get_contents($config);
-        if (!is_string($text)) {
+        $listed = $this->git->listConfigFile($config);
+        if ($listed['code'] !== 0 || $listed['truncated']) {
             return null;
         }
-        $origin = false;
-        $want = strtolower($key);
-        foreach (preg_split("/\r\n|\n|\r/", $text) ?: [] as $line) {
-            $trim = trim($line);
-            if ($trim === '' || str_starts_with($trim, '#') || str_starts_with($trim, ';')) {
-                continue;
-            }
-            if (preg_match('/^\[([^\]]+)\]$/', $trim, $header) === 1) {
-                $section = strtolower(trim($header[1]));
-                $origin = str_starts_with($section, 'remote') && str_contains($section, '"origin"');
-                continue;
-            }
-            if (!$origin || preg_match('/^([A-Za-z0-9_.-]+)\s*=\s*(\S+)/', $trim, $match) !== 1) {
-                continue;
-            }
-            if (strtolower($match[1]) === $want) {
-                return $match[2];
-            }
+        $entries = $this->configEntries($listed['out']);
+        $value = $entries[strtolower($key)] ?? null;
+        if ($value === null || $value === '') {
+            return null;
         }
 
-        return null;
+        return $value;
     }
 
     private function assertConfigClean(string $path): void
@@ -579,7 +574,7 @@ final class DevRepos
         if ($token !== '' && str_contains($text, $token)) {
             throw ValidationException::withFields(['token' => 'The GitHub token was not stored in git config.']);
         }
-        if (preg_match('#https?://[^/\s:@]+:[^/\s@]+@#i', $text) === 1 || preg_match('#\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b#', $text) === 1) {
+        if (preg_match('#https?://[^/\s:@]+:[^/\s@]+@#i', $text) === 1 || preg_match('#\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b#', $text) === 1 || preg_match('#\bgithub_pat_[A-Za-z0-9_]{16,}\b#', $text) === 1) {
             throw ValidationException::withFields(['token' => 'The GitHub token was not stored in git config.']);
         }
     }
@@ -601,6 +596,10 @@ final class DevRepos
             }
             if (str_starts_with($line, '## ')) {
                 $header = substr($line, 3);
+                if (preg_match('/^No commits yet on (\S+)/', $header, $born) === 1) {
+                    $branch = $born[1];
+                    continue;
+                }
                 $name = preg_split('/\s|\.{3}/', $header)[0] ?? '';
                 if ($name === 'HEAD' || str_starts_with($header, 'HEAD ')) {
                     $branch = null;

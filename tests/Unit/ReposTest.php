@@ -152,7 +152,7 @@ final class ReposTest extends TestCase
         } catch (ValidationException $e) {
             self::assertStringContainsString('symlink', $e->getMessage());
         }
-        foreach (['.', '..', '../etc', '-demo', 'a/b', "bad\0"] as $name) {
+        foreach (['.', '..', '../etc', '-demo', 'a/b', "bad\0", 'settings', 'clone'] as $name) {
             try {
                 DevRepos::dirName($name);
                 self::fail('Accepted directory name ' . $name);
@@ -581,6 +581,102 @@ PHP);
         }
     }
 
+    public function testMoreHostileConfigKeysAreRefused(): void
+    {
+        if (!is_executable('/usr/bin/git')) {
+            self::markTestSkipped('git is not installed.');
+        }
+        $root = $this->scratch();
+        $base = $root . '/srv/dev';
+        mkdir($base, 0777, true);
+        $repo = $base . '/demo';
+        $this->git(['init', '-b', 'main', $repo]);
+        $this->git(['-C', $repo, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '--allow-empty', '-m', 'init']);
+        file_put_contents($repo . '/README.md', "hello\n");
+        $marker = $root . '/marker';
+        $script = $root . '/run.sh';
+        file_put_contents($script, "#!/bin/sh\ntouch " . escapeshellarg($marker) . "\n");
+        chmod($script, 0755);
+        $config = $repo . '/.git/config';
+        $original = (string) file_get_contents($config);
+        $ran = false;
+        $git = new GitProcess(function (string $cwd, array $args, ?string $token) use (&$ran): ?array {
+            foreach (['commit', 'add', 'status'] as $cmd) {
+                if (in_array($cmd, $args, true)) {
+                    $ran = true;
+                }
+            }
+
+            return null;
+        });
+        $repos = new DevRepos($base, new GitHubSettings(new RepoMemoryDatabase()), $git);
+        $cases = [
+            'http' => "[http]\n\tproxy = http://127.0.0.1:9\n\tsslVerify = false\n",
+            'gpg' => "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = {$script}\n",
+            'worktree' => "[core]\n\tworktree = /\n",
+            'submodule' => "[submodule]\n\trecurse = true\n",
+            'bare' => "[core]\n\tbare = true\n",
+        ];
+        foreach ($cases as $kind => $extra) {
+            file_put_contents($config, $original . "\n" . $extra);
+            @unlink($marker);
+            $ran = false;
+            try {
+                if ($kind === 'gpg') {
+                    $repos->commit('demo', 'should not sign', ['README.md']);
+                } else {
+                    $repos->status('demo');
+                }
+                self::fail($kind . ' was accepted.');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('not allowed', $e->getMessage(), $kind);
+            }
+            self::assertFileDoesNotExist($marker, $kind);
+            self::assertFalse($ran, $kind);
+        }
+    }
+
+    public function testOriginUrlIgnoresAnEarlierRemote(): void
+    {
+        if (!is_executable('/usr/bin/git')) {
+            self::markTestSkipped('git is not installed.');
+        }
+        $root = $this->scratch();
+        $base = $root . '/srv/dev';
+        mkdir($base, 0777, true);
+        $repo = $base . '/demo';
+        $this->git(['init', '-b', 'main', $repo]);
+        $this->git(['-C', $repo, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '--allow-empty', '-m', 'init']);
+        $origin = 'https://github.com/davidmcferrin-spec/demo.git';
+        $upstream = 'https://x-access-token:ghp_unitTestTokenValue1234567890@github.com/other/secret.git';
+        $config = $repo . '/.git/config';
+        file_put_contents($config, (string) file_get_contents($config) . "\n[remote \"upstream\"]\n\turl = {$upstream}\n\tfetch = +refs/heads/*:refs/remotes/upstream/*\n[remote \"origin\"]\n\turl = {$origin}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n");
+        $before = (string) file_get_contents($config);
+        $repos = new DevRepos($base, new GitHubSettings(new RepoMemoryDatabase()), new GitProcess());
+        $status = $repos->status('demo');
+        self::assertSame($origin, $status['remote']);
+        self::assertStringNotContainsString('ghp_unitTestTokenValue1234567890', (string) json_encode($status));
+        $after = (string) file_get_contents($config);
+        self::assertSame($before, $after);
+        self::assertStringContainsString("url = {$origin}", $after);
+        self::assertStringContainsString("url = {$upstream}", $after);
+    }
+
+    public function testUnbornBranchIsNamed(): void
+    {
+        if (!is_executable('/usr/bin/git')) {
+            self::markTestSkipped('git is not installed.');
+        }
+        $root = $this->scratch();
+        $base = $root . '/srv/dev';
+        mkdir($base, 0777, true);
+        $repo = $base . '/demo';
+        $this->git(['init', '-b', 'topic', $repo]);
+        $status = (new DevRepos($base, new GitHubSettings(new RepoMemoryDatabase()), new GitProcess()))->status('demo');
+        self::assertSame('topic', $status['branch']);
+        self::assertNull($status['head']);
+    }
+
     public function testGitInvocationDisablesRepoCommands(): void
     {
         $seen = [];
@@ -591,6 +687,10 @@ PHP);
         });
         $git->run(sys_get_temp_dir(), ['diff', '--', 'README.md'], null, 5);
         self::assertContains('core.fsmonitor=false', $seen);
+        self::assertContains('commit.gpgsign=false', $seen);
+        self::assertContains('submodule.recurse=false', $seen);
+        self::assertContains('protocol.file.allow=never', $seen);
+        self::assertContains('protocol.ext.allow=never', $seen);
         self::assertContains('diff.external=', $seen);
         self::assertContains('core.pager=cat', $seen);
         self::assertContains('credential.helper=', $seen);
