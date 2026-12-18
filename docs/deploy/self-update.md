@@ -49,7 +49,7 @@ sudo lifedash-deploy
 sudo lifedash-deploy --no-pull
 ```
 
-The first command fast-forwards the checkout. The second command is the new script. It creates the spool, installs the units, refreshes the PHP-FPM `open_basedir` (so PHP can write the spool and run `/usr/bin/git`), enables `lifedash-deploy.path`, and reloads PHP-FPM.
+The first command fast-forwards the checkout. The second command is the new script. It creates the spool, installs the units, refreshes the PHP-FPM pool, enables `lifedash-deploy.path`, and reloads PHP-FPM.
 
 Fresh installs get the same pieces from `setup.sh` / `provision.sh`.
 

@@ -6,7 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const root = path.join(__dirname, '..', '..');
-const { FilesystemRows } = require(path.join(root, 'public/assets/js/settings-agents.js'));
+const { FilesystemRows, FilesystemBrowser } = require(path.join(root, 'public/assets/js/settings-agents.js'));
 
 function dataKey(name) {
     return name.replace(/^data-/, '').replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
@@ -223,6 +223,20 @@ test('removing a row drops it and the last row comes back blank', () => {
     assert.equal(field(FilesystemRows.rows(form)[0], 'path').value, '');
     assert.equal(form.querySelector('[data-fs-add]').disabled, false);
     assert.equal(form.querySelector('[data-fs-count]').textContent, '1 / 20');
+});
+
+test('a chosen folder fills the path and names an empty row', () => {
+    assert.equal(FilesystemBrowser.defaultName('/'), 'root');
+    assert.equal(FilesystemBrowser.defaultName('/mnt/My Disk'), 'MyDisk');
+    assert.equal(FilesystemBrowser.defaultName('/srv/dev/life-dashboard/'), 'life-dashboard');
+    const row = sampleRow('kept', '', '0');
+    FilesystemBrowser.applyPath(row, '/mnt/data/sandbox');
+    assert.equal(field(row, 'path').value, '/mnt/data/sandbox');
+    assert.equal(field(row, 'name').value, 'kept');
+    const blank = sampleRow('', '', '0');
+    FilesystemBrowser.applyPath(blank, '/');
+    assert.equal(field(blank, 'path').value, '/');
+    assert.equal(field(blank, 'name').value, 'root');
 });
 
 test('removing one row at the cap turns Add directory back on', () => {

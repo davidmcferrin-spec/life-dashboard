@@ -370,9 +370,9 @@ $router->post('/settings/flight-provider', function () use ($auth, $db): void {
     ];
     try {
         (new \Dashboard\Settings\SetupConfig($db))->save('flights', $values, (int) $user['id']);
-        $_SESSION['settings_flash'] = 'Flight provider saved.';
+        \Dashboard\Support\SettingsFlash::ok('Flight provider saved.');
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/flight-provider');
 });
@@ -586,9 +586,9 @@ $router->post('/settings/host', function () use ($auth, $db): void {
     $user = $auth->requireAdmin();
     try {
         (new \Dashboard\Host\HostMonitor($db))->saveOptions($_POST, (int) $user['id']);
-        $_SESSION['settings_flash'] = 'System settings saved.';
+        \Dashboard\Support\SettingsFlash::ok('System settings saved.');
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/host');
 });
@@ -643,9 +643,9 @@ $router->post('/settings/users/create', function () use ($auth, $userService): v
             (string) ($_POST['password'] ?? ''),
             isset($_POST['is_admin']),
         );
-        $_SESSION['settings_flash'] = 'User created.';
+        \Dashboard\Support\SettingsFlash::ok('User created.');
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
 
     redirect('/settings/users');
@@ -664,9 +664,9 @@ $router->post('/settings/users/{id}/update', function (array $params) use ($auth
             isset($_POST['is_admin']),
             (int) $acting['id'],
         );
-        $_SESSION['settings_flash'] = 'Account updated.';
+        \Dashboard\Support\SettingsFlash::ok('Account updated.');
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
 
     redirect('/settings/users');
@@ -679,9 +679,9 @@ $router->post('/settings/users/{id}/password', function (array $params) use ($au
 
     try {
         $userService->setPassword($id, (string) ($_POST['password'] ?? ''));
-        $_SESSION['settings_flash'] = 'Password updated.';
+        \Dashboard\Support\SettingsFlash::ok('Password updated.');
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
 
     redirect('/settings/users');
@@ -694,9 +694,9 @@ $router->post('/settings/users/{id}/delete', function (array $params) use ($auth
 
     try {
         $userService->deleteAccount($id, (int) $acting['id']);
-        $_SESSION['settings_flash'] = 'User deleted.';
+        \Dashboard\Support\SettingsFlash::ok('User deleted.');
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
 
     redirect('/settings/users');
@@ -723,14 +723,14 @@ $router->post('/settings/preferences', function () use ($auth, $prefService): vo
         $prefService->setAiPresence($userId, isset($_POST['ai_presence']));
         $prefService->setGridMaxWidth($userId, isset($_POST['grid_max_width']));
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
         redirect('/settings');
     }
 
     // Widget visibility/order/height/columns are legacy (pre-grid) prefs: the grid
     // (dashboard_widgets) is the source of truth; they are read once to seed it.
 
-    $_SESSION['settings_flash'] = 'General settings saved.';
+    \Dashboard\Support\SettingsFlash::ok('General settings saved.');
     redirect('/settings');
 });
 
@@ -742,11 +742,11 @@ $router->post('/settings/clock', function () use ($auth, $prefService): void {
     try {
         $prefService->setFocusClockFromPost($userId, $_POST);
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
         redirect('/settings/clock');
     }
 
-    $_SESSION['settings_flash'] = 'Focus clock settings saved.';
+    \Dashboard\Support\SettingsFlash::ok('Focus clock settings saved.');
     redirect('/settings/clock');
 });
 
@@ -763,7 +763,7 @@ $router->post('/settings/feeds', function () use ($auth, $feedPrefs): void {
     }
     $feedPrefs->save($userId, $enabled);
 
-    $_SESSION['settings_flash'] = 'Dashboard feed pins saved.';
+    \Dashboard\Support\SettingsFlash::ok('Dashboard feed pins saved.');
     redirect('/settings/feeds');
 });
 
@@ -778,9 +778,9 @@ $router->post('/settings/feeds/add', function () use ($auth, $feedPrefs): void {
             trim((string) ($_POST['name'] ?? '')),
             trim((string) ($_POST['url'] ?? '')),
         );
-        $_SESSION['settings_flash'] = 'Feed added.';
+        \Dashboard\Support\SettingsFlash::ok('Feed added.');
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
 
     redirect('/settings/feeds');
@@ -794,9 +794,9 @@ $router->post('/settings/feeds/{id}/delete', function (array $params) use ($auth
 
     try {
         $feedPrefs->feedSourceService()->delete($userId, $sourceId);
-        $_SESSION['settings_flash'] = 'Feed deleted.';
+        \Dashboard\Support\SettingsFlash::ok('Feed deleted.');
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
 
     redirect('/settings/feeds');
@@ -807,9 +807,9 @@ $router->post('/settings/bookmarks/folder/create', function () use ($auth, $book
     $user = $auth->requireAuth();
     try {
         $bookmarks->createFolder((int) $user['id'], (string) ($_POST['name'] ?? ''), $_POST['icon'] ?? null);
-        $_SESSION['settings_flash'] = 'Folder created.';
+        \Dashboard\Support\SettingsFlash::ok('Folder created.');
     } catch (\Throwable $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/bookmarks');
 });
@@ -820,12 +820,12 @@ $router->post('/settings/bookmarks/folder/{id}/update', function (array $params)
     $id   = (int) $params['id'];
     try {
         if (!$bookmarks->updateFolder($id, (int) $user['id'], (string) ($_POST['name'] ?? ''), $_POST['icon'] ?? null)) {
-            $_SESSION['settings_flash'] = 'Folder not found.';
+            \Dashboard\Support\SettingsFlash::error('Folder not found.');
         } else {
-            $_SESSION['settings_flash'] = 'Folder updated.';
+            \Dashboard\Support\SettingsFlash::ok('Folder updated.');
         }
     } catch (\Throwable $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/bookmarks');
 });
@@ -834,7 +834,7 @@ $router->post('/settings/bookmarks/folder/{id}/delete', function (array $params)
     validateCsrf();
     $user = $auth->requireAuth();
     $bookmarks->deleteFolder((int) $params['id'], (int) $user['id']);
-    $_SESSION['settings_flash'] = 'Folder deleted.';
+    \Dashboard\Support\SettingsFlash::ok('Folder deleted.');
     redirect('/settings/bookmarks');
 });
 
@@ -852,9 +852,9 @@ $router->post('/settings/bookmarks/create', function () use ($auth, $bookmarks):
             $folderId,
             $_POST['favicon_url'] ?? null,
         );
-        $_SESSION['settings_flash'] = 'Bookmark added.';
+        \Dashboard\Support\SettingsFlash::ok('Bookmark added.');
     } catch (\Throwable $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/bookmarks');
 });
@@ -873,12 +873,12 @@ $router->post('/settings/bookmarks/{id}/update', function (array $params) use ($
             $folderId,
             $_POST['favicon_url'] ?? null,
         )) {
-            $_SESSION['settings_flash'] = 'Bookmark not found.';
+            \Dashboard\Support\SettingsFlash::error('Bookmark not found.');
         } else {
-            $_SESSION['settings_flash'] = 'Bookmark updated.';
+            \Dashboard\Support\SettingsFlash::ok('Bookmark updated.');
         }
     } catch (\Throwable $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/bookmarks');
 });
@@ -887,7 +887,7 @@ $router->post('/settings/bookmarks/{id}/delete', function (array $params) use ($
     validateCsrf();
     $user = $auth->requireAuth();
     $bookmarks->deleteBookmark((int) $params['id'], (int) $user['id']);
-    $_SESSION['settings_flash'] = 'Bookmark deleted.';
+    \Dashboard\Support\SettingsFlash::ok('Bookmark deleted.');
     redirect('/settings/bookmarks');
 });
 
@@ -1615,9 +1615,9 @@ $router->post('/settings/agents/opencode', function () use ($auth, $db): void {
         (new \Dashboard\Audit\AuditLog($db))->record($userId, 'user', null, 'POST', '/settings/agents/opencode', [
             'entity' => 'opencode',
         ]);
-        $_SESSION['settings_flash'] = 'OpenCode saved. The web UI is on the LAN at port 4096, with basic auth.';
+        \Dashboard\Support\SettingsFlash::ok('OpenCode saved. The web UI is on the LAN at port 4096, with basic auth.');
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/agents#opencode');
 });
@@ -1631,11 +1631,33 @@ $router->post('/settings/agents/filesystem', function () use ($auth, $db): void 
         (new \Dashboard\Audit\AuditLog($db))->record($userId, 'user', null, 'POST', '/settings/agents/filesystem', [
             'entity' => 'fs',
         ]);
-        $_SESSION['settings_flash'] = 'MCP filesystem allowlist saved.';
+        \Dashboard\Support\SettingsFlash::ok('MCP filesystem allowlist saved.');
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        $_SESSION['old_filesystem_roots'] = \Dashboard\Mcp\FilesystemSettings::submittedRoots($_POST['roots'] ?? null);
+        (new \Dashboard\Audit\AuditLog($db))->record($userId, 'user', null, 'POST', '/settings/agents/filesystem', [
+            'entity' => 'fs',
+            'error'  => $e->getMessage(),
+        ]);
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/agents#filesystem');
+});
+
+$router->get('/api/v1/settings/filesystem/browse', function () use ($auth): void {
+    $user = $auth->requireApiUser();
+    if (!$auth->isAdmin($user)) {
+        jsonResponse(['error' => 'Admin only.'], 403);
+    }
+    header('Cache-Control: no-store');
+    $path = $_GET['path'] ?? '';
+    if (!is_string($path)) {
+        jsonResponse(['error' => 'Path must be a string.'], 422);
+    }
+    try {
+        jsonResponse(\Dashboard\Mcp\FilesystemSettings::browse($path));
+    } catch (\Dashboard\Support\ValidationException $e) {
+        jsonResponse(['error' => $e->getMessage(), 'fields' => $e->fields()], 422);
+    }
 });
 
 $router->post('/settings/agents/github', function () use ($auth, $db): void {
@@ -1653,9 +1675,9 @@ $router->post('/settings/agents/github', function () use ($auth, $db): void {
             'entity' => 'repos',
             'action' => 'settings',
         ]);
-        $_SESSION['settings_flash'] = 'GitHub repository settings saved.';
+        \Dashboard\Support\SettingsFlash::ok('GitHub repository settings saved.');
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/agents#github-repos');
 });
@@ -1694,11 +1716,11 @@ $router->post('/settings/assist', function () use ($auth, $db): void {
     $user = $auth->requireAdmin();
     try {
         (new \Dashboard\Assist\AssistSettings($db))->save($_POST, (int) $user['id']);
-        $_SESSION['settings_flash'] = 'Assist settings saved.';
+        \Dashboard\Support\SettingsFlash::ok('Assist settings saved.');
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/assist');
 });
@@ -1711,9 +1733,9 @@ $router->post('/settings/grok', function () use ($auth, $db): void {
             'api_url'    => (string) ($_POST['api_url'] ?? ''),
             'api_secret' => (string) ($_POST['api_secret'] ?? ''),
         ], (int) $user['id']);
-        $_SESSION['settings_flash'] = 'Grok connection saved.';
+        \Dashboard\Support\SettingsFlash::ok('Grok connection saved.');
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/grok');
 });
@@ -1748,9 +1770,9 @@ $router->post('/settings/stock-sheet', function () use ($auth, $db, $lifedash): 
         (new \Dashboard\Audit\AuditLog($db))->record($userId, 'user', null, 'POST', '/settings/stock-sheet', [
             'entity' => 'stock_sheet',
         ]);
-        $_SESSION['settings_flash'] = 'Stocks sheet saved.';
+        \Dashboard\Support\SettingsFlash::ok('Stocks sheet saved.');
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/stock-sheet');
 });
@@ -1764,11 +1786,11 @@ $router->post('/settings/stock-sheet/refresh', function () use ($auth, $db, $lif
         'entity' => 'stock_sheet',
     ]);
     if (empty($result['configured'])) {
-        $_SESSION['settings_flash'] = 'Save a service account key first.';
+        \Dashboard\Support\SettingsFlash::error('Save a service account key first.');
     } elseif (!empty($result['ok'])) {
-        $_SESSION['settings_flash'] = 'Sheet pulled.';
+        \Dashboard\Support\SettingsFlash::ok('Sheet pulled.');
     } else {
-        $_SESSION['settings_flash'] = (string) ($result['sync']['sync_error'] ?? 'The sheet was not pulled.');
+        \Dashboard\Support\SettingsFlash::error((string) ($result['sync']['sync_error'] ?? 'The sheet was not pulled.'));
     }
     redirect('/settings/stock-sheet');
 });
@@ -1791,9 +1813,9 @@ $router->post('/settings/wake-hub', function () use ($auth, $db): void {
         (new \Dashboard\Audit\AuditLog($db))->record($userId, 'user', null, 'POST', '/settings/wake-hub', [
             'entity' => 'wake_hub',
         ]);
-        $_SESSION['settings_flash'] = 'Wake Hub saved.';
+        \Dashboard\Support\SettingsFlash::ok('Wake Hub saved.');
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/wake-hub');
 });
@@ -1804,11 +1826,11 @@ $router->post('/settings/wake-hub/test', function () use ($auth, $db): void {
     $userId = (int) $user['id'];
     try {
         $result = \Dashboard\WakeHub\WakeHubService::fromDatabase($db)->test($userId);
-        $_SESSION['settings_flash'] = 'Connected. ' . (int) $result['devices'] . ' devices.';
+        \Dashboard\Support\SettingsFlash::ok('Connected. ' . (int) $result['devices'] . ' devices.');
     } catch (\Dashboard\WakeHub\WakeHubException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/wake-hub');
 });
@@ -1840,9 +1862,9 @@ $router->post('/settings/homelab/{service}', function (array $p) use ($auth, $db
             'entity' => $service,
             'action' => 'settings',
         ]);
-        $_SESSION['settings_flash'] = \Dashboard\Homelab\Catalog::label($service) . ' saved.';
+        \Dashboard\Support\SettingsFlash::ok(\Dashboard\Homelab\Catalog::label($service) . ' saved.');
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/homelab');
 });
@@ -1855,14 +1877,15 @@ $router->post('/settings/homelab/{service}/test', function (array $p) use ($auth
     try {
         $result = \Dashboard\Homelab\HomelabService::fromDatabase($db)->test($userId, $service);
         $version = trim((string) ($result['version'] ?? ''));
-        $_SESSION['settings_flash'] = $result['label'] . ' is reachable' . ($version !== '' ? ' (' . $version . ').' : '.');
+        $reachable = $result['label'] . ' is reachable' . ($version !== '' ? ' (' . $version . ').' : '.');
         if (empty($result['enabled'])) {
-            $_SESSION['settings_flash'] .= ' It is turned off until you enable it.';
+            $reachable .= ' It is turned off until you enable it.';
         }
+        \Dashboard\Support\SettingsFlash::ok($reachable);
     } catch (\Dashboard\Homelab\HomelabException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/homelab');
 });
@@ -1891,48 +1914,54 @@ $router->post('/settings/health', function () use ($auth, $db): void {
                 'user_id'    => (string) ($_POST['user_id'] ?? ''),
                 'api_secret' => (string) ($_POST['api_secret'] ?? ''),
             ], $userId);
-            $_SESSION['settings_flash'] = 'Open Wearables connection saved.';
+            \Dashboard\Support\SettingsFlash::ok('Open Wearables connection saved.');
         } elseif ($action === 'bridge_mint') {
             $created = (new \Dashboard\Health\BridgeToken($db))->mint($userId);
             $_SESSION['health_bridge_token'] = (string) $created['token'];
-            $_SESSION['settings_flash'] = 'Bridge token created. Copy it into the phone app. It is not shown again.';
+            \Dashboard\Support\SettingsFlash::ok('Bridge token created. Copy it into the phone app. It is not shown again.');
         } elseif ($action === 'bridge_revoke') {
             (new \Dashboard\Health\BridgeToken($db))->revoke($userId);
-            $_SESSION['settings_flash'] = 'Bridge token revoked.';
+            \Dashboard\Support\SettingsFlash::ok('Bridge token revoked.');
         } elseif ($action === 'strava_app') {
             (new \Dashboard\Health\StravaSettings($db))->saveApp($_POST, $userId);
-            $_SESSION['settings_flash'] = 'Strava app settings saved.';
+            \Dashboard\Support\SettingsFlash::ok('Strava app settings saved.');
         } elseif ($action === 'strava_disconnect') {
             $confirm = (string) ($_POST['confirm'] ?? '') === '1';
             (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))->disconnect($userId, $confirm);
-            $_SESSION['settings_flash'] = 'Strava disconnected.';
+            \Dashboard\Support\SettingsFlash::ok('Strava disconnected.');
         } elseif ($action === 'strava_sync') {
             $result = (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))->sync($userId);
-            $_SESSION['settings_flash'] = empty($result['connected'])
-                ? 'Strava is not connected.'
-                : ('Strava sync stored ' . (int) ($result['activities'] ?? 0) . ' activities.'
-                    . (!empty($result['error']) ? ' ' . $result['error'] : ''));
+            if (empty($result['connected'])) {
+                \Dashboard\Support\SettingsFlash::error('Strava is not connected.');
+            } else {
+                $synced = 'Strava sync stored ' . (int) ($result['activities'] ?? 0) . ' activities.';
+                if (!empty($result['error'])) {
+                    \Dashboard\Support\SettingsFlash::error($synced . ' ' . $result['error']);
+                } else {
+                    \Dashboard\Support\SettingsFlash::ok($synced);
+                }
+            }
         } elseif ($action === 'strava_webhook_create') {
             $base = \Dashboard\Health\StravaService::callbackBase();
             $created = (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))
                 ->createSubscription($userId, $base . '/api/v1/strava/webhook');
-            $_SESSION['settings_flash'] = 'Strava webhook ' . $created['subscription_id'] . ' created.';
+            \Dashboard\Support\SettingsFlash::ok('Strava webhook ' . $created['subscription_id'] . ' created.');
         } elseif ($action === 'strava_webhook_view') {
             $view = (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))->subscription($userId);
-            $_SESSION['settings_flash'] = $view['subscription_id'] === null
+            \Dashboard\Support\SettingsFlash::ok($view['subscription_id'] === null
                 ? 'Strava has no webhook subscription.'
-                : ('Strava webhook ' . $view['subscription_id'] . '.');
+                : ('Strava webhook ' . $view['subscription_id'] . '.'));
         } elseif ($action === 'strava_webhook_delete') {
             $confirm = (string) ($_POST['confirm'] ?? '') === '1';
             (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))->deleteSubscription($userId, $confirm);
-            $_SESSION['settings_flash'] = 'Strava webhook deleted.';
+            \Dashboard\Support\SettingsFlash::ok('Strava webhook deleted.');
         }
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     } catch (\Dashboard\Health\StravaException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/health');
 });
@@ -1942,7 +1971,7 @@ $router->post('/settings/health/strava/connect', function () use ($auth, $db): v
     $user = $auth->requireAdmin();
     $base = \Dashboard\Health\StravaService::callbackBase();
     if ($base === '') {
-        $_SESSION['settings_flash'] = 'Open this page on the dashboard host before connecting Strava.';
+        \Dashboard\Support\SettingsFlash::error('Open this page on the dashboard host before connecting Strava.');
         redirect('/settings/health');
     }
     try {
@@ -1951,7 +1980,7 @@ $router->post('/settings/health/strava/connect', function () use ($auth, $db): v
         $url = (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))
             ->authorizeUrl($base . '/strava/callback', $state);
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
         redirect('/settings/health');
     }
     redirect($url);
@@ -1963,28 +1992,30 @@ $router->get('/strava/callback', function () use ($auth, $db): void {
     unset($_SESSION['strava_oauth_state']);
     $state = (string) ($_GET['state'] ?? '');
     if ($expected === '' || !hash_equals($expected, $state)) {
-        $_SESSION['settings_flash'] = 'Strava returned a state that did not match. Try Connect again.';
+        \Dashboard\Support\SettingsFlash::error('Strava returned a state that did not match. Try Connect again.');
         redirect('/settings/health');
     }
     if (isset($_GET['error'])) {
-        $_SESSION['settings_flash'] = 'Strava did not authorize the connection.';
+        \Dashboard\Support\SettingsFlash::error('Strava did not authorize the connection.');
         redirect('/settings/health');
     }
     $code = (string) ($_GET['code'] ?? '');
     if ($code === '') {
-        $_SESSION['settings_flash'] = 'Strava did not return a code.';
+        \Dashboard\Support\SettingsFlash::error('Strava did not return a code.');
         redirect('/settings/health');
     }
     try {
         $result = (new \Dashboard\Health\StravaService($db, \Dashboard\Support\Clock::fromConfig()))->connect((int) $user['id'], $code);
-        $_SESSION['settings_flash'] = 'Strava connected. Stored ' . (int) ($result['activities'] ?? 0) . ' activities from the last 90 days.';
+        $connected = 'Strava connected. Stored ' . (int) ($result['activities'] ?? 0) . ' activities from the last 90 days.';
         if (!empty($result['error'])) {
-            $_SESSION['settings_flash'] .= ' ' . $result['error'];
+            \Dashboard\Support\SettingsFlash::error($connected . ' ' . $result['error']);
+        } else {
+            \Dashboard\Support\SettingsFlash::ok($connected);
         }
     } catch (\Dashboard\Health\StravaException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     } catch (\Dashboard\Support\ValidationException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/health');
 });
@@ -2003,9 +2034,9 @@ $router->post('/settings/home', function () use ($auth, $db): void {
             'base_url'   => (string) ($_POST['base_url'] ?? ''),
             'api_secret' => (string) ($_POST['api_secret'] ?? ''),
         ], (int) $user['id']);
-        $_SESSION['settings_flash'] = 'Home Assistant connection saved.';
+        \Dashboard\Support\SettingsFlash::ok('Home Assistant connection saved.');
     } catch (\InvalidArgumentException $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/home');
 });
@@ -2050,7 +2081,7 @@ $router->get('/settings/spotify/connect', function () use ($auth, $db): void {
         $begun = \Dashboard\Spotify\SpotifyService::fromDatabase($db)->account()->beginConnect();
         redirect($begun['url']);
     } catch (\Throwable $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
         redirect('/settings/spotify');
     }
 });
@@ -2059,7 +2090,7 @@ $router->get('/settings/spotify/callback', function () use ($auth, $db): void {
     $user = $auth->requireAuth();
     $error = (string) ($_GET['error'] ?? '');
     if ($error !== '') {
-        $_SESSION['settings_flash'] = 'Spotify did not connect (' . preg_replace('/[^a-z_]/', '', $error) . ').';
+        \Dashboard\Support\SettingsFlash::error('Spotify did not connect (' . preg_replace('/[^a-z_]/', '', $error) . ').');
         redirect('/settings/spotify');
     }
     try {
@@ -2070,9 +2101,9 @@ $router->get('/settings/spotify/callback', function () use ($auth, $db): void {
             (string) ($_GET['state'] ?? ''),
         );
         $spotify->sync()->pullDeferred((int) $user['id']);
-        $_SESSION['settings_flash'] = 'Spotify connected.';
+        \Dashboard\Support\SettingsFlash::ok('Spotify connected.');
     } catch (\Throwable $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/spotify');
 });
@@ -2081,7 +2112,7 @@ $router->post('/settings/spotify/disconnect', function () use ($auth, $db): void
     validateCsrf();
     $user = $auth->requireAuth();
     \Dashboard\Spotify\SpotifyService::fromDatabase($db)->account()->disconnect((int) $user['id']);
-    $_SESSION['settings_flash'] = 'Spotify disconnected. Saved playlists and history stay on this server.';
+    \Dashboard\Support\SettingsFlash::ok('Spotify disconnected. Saved playlists and history stay on this server.');
     redirect('/settings/spotify');
 });
 
@@ -2090,9 +2121,9 @@ $router->post('/settings/spotify/sync', function () use ($auth, $db): void {
     $user = $auth->requireAuth();
     try {
         $result = \Dashboard\Spotify\SpotifyService::fromDatabase($db)->sync()->pull((int) $user['id']);
-        $_SESSION['settings_flash'] = !empty($result['queued']) ? 'Spotify sync queued.' : 'Spotify sync finished.';
+        \Dashboard\Support\SettingsFlash::ok(!empty($result['queued']) ? 'Spotify sync queued.' : 'Spotify sync finished.');
     } catch (\Throwable $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/spotify');
 });
@@ -2102,7 +2133,7 @@ $router->post('/settings/spotify/player', function () use ($auth, $db): void {
     $user = $auth->requireAuth();
     $on = ($_POST['enabled'] ?? '') === '1';
     \Dashboard\Spotify\SpotifyService::fromDatabase($db)->setPlayerEnabled((int) $user['id'], $on);
-    $_SESSION['settings_flash'] = $on ? 'Spotify player on.' : 'Spotify player off.';
+    \Dashboard\Support\SettingsFlash::ok($on ? 'Spotify player on.' : 'Spotify player off.');
     redirect('/settings/spotify');
 });
 
@@ -2111,9 +2142,9 @@ $router->post('/settings/spotify/likes', function () use ($auth, $db): void {
     $user = $auth->requireAuth();
     $on = ($_POST['enabled'] ?? '') === '1';
     \Dashboard\Spotify\SpotifyService::fromDatabase($db)->setLikeOnThumbsUp((int) $user['id'], $on);
-    $_SESSION['settings_flash'] = $on
+    \Dashboard\Support\SettingsFlash::ok($on
         ? 'Thumbs up will also save to Liked Songs.'
-        : 'Thumbs up records the rating here.';
+        : 'Thumbs up records the rating here.');
     redirect('/settings/spotify');
 });
 
@@ -2136,9 +2167,9 @@ $router->post('/settings/reddit/add', function () use ($auth, $lifedash): void {
             (string) ($_POST['include'] ?? ''),
             (string) ($_POST['exclude'] ?? ''),
         );
-        $_SESSION['settings_flash'] = 'Subreddit saved. Fetch now, or wait for the half-hour job.';
+        \Dashboard\Support\SettingsFlash::ok('Subreddit saved. Fetch now, or wait for the half-hour job.');
     } catch (\Throwable $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/reddit');
 });
@@ -2154,9 +2185,9 @@ $router->post('/settings/reddit/update', function () use ($auth, $lifedash): voi
             (string) ($_POST['include'] ?? ''),
             (string) ($_POST['exclude'] ?? ''),
         );
-        $_SESSION['settings_flash'] = 'Saved.';
+        \Dashboard\Support\SettingsFlash::ok('Saved.');
     } catch (\Throwable $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/reddit');
 });
@@ -2166,9 +2197,9 @@ $router->post('/settings/reddit/remove', function () use ($auth, $lifedash): voi
     $user = $auth->requireAuth();
     try {
         $lifedash->reddit->remove((int) $user['id'], (string) ($_POST['name'] ?? ''));
-        $_SESSION['settings_flash'] = 'Removed.';
+        \Dashboard\Support\SettingsFlash::ok('Removed.');
     } catch (\Throwable $e) {
-        $_SESSION['settings_flash'] = $e->getMessage();
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/reddit');
 });
@@ -2177,9 +2208,11 @@ $router->post('/settings/reddit/refresh', function () use ($auth, $lifedash): vo
     validateCsrf();
     $user = $auth->requireAuth();
     $errors = $lifedash->reddit->refresh((int) $user['id']);
-    $_SESSION['settings_flash'] = $errors === []
-        ? 'Fetched.'
-        : 'Fetched with errors: ' . implode('; ', $errors);
+    if ($errors === []) {
+        \Dashboard\Support\SettingsFlash::ok('Fetched.');
+    } else {
+        \Dashboard\Support\SettingsFlash::error('Fetched with errors: ' . implode('; ', $errors));
+    }
     redirect('/settings/reddit');
 });
 

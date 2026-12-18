@@ -94,12 +94,6 @@ if (!isset($themePref) && !empty($user['id'])) {
 <?php require __DIR__ . '/../partials/app-shell-open.php'; ?>
 
 <main class="<?= e($settingsMainClass) ?>">
-    <?php if ($flash): ?>
-    <div class="mb-4 mono text-xs px-4 py-2 rounded flash-ok">
-        <?= e((string) $flash) ?>
-    </div>
-    <?php endif; ?>
-
     <?php if (!$settingsHideRail): ?>
     <button type="button" class="settings-rail-toggle" id="settings-rail-toggle" aria-expanded="false" aria-controls="settings-rail">Sections</button>
     <button type="button" class="settings-rail-backdrop" id="settings-rail-backdrop" hidden aria-label="Close sections"></button>

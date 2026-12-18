@@ -55,6 +55,7 @@
     </div>
 </main>
 <?php require __DIR__ . '/../partials/app-shell-close.php'; ?>
+<?php require __DIR__ . '/_flash.php'; ?>
 <?php require __DIR__ . '/../partials/appearance-scripts.php'; ?>
 <script src="/assets/js/settings-shell.js?v=<?= e($assetVer) ?>"></script>
 <?php if (!empty($settingsScripts)): ?>

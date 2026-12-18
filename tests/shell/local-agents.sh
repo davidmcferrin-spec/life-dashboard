@@ -129,55 +129,10 @@ grep -q 'lifedash-local-agents-ensure' "$root/deploy/bin/lifedash-deploy" || fai
 grep -q 'lifedash-ollama-ensure' "$root/setup.sh" || fail "setup.sh must still install ollama"
 
 pool=$root/deploy/php/lifedash-pool.conf
-basedir=$(sed -n 's/^php_admin_value\[open_basedir\][[:space:]]*=[[:space:]]*//p' "$pool")
-case ":${basedir}:" in
-    *:/var/lib/lifedash/hermes:*) ;;
-    *) fail "open_basedir must allow the hermes home" ;;
-esac
-case ":${basedir}:" in
-    *:/var/lib/lifedash/opencode:*) ;;
-    *) fail "open_basedir must allow the opencode home" ;;
-esac
-case ":${basedir}:" in
-    *:/var/lib/lifedash/openclaw:*) ;;
-    *) fail "open_basedir must allow the openclaw home" ;;
-esac
-case ":${basedir}:" in
-    *:/var/lib/lifedash/preflight:*) ;;
-    *) fail "open_basedir must allow the preflight state dir" ;;
-esac
-case ":${basedir}:" in
-    *:/etc/lifedash:*) ;;
-    *) fail "open_basedir must allow the agent config dir" ;;
-esac
-case ":${basedir}:" in
-    *:/srv/dev:*) ;;
-    *) fail "open_basedir must allow /srv/dev" ;;
-esac
-case ":${basedir}:" in
-    *:/var/lib/lifedash/repos:*) ;;
-    *) fail "open_basedir must allow the repo allowlist" ;;
-esac
-case ":${basedir}:" in
-    *:/proc:*) ;;
-    *) fail "open_basedir must allow /proc for OpenCode worker identity" ;;
-esac
-case ":${basedir}:" in
-    *:/dev/null:*) ;;
-    *) fail "open_basedir must allow /dev/null" ;;
-esac
-dev_nodes=0
-IFS=':' read -ra basedir_entries <<< "$basedir"
-for entry in "${basedir_entries[@]}"; do
-    case "$entry" in
-        /dev|/dev/) fail "open_basedir must not allow all of /dev" ;;
-        /dev/*)
-            [[ $entry == /dev/null ]] || fail "open_basedir must not open $entry"
-            dev_nodes=$((dev_nodes + 1))
-            ;;
-    esac
-done
-[[ $dev_nodes -eq 1 ]] || fail "open_basedir must list /dev/null once"
+if grep -q '^php_admin_value\[open_basedir\]' "$pool"; then
+    fail "the pool must not set open_basedir"
+fi
+grep -q 'admin filesystem allowlist' "$pool" || fail "the pool must say why open_basedir is unset"
 grep -q 'install-cli.sh' "$root/deploy/lib/local-agents.sh" || fail "ensure must install openclaw"
 grep -q -- '--no-onboard' "$root/deploy/lib/local-agents.sh" || fail "openclaw install skips onboarding"
 if grep -E '(^|[[:space:]])--onboard([[:space:]]|$)' "$root/deploy/lib/local-agents.sh"; then

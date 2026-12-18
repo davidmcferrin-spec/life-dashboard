@@ -185,7 +185,7 @@ final class OAuthController
         $id = (int) ($params['id'] ?? 0);
         if (!$this->oauth->revokeClient((int) $user['id'], $id)) {
             initAppSession();
-            $_SESSION['settings_flash'] = ['type' => 'error', 'text' => 'That OAuth client is not on this account.'];
+            \Dashboard\Support\SettingsFlash::error('That OAuth client is not on this account.');
         }
         redirect('/settings/agents');
     }

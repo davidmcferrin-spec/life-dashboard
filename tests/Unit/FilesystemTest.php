@@ -297,11 +297,33 @@ final class FilesystemTest extends TestCase
         self::assertTrue($saved[0]['write']);
         self::assertFalse($saved[1]['write']);
 
+        $anywhere = FilesystemSettings::normalizeRoots([
+            ['name' => 'devx', 'path' => '/srv/devX/app', 'write' => false],
+            ['name' => 'run', 'path' => '/run/lifedash/state', 'write' => '1'],
+            ['name' => 'mnt', 'path' => '/mnt/data', 'write' => false],
+            ['name' => 'home', 'path' => '/home/david/work', 'write' => false],
+            ['name' => 'slash', 'path' => '/', 'write' => false],
+        ], null, $probe);
+        self::assertSame('/srv/devX/app', $anywhere[0]['path']);
+        self::assertTrue($anywhere[1]['write']);
+        self::assertSame('/', $anywhere[4]['path']);
+        self::assertSame('/etc/lifedash', FilesystemSettings::normalizeRoots([
+            ['name' => 'moved', 'path' => '/srv/dev/escape', 'write' => false],
+        ], null, $probe)[0]['path']);
+
+        $limited = ['/srv/dev/', '/var/lib/lifedash/repos/'];
         foreach ([
             '/srv/devX/app',
             '/srv/lifedash/app',
             '/run/lifedash/state',
             '/etc/lifedash/opencode.json',
+            '/',
+        ] as $path) {
+            $this->rejects(static fn () => FilesystemSettings::normalizeRoots([
+                ['name' => 'bad', 'path' => $path, 'write' => false],
+            ], $limited, $probe));
+        }
+        foreach ([
             '/srv/dev/../etc',
             '/srv/dev//app',
             "/srv/dev/app\0",
@@ -315,9 +337,6 @@ final class FilesystemTest extends TestCase
         ], null, $probe));
         $this->rejects(static fn () => FilesystemSettings::normalizeRoots([
             ['name' => 'bad', 'path' => '/srv/dev/missing', 'write' => false],
-        ], null, $probe));
-        $this->rejects(static fn () => FilesystemSettings::normalizeRoots([
-            ['name' => 'bad', 'path' => '/srv/dev/escape', 'write' => false],
         ], null, $probe));
         $this->rejects(static fn () => FilesystemSettings::normalizeRoots([
             ['name' => 'app', 'path' => '/srv/dev/app'],
@@ -518,6 +537,208 @@ final class FilesystemTest extends TestCase
         return [$fs, $dev, $docs, $devx, $outside];
     }
 
+    public function testNestedRootsFollowTheLongestPath(): void
+    {
+        [$baseFs, $dev] = $this->sandbox();
+        unset($baseFs);
+        mkdir($dev . '/sandbox');
+        mkdir($dev . '/wide/locked', 0777, true);
+        file_put_contents($dev . '/top.txt', 'top');
+        file_put_contents($dev . '/sandbox/note.txt', 'sand');
+        file_put_contents($dev . '/wide/plain.txt', 'plain');
+        file_put_contents($dev . '/wide/locked/keep.txt', 'keep');
+
+        $childWrites = new Filesystem([
+            ['name' => 'dev', 'path' => $dev, 'write' => false],
+            ['name' => 'sandbox', 'path' => $dev . '/sandbox', 'write' => true],
+        ], null);
+        $byAbsolute = $childWrites->writeFile('', $dev . '/sandbox/note.txt', 'changed');
+        self::assertSame('sandbox', $byAbsolute['root']);
+        $byParent = $childWrites->writeFile('dev', 'sandbox/note.txt', 'again');
+        self::assertSame('sandbox', $byParent['root']);
+        self::assertSame('again', (string) file_get_contents($dev . '/sandbox/note.txt'));
+        $this->rejects(static fn () => $childWrites->writeFile('dev', 'top.txt', 'no'));
+        $this->rejects(static fn () => $childWrites->writeFile('', $dev . '/top.txt', 'no'));
+        self::assertSame('top', (string) file_get_contents($dev . '/top.txt'));
+
+        $childReads = new Filesystem([
+            ['name' => 'dev', 'path' => $dev, 'write' => true],
+            ['name' => 'locked', 'path' => $dev . '/wide/locked', 'write' => false],
+        ], null);
+        $childReads->writeFile('dev', 'top.txt', 'yes');
+        self::assertSame('yes', (string) file_get_contents($dev . '/top.txt'));
+        $lockedStat = $childReads->stat('dev', 'wide/locked/keep.txt');
+        self::assertSame('locked', $lockedStat['root']);
+        self::assertFalse($lockedStat['writable']);
+        $this->rejects(static fn () => $childReads->writeFile('dev', 'wide/locked/keep.txt', 'no'));
+        $this->rejects(static fn () => $childReads->writeFile('', $dev . '/wide/locked/keep.txt', 'no'));
+        $this->rejects(static fn () => $childReads->delete('dev', 'wide/locked/keep.txt', true));
+        $this->rejects(static fn () => $childReads->delete('', $dev . '/wide', true, true));
+        $this->rejects(static fn () => $childReads->delete('dev', 'wide', true, true));
+        self::assertSame('keep', (string) file_get_contents($dev . '/wide/locked/keep.txt'));
+        self::assertSame('plain', (string) file_get_contents($dev . '/wide/plain.txt'));
+        self::assertDirectoryExists($dev . '/wide');
+
+        mkdir($dev . '/loose');
+        file_put_contents($dev . '/loose/gone.txt', 'gone');
+        $childReads->delete('dev', 'loose', true, true);
+        self::assertDirectoryDoesNotExist($dev . '/loose');
+    }
+
+    public function testSlashRootReadsANestedFile(): void
+    {
+        [, $dev] = $this->sandbox();
+        file_put_contents($dev . '/note.txt', 'hello');
+        $slash = new Filesystem([
+            ['name' => 'slash', 'path' => '/', 'write' => false],
+        ], null);
+        $relative = ltrim($dev, '/') . '/note.txt';
+        $read = $slash->readFile('slash', $relative);
+        self::assertSame('hello', $read['content']);
+        self::assertSame('slash', $read['root']);
+        self::assertSame($relative, $read['path']);
+        self::assertSame('slash', $slash->readFile('', $dev . '/note.txt')['root']);
+        $roots = $slash->listRoots();
+        self::assertTrue($roots['roots'][0]['exists']);
+        self::assertSame('/', $roots['roots'][0]['path']);
+        self::assertTrue(FilesystemSettings::liveStatus('/')['exists']);
+        self::assertNull(FilesystemSettings::parentOf('/'));
+        self::assertSame('/', FilesystemSettings::breadcrumbs('/')[0]['path']);
+        $this->rejects(static fn () => $slash->writeFile('slash', $relative, 'no'));
+        self::assertSame('hello', (string) file_get_contents($dev . '/note.txt'));
+    }
+
+    public function testBrowseListsDirectoriesAndRefusesUnsafePaths(): void
+    {
+        [, $dev] = $this->sandbox();
+        mkdir($dev . '/b');
+        mkdir($dev . '/a');
+        mkdir($dev . '/.git');
+        file_put_contents($dev . '/note.txt', 'x');
+        symlink($dev . '/a', $dev . '/linkdir');
+        $listed = FilesystemSettings::browse($dev);
+        self::assertSame($dev, $listed['path']);
+        self::assertSame(FilesystemSettings::canonical(dirname($dev)), $listed['parent']);
+        self::assertSame(['a', 'b'], array_column($listed['dirs'], 'name'));
+        self::assertFalse($listed['truncated']);
+        self::assertTrue($listed['readable']);
+        self::assertSame('/', $listed['breadcrumbs'][0]['path']);
+        self::assertSame($dev, $listed['breadcrumbs'][array_key_last($listed['breadcrumbs'])]['path']);
+
+        $many = $dev . '/many';
+        mkdir($many);
+        for ($i = 0; $i < FilesystemSettings::BROWSE_LIMIT + 1; $i++) {
+            mkdir($many . '/d' . str_pad((string) $i, 3, '0', STR_PAD_LEFT));
+        }
+        $capped = FilesystemSettings::browse($many);
+        self::assertCount(FilesystemSettings::BROWSE_LIMIT, $capped['dirs']);
+        self::assertTrue($capped['truncated']);
+        self::assertSame('d000', $capped['dirs'][0]['name']);
+
+        $root = FilesystemSettings::browse('/');
+        self::assertSame('/', $root['path']);
+        self::assertNull($root['parent']);
+        self::assertSame([['label' => '/', 'path' => '/']], array_slice($root['breadcrumbs'], 0, 1));
+
+        $start = FilesystemSettings::browse('');
+        self::assertContains($start['path'], ['/srv/dev', '/']);
+
+        $this->rejects(static fn () => FilesystemSettings::browse($dev . '/missing'));
+        $this->rejects(static fn () => FilesystemSettings::browse($dev . '/linkdir'));
+        $this->rejects(static fn () => FilesystemSettings::browse($dev . '/../outside'));
+        $this->rejects(static fn () => FilesystemSettings::browse($dev . '//a'));
+        $this->rejects(static fn () => FilesystemSettings::browse($dev . "/a\0b"));
+    }
+
+    public function testMissingReadOnlyChildDoesNotFallThroughToAWritableAncestor(): void
+    {
+        [, $dev] = $this->sandbox();
+        $missing = $dev . '/secrets';
+        $fs = new Filesystem([
+            ['name' => 'dev', 'path' => $dev, 'write' => true],
+            ['name' => 'secrets', 'path' => $missing, 'write' => false],
+        ], null);
+        foreach ([
+            static fn () => $fs->readFile('', $missing . '/note.txt'),
+            static fn () => $fs->readFile('dev', 'secrets/note.txt'),
+            static fn () => $fs->writeFile('', $missing . '/note.txt', 'x', 'utf-8', null, true),
+            static fn () => $fs->writeFile('dev', 'secrets/note.txt', 'x', 'utf-8', null, true),
+            static fn () => $fs->mkdir('', $missing . '/nested', true),
+            static fn () => $fs->mkdir('dev', 'secrets/nested', true),
+        ] as $call) {
+            try {
+                $call();
+                self::fail('A missing read-only root should fail closed.');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('not found', $e->getMessage());
+            }
+        }
+        self::assertDirectoryDoesNotExist($missing);
+
+        $link = $dev . '/linked';
+        symlink($dev, $link);
+        $linked = new Filesystem([
+            ['name' => 'dev', 'path' => $dev, 'write' => true],
+            ['name' => 'linked', 'path' => $link, 'write' => false],
+        ], null);
+        foreach ([
+            static fn () => $linked->readFile('', $link . '/note.txt'),
+            static fn () => $linked->readFile('dev', 'linked/note.txt'),
+            static fn () => $linked->writeFile('', $link . '/note.txt', 'x', 'utf-8', null, true),
+            static fn () => $linked->mkdir('dev', 'linked/nested', true),
+        ] as $call) {
+            try {
+                $call();
+                self::fail('A symlinked read-only root should fail closed.');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('symlink', $e->getMessage());
+            }
+        }
+        self::assertFileDoesNotExist($dev . '/note.txt');
+        self::assertDirectoryDoesNotExist($dev . '/nested');
+        $linked->writeFile('dev', 'top.txt', 'yes');
+        self::assertSame('yes', (string) file_get_contents($dev . '/top.txt'));
+    }
+
+    public function testOpenBasedirIsCheckedBeforeTheFilesystem(): void
+    {
+        [, $dev] = $this->sandbox();
+        $probed = false;
+        $probe = static function (string $path) use (&$probed): array {
+            $probed = true;
+
+            return ['link' => false, 'dir' => true, 'real' => $path];
+        };
+        try {
+            FilesystemSettings::checkedPath('/etc/outside-basedir', ['/'], $probe, $dev);
+            self::fail('checkedPath should refuse a path outside open_basedir.');
+        } catch (ValidationException $e) {
+            self::assertSame(FilesystemSettings::OPEN_BASEDIR_MESSAGE, $e->getMessage());
+        }
+        self::assertFalse($probed);
+
+        $warnings = [];
+        set_error_handler(static function (int $errno, string $errstr) use (&$warnings): bool {
+            $warnings[] = $errstr;
+
+            return true;
+        });
+        try {
+            FilesystemSettings::browse('/etc/outside-basedir', $dev);
+            self::fail('browse should refuse a path outside open_basedir.');
+        } catch (ValidationException $e) {
+            self::assertSame(FilesystemSettings::OPEN_BASEDIR_MESSAGE, $e->getMessage());
+        } finally {
+            restore_error_handler();
+        }
+        self::assertSame([], $warnings);
+        self::assertSame($dev, FilesystemSettings::browseStart($dev));
+        self::assertSame($dev, FilesystemSettings::browse($dev, $dev)['path']);
+        self::assertTrue(FilesystemSettings::inOpenBasedir($dev . '/child', $dev));
+        self::assertFalse(FilesystemSettings::inOpenBasedir('/etc/outside-basedir', $dev));
+        self::assertTrue(FilesystemSettings::inOpenBasedir('/etc/outside-basedir', ''));
+    }
+
     public function testSaveKeepsSeveralDirectoriesThenDropsOne(): void
     {
         Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
@@ -556,6 +777,13 @@ final class FilesystemTest extends TestCase
         ]);
         self::assertStringContainsString('id="filesystem-form"', $open);
         self::assertStringContainsString('data-fs-max="20"', $open);
+        self::assertStringNotContainsString('Each path has to be a real directory under', $open);
+        self::assertStringContainsString('Any real directory can be listed', $open);
+        self::assertStringContainsString('data-fs-browse', $open);
+        self::assertStringContainsString('id="fs-browse-modal"', $open);
+        self::assertStringContainsString('role="dialog"', $open);
+        self::assertStringContainsString('Select this folder', $open);
+        self::assertStringContainsString('class="lucide lucide-folder-open"', $open);
         self::assertStringContainsString('Add directory</button>', $open);
         self::assertStringContainsString('class="lucide lucide-plus"', $open);
         self::assertStringContainsString('class="lucide lucide-trash-2"', $open);
@@ -591,18 +819,43 @@ final class FilesystemTest extends TestCase
 
         $guest = $this->renderAgents([], 0);
         self::assertStringNotContainsString('data-fs-add', $guest);
+        self::assertStringNotContainsString('data-fs-browse', $guest);
         self::assertStringNotContainsString('action="/settings/agents/filesystem"', $guest);
+
+        $failed = $this->renderAgents([
+            ['name' => 'app', 'path' => '/srv/dev/app', 'write' => true, 'exists' => true, 'readable' => true, 'writable' => true, 'open_basedir' => true],
+        ], 1, ['kind' => 'error', 'text' => 'That directory was not found.'], [
+            ['name' => 'sandbox', 'path' => '/mnt/data/sandbox', 'write' => true],
+        ]);
+        self::assertStringContainsString('role="alertdialog"', $failed);
+        self::assertStringContainsString('aria-modal="true"', $failed);
+        self::assertStringContainsString('That directory was not found.', $failed);
+        self::assertStringContainsString('value="/mnt/data/sandbox"', $failed);
+        self::assertStringNotContainsString('value="/srv/dev/app"', $failed);
+        self::assertStringContainsString('class="lucide lucide-circle-alert"', $failed);
+
+        $saved = $this->renderAgents([], 1, 'MCP filesystem allowlist saved.');
+        self::assertStringContainsString('id="settings-flash-ok"', $saved);
+        self::assertStringContainsString('MCP filesystem allowlist saved.', $saved);
+        self::assertStringNotContainsString('role="alertdialog"', $saved);
+        self::assertStringContainsString('class="lucide lucide-circle-check"', $saved);
     }
 
     /**
      * @param list<array<string, mixed>> $roots
      */
-    private function renderAgents(array $roots, int $admin = 1): string
+    /**
+     * @param array<string, mixed>|string|null $flash
+     * @param list<array<string, mixed>>|null $oldRoots
+     */
+    private function renderAgents(array $roots, int $admin = 1, mixed $flash = null, ?array $oldRoots = null): string
     {
         $runner = sys_get_temp_dir() . '/fs-form-' . bin2hex(random_bytes(4)) . '.php';
         $root = ROOT_DIR;
         $viewPath = VIEWS_DIR . '/settings/agents.php';
         $filesystem = var_export(['roots' => $roots], true);
+        $flashExport = var_export($flash, true);
+        $oldExport = var_export($oldRoots, true);
         $code = <<<PHP
 <?php
 declare(strict_types=1);
@@ -619,6 +872,19 @@ if (!function_exists('csrfToken')) {
 \$starfieldPref = false;
 \$clockFormat = '12h';
 \$filesystem = {$filesystem};
+\$flashValue = {$flashExport};
+\$oldRoots = {$oldExport};
+if (\$flashValue !== null || \$oldRoots !== null) {
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+    if (\$flashValue !== null) {
+        \$_SESSION['settings_flash'] = \$flashValue;
+    }
+    if (\$oldRoots !== null) {
+        \$_SESSION['old_filesystem_roots'] = \$oldRoots;
+    }
+}
 require '{$viewPath}';
 PHP;
         file_put_contents($runner, $code);

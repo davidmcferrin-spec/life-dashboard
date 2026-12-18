@@ -1975,9 +1975,116 @@ html[data-theme="dark"] .settings-shell {
     width: 16px;
 }
 
+.fs-caption {
+    display: block;
+}
+
+.fs-path {
+    align-items: center;
+    display: flex;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.fs-path .input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.fs-browse {
+    align-items: center;
+    display: inline-flex;
+    flex: 0 0 auto;
+    gap: 0.35rem;
+}
+
+.fs-browse svg,
+.fs-browse-dir svg {
+    display: block;
+    height: 16px;
+    width: 16px;
+}
+
+.fs-browse-panel {
+    max-width: 36rem;
+}
+
+.fs-browse-bar {
+    align-items: center;
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.fs-browse-crumbs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.15rem;
+    min-width: 0;
+}
+
+.fs-browse-crumbs button {
+    background: transparent;
+    border: 0;
+    color: var(--text);
+    cursor: pointer;
+    font: inherit;
+    min-height: 2rem;
+    padding: 0 0.2rem;
+    text-decoration: underline;
+}
+
+.fs-browse-current {
+    margin: 0 0 0.5rem;
+    overflow-wrap: anywhere;
+}
+
+.fs-browse-list {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    list-style: none;
+    margin: 0;
+    max-height: min(50vh, 22rem);
+    overflow: auto;
+    padding: 0;
+}
+
+.fs-browse-list li + li {
+    border-top: 1px solid var(--line);
+}
+
+.fs-browse-dir {
+    align-items: center;
+    background: transparent;
+    border: 0;
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    gap: 0.5rem;
+    justify-content: space-between;
+    min-height: 2.75rem;
+    padding: 0.45rem 0.75rem;
+    text-align: left;
+    width: 100%;
+}
+
+.fs-browse-dir:hover,
+.fs-browse-crumbs button:hover {
+    background: var(--surface-hover, rgba(255, 255, 255, 0.06));
+}
+
+html[data-theme="light"] .fs-browse-dir:hover,
+html[data-theme="light"] .fs-browse-crumbs button:hover {
+    background: rgba(21, 33, 35, 0.06);
+}
+
 @media (max-width: 720px) {
     .fs-row {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .fs-path {
+        flex-wrap: wrap;
     }
 
     .fs-row [data-fs-remove] {

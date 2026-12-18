@@ -790,21 +790,11 @@ PHP);
         }
     }
 
-    public function testPoolAllowsTheRepoDirectoryAndGit(): void
+    public function testPoolLeavesOpenBasedirUnset(): void
     {
         $pool = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/php/lifedash-pool.conf');
-        $basedir = '';
-        foreach (explode("\n", $pool) as $line) {
-            if (preg_match('/^php_admin_value\[open_basedir\]\s*=\s*(.*)$/', $line, $match) === 1) {
-                $basedir = trim($match[1]);
-            }
-        }
-        $entries = explode(':', $basedir);
-        self::assertContains('/srv/dev', $entries);
-        self::assertContains('/usr/bin', $entries);
-        self::assertContains('/tmp', $entries);
-        self::assertContains('/srv/lifedash/app', $entries);
-        self::assertContains('/dev/null', $entries);
+        self::assertDoesNotMatchRegularExpression('/^php_admin_value\[open_basedir\]/m', $pool);
+        self::assertStringContainsString('admin filesystem allowlist', $pool);
         $dropin = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/systemd/php-fpm-lifedash.conf');
         self::assertStringNotContainsString('ReadWritePaths=', $dropin);
         self::assertTrue(is_executable(dirname(__DIR__, 2) . '/scripts/git-askpass'));
