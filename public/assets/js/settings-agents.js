@@ -25,7 +25,7 @@ const AgentScopes = (function () {
         if (scope === 'system:read' || scope === 'system:deploy' || scope === 'spotify:playback' || scope === 'pages:bulk') {
             return true;
         }
-        if (scope === 'agents:read' || scope === 'agents:write') {
+        if (scope === 'agents:read' || scope === 'agents:write' || scope === 'fs:read' || scope === 'fs:write') {
             return true;
         }
         return !!(ignored && typeof ignored.has === 'function' && ignored.has(scope));

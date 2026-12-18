@@ -44,6 +44,7 @@ from .homelab_tools import HOMELAB_TOOLS, resolve_homelab
 from .wakehub_tools import WAKEHUB_TOOLS, resolve_wakehub
 from .ollama_tools import OLLAMA_TOOLS, resolve_ollama
 from .assist_tools import ASSIST_TOOLS, resolve_assist
+from .fs_tools import FS_TOOLS, resolve_fs
 from .spotify_tools import SPOTIFY_TOOLS, resolve_spotify
 
 LOG = logging.getLogger("lifedash.mcp")
@@ -2980,6 +2981,7 @@ TOOLS: list[dict[str, Any]] = [
 TOOLS.extend(SPOTIFY_TOOLS)
 TOOLS.extend(OLLAMA_TOOLS)
 TOOLS.extend(ASSIST_TOOLS)
+TOOLS.extend(FS_TOOLS)
 TOOLS.extend(AGENT_TOOLS)
 TOOLS.extend(PLATFORM_TOOLS)
 TOOLS.extend(HANDOFF_TOOLS)
@@ -4159,6 +4161,9 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if mapped is not None:
         return mapped
     mapped = resolve_assist(name, args)
+    if mapped is not None:
+        return mapped
+    mapped = resolve_fs(name, args)
     if mapped is not None:
         return mapped
     mapped = resolve_agent(name, args)
