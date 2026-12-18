@@ -61,7 +61,7 @@ $pageTitle = 'Agents';
 
     <section class="platform-card" id="agents-jobs">
         <p class="platform-kicker">Coding jobs</p>
-        <p class="platform-meta">Queue a coding job, a read-only review, or a preflight lint and test. Nothing runs until you check approve and submit. The cap is on the status card. Review and preflight stay on OpenCode.</p>
+        <p class="platform-meta">Queue a coding job, a quick job, a read-only review, or a preflight lint and test. Nothing runs until you check approve and submit. The cap is on the status card. Review and preflight stay on OpenCode. A blank model uses the saved model for that kind.</p>
         <form class="platform-form" id="agents-queue">
             <label class="block ld-field">
                 <span>Repo</span>
@@ -78,8 +78,9 @@ $pageTitle = 'Agents';
                 </label>
                 <label class="block ld-field">
                     <span>Kind</span>
-                    <select class="input" name="kind">
+                    <select class="input" name="kind" id="agents-kind">
                         <option value="code">Coding</option>
+                        <option value="quick">Quick</option>
                         <option value="review">Read-only review</option>
                         <option value="preflight">Preflight lint and test</option>
                     </select>
@@ -87,7 +88,8 @@ $pageTitle = 'Agents';
             </div>
             <label class="block ld-field">
                 <span>Model</span>
-                <input class="input" name="model" id="agents-model" list="agents-models" maxlength="161" spellcheck="false" placeholder="Leave blank to use the default">
+                <input class="input" name="model" id="agents-model" list="agents-models" maxlength="161" spellcheck="false" placeholder="Leave blank to use the model for this kind">
+                <p class="text-muted text-xs" id="agents-model-note">Blank uses the model saved for this kind.</p>
                 <datalist id="agents-models"></datalist>
             </label>
             <label class="block ld-field">

@@ -108,14 +108,75 @@ require __DIR__ . '/_shell-top.php';
                             <?php endforeach; ?>
                         </select>
                     </label>
-                    <div class="block ld-field" id="opencode-model-field" data-opencode-model-field>
+                    <div class="block ld-field" id="opencode-model-field" data-opencode-model-field data-model-name="model">
                         <span>OpenCode model</span>
                         <div class="opencode-model-row">
                             <select class="input w-full hidden" data-opencode-model-select hidden aria-label="OpenCode model"></select>
                             <input class="input w-full" name="model" data-opencode-model-text required maxlength="161" spellcheck="false" value="<?= e((string) $opencode['model']) ?>">
                             <button type="button" class="btn text-sm" data-opencode-models-refresh><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/refresh-cw.svg'); ?>Refresh</button>
                         </div>
-                        <p class="text-muted text-xs" data-opencode-models-note>A provider and model, such as ollama/lifedash-coder.</p>
+                        <p class="text-muted text-xs" data-opencode-models-note>A provider and model, such as ollama/lifedash-coder. Refresh loads the live list for every model below.</p>
+                    </div>
+                    <?php
+                    $agentModels = is_array($opencode['agent_models'] ?? null) ? $opencode['agent_models'] : [];
+                    $tiers = is_array($opencode['auto_router_tiers'] ?? null) ? $opencode['auto_router_tiers'] : [];
+                    $modelSlot = static function (string $name, string $label, string $value): void {
+                        ?>
+                        <div class="block ld-field" data-opencode-model-field data-model-name="<?= e($name) ?>" data-model-optional="1">
+                            <span><?= e($label) ?></span>
+                            <div class="opencode-model-row">
+                                <select class="input w-full hidden" data-opencode-model-select hidden aria-label="<?= e($label) ?>"></select>
+                                <input class="input w-full" name="<?= e($name) ?>" data-opencode-model-text maxlength="161" spellcheck="false" value="<?= e($value) ?>" placeholder="Default">
+                            </div>
+                        </div>
+                        <?php
+                    };
+                    ?>
+                    <div class="opencode-routing">
+                        <p class="platform-kicker">Job models</p>
+                        <p class="text-muted text-xs">Blank uses the default model. A job can still name its own model.</p>
+                        <div class="ld-form-grid">
+                            <?php $modelSlot('model_code', 'Coding', (string) ($opencode['model_code'] ?? '')); ?>
+                            <?php $modelSlot('model_review', 'Review', (string) ($opencode['model_review'] ?? '')); ?>
+                            <?php $modelSlot('model_preflight', 'Preflight', (string) ($opencode['model_preflight'] ?? '')); ?>
+                            <?php $modelSlot('model_quick', 'Quick', (string) ($opencode['model_quick'] ?? '')); ?>
+                        </div>
+                    </div>
+                    <div class="opencode-routing">
+                        <p class="platform-kicker">OpenCode roles</p>
+                        <p class="text-muted text-xs">Blank leaves that OpenCode role on its own default. Small model is for lightweight background work.</p>
+                        <div class="ld-form-grid">
+                            <?php $modelSlot('small_model', 'Small model', (string) ($opencode['small_model'] ?? '')); ?>
+                            <?php $modelSlot('agent_plan', 'Plan', (string) ($agentModels['plan'] ?? '')); ?>
+                            <?php $modelSlot('agent_build', 'Build', (string) ($agentModels['build'] ?? '')); ?>
+                            <?php $modelSlot('agent_explore', 'Explore', (string) ($agentModels['explore'] ?? '')); ?>
+                            <?php $modelSlot('agent_review', 'Review role', (string) ($agentModels['review'] ?? '')); ?>
+                        </div>
+                    </div>
+                    <div class="opencode-routing" id="opencode-auto-router">
+                        <p class="platform-kicker">Auto-Model Routing</p>
+                        <?php $plugin = (string) ($opencode['auto_router_plugin'] ?? 'none'); ?>
+                        <label class="block ld-field">
+                            <span>Plugin</span>
+                            <select class="input w-full" name="auto_router_plugin" data-opencode-router-plugin>
+                                <?php foreach (['none' => 'None', 'opencode-auto-model' => 'opencode-auto-model', 'opencode-auto-router' => 'opencode-auto-router'] as $pluginId => $pluginLabel): ?>
+                                    <option value="<?= e($pluginId) ?>"<?= $plugin === $pluginId ? ' selected' : '' ?>><?= e($pluginLabel) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
+                        <div class="ld-form-grid">
+                            <?php $modelSlot('auto_router_decider', 'Decider', (string) ($opencode['auto_router_decider'] ?? '')); ?>
+                            <?php $modelSlot('auto_router_fallback', 'Fallback', (string) ($opencode['auto_router_fallback'] ?? '')); ?>
+                            <?php $modelSlot('tier_simple', 'Simple', (string) ($tiers['simple'] ?? '')); ?>
+                            <?php $modelSlot('tier_medium', 'Medium', (string) ($tiers['medium'] ?? '')); ?>
+                            <?php $modelSlot('tier_complex', 'Complex', (string) ($tiers['complex'] ?? '')); ?>
+                            <?php $modelSlot('tier_reasoning', 'Reasoning', (string) ($tiers['reasoning'] ?? '')); ?>
+                        </div>
+                        <?php $notice = (string) ($opencode['config_notice'] ?? ''); ?>
+                        <?php if ($notice !== ''): ?>
+                        <p class="text-muted text-xs" role="status"><?= e($notice) ?></p>
+                        <?php endif; ?>
+                        <pre class="opencode-preview" id="opencode-routing-preview"><?= e((string) json_encode($opencode['routing_preview'] ?? [], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) ?></pre>
                     </div>
                     <div class="ld-form-grid">
                         <label class="block ld-field">

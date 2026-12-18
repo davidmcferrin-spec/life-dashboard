@@ -186,6 +186,11 @@ final class OpenCodeReposModelsTest extends TestCase
         self::assertStringContainsString('Additional repos', $plain);
         self::assertStringContainsString('lucide-refresh-cw', $plain);
         self::assertStringContainsString('data-opencode-models-refresh', $plain);
+        self::assertStringContainsString('name="model_code"', $plain);
+        self::assertStringContainsString('name="model_quick"', $plain);
+        self::assertStringContainsString('name="auto_router_plugin"', $plain);
+        self::assertStringContainsString('id="opencode-routing-preview"', $plain);
+        self::assertStringContainsString('Auto-Model Routing', $plain);
         $form = $this->form($plain);
         foreach (['name="model"', 'name="repos"', 'name="claude_model"', 'name="grok_model"', 'name="claude_binary"', 'name="grok_binary"', 'name="anthropic_api_key"', 'name="xai_api_key"'] as $field) {
             self::assertStringContainsString($field, $form);

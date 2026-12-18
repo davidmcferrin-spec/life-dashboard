@@ -129,3 +129,28 @@ test('a saved model missing from the live list stays editable', () => {
     assert.equal(text.hidden, false);
     assert.match(root.querySelector('[data-opencode-models-note]').textContent, /not in the live list/);
 });
+
+test('an enabled auto router is listed above the providers', () => {
+    const root = field('router/auto');
+    const next = OpenCodeModelField.apply(root, { reachable: true, providers }, ['router/auto']);
+    assert.equal(next.mode, 'select');
+    assert.equal(next.groups[0].provider, 'routing');
+    assert.deepEqual(next.groups[0].models, ['router/auto']);
+    const select = root.querySelector('[data-opencode-model-select]');
+    assert.equal(select.value, 'router/auto');
+    assert.equal(select.children[0].label, 'routing');
+});
+
+test('an optional blank slot stays on Default', () => {
+    const root = field('');
+    root.setAttribute('data-model-optional', '1');
+    root.setAttribute('data-model-name', 'model_quick');
+    const next = OpenCodeModelField.apply(root, { reachable: true, providers }, ['router/auto']);
+    assert.equal(next.mode, 'select');
+    const select = root.querySelector('[data-opencode-model-select]');
+    const text = root.querySelector('[data-opencode-model-text]');
+    assert.equal(select.getAttribute('name'), 'model_quick');
+    assert.equal(select.value, '');
+    assert.equal(text.getAttribute('name'), null);
+    assert.equal(select.children[0].textContent, 'Default');
+});

@@ -203,6 +203,34 @@ def test_queue_job_accepts_backend_and_model():
     assert saved["backend"] == "grok"
     assert saved["model"] == "xai/grok-4"
     assert saved["xai_api_key"] == "xai-test-secret-key"
+    _method, _path, quick = resolve(
+        "opencode_queue_job",
+        {"kind": "quick", "prompt": "edit", "repo": "demo"},
+    )
+    assert quick["kind"] == "quick"
+    assert "model" not in quick
+    _method, _path, routed = resolve(
+        "opencode_save_settings",
+        {
+            "model_quick": "",
+            "small_model": "ollama/lifedash-coder#low",
+            "auto_router_plugin": "opencode-auto-model",
+            "agent_models": {"plan": "router/auto", "explore": ""},
+            "auto_router_tiers": {"simple": "ollama/lifedash-coder", "reasoning": "auto-router/default"},
+        },
+    )
+    assert routed["model_quick"] == ""
+    assert routed["small_model"] == "ollama/lifedash-coder#low"
+    assert routed["auto_router_plugin"] == "opencode-auto-model"
+    assert routed["agent_models"]["plan"] == "router/auto"
+    assert routed["agent_models"]["explore"] == ""
+    assert routed["auto_router_tiers"]["reasoning"] == "auto-router/default"
+    with pytest.raises(ValueError):
+        resolve("opencode_save_settings", {"auto_router_plugin": "other"})
+    with pytest.raises(ValueError):
+        resolve("opencode_save_settings", {"model_code": "ollama/bad;rm"})
+    with pytest.raises(ValueError):
+        resolve("opencode_save_settings", {"agent_models": {"title": "ollama/lifedash-coder"}})
     text = next(row["description"] for row in AGENT_TOOLS if row["name"] == "agents_status")
     assert "Claude Code" in text
     assert "Grok CLI" in text

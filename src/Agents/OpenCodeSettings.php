@@ -55,8 +55,12 @@ final class OpenCodeSettings
         $found = $this->discover();
         $stored = self::merge($this->read(), $input, null, $found);
         (new SystemSettingsRepository($this->db))->setJson(self::KEY, $stored, $userId);
+        $view = self::present($stored, $found, null, true);
+        $sync = OpenCodeConfigSync::apply($view);
+        $view['config_notice'] = $sync['notice'];
+        $view['config_synced'] = $sync['synced'];
 
-        return self::present($stored, $found, null, true);
+        return $view;
     }
 
     /**
@@ -64,7 +68,12 @@ final class OpenCodeSettings
      */
     public function view(): array
     {
-        return self::present($this->read(), $this->discover(), null, true);
+        $view = self::present($this->read(), $this->discover(), null, true);
+        $sync = OpenCodeConfigSync::status();
+        $view['config_notice'] = $sync['notice'];
+        $view['config_synced'] = $sync['synced'];
+
+        return $view;
     }
 
     public function serverPassword(): string
@@ -96,6 +105,10 @@ final class OpenCodeSettings
             'grok_binary'       => $view['grok_binary'],
             'anthropic_api_key' => (string) ($stored['anthropic_api_key'] ?? ''),
             'xai_api_key'       => (string) ($stored['xai_api_key'] ?? ''),
+            'model_code'        => $view['model_code'],
+            'model_review'      => $view['model_review'],
+            'model_preflight'   => $view['model_preflight'],
+            'model_quick'       => $view['model_quick'],
         ];
     }
 
@@ -147,6 +160,16 @@ final class OpenCodeSettings
         }
         $claudeModel = self::optionalModel('claude', 'claude_model', $stored, $input);
         $grokModel = self::optionalModel('grok', 'grok_model', $stored, $input);
+        $modelCode = self::optionalModel('opencode', 'model_code', $stored, $input);
+        $modelReview = self::optionalModel('opencode', 'model_review', $stored, $input);
+        $modelPreflight = self::optionalModel('opencode', 'model_preflight', $stored, $input);
+        $modelQuick = self::optionalModel('opencode', 'model_quick', $stored, $input);
+        $smallModel = self::optionalModel('opencode', 'small_model', $stored, $input);
+        $agentModels = self::modelMap('agent_models', 'agent_', OpenCodeConfigSync::ROLES, $stored, $input);
+        $plugin = self::routerPlugin($stored, $input);
+        $decider = self::optionalModel('opencode', 'auto_router_decider', $stored, $input);
+        $fallback = self::optionalModel('opencode', 'auto_router_fallback', $stored, $input);
+        $tiers = self::modelMap('auto_router_tiers', 'tier_', OpenCodeConfigSync::TIERS, $stored, $input);
         $claudeBinary = self::optionalBinary('claude', $stored, $input);
         $grokBinary = self::optionalBinary('grok', $stored, $input);
         $anthropic = self::optionalSecret('anthropic_api_key', $stored, $input);
@@ -207,6 +230,16 @@ final class OpenCodeSettings
             'grok_binary'       => $grokBinary,
             'anthropic_api_key' => $anthropic,
             'xai_api_key'       => $xai,
+            'model_code'        => $modelCode,
+            'model_review'      => $modelReview,
+            'model_preflight'   => $modelPreflight,
+            'model_quick'       => $modelQuick,
+            'small_model'       => $smallModel,
+            'agent_models'      => $agentModels,
+            'auto_router_plugin' => $plugin,
+            'auto_router_decider' => $decider,
+            'auto_router_fallback' => $fallback,
+            'auto_router_tiers' => $tiers,
         ];
     }
 
@@ -441,7 +474,7 @@ final class OpenCodeSettings
                 'additional_repos' => $manual,
             ];
 
-        return [
+        $view = [
             'binary'                 => (string) ($merged['binary'] ?? Command::OPENCODE),
             'model'                  => (string) ($merged['model'] ?? 'ollama/lifedash-coder'),
             'port'                   => $port,
@@ -463,7 +496,21 @@ final class OpenCodeSettings
             'grok_binary'            => (string) ($merged['grok_binary'] ?? ''),
             'anthropic_api_key_hint' => SecretMask::hint((string) ($stored['anthropic_api_key'] ?? '')),
             'xai_api_key_hint'       => SecretMask::hint((string) ($stored['xai_api_key'] ?? '')),
+            'model_code'             => (string) ($merged['model_code'] ?? ''),
+            'model_review'           => (string) ($merged['model_review'] ?? ''),
+            'model_preflight'        => (string) ($merged['model_preflight'] ?? ''),
+            'model_quick'            => (string) ($merged['model_quick'] ?? ''),
+            'small_model'            => (string) ($merged['small_model'] ?? ''),
+            'agent_models'           => self::filledMap($merged['agent_models'] ?? [], OpenCodeConfigSync::ROLES),
+            'auto_router_plugin'     => (string) ($merged['auto_router_plugin'] ?? 'none'),
+            'auto_router_decider'    => (string) ($merged['auto_router_decider'] ?? ''),
+            'auto_router_fallback'   => (string) ($merged['auto_router_fallback'] ?? ''),
+            'auto_router_tiers'      => self::filledMap($merged['auto_router_tiers'] ?? [], OpenCodeConfigSync::TIERS),
+            'router_model'           => OpenCodeConfigSync::virtualModel((string) ($merged['auto_router_plugin'] ?? 'none')),
         ];
+        $view['routing_preview'] = OpenCodeConfigSync::preview($view);
+
+        return $view;
     }
 
     /**
@@ -642,6 +689,85 @@ final class OpenCodeSettings
         }
 
         return null;
+    }
+
+    /**
+     * @param array<string, mixed> $stored
+     * @param array<string, mixed> $input
+     */
+    private static function routerPlugin(array $stored, array $input): string
+    {
+        $plugin = array_key_exists('auto_router_plugin', $input)
+            ? trim((string) $input['auto_router_plugin'])
+            : (string) ($stored['auto_router_plugin'] ?? 'none');
+        if ($plugin === '') {
+            $plugin = 'none';
+        }
+        if (!in_array($plugin, ['none', 'opencode-auto-model', 'opencode-auto-router'], true)) {
+            throw ValidationException::withFields([
+                'auto_router_plugin' => 'Choose none, opencode-auto-model, or opencode-auto-router.',
+            ]);
+        }
+
+        return $plugin;
+    }
+
+    /**
+     * @param list<string> $keys
+     * @param array<string, mixed> $stored
+     * @param array<string, mixed> $input
+     * @return array<string, string>
+     */
+    private static function modelMap(string $group, string $prefix, array $keys, array $stored, array $input): array
+    {
+        $nested = $input[$group] ?? null;
+        if ($nested !== null && !is_array($nested)) {
+            throw ValidationException::withFields([$group => 'That value must be a map of model ids.']);
+        }
+        if (is_array($nested)) {
+            foreach (array_keys($nested) as $key) {
+                if (!in_array((string) $key, $keys, true)) {
+                    throw ValidationException::withFields([$group => 'That model slot is not recognized.']);
+                }
+            }
+        }
+        $current = is_array($stored[$group] ?? null) ? $stored[$group] : [];
+        $out = [];
+        foreach ($keys as $key) {
+            $flat = $prefix . $key;
+            if (array_key_exists($flat, $input)) {
+                $model = trim((string) $input[$flat]);
+            } elseif (is_array($nested) && array_key_exists($key, $nested)) {
+                $model = trim((string) $nested[$key]);
+            } else {
+                $model = trim((string) ($current[$key] ?? ''));
+            }
+            if ($model === '') {
+                continue;
+            }
+            self::rejectRemote($model, $flat);
+            if (!CliWorker::modelOk('opencode', $model)) {
+                throw ValidationException::withFields([$flat => 'That model name is not allowed.']);
+            }
+            $out[$key] = $model;
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param list<string> $keys
+     * @return array<string, string>
+     */
+    private static function filledMap(mixed $stored, array $keys): array
+    {
+        $current = is_array($stored) ? $stored : [];
+        $out = [];
+        foreach ($keys as $key) {
+            $out[$key] = trim((string) ($current[$key] ?? ''));
+        }
+
+        return $out;
     }
 
     private static function rejectRemote(string $value, string $field): void

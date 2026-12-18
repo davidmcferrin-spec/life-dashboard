@@ -458,18 +458,44 @@ const OpenCodeModelField = (function () {
         return groups;
     }
 
-    function plan(saved, payload) {
-        const groups = groupsOf(payload);
+    function listed(groups) {
         const models = [];
-        groups.forEach((group) => group.models.forEach((model) => models.push(model)));
-        const reachable = !!(payload && payload.reachable && models.length);
-        if (!reachable) {
-            const detail = payload && typeof payload.detail === 'string' && payload.detail
-                ? payload.detail
-                : 'OpenCode is not answering on 127.0.0.1:4096.';
+        groups.forEach((group) => group.models.forEach((model) => {
+            if (models.indexOf(model) === -1) models.push(model);
+        }));
+        return models;
+    }
+
+    function withExtras(groups, extras) {
+        const extra = [];
+        (extras || []).forEach((model) => {
+            if (typeof model === 'string' && model && extra.indexOf(model) === -1) extra.push(model);
+        });
+        const rest = [];
+        groups.forEach((group) => {
+            const models = group.models.filter((model) => extra.indexOf(model) === -1);
+            if (models.length) rest.push({ provider: group.provider, models: models });
+        });
+        if (!extra.length) return rest;
+        return [{ provider: 'routing', models: extra }].concat(rest);
+    }
+
+    function plan(saved, payload, extras, optional) {
+        const live = groupsOf(payload);
+        const groups = withExtras(live, extras);
+        const models = listed(groups);
+        const liveModels = listed(live);
+        const serverUp = !!(payload && payload.reachable && liveModels.length);
+        const detail = payload && typeof payload.detail === 'string' && payload.detail
+            ? payload.detail
+            : 'OpenCode is not answering on 127.0.0.1:4096.';
+        if (!serverUp && models.length === 0) {
             return { mode: 'fallback', reason: 'unreachable', groups: groups, note: detail };
         }
-        if (models.indexOf(saved) === -1) {
+        if (!serverUp && models.indexOf(saved) === -1 && !(optional && saved === '')) {
+            return { mode: 'fallback', reason: 'unreachable', groups: groups, note: detail };
+        }
+        if (saved !== '' && models.indexOf(saved) === -1) {
             return {
                 mode: 'fallback',
                 reason: 'missing',
@@ -481,12 +507,20 @@ const OpenCodeModelField = (function () {
             mode: 'select',
             reason: 'listed',
             groups: groups,
-            note: 'Models from the OpenCode server on 127.0.0.1:4096.',
+            note: serverUp
+                ? 'Models from the OpenCode server on 127.0.0.1:4096.'
+                : detail,
         };
     }
 
-    function fill(select, groups) {
+    function fill(select, groups, optional) {
         select.replaceChildren();
+        if (optional) {
+            const blank = document.createElement('option');
+            blank.value = '';
+            blank.textContent = 'Default';
+            select.appendChild(blank);
+        }
         groups.forEach((group) => {
             const optgroup = document.createElement('optgroup');
             optgroup.label = group.provider;
@@ -505,28 +539,46 @@ const OpenCodeModelField = (function () {
         node.classList.toggle('hidden', !visible);
     }
 
-    function apply(field, payload) {
+    function fieldName(field) {
+        return field.getAttribute('data-model-name') || 'model';
+    }
+
+    function fieldOptional(field) {
+        return field.getAttribute('data-model-optional') === '1';
+    }
+
+    function routerModels(root) {
+        const plugin = root.querySelector ? root.querySelector('[data-opencode-router-plugin]') : null;
+        const value = plugin ? plugin.value : 'none';
+        if (value === 'opencode-auto-model') return ['router/auto'];
+        if (value === 'opencode-auto-router') return ['auto-router/default'];
+        return [];
+    }
+
+    function apply(field, payload, extras) {
         const select = field.querySelector('[data-opencode-model-select]');
         const text = field.querySelector('[data-opencode-model-text]');
         const note = field.querySelector('[data-opencode-models-note]');
+        const name = fieldName(field);
+        const optional = fieldOptional(field);
         const saved = text.value;
-        const next = plan(saved, payload);
+        const next = plan(saved, payload, extras, optional);
         if (next.mode === 'select') {
-            fill(select, next.groups);
+            fill(select, next.groups, optional);
             select.value = saved;
-            select.setAttribute('name', 'model');
-            select.required = true;
+            select.setAttribute('name', name);
+            select.required = !optional;
             text.removeAttribute('name');
             text.required = false;
             show(select, true);
             show(text, false);
         } else {
-            if (next.reason === 'missing') fill(select, next.groups);
+            if (next.reason === 'missing' || (next.groups && next.groups.length)) fill(select, next.groups, optional);
             select.removeAttribute('name');
             select.required = false;
-            text.setAttribute('name', 'model');
-            text.required = true;
-            show(select, next.reason === 'missing');
+            text.setAttribute('name', name);
+            text.required = !optional && saved !== '';
+            show(select, next.reason === 'missing' || (next.reason === 'unreachable' && next.groups && next.groups.length > 0));
             show(text, true);
         }
         if (note) note.textContent = next.note;
@@ -534,26 +586,44 @@ const OpenCodeModelField = (function () {
     }
 
     function bind(field, load) {
-        const button = field.querySelector('[data-opencode-models-refresh]');
-        const select = field.querySelector('[data-opencode-model-select]');
-        const text = field.querySelector('[data-opencode-model-text]');
-        if (!button || !select || !text) return;
-        if (typeof select.addEventListener !== 'function' || typeof button.addEventListener !== 'function') return;
-        select.addEventListener('change', () => {
-            if (text.getAttribute('name') === 'model' && select.value) text.value = select.value;
+        const root = field.closest && typeof field.closest === 'function' ? (field.closest('form') || field) : field;
+        const button = root.querySelector ? root.querySelector('[data-opencode-models-refresh]') : null;
+        const fields = root.querySelectorAll ? Array.from(root.querySelectorAll('[data-opencode-model-field]')) : [field];
+        if (!button || typeof button.addEventListener !== 'function') return;
+        let last = { reachable: false, providers: [], detail: 'OpenCode is not answering on 127.0.0.1:4096.' };
+        function paint() {
+            const extras = routerModels(root);
+            fields.forEach((item) => {
+                const select = item.querySelector('[data-opencode-model-select]');
+                if (!select || typeof select.addEventListener !== 'function') return;
+                apply(item, last, extras);
+            });
+        }
+        fields.forEach((item) => {
+            const select = item.querySelector('[data-opencode-model-select]');
+            const text = item.querySelector('[data-opencode-model-text]');
+            if (!select || !text || typeof select.addEventListener !== 'function') return;
+            select.addEventListener('change', () => {
+                if (text.getAttribute('name') === fieldName(item) && select.value) text.value = select.value;
+            });
         });
+        const plugin = root.querySelector('[data-opencode-router-plugin]');
+        if (plugin && typeof plugin.addEventListener === 'function') {
+            plugin.addEventListener('change', paint);
+        }
         async function refresh() {
             button.disabled = true;
             try {
-                apply(field, await load());
+                last = await load();
             } catch (err) {
-                apply(field, {
+                last = {
                     reachable: false,
                     providers: [],
                     detail: (err && err.message) || 'OpenCode is not answering on 127.0.0.1:4096.',
-                });
+                };
             } finally {
                 button.disabled = false;
+                paint();
             }
         }
         button.addEventListener('click', (event) => {
