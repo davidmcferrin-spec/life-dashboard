@@ -85,6 +85,7 @@ $shellItems = [
 if ((int) ($user['is_admin'] ?? 0) === 1) {
     $shellItems[] = ['Hermes', '/hermes', 'message-square'];
     $shellItems[] = ['Agents', '/agents', 'bot'];
+    $shellItems[] = ['Repos', '/repos', 'git-compare'];
 }
 
 $shellIcon = static function (string $name): void {

@@ -254,6 +254,11 @@ final class ApiTokenService
                     'scopes' => 'Only an admin can grant fs:read or fs:write.',
                 ]);
             }
+            if ($scope === 'repos:read' || $scope === 'repos:write') {
+                throw ValidationException::withFields([
+                    'scopes' => 'Only an admin can grant repos:read or repos:write.',
+                ]);
+            }
         }
     }
 

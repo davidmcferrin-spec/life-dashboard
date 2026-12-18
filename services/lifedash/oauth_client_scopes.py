@@ -10,7 +10,7 @@ EXPLICIT = ("system:read", "system:deploy")
 BULK = ("pages:bulk",)
 CORE = ("metrics", "widgets", "life", "pages", "money", "invest", "search")
 # Same rule as PHP Scope::PRIVILEGED. "*" does not include these.
-PRIVILEGED = ("agents", "fs")
+PRIVILEGED = ("agents", "fs", "repos")
 
 
 class RefreshDenied(Exception):

@@ -1,0 +1,684 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dashboard\Tests\Unit;
+
+use Dashboard\Api\V1\ApiRunner;
+use Dashboard\Api\V1\ReposApi;
+use Dashboard\Api\V1\Scope;
+use Dashboard\Auth\ApiTokenService;
+use Dashboard\Auth\Auth;
+use Dashboard\Auth\OAuthRules;
+use Dashboard\Auth\OAuthService;
+use Dashboard\Auth\OAuthStore;
+use Dashboard\Audit\AuditLog;
+use Dashboard\Config;
+use Dashboard\DB\Database;
+use Dashboard\Mcp\FilesystemSettings;
+use Dashboard\Repos\DevRepos;
+use Dashboard\Repos\GitHubSettings;
+use Dashboard\Repos\GitProcess;
+use Dashboard\Router\Router;
+use Dashboard\Support\CapturedResponse;
+use Dashboard\Support\ValidationException;
+use Dashboard\Tracking\Services;
+use PHPUnit\Framework\TestCase;
+
+final class ReposTest extends TestCase
+{
+    private string $base = '';
+
+    protected function tearDown(): void
+    {
+        if ($this->base !== '' && is_dir($this->base)) {
+            $this->wipe($this->base);
+        }
+        Config::overlay('APP_SECRET', null);
+    }
+
+    public function testScopesStayExplicitAndNonAdminsCannotReceiveThem(): void
+    {
+        self::assertSame('repos:read', Scope::forPath('/api/v1/repos', false));
+        self::assertSame('repos:write', Scope::forPath('/api/v1/repos/demo/push', true));
+        self::assertSame('repos:read', Scope::forPath('/api/v1/repos/settings', false));
+        self::assertSame('widgets:read', Scope::forPath('/api/v1/widgets/repos-note', false));
+        self::assertFalse(Scope::allows(['*'], 'repos:read'));
+        self::assertFalse(Scope::allows(['*'], 'repos:write'));
+        self::assertFalse(Scope::allows(Scope::normalize(['read']), 'repos:read'));
+        self::assertFalse(Scope::allows(Scope::normalize(['write']), 'repos:write'));
+        self::assertTrue(Scope::allows(['repos:write'], 'repos:read'));
+        self::assertFalse(Scope::allows(['repos:read'], 'repos:write'));
+        self::assertNotContains('repos:read', Scope::normalize(['*']));
+        self::assertContains('repos', Scope::AUDIT_ENTITIES);
+        self::assertSame(['repos'], Scope::auditEntityAllow(['repos:read'], 'repos'));
+        self::assertNotContains('repos:read', OAuthRules::known(false));
+        self::assertNotContains('repos:write', OAuthRules::known(false));
+        self::assertContains('repos:read', OAuthRules::known(true));
+        self::assertSame(
+            ['pages:read'],
+            OAuthRules::withoutAdminOnly(['pages:read', 'repos:read', 'repos:write', 'system:deploy'], false)
+        );
+        self::assertContains('repos:write', OAuthRules::withoutAdminOnly(['repos:write'], true));
+        ApiTokenService::assertAssignable(['repos:read', 'repos:write'], true);
+        try {
+            ApiTokenService::assertAssignable(['repos:read'], false);
+            self::fail('A non-admin granted repos:read.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('admin', $e->getMessage());
+        }
+        try {
+            OAuthRules::grantScopes(['repos:read'], ['repos:read'], ['repos:read'], false);
+            self::fail('A non-admin consented to repos:read.');
+        } catch (\Dashboard\Auth\OAuthException $e) {
+            self::assertSame('invalid_scope', $e->error);
+        }
+    }
+
+    public function testNonAdminSessionBearerAndOauthAreForbidden(): void
+    {
+        $db = new RepoMemoryDatabase();
+        $services = Services::fromDatabase($db);
+        $audit = new AuditLog($db);
+        $cases = [
+            'session' => [new RepoMemberAuth($db), null, null],
+            'bearer' => [new Auth($db), null, 'Bearer ld_memberrepotoken'],
+            'oauth' => [new Auth($db), new OAuthService(new RepoOAuthStore()), 'Bearer ldoa_memberrepotoken'],
+        ];
+        foreach ($cases as $label => [$auth, $oauth, $header]) {
+            $runner = new ApiRunner($auth, new ApiTokenService($db), $audit, $oauth);
+            $api = new ReposApi($runner, $services, new DevRepos($this->scratch(), new GitHubSettings($db), new GitProcess()));
+            $router = new Router();
+            $api->register($router);
+            $_SERVER['REQUEST_METHOD'] = 'GET';
+            $_SERVER['REQUEST_URI'] = '/api/v1/repos';
+            if ($header === null) {
+                unset($_SERVER['HTTP_AUTHORIZATION']);
+            } else {
+                $_SERVER['HTTP_AUTHORIZATION'] = $header;
+            }
+            $capture = getenv('LIFEDASH_TEST_CAPTURE');
+            putenv('LIFEDASH_TEST_CAPTURE=1');
+            try {
+                $router->dispatch();
+                self::fail($label . ' reached the repo list.');
+            } catch (CapturedResponse $response) {
+                self::assertSame(403, $response->status, $label);
+                self::assertIsArray($response->payload);
+                self::assertStringContainsString('admin', (string) $response->payload['error'], $label);
+            } finally {
+                if ($capture === false) {
+                    putenv('LIFEDASH_TEST_CAPTURE');
+                } else {
+                    putenv('LIFEDASH_TEST_CAPTURE=' . $capture);
+                }
+            }
+        }
+    }
+
+    public function testNamesSymlinksAndAncestorDriftAreRefused(): void
+    {
+        $root = $this->scratch();
+        $real = $root . '/real';
+        mkdir($real);
+        $outside = $root . '/outside';
+        mkdir($outside);
+        symlink($real, $root . '/link');
+        $db = new RepoMemoryDatabase();
+        $repos = new DevRepos($root . '/link', new GitHubSettings($db), new GitProcess());
+        try {
+            $repos->list();
+            self::fail('A symlinked base was accepted.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('symlink', $e->getMessage());
+        }
+        mkdir($root . '/link/nested');
+        $drifted = new DevRepos($root . '/link/nested', new GitHubSettings($db), new GitProcess());
+        try {
+            $drifted->list();
+            self::fail('An ancestor symlink was accepted.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('leaves', $e->getMessage());
+        }
+
+        mkdir($real . '/srv');
+        $base = $real . '/srv/dev';
+        mkdir($base);
+        symlink($outside, $base . '/jump');
+        $live = new DevRepos($base, new GitHubSettings($db), new GitProcess());
+        try {
+            $live->status('jump');
+            self::fail('A symlinked repository was accepted.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('symlink', $e->getMessage());
+        }
+        foreach (['.', '..', '../etc', '-demo', 'a/b', "bad\0"] as $name) {
+            try {
+                DevRepos::dirName($name);
+                self::fail('Accepted directory name ' . $name);
+            } catch (ValidationException) {
+                self::assertTrue(true);
+            }
+        }
+        try {
+            DevRepos::branchName('-feature');
+            self::fail('A leading hyphen branch was accepted.');
+        } catch (ValidationException) {
+            self::assertTrue(true);
+        }
+    }
+
+    public function testDirtyPullEnvCommitAndProtectedPush(): void
+    {
+        if (!is_executable('/usr/bin/git')) {
+            self::markTestSkipped('git is not installed.');
+        }
+        $root = $this->scratch();
+        $base = $root . '/srv/dev';
+        mkdir($base, 0777, true);
+        $repo = $base . '/demo';
+        $this->git(['init', '-b', 'main', $repo]);
+        $this->git(['-C', $repo, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '--allow-empty', '-m', 'init']);
+        file_put_contents($repo . '/README.md', "hello\n");
+        $this->git(['-C', $repo, 'add', 'README.md']);
+        $this->git(['-C', $repo, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-m', 'readme']);
+        file_put_contents($repo . '/README.md', "dirty\n");
+
+        $pulled = false;
+        $git = new GitProcess(function (string $cwd, array $args, ?string $token) use (&$pulled): ?array {
+            if (in_array('pull', $args, true) || in_array('push', $args, true)) {
+                $pulled = true;
+                throw new \RuntimeException('git ' . implode(' ', $args));
+            }
+
+            return null;
+        });
+        $db = new RepoMemoryDatabase();
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $settings = new GitHubSettings($db);
+        $settings->save(['token' => 'ghp_unitTestTokenValue1234567890', 'owners' => ['davidmcferrin-spec']], 1);
+        $repos = new DevRepos($base, $settings, $git);
+        try {
+            $repos->pull('demo');
+            self::fail('A dirty tree was pulled.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('dirty', $e->getMessage());
+        }
+        self::assertFalse($pulled);
+
+        file_put_contents($repo . '/.env', "TOKEN=1\n");
+        file_put_contents($repo . '/.env.local', "TOKEN=2\n");
+        file_put_contents($repo . '/notes.env', "TOKEN=3\n");
+        foreach (['.env', '.env.local', 'notes.env'] as $blocked) {
+            try {
+                $repos->commit('demo', 'do not save secrets', [$blocked]);
+                self::fail($blocked . ' was committed.');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('blocked', $e->getMessage());
+            }
+        }
+        $log = $this->gitOut(['-C', $repo, 'log', '--oneline']);
+        self::assertStringNotContainsString('do not save secrets', $log);
+        $fifo = $repo . '/pipe.fifo';
+        if (!posix_mkfifo($fifo, 0600)) {
+            self::fail('Could not create a fifo.');
+        }
+        try {
+            $repos->commit('demo', 'do not read a pipe', ['pipe.fifo']);
+            self::fail('A fifo was committed.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('regular file', $e->getMessage());
+        }
+
+        $this->git(['-C', $repo, 'checkout', '--', 'README.md']);
+        try {
+            $repos->push('demo', true, false, '');
+            self::fail('main was pushed.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('main', $e->getMessage());
+        }
+        $this->git(['-C', $repo, 'checkout', '-b', 'master']);
+        try {
+            $repos->push('demo', true, false, '');
+            self::fail('master was pushed.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('master', $e->getMessage());
+        }
+        $this->git(['-C', $repo, 'checkout', 'main']);
+        try {
+            $repos->push('demo', false, false, '');
+            self::fail('Push ran without confirm.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('confirm', $e->getMessage());
+        }
+        $repos->createBranch('demo', 'feature');
+        try {
+            $repos->push('demo', true, true, '');
+            self::fail('A force push was accepted.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('Force', $e->getMessage());
+        }
+        try {
+            $repos->push('demo', true, false, '+feature');
+            self::fail('A plus refspec was accepted.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('Force', $e->getMessage());
+        }
+        self::assertFalse($pulled);
+
+        $seen = [];
+        $recording = new GitProcess(function (string $cwd, array $args, ?string $token) use (&$seen): ?array {
+            if (!in_array('push', $args, true)) {
+                return null;
+            }
+            $seen = ['args' => $args, 'token' => $token];
+
+            return ['code' => 0, 'out' => '', 'err' => '', 'truncated' => false];
+        });
+        $this->git(['-C', $repo, 'remote', 'add', 'origin', 'https://github.com/davidmcferrin-spec/demo.git']);
+        $pushing = new DevRepos($base, $settings, $recording);
+        $result = $pushing->push('demo', true, false, '');
+        self::assertSame('feature', $result['branch']);
+        self::assertNotContains('--force', $seen['args']);
+        self::assertNotContains('--force-with-lease', $seen['args']);
+        self::assertNotContains('ghp_unitTestTokenValue1234567890', $seen['args']);
+        self::assertSame('ghp_unitTestTokenValue1234567890', $seen['token']);
+        self::assertContains('HEAD:refs/heads/feature', $seen['args']);
+    }
+
+    public function testTokenIsRedactedAndNeverStoredInGitConfig(): void
+    {
+        $token = 'ghp_unitTestTokenValue1234567890';
+        $dirty = 'https://x-access-token:' . $token . '@github.com/davidmcferrin-spec/demo.git';
+        $clean = GitProcess::sanitizeRemote($dirty);
+        self::assertSame('https://github.com/davidmcferrin-spec/demo.git', $clean);
+        self::assertStringNotContainsString($token, GitProcess::redact('remote ' . $dirty . ' failed', $token));
+        $audit = ApiRunner::reposAudit([
+            'name' => 'demo',
+            'remote' => $dirty,
+            'diff' => 'token ' . $token,
+            'token' => $token,
+            'action' => 'status',
+        ]);
+        $encoded = json_encode($audit, JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString($token, $encoded);
+        self::assertStringNotContainsString('diff', $encoded);
+        self::assertSame('repos', $audit['entity']);
+
+        if (!is_executable('/usr/bin/git')) {
+            self::markTestSkipped('git is not installed.');
+        }
+        $root = $this->scratch();
+        $base = $root . '/srv/dev';
+        mkdir($base, 0777, true);
+        $repo = $base . '/demo';
+        $this->git(['init', '-b', 'main', $repo]);
+        $this->git(['-C', $repo, 'remote', 'add', 'origin', $dirty]);
+        $db = new RepoMemoryDatabase();
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $settings = new GitHubSettings($db);
+        $settings->save(['token' => $token], 1);
+        $view = $settings->view();
+        self::assertTrue($view['token_set']);
+        self::assertStringNotContainsString($token, json_encode($view, JSON_THROW_ON_ERROR));
+        self::assertArrayNotHasKey($token, $db->rows);
+        $stored = implode("\n", $db->rows);
+        self::assertStringNotContainsString($token, $stored);
+
+        $status = (new DevRepos($base, $settings, new GitProcess()))->status('demo');
+        self::assertSame('https://github.com/davidmcferrin-spec/demo.git', $status['remote']);
+        $config = (string) file_get_contents($repo . '/.git/config');
+        self::assertStringNotContainsString($token, $config);
+        self::assertStringNotContainsString('x-access-token', $config);
+    }
+
+    public function testCloneUsesAskpassAndCanJoinTheFilesystemAllowlist(): void
+    {
+        $root = $this->scratch();
+        $base = $root . '/srv/dev';
+        mkdir($base, 0777, true);
+        $bin = $root . '/git';
+        file_put_contents($bin, <<<'PHP'
+#!/usr/bin/env php
+<?php
+$argvList = $argv;
+$token = getenv('LIFEDASH_GIT_TOKEN') ?: '';
+$blob = json_encode($argvList);
+$line = json_encode([
+    'leaked' => $token !== '' && str_contains((string) $blob, $token),
+    'has_env' => $token !== '',
+    'askpass' => getenv('GIT_ASKPASS') ?: '',
+    'argv' => $argvList,
+]) . "\n";
+file_put_contents(__DIR__ . '/spy.json', $line, FILE_APPEND);
+if (in_array('clone', $argvList, true)) {
+    $dest = $argvList[count($argvList) - 1];
+    $url = $argvList[count($argvList) - 2];
+    if (is_dir($dest) || !mkdir($dest, 0777, true) || !mkdir($dest . '/.git', 0777, true)) {
+        exit(2);
+    }
+    file_put_contents($dest . '/.git/config', "[remote \"origin\"]\n\turl = {$url}\n");
+    exit(0);
+}
+if (in_array('set-url', $argvList, true)) {
+    $url = $argvList[count($argvList) - 1];
+    file_put_contents(getcwd() . '/.git/config', "[remote \"origin\"]\n\turl = {$url}\n");
+    exit(0);
+}
+exit(0);
+PHP);
+        chmod($bin, 0755);
+        $db = new RepoMemoryDatabase();
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $token = 'ghp_cloneTestTokenValue1234567890';
+        $settings = new GitHubSettings($db);
+        $settings->save(['token' => $token, 'owners' => ['davidmcferrin-spec']], 1);
+        $git = new GitProcess(null, $bin);
+        $files = new FilesystemSettings($db);
+        $repos = new DevRepos($base, $settings, $git, $files, [$base . '/'], 7);
+        try {
+            $repos->clone('other-owner', 'demo', '', false);
+            self::fail('An owner outside the allowlist was cloned.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('allowlist', $e->getMessage());
+        }
+        $cloned = $repos->clone('davidmcferrin-spec', 'demo', '', true);
+        self::assertSame('demo', $cloned['name']);
+        self::assertTrue($cloned['allowlisted']);
+        $config = (string) file_get_contents($base . '/demo/.git/config');
+        self::assertStringNotContainsString($token, $config);
+        self::assertStringContainsString('https://github.com/davidmcferrin-spec/demo.git', $config);
+        $spy = (string) file_get_contents($root . '/spy.json');
+        self::assertStringNotContainsString($token, $spy);
+        self::assertStringContainsString('"leaked":false', $spy);
+        self::assertStringContainsString('"has_env":true', $spy);
+        self::assertStringContainsString('git-askpass', $spy);
+        $roots = $files->roots();
+        self::assertSame('demo', $roots[0]['name']);
+        self::assertSame($base . '/demo', $roots[0]['path']);
+    }
+
+    public function testPoolAllowsTheRepoDirectoryAndGit(): void
+    {
+        $pool = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/php/lifedash-pool.conf');
+        $basedir = '';
+        foreach (explode("\n", $pool) as $line) {
+            if (preg_match('/^php_admin_value\[open_basedir\]\s*=\s*(.*)$/', $line, $match) === 1) {
+                $basedir = trim($match[1]);
+            }
+        }
+        $entries = explode(':', $basedir);
+        self::assertContains('/srv/dev', $entries);
+        self::assertContains('/usr/bin', $entries);
+        self::assertContains('/tmp', $entries);
+        self::assertContains('/srv/lifedash/app', $entries);
+        self::assertContains('/dev/null', $entries);
+        $dropin = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/systemd/php-fpm-lifedash.conf');
+        self::assertStringNotContainsString('ReadWritePaths=', $dropin);
+        self::assertTrue(is_executable(dirname(__DIR__, 2) . '/scripts/git-askpass'));
+    }
+
+    private function scratch(): string
+    {
+        $this->base = sys_get_temp_dir() . '/ld-repos-' . bin2hex(random_bytes(4));
+        mkdir($this->base, 0777, true);
+
+        return $this->base;
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    private function git(array $args): void
+    {
+        $code = $this->gitCode($args, $out, $err);
+        if ($code !== 0) {
+            self::fail(trim($err . "\n" . $out));
+        }
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    private function gitOut(array $args): string
+    {
+        $this->gitCode($args, $out, $err);
+        return $out;
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    private function gitCode(array $args, ?string &$out, ?string &$err): int
+    {
+        $proc = proc_open(array_merge(['/usr/bin/git'], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $out = is_resource($proc) ? (string) stream_get_contents($pipes[1]) : '';
+        $err = is_resource($proc) ? (string) stream_get_contents($pipes[2]) : '';
+        if (!is_resource($proc)) {
+            return 127;
+        }
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+
+        return proc_close($proc);
+    }
+
+    private function wipe(string $dir): void
+    {
+        if (is_link($dir) || !is_dir($dir)) {
+            @unlink($dir);
+            return;
+        }
+        $items = scandir($dir);
+        if (!is_array($items)) {
+            return;
+        }
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $this->wipe($dir . '/' . $item);
+        }
+        @rmdir($dir);
+    }
+}
+
+final class RepoMemberAuth extends Auth
+{
+    public function __construct(Database $db)
+    {
+        parent::__construct($db);
+    }
+
+    public function requireApiUser(): array
+    {
+        return [
+            'id' => 9,
+            'username' => 'member',
+            'email' => 'member@example.com',
+            'is_admin' => 0,
+        ];
+    }
+}
+
+final class RepoMemoryDatabase extends Database
+{
+    public function __construct()
+    {
+    }
+
+    /** @var array<string, string> */
+    public array $rows = [];
+
+    public int $admin = 0;
+
+    public function fetchOne(string $sql, array $params = []): ?array
+    {
+        if (str_contains($sql, 'api_tokens')) {
+            return [
+                'id' => 4,
+                'user_id' => 9,
+                'name' => 'member',
+                'scopes' => 'repos:read',
+                'revoked_at' => null,
+                'expires_at' => null,
+            ];
+        }
+        $key = (string) ($params[0] ?? '');
+        if (str_contains($sql, 'system_settings') && isset($this->rows[$key])) {
+            if (str_contains($sql, 'value_encrypted')) {
+                return ['value_encrypted' => $this->rows[$key]];
+            }
+
+            return ['id' => 1];
+        }
+
+        return null;
+    }
+
+    public function fetchScalar(string $sql, array $params = []): mixed
+    {
+        if (str_contains($sql, 'is_admin')) {
+            return $this->admin;
+        }
+
+        return null;
+    }
+
+    public function execute(string $sql, array $params = []): int
+    {
+        $sql = ltrim($sql);
+        if (str_starts_with($sql, 'INSERT') && str_contains($sql, 'system_settings')) {
+            $this->rows[(string) $params[0]] = (string) $params[1];
+
+            return 1;
+        }
+        if (str_starts_with($sql, 'UPDATE') && str_contains($sql, 'system_settings')) {
+            $this->rows[(string) $params[2]] = (string) $params[0];
+
+            return 1;
+        }
+
+        return 1;
+    }
+
+    public function fetchAll(string $sql, array $params = []): array
+    {
+        return [];
+    }
+}
+
+final class RepoOAuthStore implements OAuthStore
+{
+    public function insertClient(array $client): int
+    {
+        return 1;
+    }
+
+    public function findClient(string $publicId): ?array
+    {
+        return null;
+    }
+
+    public function bindClient(int $id, int $userId, array $granted, int $now): void
+    {
+    }
+
+    public function touchClient(int $id, int $now, ?string $transport = null): void
+    {
+    }
+
+    public function revokeClient(int $id, int $userId, int $now): bool
+    {
+        return false;
+    }
+
+    public function findClientById(int $id): ?array
+    {
+        return null;
+    }
+
+    public function saveClient(int $id, int $userId, string $name, array $allowed): bool
+    {
+        return false;
+    }
+
+    public function liveTokenScopes(int $clientId): array
+    {
+        return [];
+    }
+
+    public function setTokenScopes(int $id, array $scopes): void
+    {
+    }
+
+    public function listClients(int $userId): array
+    {
+        return [];
+    }
+
+    public function insertCode(array $code): void
+    {
+    }
+
+    public function takeCode(string $codeHash, int $now): ?array
+    {
+        return null;
+    }
+
+    public function insertToken(array $token): int
+    {
+        return 1;
+    }
+
+    public function findAccess(string $tokenHash): ?array
+    {
+        if (!hash_equals(hash('sha256', 'ldoa_memberrepotoken'), $tokenHash)) {
+            return null;
+        }
+
+        return [
+            'id' => 8,
+            'user_id' => 9,
+            'scopes' => ['repos:read'],
+            'client_name' => 'oauth-member',
+            'client_row_id' => 3,
+            'revoked_at' => null,
+            'client_revoked_at' => null,
+            'access_expires_at' => time() + 3600,
+            'refresh_expires_at' => time() + 3600,
+            'allowed_scopes' => null,
+        ];
+    }
+
+    public function findRefresh(string $refreshHash): ?array
+    {
+        return null;
+    }
+
+    public function findPreviousRefresh(string $refreshHash): ?array
+    {
+        return null;
+    }
+
+    public function rotateToken(int $id, string $accessHash, string $refreshHash, string $previousHash, array $scopes, int $accessExp, int $refreshExp, int $now): void
+    {
+    }
+
+    public function revokeToken(int $id, int $now): void
+    {
+    }
+
+    public function revokeTokensForClient(int $clientId, int $now): void
+    {
+    }
+
+    public function touchToken(int $id, int $now): void
+    {
+    }
+
+    public function allowRate(string $bucket, int $limit, int $windowSeconds, int $now): bool
+    {
+        return true;
+    }
+}

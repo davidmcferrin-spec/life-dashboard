@@ -162,6 +162,26 @@ final class OAuthRules
     }
 
     /**
+     * system scopes and repos scopes are not offered to a non-admin consent screen.
+     *
+     * @param list<string> $scopes
+     * @return list<string>
+     */
+    public static function withoutAdminOnly(array $scopes, bool $admin): array
+    {
+        if ($admin) {
+            return array_values($scopes);
+        }
+
+        return array_values(array_filter(
+            $scopes,
+            static fn (string $scope): bool => !in_array($scope, Scope::EXPLICIT, true)
+                && $scope !== 'repos:read'
+                && $scope !== 'repos:write'
+        ));
+    }
+
+    /**
      * Null means the client has not been edited.
      *
      * @param list<string> $tokenScopes
@@ -240,6 +260,9 @@ final class OAuthRules
         $out[] = 'spotify:playback';
         $out[] = Scope::BULK;
         foreach (array_merge(Scope::HOMELAB, Scope::GUARDED, Scope::PRIVILEGED) as $area) {
+            if (!$admin && $area === 'repos') {
+                continue;
+            }
             $out[] = $area . ':read';
             $out[] = $area . ':write';
         }
