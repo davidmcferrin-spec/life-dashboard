@@ -185,6 +185,9 @@ lifedash_opencode_conf_cidrs() {
                 value=${value%\'}
                 value=${value#\"}
                 value=${value%\"}
+                # printf %q writes a space as backslash-space. Drop those
+                # escapes so two CIDRs stay two CIDRs.
+                value=${value//\\/}
                 for c in $value; do
                     [[ -n $c ]] && printf '%s\n' "$c"
                 done
@@ -262,23 +265,69 @@ lifedash_opencode_ufw_ensure() {
     fi
 }
 
-# Restart a running unit after its file changes. try-restart runs ExecStartPre,
-# so an empty OPENCODE_SERVER_PASSWORD still refuses to start.
+# Stamp written before lifedash_install_runtime_units overwrites the unit.
+# The later ensure process is separate, so a shell variable would not survive.
+lifedash_opencode_restart_stamp() {
+    printf '%s\n' "${OPENCODE_SERVE_RESTART_STAMP:-/var/lib/lifedash/opencode-serve.unit-changed}"
+}
+
+# Call before the installed unit is replaced. cmp in the later ensure sees
+# matching files once this copy has landed.
+lifedash_opencode_mark_unit_change() {
+    local src=$1 dest=$2 stamp
+    [[ -f $src && -f $dest ]] || return 0
+    cmp -s "$src" "$dest" && return 0
+    stamp=$(lifedash_opencode_restart_stamp)
+    mkdir -p "$(dirname "$stamp")"
+    : > "$stamp"
+}
+
+# The running process, or a test stand-in. NUL separators become spaces.
+lifedash_opencode_serve_cmdline() {
+    local pid
+    if [[ -n ${OPENCODE_SERVE_CMDLINE_FILE:-} ]]; then
+        [[ -r ${OPENCODE_SERVE_CMDLINE_FILE} ]] || return 1
+        tr '\0' ' ' < "${OPENCODE_SERVE_CMDLINE_FILE}"
+        return 0
+    fi
+    pid=$(systemctl show -p MainPID --value opencode-serve.service 2>/dev/null || true)
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
+    [[ -r /proc/$pid/cmdline ]] || return 1
+    tr '\0' ' ' < "/proc/$pid/cmdline"
+}
+
+# Restart a running unit when the file changed, including when an earlier
+# step in this deploy already copied it. try-restart runs ExecStartPre, so
+# an empty OPENCODE_SERVER_PASSWORD still refuses to start. A stopped unit
+# is left stopped.
 lifedash_opencode_serve_refresh() {
-    local changed=$1
+    local changed=$1 reload="" stamp restart=0 cmd
+    stamp=$(lifedash_opencode_restart_stamp)
+    # Read this before daemon-reload. The reload clears the flag.
+    reload=$(systemctl show -p NeedDaemonReload --value opencode-serve.service 2>/dev/null || true)
     systemctl daemon-reload
-    if [[ $changed -eq 1 ]] && systemctl is-active --quiet opencode-serve.service; then
-        if systemctl try-restart opencode-serve.service; then
-            echo "opencode serve: unit updated, restarted on 0.0.0.0:4096"
-            return 0
-        fi
-        echo "opencode serve: unit updated, restart refused by the password guard" >&2
-        return 1
+    if [[ $changed -eq 1 || $reload == yes || -f $stamp ]]; then
+        restart=1
     fi
     if systemctl is-active --quiet opencode-serve.service; then
+        if [[ $restart -eq 0 ]]; then
+            if cmd=$(lifedash_opencode_serve_cmdline); then
+                [[ $cmd == *'--hostname 0.0.0.0'* ]] || restart=1
+            fi
+        fi
+        if [[ $restart -eq 1 ]]; then
+            rm -f "$stamp"
+            if systemctl try-restart opencode-serve.service; then
+                echo "opencode serve: unit updated, restarted on 0.0.0.0:4096"
+                return 0
+            fi
+            echo "opencode serve: unit updated, restart refused by the password guard" >&2
+            return 1
+        fi
         echo "opencode serve: unit unchanged, left running on 0.0.0.0:4096"
         return 0
     fi
+    rm -f "$stamp"
     echo "opencode serve: unit installed, left stopped"
 }
 
@@ -299,6 +348,8 @@ lifedash_opencode_serve_password_ready() {
 # does not write opencode-serve.env. The unit is reloaded and left stopped, so
 # a missing password cannot fail deploy. Pass a prefix as the second argument
 # to install under a temp root without systemctl (shell tests).
+# OPENCODE_SERVE_FORCE_REFRESH=1 still reloads a prefixed install, so a test
+# can run the copy-then-ensure order without root.
 lifedash_opencode_review_install() {
     local app=$1
     local dest=${2:-}
@@ -353,7 +404,7 @@ lifedash_opencode_review_install() {
     fi
     install -m 0644 "$app/deploy/systemd/opencode-serve.service" "$unit_path"
 
-    if [[ $live -eq 1 ]]; then
+    if [[ $live -eq 1 || -n ${OPENCODE_SERVE_FORCE_REFRESH:-} ]]; then
         lifedash_opencode_serve_refresh "$changed"
         if ! lifedash_opencode_serve_password_ready "$etc/opencode-serve.env"; then
             echo "opencode serve: set OPENCODE_SERVER_PASSWORD in $etc/opencode-serve.env; the unit stays stopped"

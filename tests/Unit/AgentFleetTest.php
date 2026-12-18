@@ -444,7 +444,7 @@ final class AgentFleetTest extends TestCase
         $jobs->get(9, $queued['id']);
     }
 
-    public function testSettingsStayLocalAndMaskThePassword(): void
+    public function testSettingsListenOnTheLanAndMaskThePassword(): void
     {
         $stored = OpenCodeSettings::merge([], [
             'binary'      => Command::OPENCODE,
@@ -458,8 +458,10 @@ final class AgentFleetTest extends TestCase
         self::assertSame(Command::OPENCODE, $view['binary']);
         self::assertSame('ollama/lifedash-coder', $view['model']);
         self::assertSame(1, $view['concurrency']);
-        self::assertSame('local', $view['access']);
-        self::assertSame('127.0.0.1', $view['bind']);
+        self::assertSame('lan', $stored['access']);
+        self::assertSame('0.0.0.0', $stored['bind']);
+        self::assertSame('lan', $view['access']);
+        self::assertSame('0.0.0.0', $view['bind']);
         self::assertFalse($view['cloudflare']);
         self::assertSame('none', $view['relay']);
         self::assertSame('orse', $view['password_hint']);
@@ -604,6 +606,7 @@ final class AgentFleetTest extends TestCase
         self::assertSame('1.19.5', $status['opencode']['version']);
         self::assertSame('ollama/lifedash-coder', $status['opencode']['model']);
         self::assertSame('http://127.0.0.1:4096', $status['opencode']['server']['url']);
+        self::assertSame('lan', $status['opencode']['access']);
         self::assertFalse($status['opencode']['cloudflare']);
         self::assertSame('none', $status['opencode']['relay']);
         self::assertSame(['lifedash-coder'], $status['ollama']['models']);

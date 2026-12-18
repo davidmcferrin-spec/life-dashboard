@@ -93,7 +93,7 @@ require __DIR__ . '/_shell-top.php';
                 <?php $hint = (string) ($opencode['password_hint'] ?? ''); ?>
                 <form method="POST" action="/settings/agents/opencode" class="mt-3 space-y-3" autocomplete="off">
                     <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
-                    <input type="hidden" name="access" value="local">
+                    <input type="hidden" name="access" value="<?= e((string) $opencode['access']) ?>">
                     <label class="block ld-field">
                         <span>Binary</span>
                         <input class="input w-full" name="binary" required maxlength="180" spellcheck="false" value="<?= e((string) $opencode['binary']) ?>">

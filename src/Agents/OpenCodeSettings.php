@@ -92,10 +92,13 @@ final class OpenCodeSettings
                 ]);
             }
         }
-        if (array_key_exists('access', $input) && (string) $input['access'] !== 'local') {
-            throw ValidationException::withFields([
-                'access' => 'OpenCode listens on the LAN at port 4096 with basic auth. OpenTunnel and Cloudflare are not used.',
-            ]);
+        if (array_key_exists('access', $input)) {
+            $access = (string) $input['access'];
+            if ($access !== 'lan' && $access !== 'local') {
+                throw ValidationException::withFields([
+                    'access' => 'OpenCode listens on the LAN at port 4096 with basic auth. OpenTunnel and Cloudflare are not used.',
+                ]);
+            }
         }
         $binary = array_key_exists('binary', $input) ? trim((string) $input['binary']) : (string) ($stored['binary'] ?? '');
         if ($binary === '') {
@@ -159,8 +162,8 @@ final class OpenCodeSettings
             'concurrency' => $cap,
             'password'    => $password,
             'repos'       => $repos,
-            'access'      => 'local',
-            'bind'        => '127.0.0.1',
+            'access'      => 'lan',
+            'bind'        => '0.0.0.0',
         ];
     }
 
@@ -270,8 +273,8 @@ final class OpenCodeSettings
             'model'         => (string) ($merged['model'] ?? 'ollama/lifedash-coder'),
             'port'          => $port,
             'concurrency'   => (int) ($merged['concurrency'] ?? self::DEFAULT_CONCURRENCY),
-            'access'        => 'local',
-            'bind'          => '127.0.0.1',
+            'access'        => 'lan',
+            'bind'          => '0.0.0.0',
             'relay'         => 'none',
             'cloudflare'    => false,
             'password_hint' => SecretMask::hint((string) ($stored['password'] ?? '')),

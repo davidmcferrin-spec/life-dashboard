@@ -59,7 +59,7 @@ final class FleetStatus
                     'url'       => 'http://127.0.0.1:' . $port,
                     'detail'    => (string) ($server['detail'] ?? ''),
                 ],
-                'access'     => 'local',
+                'access'     => 'lan',
                 'relay'      => 'none',
                 'cloudflare' => false,
                 'detail'     => (string) ($this->config['detail'] ?? OpenCodeSettings::present([])['detail']),
