@@ -200,7 +200,7 @@ final class Command
             return $path;
         }
 
-        throw new \RuntimeException('Could not start the OpenCode worker.');
+        throw new \RuntimeException('Missing CLI PHP binary.');
     }
 
     /**
@@ -346,21 +346,38 @@ final class Command
      * Fork a CLI worker and return as soon as it has a process group.
      * The request must not wait for OpenCode.
      *
+     * The callables are test seams. Production leaves them null: no shell,
+     * the worker basename stays fixed, and the child is still a new session.
+     *
+     * @param null|callable(): (string|false) $pidFile
+     * @param null|callable(list<string>): mixed $open
+     * @param null|callable(int): (array{cmdline: string, start: int}|null) $read
+     * @param null|callable(int, int): bool $signal
      * @return array{pid: int, pgid: int, proc_start: int}
      */
-    public static function detach(int $userId, int $jobId, ?string $worker = null): array
-    {
+    public static function detach(
+        int $userId,
+        int $jobId,
+        ?string $worker = null,
+        ?callable $pidFile = null,
+        ?callable $open = null,
+        ?callable $read = null,
+        ?callable $signal = null,
+    ): array {
         if ($userId < 1 || $jobId < 1) {
-            throw new \RuntimeException('Could not start the OpenCode worker.');
+            throw new \RuntimeException('Invalid OpenCode worker request.');
         }
         $php = self::cliBinary();
         $worker ??= ROOT_DIR . '/scripts/opencode-worker.php';
-        if (basename($worker) !== 'opencode-worker.php' || str_contains($worker, "\0") || !is_file($worker)) {
-            throw new \RuntimeException('Could not start the OpenCode worker.');
+        if (str_contains($worker, "\0") || basename($worker) !== 'opencode-worker.php') {
+            throw new \RuntimeException('OpenCode worker script is not allowed.');
         }
-        $pidFile = tempnam(sys_get_temp_dir(), 'ldoc');
-        if ($pidFile === false) {
-            throw new \RuntimeException('Could not start the OpenCode worker.');
+        if (!is_file($worker)) {
+            throw new \RuntimeException('Missing OpenCode worker script.');
+        }
+        $pidPath = $pidFile !== null ? $pidFile() : tempnam(sys_get_temp_dir(), 'ldoc');
+        if (!is_string($pidPath) || $pidPath === '') {
+            throw new \RuntimeException('Could not create the OpenCode worker PID file.');
         }
         // php -r parses the next argument as code. A <?php opener is a syntax error.
         $launcher = <<<'PHP'
@@ -380,42 +397,51 @@ file_put_contents($file, $pid . ' ' . $pgid);
 pcntl_exec($php, [$script, $user, $job]);
 exit(127);
 PHP;
-        $proc = proc_open(
-            [$php, '-r', $launcher, $pidFile, $php, $worker, (string) $userId, (string) $jobId],
-            [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
-            $pipes
-        );
+        $command = [$php, '-r', $launcher, $pidPath, $php, $worker, (string) $userId, (string) $jobId];
+        if ($open !== null) {
+            $proc = $open($command);
+        } else {
+            $proc = proc_open(
+                $command,
+                [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+                $pipes
+            );
+        }
         if (!is_resource($proc)) {
-            @unlink($pidFile);
-            throw new \RuntimeException('Could not start the OpenCode worker.');
+            @unlink($pidPath);
+            throw new \RuntimeException('Could not launch the OpenCode worker process.');
         }
         proc_close($proc);
         $found = null;
         $deadline = microtime(true) + 0.4;
         while (microtime(true) < $deadline) {
-            $raw = @file_get_contents($pidFile);
+            $raw = @file_get_contents($pidPath);
             if (is_string($raw) && preg_match('/^(\d+)\s+(\d+)/', $raw, $match) === 1) {
                 $found = ['pid' => (int) $match[1], 'pgid' => (int) $match[2], 'proc_start' => 0];
                 break;
             }
             usleep(20000);
         }
-        @unlink($pidFile);
+        @unlink($pidPath);
         if ($found === null || $found['pid'] <= 1 || $found['pgid'] <= 1) {
-            throw new \RuntimeException('Could not start the OpenCode worker.');
+            throw new \RuntimeException('OpenCode worker did not report a PID.');
         }
+        $read ??= self::readProc(...);
         $startDeadline = microtime(true) + 1.0;
         while (microtime(true) < $startDeadline) {
-            $info = self::readProc($found['pid']);
-            if ($info !== null) {
-                $found['proc_start'] = $info['start'];
-                break;
+            $info = $read($found['pid']);
+            if (is_array($info)) {
+                $found['proc_start'] = (int) ($info['start'] ?? 0);
+                if ($found['proc_start'] >= 1) {
+                    break;
+                }
             }
             usleep(20000);
         }
         if ($found['proc_start'] < 1) {
-            self::signalGroup($found['pgid'], 9);
-            throw new \RuntimeException('Could not start the OpenCode worker.');
+            $signal ??= self::signalGroup(...);
+            $signal($found['pgid'], 9);
+            throw new \RuntimeException('Could not read the OpenCode worker /proc start time.');
         }
 
         return $found;
