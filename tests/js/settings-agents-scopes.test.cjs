@@ -145,6 +145,15 @@ test('create, edit, and oauth client forms keep agents scopes', async () => {
     const editForm = scopeForm('agent-edit');
     const oauthForm = scopeForm('oauth-edit');
     nodes['agent-create'] = createForm;
+    const accessSelect = checkable({ value: 'all' });
+    accessSelect.value = 'all';
+    createForm.elements.access = accessSelect;
+    const resetCreate = createForm.reset;
+    createForm.reset = () => {
+        resetCreate();
+        accessSelect.value = 'all';
+        createForm.boxes.explicit.forEach((item) => { item.disabled = false; });
+    };
     nodes['agent-edit'] = editForm;
     nodes['oauth-edit'] = oauthForm;
     const editModal = element('agent-edit-modal');
@@ -366,6 +375,155 @@ test('create, edit, and oauth client forms keep agents scopes', async () => {
     assert.equal(posts.at(-1).body.scopes.includes('health:read'), true);
     assert.equal(posts.at(-1).body.scopes.includes('*'), false);
     assert.equal(posts.at(-1).body.scopes.includes('read'), false);
+
+    accessSelect.value = 'todos';
+    accessSelect.fire('change');
+    const createdHealth = box(createForm.boxes, 'health:read');
+    createdHealth.checked = true;
+    createdHealth.fire('change');
+    createForm.fields = { name: 'Narrow', access: 'todos' };
+    await createForm.listeners.submit({ preventDefault() {}, target: createForm });
+    assert.equal(posts.at(-1).body.scopes.includes('health:read'), true);
+    assert.equal(posts.at(-1).body.scopes.includes('todos:read'), true);
+    accessSelect.value = 'reddit';
+    accessSelect.fire('change');
+    assert.equal(box(createForm.boxes, 'health:read').checked, false);
+    assert.equal(box(createForm.boxes, 'health:read').dataset.explicit, '0');
+    createForm.fields = { name: 'Next', access: 'reddit' };
+    await createForm.listeners.submit({ preventDefault() {}, target: createForm });
+    assert.equal(JSON.stringify(posts.at(-1).body.scopes), JSON.stringify(['reddit:read', 'reddit:write']));
+});
+
+test('stored read only drops implied health:read when narrowed on edit and oauth', async () => {
+    const posts = [];
+    const nodes = {};
+    const get = (id) => {
+        if (!nodes[id]) nodes[id] = element(id);
+        return nodes[id];
+    };
+    const editForm = scopeForm('agent-edit');
+    const oauthForm = scopeForm('oauth-edit');
+    nodes['agent-create'] = scopeForm('agent-create');
+    nodes['agent-edit'] = editForm;
+    nodes['oauth-edit'] = oauthForm;
+    const editModal = element('agent-edit-modal');
+    const oauthModal = element('oauth-edit-modal');
+    editModal.querySelectorAll = (selector) => selectBoxes(selector, editForm.boxes);
+    oauthModal.querySelectorAll = (selector) => selectBoxes(selector, oauthForm.boxes);
+    nodes['agent-edit-modal'] = editModal;
+    nodes['oauth-edit-modal'] = oauthModal;
+    nodes['oauth-clients'] = element('oauth-clients');
+    const core = require(path.join(root, 'public/assets/js/settings-agents.js')).CORE;
+    const readScopes = core.map((area) => area + ':read').concat(['health:read']);
+    const tokenRoot = element('agent-tokens');
+    tokenRoot.dataset = {
+        admin: '1',
+        areas: JSON.stringify(core),
+        core: JSON.stringify(core),
+        homelab: JSON.stringify(['sonarr']),
+        guarded: JSON.stringify(['health', 'strava']),
+        privileged: JSON.stringify(['agents']),
+    };
+    nodes['agent-tokens'] = tokenRoot;
+    const sandbox = {
+        Promise,
+        console,
+        document: {
+            body: { classList: classList() },
+            getElementById: get,
+            addEventListener(type, fn) {
+                get('document').listeners[type] = fn;
+            },
+        },
+        window: {},
+        FormData: class {
+            constructor(form) { this.form = form; }
+            get(name) { return Object.prototype.hasOwnProperty.call(this.form.fields, name) ? this.form.fields[name] : null; }
+        },
+        navigator: { clipboard: { writeText: async () => {} } },
+        setTimeout,
+        location: { assign() {} },
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    sandbox.window.LD = {
+        api: {
+            get: async (url) => {
+                if (url === '/tokens') {
+                    return {
+                        tokens: [{
+                            id: 7,
+                            name: 'Read',
+                            prefix: 'ld_read',
+                            revoked: false,
+                            scopes: readScopes,
+                            expires_at: null,
+                            last_transport: null,
+                        }],
+                    };
+                }
+                if (url === '/audit') return { events: [] };
+                if (url === '/agent-prompt') return { prompt: '' };
+                return {};
+            },
+            post: async (url, body) => {
+                posts.push({ url, body });
+                if (url === '/tokens') return { token: { token: 'ld_created' } };
+                return { token: { scopes: body.scopes } };
+            },
+        },
+        esc: (value) => String(value),
+    };
+    sandbox.window.DashboardEmpty = { html: () => '' };
+    vm.runInNewContext(script, sandbox);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    function chooseTodos(form) {
+        const todos = form.boxes.access.find((item) => item.value === 'todos');
+        todos.checked = true;
+        todos.fire('change');
+    }
+
+    tokenRoot.listeners.click({
+        target: {
+            closest(selector) {
+                return selector === '[data-edit]' ? { dataset: { edit: '7' } } : null;
+            },
+        },
+    });
+    assert.equal(editForm.boxes.access.find((item) => item.value === 'read').checked, true);
+    assert.equal(box(editForm.boxes, 'health:read').checked, true);
+    assert.equal(box(editForm.boxes, 'health:read').dataset.explicit, '0');
+    chooseTodos(editForm);
+    assert.equal(editForm.boxes.access.find((item) => item.value === 'read').checked, false);
+    assert.equal(box(editForm.boxes, 'health:read').checked, false);
+    editForm.elements.name.value = 'Read';
+    await editForm.listeners.submit({ preventDefault() {}, target: editForm });
+    assert.equal(JSON.stringify(posts.at(-1).body.scopes), JSON.stringify(['todos:read', 'todos:write']));
+
+    nodes['oauth-clients'].listeners.click({
+        target: {
+            closest(selector) {
+                if (selector !== '[data-oauth-edit]') return null;
+                return {
+                    dataset: {
+                        oauthEdit: '4',
+                        oauthName: 'Claude',
+                        oauthLimited: '1',
+                        oauthScopes: JSON.stringify(readScopes),
+                    },
+                };
+            },
+        },
+    });
+    assert.equal(oauthForm.boxes.access.find((item) => item.value === 'read').checked, true);
+    assert.equal(box(oauthForm.boxes, 'health:read').checked, true);
+    assert.equal(box(oauthForm.boxes, 'health:read').dataset.explicit, '0');
+    chooseTodos(oauthForm);
+    assert.equal(box(oauthForm.boxes, 'health:read').checked, false);
+    oauthForm.elements.name.value = 'Claude';
+    await oauthForm.listeners.submit({ preventDefault() {}, target: oauthForm });
+    assert.equal(JSON.stringify(posts.at(-1).body.scopes), JSON.stringify(['todos:read', 'todos:write']));
 });
 
 test('broad presets keep health:read indicated and a narrow health:read token stays narrow', () => {

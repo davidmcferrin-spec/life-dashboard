@@ -1,6 +1,7 @@
 <?php
 /**
- * These scopes are explicit. Read and write does not check them.
+ * Homelab, vault bulk, Strava, and local agents are explicit.
+ * health:read is included in Read and write and Read only.
  */
 ?>
 <fieldset class="homelab-scopes">

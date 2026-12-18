@@ -104,7 +104,9 @@ const AgentScopes = (function () {
         const box = healthReadBox(form);
         if (!box) return;
         const list = listOf(scopes);
-        box.dataset.explicit = list.indexOf('health:read') !== -1 ? '1' : '0';
+        const without = list.filter((scope) => scope !== 'health:read');
+        // normalize(['read']) stores health:read beside the expanded reads. That is not a separate choice.
+        box.dataset.explicit = list.indexOf('health:read') !== -1 && !healthReadGranted(without, core) ? '1' : '0';
         reflectHealthRead(form);
         if (!box.checked && healthReadGranted(list, core)) {
             box.checked = true;
@@ -344,6 +346,8 @@ if (typeof document !== 'undefined') {
                 throw new Error('The server did not return a token.');
             }
             form.reset();
+            const createdHealth = form.querySelector('input[name="guarded_scope"][value="health:read"]');
+            if (createdHealth) createdHealth.dataset.explicit = '0';
             AgentScopes.reflectHealthRead(form);
             openTokenModal(token);
             await load();
