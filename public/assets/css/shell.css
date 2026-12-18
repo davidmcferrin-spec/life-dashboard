@@ -1934,3 +1934,54 @@ html[data-theme="dark"] .settings-shell {
     }
 }
 
+.fs-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.fs-row {
+    align-items: end;
+    display: grid;
+    gap: 0.6rem 0.75rem;
+    grid-template-columns: minmax(7.5rem, 0.8fr) minmax(12rem, 1.6fr) minmax(9rem, 0.75fr) auto;
+}
+
+.fs-row-status {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
+.fs-actions {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.fs-actions .btn {
+    align-items: center;
+    display: inline-flex;
+}
+
+.fs-count {
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+}
+
+.fs-row .ld-icon-btn svg {
+    display: block;
+    height: 16px;
+    width: 16px;
+}
+
+@media (max-width: 720px) {
+    .fs-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .fs-row [data-fs-remove] {
+        justify-self: start;
+    }
+}
+

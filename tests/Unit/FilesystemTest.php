@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Tests\Unit;
 
 use Dashboard\Api\V1\ApiRunner;
+use Dashboard\Config;
 use Dashboard\Api\V1\FilesystemApi;
 use Dashboard\Api\V1\Scope;
 use Dashboard\Auth\ApiTokenService;
@@ -515,6 +516,120 @@ final class FilesystemTest extends TestCase
         ], [$this->base . '/srv/']);
 
         return [$fs, $dev, $docs, $devx, $outside];
+    }
+
+    public function testSaveKeepsSeveralDirectoriesThenDropsOne(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        try {
+            $settings = new FilesystemSettings(new MemorySettingsDatabase());
+            $probe = static fn (string $path): array => ['link' => false, 'dir' => true, 'real' => $path];
+            $first = $settings->save([
+                'roots' => [
+                    ['name' => 'app', 'path' => '/srv/dev/app', 'write' => '1'],
+                    ['name' => 'notes', 'path' => '/srv/dev/notes', 'write' => '0'],
+                    ['name' => '', 'path' => ''],
+                ],
+            ], 3, null, $probe);
+            self::assertSame(['app', 'notes'], array_column($first['roots'], 'name'));
+            self::assertTrue($first['roots'][0]['write']);
+            self::assertFalse($first['roots'][1]['write']);
+
+            $second = $settings->save([
+                'roots' => [
+                    ['name' => 'notes', 'path' => '/srv/dev/notes', 'write' => '0'],
+                ],
+            ], 3, null, $probe);
+            self::assertSame(['notes'], array_column($second['roots'], 'name'));
+            self::assertSame('/srv/dev/notes', $settings->roots()[0]['path']);
+            self::assertCount(1, $settings->roots());
+        } finally {
+            Config::overlay('APP_SECRET', null);
+        }
+    }
+
+    public function testFilesystemFormRendersEverySavedRowAndOneBlank(): void
+    {
+        $open = $this->renderAgents([
+            ['name' => 'app', 'path' => '/srv/dev/app', 'write' => true, 'exists' => true, 'readable' => true, 'writable' => true, 'open_basedir' => true],
+            ['name' => 'notes', 'path' => '/srv/dev/notes', 'write' => false, 'exists' => false, 'readable' => false, 'writable' => false, 'open_basedir' => false],
+        ]);
+        self::assertStringContainsString('id="filesystem-form"', $open);
+        self::assertStringContainsString('data-fs-max="20"', $open);
+        self::assertStringContainsString('Add directory</button>', $open);
+        self::assertStringContainsString('class="lucide lucide-plus"', $open);
+        self::assertStringContainsString('class="lucide lucide-trash-2"', $open);
+        self::assertStringContainsString('aria-label="Remove directory"', $open);
+        self::assertStringContainsString('3 / 20', $open);
+        self::assertStringContainsString('value="app"', $open);
+        self::assertStringContainsString('value="/srv/dev/notes"', $open);
+        self::assertStringContainsString('>Read and write</option>', $open);
+        self::assertStringContainsString('Writable by lifedash', $open);
+        self::assertStringContainsString('Missing', $open);
+        self::assertSame(9, substr_count($open, 'name="roots['));
+        self::assertSame(1, substr_count($open, '<template'));
+        self::assertDoesNotMatchRegularExpression('/<button[^>]*data-fs-add[^>]*\sdisabled/', $open);
+        self::assertStringNotContainsString('onclick=', $open);
+
+        $fullRoots = [];
+        for ($i = 0; $i < 20; $i++) {
+            $fullRoots[] = [
+                'name' => 'dir' . $i,
+                'path' => '/srv/dev/dir' . $i,
+                'write' => false,
+                'exists' => true,
+                'readable' => true,
+                'writable' => false,
+                'open_basedir' => true,
+            ];
+        }
+        $full = $this->renderAgents($fullRoots);
+        self::assertStringContainsString('20 / 20', $full);
+        self::assertMatchesRegularExpression('/<button[^>]*data-fs-add[^>]*\sdisabled/', $full);
+        self::assertSame(60, substr_count($full, 'name="roots['));
+        self::assertSame(21, substr_count($full, 'data-fs-row>'));
+
+        $guest = $this->renderAgents([], 0);
+        self::assertStringNotContainsString('data-fs-add', $guest);
+        self::assertStringNotContainsString('action="/settings/agents/filesystem"', $guest);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $roots
+     */
+    private function renderAgents(array $roots, int $admin = 1): string
+    {
+        $runner = sys_get_temp_dir() . '/fs-form-' . bin2hex(random_bytes(4)) . '.php';
+        $root = ROOT_DIR;
+        $viewPath = VIEWS_DIR . '/settings/agents.php';
+        $filesystem = var_export(['roots' => $roots], true);
+        $code = <<<PHP
+<?php
+declare(strict_types=1);
+require '{$root}/tests/bootstrap.php';
+if (!function_exists('csrfToken')) {
+    function csrfToken(): string
+    {
+        return 'test-csrf';
+    }
+}
+\$_SERVER['REQUEST_URI'] = '/settings/agents';
+\$user = ['username' => 'dm', 'is_admin' => {$admin}];
+\$themePref = 'dark';
+\$starfieldPref = false;
+\$clockFormat = '12h';
+\$filesystem = {$filesystem};
+require '{$viewPath}';
+PHP;
+        file_put_contents($runner, $code);
+        $output = [];
+        $status = 0;
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($runner) . ' 2>&1', $output, $status);
+        @unlink($runner);
+        $html = implode("\n", $output);
+        self::assertSame(0, $status, $html);
+
+        return $html;
     }
 
     private function rejects(callable $fn): void
