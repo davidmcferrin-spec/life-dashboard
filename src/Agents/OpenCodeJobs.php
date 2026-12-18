@@ -43,6 +43,7 @@ final class OpenCodeJobs
      * @param null|callable(string): string $resolve
      * @param null|callable(array<string, mixed>): array{record: array<string, mixed>, summary: string, diff: string}|null $preflight
      * @param null|callable(int, int, int): bool $identity
+     * @param null|callable(string, array<string, mixed>): bool $ready
      */
     public function __construct(
         private readonly AgentLedger $ledger,
@@ -54,6 +55,7 @@ final class OpenCodeJobs
         private readonly mixed $resolve = null,
         private readonly mixed $preflight = null,
         private readonly mixed $identity = null,
+        private readonly mixed $ready = null,
     ) {}
 
     /**
@@ -90,14 +92,37 @@ final class OpenCodeJobs
             throw ValidationException::withFields(['title' => 'Use a shorter title.']);
         }
         $cfg = $this->runtime();
+        $backend = array_key_exists('backend', $input) ? trim((string) $input['backend']) : (string) ($cfg['backend'] ?? 'opencode');
+        if (!in_array($backend, CliWorker::BACKENDS, true)) {
+            throw ValidationException::withFields(['backend' => 'Choose OpenCode, Claude Code, or Grok CLI.']);
+        }
+        if ($backend !== 'opencode' && $kind !== 'code') {
+            throw ValidationException::withFields(['backend' => 'Review and preflight stay on OpenCode.']);
+        }
+        $model = array_key_exists('model', $input) ? trim((string) $input['model']) : '';
+        if ($model === '') {
+            $model = match ($backend) {
+                'claude' => (string) ($cfg['claude_model'] ?? ''),
+                'grok' => (string) ($cfg['grok_model'] ?? ''),
+                default => (string) ($cfg['model'] ?? 'ollama/lifedash-coder'),
+            };
+        }
+        if ($backend === 'opencode' && $model === '') {
+            $model = 'ollama/lifedash-coder';
+        }
+        if ($model !== '' && !CliWorker::modelOk($backend, $model)) {
+            throw ValidationException::withFields(['model' => 'That model name is not allowed.']);
+        }
+        $this->assertReady($backend, $cfg);
         $repo = $this->repo($cfg, (string) ($input['repo'] ?? ''));
         $row = $this->ledger->insertJob($userId, [
             'kind'     => $kind,
             'title'    => $title,
             'prompt'   => $prompt,
             'status'   => 'pending_approval',
-            'model'    => $cfg['model'],
-            'provider' => 'ollama',
+            'model'    => $model,
+            'provider' => CliWorker::providerOf($backend, $model),
+            'backend'  => $backend,
             'repo'     => $repo['name'],
             'work_dir' => $repo['path'],
         ]);
@@ -113,7 +138,8 @@ final class OpenCodeJobs
         if ($confirm !== true) {
             throw ValidationException::withFields(['confirm' => 'Set confirm to true to run this job.']);
         }
-        $this->require($userId, $id);
+        $job = $this->require($userId, $id);
+        $this->assertReady((string) ($job['backend'] ?? 'opencode'), $this->runtime());
         $moved = $this->ledger->transition($userId, $id, ['pending_approval'], [
             'status'      => 'queued',
             'approved_at' => gmdate('Y-m-d H:i:s'),
@@ -237,11 +263,29 @@ final class OpenCodeJobs
     }
 
     /**
-     * @param array{binary: string, model: string, port: int, concurrency: int, password: string} $cfg
-     * @return array{binary: string, args: list<string>, env: array<string, string>, timeout: int, repo: string, dir: string, state_dir: string}
+     * @param array{binary: string, model: string, port: int, concurrency?: int, password?: string, backend?: string} $cfg
+     * @return array{binary: string, args: list<string>, env: array<string, string>, timeout: int, repo: string, dir: string, state_dir: string, cwd: string}
      */
     public static function command(string $kind, array $cfg, string $dir, string $prompt): array
     {
+        $backend = (string) ($cfg['backend'] ?? 'opencode');
+        if ($backend === 'claude' || $backend === 'grok') {
+            if ($kind !== 'code') {
+                throw ValidationException::withFields(['backend' => 'Review and preflight stay on OpenCode.']);
+            }
+            $cli = CliWorker::command($backend, $cfg, $dir, $prompt);
+
+            return [
+                'binary'    => $cli['binary'],
+                'args'      => $cli['args'],
+                'env'       => $cli['env'],
+                'timeout'   => self::TIMEOUT,
+                'repo'      => basename($dir),
+                'dir'       => $dir,
+                'state_dir' => self::PREFLIGHT_STATE,
+                'cwd'       => $cli['cwd'],
+            ];
+        }
         $model = (string) $cfg['model'];
         $port = (int) $cfg['port'];
         $binary = (string) $cfg['binary'];
@@ -264,6 +308,7 @@ final class OpenCodeJobs
                 'repo'      => basename($dir),
                 'dir'       => $dir,
                 'state_dir' => self::PREFLIGHT_STATE,
+                'cwd'       => '',
             ];
         }
         if ($kind === 'review') {
@@ -292,6 +337,7 @@ final class OpenCodeJobs
                 'repo'      => basename($dir),
                 'dir'       => $dir,
                 'state_dir' => self::PREFLIGHT_STATE,
+                'cwd'       => '',
             ];
         }
         $env = [];
@@ -322,6 +368,7 @@ final class OpenCodeJobs
             'repo'      => basename($dir),
             'dir'       => $dir,
             'state_dir' => self::PREFLIGHT_STATE,
+            'cwd'       => '',
         ];
     }
 
@@ -423,10 +470,10 @@ final class OpenCodeJobs
      */
     private function finish(int $userId, array $job, array $cfg, array $result, int $elapsed, ?array $workspace = null, string $workDir = ''): void
     {
-        $secret = (string) ($cfg['password'] ?? '');
-        $out = self::redact((string) ($result['out'] ?? ''), $secret);
-        $err = self::redact((string) ($result['err'] ?? ''), $secret);
-        $parsed = OpenCodeOutput::parse($out);
+        $secrets = $this->secrets($cfg);
+        $out = self::redact((string) ($result['out'] ?? ''), $secrets);
+        $err = self::redact((string) ($result['err'] ?? ''), $secrets);
+        $parsed = CliWorker::parse((string) ($job['backend'] ?? 'opencode'), $out);
         $code = (int) $result['code'];
         $ok = $code === 0;
         $tests = $parsed['tests'];
@@ -435,7 +482,8 @@ final class OpenCodeJobs
         }
         $error = '';
         if (!$ok) {
-            $error = trim($err) !== '' ? trim($err) : ($code === 124 ? 'OpenCode did not finish in time.' : 'OpenCode did not finish.');
+            $label = CliWorker::label((string) ($job['backend'] ?? 'opencode'));
+            $error = trim($err) !== '' ? trim($err) : ($code === 124 ? $label . ' did not finish in time.' : $label . ' did not finish.');
         }
         $toolErrors = trim((string) ($parsed['tool_errors'] ?? ''));
         if ($toolErrors !== '') {
@@ -446,12 +494,16 @@ final class OpenCodeJobs
         if ($diff === '' && $workspace !== null && $workDir !== '' && (string) $job['kind'] === 'code') {
             $diff = OpenCodeWorkspace::changes($workDir, $workspace);
         }
-        $diff = self::redact($diff, $secret);
+        $diff = self::redact($diff, $secrets);
         $output = self::storedOutput($parsed);
+        $errText = trim($err);
+        if ($errText !== '' && !str_contains($output, $errText)) {
+            $output = trim($output . "\n" . $errText);
+        }
         $id = (int) $job['id'];
         $moved = $this->ledger->transition($userId, $id, ['running'], [
             'status'              => $ok ? 'completed' : 'failed',
-            'model'               => $cfg['model'],
+            'model'               => (string) ($job['model'] ?? ''),
             'steps'               => $parsed['steps'],
             'duration_ms'         => $elapsed,
             'prompt_tokens'       => $parsed['prompt_tokens'],
@@ -473,8 +525,8 @@ final class OpenCodeJobs
             'source'             => 'opencode',
             'kind'               => (string) $job['kind'],
             'title'              => (string) $job['title'],
-            'provider'           => 'ollama',
-            'model'              => $cfg['model'],
+            'provider'           => (string) ($job['provider'] ?? ''),
+            'model'              => (string) ($job['model'] ?? ''),
             'status'             => $ok ? 'completed' : 'failed',
             'steps'              => $parsed['steps'],
             'duration_ms'        => $elapsed,
@@ -502,7 +554,7 @@ final class OpenCodeJobs
         }
         $also = $binary === self::PREFLIGHT_BIN ? $binary : $binary;
 
-        return (new Command())->run($binary, $args, $timeout, $also, $env);
+        return (new Command())->run($binary, $args, $timeout, $also, $env, (string) ($plan['cwd'] ?? ''));
     }
 
     /**
@@ -579,7 +631,7 @@ final class OpenCodeJobs
                 'source'      => 'opencode',
                 'kind'        => $kind,
                 'title'       => (string) ($job['title'] ?? ''),
-                'provider'    => 'ollama',
+                'provider'    => (string) ($job['provider'] ?? ''),
                 'model'       => (string) ($job['model'] ?? ''),
                 'status'      => 'failed',
                 'steps'       => (int) ($job['steps'] ?? 0),
@@ -648,13 +700,25 @@ final class OpenCodeJobs
             $repos[] = ['name' => $name, 'path' => $path];
         }
 
+        $backend = (string) ($cfg['backend'] ?? 'opencode');
+        if (!in_array($backend, CliWorker::BACKENDS, true)) {
+            $backend = 'opencode';
+        }
+
         return [
-            'binary'      => $binary,
-            'model'       => (string) ($cfg['model'] ?? 'ollama/lifedash-coder'),
-            'port'        => OpenCodeSettings::DEFAULT_PORT,
-            'concurrency' => max(1, min(OpenCodeSettings::MAX_CONCURRENCY, (int) ($cfg['concurrency'] ?? 1))),
-            'password'    => (string) ($cfg['password'] ?? ''),
-            'repos'       => $repos,
+            'binary'            => $binary,
+            'model'             => (string) ($cfg['model'] ?? 'ollama/lifedash-coder'),
+            'port'              => OpenCodeSettings::DEFAULT_PORT,
+            'concurrency'       => max(1, min(OpenCodeSettings::MAX_CONCURRENCY, (int) ($cfg['concurrency'] ?? 1))),
+            'password'          => (string) ($cfg['password'] ?? ''),
+            'repos'             => $repos,
+            'backend'           => $backend,
+            'claude_model'      => (string) ($cfg['claude_model'] ?? ''),
+            'grok_model'        => (string) ($cfg['grok_model'] ?? ''),
+            'claude_binary'     => (string) ($cfg['claude_binary'] ?? ''),
+            'grok_binary'       => (string) ($cfg['grok_binary'] ?? ''),
+            'anthropic_api_key' => (string) ($cfg['anthropic_api_key'] ?? ''),
+            'xai_api_key'       => (string) ($cfg['xai_api_key'] ?? ''),
         ];
     }
 
@@ -691,11 +755,9 @@ final class OpenCodeJobs
     private function plan(array $job, array $cfg): array
     {
         $dir = OpenCodeSettings::checkedPath((string) ($job['work_dir'] ?? ''), $this->resolve);
-        $prompt = (string) $job['prompt'];
-        $password = $cfg['password'];
-        if ($password !== '' && str_contains($prompt, $password)) {
-            $prompt = str_replace($password, '[redacted]', $prompt);
-        }
+        $prompt = self::redact((string) $job['prompt'], $this->secrets($cfg));
+        $cfg['backend'] = (string) ($job['backend'] ?? $cfg['backend'] ?? 'opencode');
+        $cfg['model'] = (string) ($job['model'] ?? $cfg['model'] ?? '');
 
         return self::command((string) $job['kind'], $cfg, $dir, $prompt);
     }
@@ -731,6 +793,7 @@ final class OpenCodeJobs
             'status'             => (string) ($row['status'] ?? ''),
             'model'              => (string) ($row['model'] ?? ''),
             'provider'           => (string) ($row['provider'] ?? 'ollama'),
+            'backend'            => (string) (($row['backend'] ?? '') !== '' ? $row['backend'] : 'opencode'),
             'steps'              => (int) ($row['steps'] ?? 0),
             'duration_ms'        => (int) ($row['duration_ms'] ?? 0),
             'prompt_tokens'      => AgentActivity::publicRun($row)['prompt_tokens'],
@@ -773,12 +836,50 @@ final class OpenCodeJobs
         return implode("\n\n", $parts);
     }
 
-    private static function redact(string $text, string $secret): string
+    /**
+     * @param array<string, mixed> $cfg
+     * @return list<string>
+     */
+    private function secrets(array $cfg): array
     {
-        if ($secret === '') {
-            return $text;
+        $secrets = [];
+        foreach (['password', 'anthropic_api_key', 'xai_api_key'] as $key) {
+            $value = (string) ($cfg[$key] ?? '');
+            if (strlen($value) >= 8) {
+                $secrets[] = $value;
+            }
         }
 
-        return str_replace($secret, '[redacted]', $text);
+        return $secrets;
+    }
+
+    /**
+     * @param array<string, mixed> $cfg
+     */
+    private function assertReady(string $backend, array $cfg): void
+    {
+        $ok = $this->ready !== null
+            ? (bool) ($this->ready)($backend, $cfg)
+            : CliWorker::installed($backend, $cfg);
+        if (!$ok) {
+            throw ValidationException::withFields(['backend' => CliWorker::missing($backend)]);
+        }
+    }
+
+    /**
+     * @param list<string>|string $secrets
+     */
+    private static function redact(string $text, array|string $secrets): string
+    {
+        if (is_string($secrets)) {
+            $secrets = $secrets === '' ? [] : [$secrets];
+        }
+        foreach ($secrets as $secret) {
+            if ($secret !== '') {
+                $text = str_replace($secret, '[redacted]', $text);
+            }
+        }
+
+        return $text;
     }
 }

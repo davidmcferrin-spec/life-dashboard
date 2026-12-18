@@ -101,9 +101,41 @@ require __DIR__ . '/_shell-top.php';
                         <input class="input w-full" name="binary" required maxlength="180" spellcheck="false" value="<?= e((string) $opencode['binary']) ?>">
                     </label>
                     <label class="block ld-field">
-                        <span>Model</span>
-                        <input class="input w-full" name="model" required maxlength="80" spellcheck="false" value="<?= e((string) $opencode['model']) ?>">
+                        <span>Default worker</span>
+                        <select class="input w-full" name="backend">
+                            <?php foreach (['opencode' => 'OpenCode', 'claude' => 'Claude Code', 'grok' => 'Grok CLI'] as $backendId => $backendLabel): ?>
+                                <option value="<?= e($backendId) ?>"<?= (string) ($opencode['backend'] ?? 'opencode') === $backendId ? ' selected' : '' ?>><?= e($backendLabel) ?></option>
+                            <?php endforeach; ?>
+                        </select>
                     </label>
+                    <label class="block ld-field">
+                        <span>OpenCode model</span>
+                        <input class="input w-full" name="model" required maxlength="161" spellcheck="false" value="<?= e((string) $opencode['model']) ?>">
+                        <p class="text-muted text-xs">A provider and model, such as ollama/lifedash-coder, anthropic/claude-sonnet, or xai/grok.</p>
+                    </label>
+                    <?php $cli = \Dashboard\Agents\CliWorker::status($opencode); ?>
+                    <div class="ld-form-grid">
+                        <label class="block ld-field">
+                            <span>Claude Code model</span>
+                            <input class="input w-full" name="claude_model" maxlength="120" spellcheck="false" value="<?= e((string) ($opencode['claude_model'] ?? '')) ?>" placeholder="Optional">
+                            <p class="text-muted text-xs"><?= !empty($cli['claude']['installed']) ? 'Installed' . ($cli['claude']['version'] ? ' · ' . e((string) $cli['claude']['version']) : '') : 'Not installed on this machine yet.' ?></p>
+                        </label>
+                        <label class="block ld-field">
+                            <span>Grok CLI model</span>
+                            <input class="input w-full" name="grok_model" maxlength="120" spellcheck="false" value="<?= e((string) ($opencode['grok_model'] ?? '')) ?>" placeholder="Optional">
+                            <p class="text-muted text-xs"><?= !empty($cli['grok']['installed']) ? 'Installed' . ($cli['grok']['version'] ? ' · ' . e((string) $cli['grok']['version']) : '') : 'Not installed on this machine yet.' ?></p>
+                        </label>
+                    </div>
+                    <div class="ld-form-grid">
+                        <label class="block ld-field">
+                            <span>Claude Code binary</span>
+                            <input class="input w-full" name="claude_binary" maxlength="180" spellcheck="false" value="<?= e((string) ($opencode['claude_binary'] ?? '')) ?>" placeholder="/usr/local/bin/claude">
+                        </label>
+                        <label class="block ld-field">
+                            <span>Grok CLI binary</span>
+                            <input class="input w-full" name="grok_binary" maxlength="180" spellcheck="false" value="<?= e((string) ($opencode['grok_binary'] ?? '')) ?>" placeholder="/usr/local/bin/grok">
+                        </label>
+                    </div>
                     <div class="ld-form-grid">
                         <label class="block ld-field">
                             <span>LAN port</span>
@@ -129,7 +161,21 @@ require __DIR__ . '/_shell-top.php';
                         <input class="input w-full" name="password" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($hint === '' ? 'Optional. Leave blank to keep the saved password.' : 'Saved. Leave blank to keep it.') ?>">
                         <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($hint !== ''): ?> <span class="secret-field-mask"><?= e($hint === 'set' ? '••••••••' : '•••••••• ' . $hint) ?></span><?php endif; ?></p>
                     </label>
-                    <p class="text-muted text-xs">The web UI is on the LAN at port 4096, with basic auth. This form cannot turn on OpenTunnel or a Cloudflare tunnel.</p>
+                    <?php $anthropicHint = (string) ($opencode['anthropic_api_key_hint'] ?? ''); ?>
+                    <?php $xaiHint = (string) ($opencode['xai_api_key_hint'] ?? ''); ?>
+                    <div class="ld-form-grid">
+                        <label class="block ld-field">
+                            <span>Anthropic API key</span>
+                            <input class="input w-full" name="anthropic_api_key" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($anthropicHint === '' ? 'Optional. Claude Code can use its own login.' : 'Saved. Leave blank to keep it.') ?>">
+                            <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($anthropicHint !== ''): ?> <span class="secret-field-mask"><?= e($anthropicHint === 'set' ? '••••••••' : '•••••••• ' . $anthropicHint) ?></span><?php endif; ?></p>
+                        </label>
+                        <label class="block ld-field">
+                            <span>xAI API key</span>
+                            <input class="input w-full" name="xai_api_key" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($xaiHint === '' ? 'Optional. Grok CLI can use its own login.' : 'Saved. Leave blank to keep it.') ?>">
+                            <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($xaiHint !== ''): ?> <span class="secret-field-mask"><?= e($xaiHint === 'set' ? '••••••••' : '•••••••• ' . $xaiHint) ?></span><?php endif; ?></p>
+                        </label>
+                    </div>
+                    <p class="text-muted text-xs">Keys are passed only in the worker environment. Leave a key blank to keep the saved one, or leave both blank to use each CLI's own login. The web UI is on the LAN at port 4096, with basic auth. This form cannot turn on OpenTunnel or a Cloudflare tunnel.</p>
                     <button type="submit" class="btn text-sm">Save OpenCode</button>
                 </form>
                 <?php else: ?>
@@ -207,6 +253,7 @@ require __DIR__ . '/_shell-top.php';
                     Only the owners listed here can be cloned.
                     <a class="nav-link" href="/repos">Open repositories</a>
                 </p>
+                <?php require __DIR__ . '/../partials/github-token-help.php'; ?>
                 <?php if ((int) ($user['is_admin'] ?? 0) === 1): ?>
                 <form method="POST" action="/settings/agents/github" class="mt-3 space-y-3" autocomplete="off">
                     <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">

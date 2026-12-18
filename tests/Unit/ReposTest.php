@@ -581,6 +581,17 @@ PHP);
         }
     }
 
+    public function testBareValuesOtherThanFalseAreRefused(): void
+    {
+        $repos = new DevRepos('/srv/dev', new GitHubSettings(new RepoMemoryDatabase()), new GitProcess());
+        $method = new \ReflectionMethod(DevRepos::class, 'listedKeyBlocked');
+        self::assertFalse($method->invoke($repos, 'core.bare', 'false'));
+        self::assertFalse($method->invoke($repos, 'core.bare', " false\n"));
+        foreach (['true', 'yes', '1', 'on', 'TRUE', 'Yes'] as $value) {
+            self::assertTrue($method->invoke($repos, 'core.bare', $value), $value);
+        }
+    }
+
     public function testMoreHostileConfigKeysAreRefused(): void
     {
         if (!is_executable('/usr/bin/git')) {
@@ -616,6 +627,9 @@ PHP);
             'worktree' => "[core]\n\tworktree = /\n",
             'submodule' => "[submodule]\n\trecurse = true\n",
             'bare' => "[core]\n\tbare = true\n",
+            'bare-yes' => "[core]\n\tbare = yes\n",
+            'bare-one' => "[core]\n\tbare = 1\n",
+            'bare-on' => "[core]\n\tbare = on\n",
         ];
         foreach ($cases as $kind => $extra) {
             file_put_contents($config, $original . "\n" . $extra);

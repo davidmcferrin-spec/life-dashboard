@@ -60,9 +60,9 @@ final class Command
      * @param array<string, string> $extraEnv
      * @return array{code: int, out: string, err: string}
      */
-    public function run(string $binary, array $args, int $timeout, ?string $also = null, array $extraEnv = []): array
+    public function run(string $binary, array $args, int $timeout, ?string $also = null, array $extraEnv = [], string $cwd = ''): array
     {
-        if ($also !== null && $also !== self::PREFLIGHT && !self::opencodePath($also)) {
+        if ($also !== null && $also !== self::PREFLIGHT && !self::opencodePath($also) && !CliWorker::knownBinary($also)) {
             return ['code' => 127, 'out' => '', 'err' => 'Unknown binary.'];
         }
         $allowed = self::BINARIES;
@@ -88,7 +88,7 @@ final class Command
             return ['code' => 127, 'out' => '', 'err' => 'Not installed.'];
         }
 
-        return $this->exec($binary, $args, max(1, $timeout), $env);
+        return $this->exec($binary, $args, max(1, $timeout), $env, self::workDir($cwd));
     }
 
     /**
@@ -96,15 +96,14 @@ final class Command
      * @param array<string, string> $env
      * @return array{code: int, out: string, err: string}
      */
-    private function exec(string $binary, array $args, int $timeout, array $env): array
+    private function exec(string $binary, array $args, int $timeout, array $env, ?string $cwd = null): array
     {
         $command = array_merge([$binary], $args);
-        $secret = $env['OPENCODE_SERVER_PASSWORD'] ?? '';
         $proc = proc_open($command, [
             0 => ['pipe', 'r'],
             1 => ['pipe', 'w'],
             2 => ['pipe', 'w'],
-        ], $pipes, null, $env);
+        ], $pipes, $cwd, $env);
         if (!is_resource($proc)) {
             return ['code' => 127, 'out' => '', 'err' => 'Could not start the command.'];
         }
@@ -123,7 +122,7 @@ final class Command
                 proc_terminate($proc);
                 proc_close($proc);
 
-                return ['code' => 124, 'out' => self::clip(self::redact($out, $secret)), 'err' => 'Timed out.'];
+                return ['code' => 124, 'out' => self::clip(self::redact($out, $env)), 'err' => 'Timed out.'];
             }
             $ready = stream_select($read, $write, $except, 0, (int) min(200000, $left * 1000000));
             if ($ready === false) {
@@ -150,13 +149,13 @@ final class Command
                 fclose($pipes[2]);
                 $code = proc_close($proc);
 
-                return ['code' => $code, 'out' => self::clip(self::redact($out, $secret)), 'err' => self::clip(self::redact($err, $secret))];
+                return ['code' => $code, 'out' => self::clip(self::redact($out, $env)), 'err' => self::clip(self::redact($err, $env))];
             }
         }
         proc_terminate($proc);
         proc_close($proc);
 
-        return ['code' => 127, 'out' => self::clip(self::redact($out, $secret)), 'err' => self::clip(self::redact($err, $secret))];
+        return ['code' => 127, 'out' => self::clip(self::redact($out, $env)), 'err' => self::clip(self::redact($err, $env))];
     }
 
     /**
@@ -504,7 +503,10 @@ PHP;
             return self::opencodePath($value);
         }
         if ($key === 'PREFLIGHT_MODEL') {
-            return preg_match('/^ollama\/[A-Za-z0-9][A-Za-z0-9._:-]{0,64}$/', $value) === 1;
+            return CliWorker::modelOk('opencode', $value);
+        }
+        if ($key === 'ANTHROPIC_API_KEY' || $key === 'XAI_API_KEY') {
+            return strlen($value) >= 8 && strlen($value) <= 200 && preg_match('/\s/', $value) !== 1 && !str_starts_with($value, '-');
         }
         if ($key === 'PREFLIGHT_STATE_DIR') {
             return $value === OpenCodeJobs::PREFLIGHT_STATE;
@@ -532,8 +534,42 @@ PHP;
             $env['HOME'] = '/var/lib/lifedash/opencode';
             $env['OPENCODE_CONFIG'] = self::OPENCODE_CONFIG;
         }
+        if (CliWorker::knownBinary($binary)) {
+            $env['HOME'] = self::workerHome();
+            $env['PATH'] = '/usr/local/bin:/usr/bin:/bin:/var/lib/lifedash/.local/bin:/home/lifedash/.local/bin';
+        }
 
         return $env;
+    }
+
+    private static function workerHome(): string
+    {
+        if (function_exists('posix_getpwnam')) {
+            $row = posix_getpwnam('lifedash');
+            if (is_array($row) && isset($row['dir']) && is_string($row['dir']) && str_starts_with($row['dir'], '/') && !str_contains($row['dir'], '..')) {
+                return $row['dir'];
+            }
+        }
+        $current = getenv('HOME');
+        if (is_string($current) && str_starts_with($current, '/') && !str_contains($current, '..') && !str_contains($current, "\0")) {
+            return $current;
+        }
+
+        return '/var/lib/lifedash';
+    }
+
+    private static function workDir(string $cwd): ?string
+    {
+        if ($cwd === '' || strlen($cwd) > 300 || str_contains($cwd, '..') || str_contains($cwd, "\0")) {
+            return null;
+        }
+        foreach (OpenCodeSettings::REPO_PREFIXES as $prefix) {
+            if (str_starts_with($cwd, $prefix) && preg_match('#^/[A-Za-z0-9._/-]+$#', $cwd) === 1) {
+                return $cwd;
+            }
+        }
+
+        return null;
     }
 
     private static function clip(string $text): string
@@ -541,12 +577,18 @@ PHP;
         return mb_substr($text, 0, 8000);
     }
 
-    private static function redact(string $text, string $secret): string
+    /**
+     * @param array<string, string> $env
+     */
+    private static function redact(string $text, array $env): string
     {
-        if ($secret === '') {
-            return $text;
+        foreach (['OPENCODE_SERVER_PASSWORD', 'ANTHROPIC_API_KEY', 'XAI_API_KEY'] as $key) {
+            $secret = $env[$key] ?? '';
+            if ($secret !== '') {
+                $text = str_replace($secret, '[redacted]', $text);
+            }
         }
 
-        return str_replace($secret, '[redacted]', $text);
+        return $text;
     }
 }

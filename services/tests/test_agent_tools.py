@@ -156,6 +156,54 @@ def test_agent_tools_reject_shell_and_bad_ids():
         resolve("openclaw_ask", {"prompt": "x" * 4001})
 
 
+def test_queue_job_accepts_backend_and_model():
+    method, path, body = resolve(
+        "opencode_queue_job",
+        {
+            "kind": "code",
+            "prompt": "edit",
+            "repo": "demo",
+            "backend": "claude",
+            "model": "claude-sonnet-4-5",
+        },
+    )
+    assert method == "POST"
+    assert path == "/api/v1/agents/opencode/jobs"
+    assert body == {
+        "kind": "code",
+        "prompt": "edit",
+        "repo": "demo",
+        "backend": "claude",
+        "model": "claude-sonnet-4-5",
+    }
+    _method, _path, plain = resolve(
+        "opencode_queue_job",
+        {"kind": "code", "prompt": "edit", "repo": "demo"},
+    )
+    assert "backend" not in plain
+    assert "model" not in plain
+    _method, _path, bare = resolve(
+        "opencode_queue_job",
+        {"kind": "code", "prompt": "edit", "repo": "demo", "model": "claude-sonnet-4-5"},
+    )
+    assert "backend" not in bare
+    assert bare["model"] == "claude-sonnet-4-5"
+    with pytest.raises(ValueError):
+        resolve("opencode_queue_job", {"kind": "review", "prompt": "x", "repo": "demo", "backend": "grok"})
+    with pytest.raises(ValueError):
+        resolve("opencode_queue_job", {"kind": "code", "prompt": "x", "repo": "demo", "model": "ollama/bad name"})
+    _method, _path, saved = resolve(
+        "opencode_save_settings",
+        {"backend": "grok", "model": "xai/grok-4", "xai_api_key": "xai-test-secret-key"},
+    )
+    assert saved["backend"] == "grok"
+    assert saved["model"] == "xai/grok-4"
+    assert saved["xai_api_key"] == "xai-test-secret-key"
+    text = next(row["description"] for row in AGENT_TOOLS if row["name"] == "agents_status")
+    assert "Claude Code" in text
+    assert "Grok CLI" in text
+
+
 def test_default_tools_list_returns_every_tool_without_a_cursor():
     from lifedash.mcp_server import handle_message
 

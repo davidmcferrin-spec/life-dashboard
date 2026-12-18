@@ -105,8 +105,10 @@ AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "name": "agents_status",
         "description": (
-            "OpenCode, Ollama, and Hermes on one card: install, model, loopback URL, "
-            "Ollama models, Hermes sessions, and the local job cap. Does not start a job. "
+            "OpenCode, Claude Code, Grok CLI, Ollama, and Hermes on one card: install, model, "
+            "OpenCode providers, loopback URL, Ollama models, Hermes sessions, and the local job cap. "
+            "Claude Code and Grok CLI report installed false until those binaries are on the machine. "
+            "Does not start a job. "
             "The OpenCode web UI listens on 0.0.0.0 port 4096 with basic auth, for the LAN. "
             "OpenTunnel and Cloudflare are not used."
         ),
@@ -174,7 +176,9 @@ AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "name": "opencode_queue_job",
         "description": (
-            "Queue an OpenCode coding, review, or preflight job. "
+            "Queue a coding, review, or preflight job. "
+            "backend is opencode, claude, or grok. model overrides the default for that job. "
+            "Review and preflight stay on opencode. "
             "This does not run it. Approve the job afterwards with confirm true."
         ),
         "inputSchema": {
@@ -184,6 +188,8 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                 "title": {"type": "string"},
                 "prompt": {"type": "string"},
                 "repo": {"type": "string"},
+                "backend": {"type": "string"},
+                "model": {"type": "string"},
             },
             "required": ["kind", "prompt", "repo"],
             "additionalProperties": False,
@@ -223,16 +229,17 @@ AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "name": "opencode_get_settings",
         "description": (
-            "OpenCode binary, model, port, cap, and allowlisted repos. "
-            "The web password is masked. This does not start a job."
+            "OpenCode binary, model, port, cap, allowlisted repos, and the Claude Code and Grok CLI defaults. "
+            "The web password and API keys are masked. This does not start a job."
         ),
         "inputSchema": _EMPTY,
     },
     {
         "name": "opencode_save_settings",
         "description": (
-            "Save OpenCode settings. Needs agents:write and Allow MCP updates. "
-            "Leave password blank to keep it. "
+            "Save OpenCode settings and the Claude Code and Grok CLI defaults. "
+            "Needs agents:write and Allow MCP updates. "
+            "Leave password and API keys blank to keep them. "
             "repos is a list of {name, path} under the allowlist. "
             "The web UI listens on the LAN at port 4096 with basic auth. A different port is refused."
         ),
@@ -244,6 +251,13 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                 "port": {"type": "integer"},
                 "concurrency": {"type": "integer"},
                 "password": {"type": "string"},
+                "backend": {"type": "string"},
+                "claude_model": {"type": "string"},
+                "grok_model": {"type": "string"},
+                "claude_binary": {"type": "string"},
+                "grok_binary": {"type": "string"},
+                "anthropic_api_key": {"type": "string"},
+                "xai_api_key": {"type": "string"},
                 "repos": {
                     "type": "array",
                     "items": {
@@ -486,10 +500,23 @@ def _activity_body(args: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+_BACKENDS = {"opencode", "claude", "grok"}
+_OPENCODE_MODEL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}/[A-Za-z0-9][A-Za-z0-9._:@/-]{0,119}$")
+_CLI_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,119}$")
+
+
+def _model_ok(backend: str, model: str) -> bool:
+    if model == "" or model.startswith("-") or ".." in model or any(ch.isspace() for ch in model):
+        return False
+    if backend == "opencode":
+        return _OPENCODE_MODEL.fullmatch(model) is not None
+    return backend in {"claude", "grok"} and _CLI_MODEL.fullmatch(model) is not None
+
+
 def _queue_body(args: dict[str, Any]) -> dict[str, Any]:
-    unknown = set(args) - {"kind", "title", "prompt", "repo"}
+    unknown = set(args) - {"kind", "title", "prompt", "repo", "backend", "model"}
     if unknown:
-        raise ValueError("opencode_queue_job accepts only kind, title, prompt, and repo. It does not run the job.")
+        raise ValueError("opencode_queue_job accepts only kind, title, prompt, repo, backend, and model. It does not run the job.")
     kind = args.get("kind")
     if kind not in {"code", "review", "preflight"}:
         raise ValueError("kind must be code, review, or preflight.")
@@ -502,6 +529,25 @@ def _queue_body(args: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(repo, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", repo) is None or ".." in repo:
         raise ValueError("repo must be an allowlisted name.")
     body: dict[str, Any] = {"kind": kind, "prompt": prompt, "repo": repo}
+    backend = args.get("backend")
+    explicit = backend not in (None, "")
+    if explicit:
+        if backend not in _BACKENDS:
+            raise ValueError("backend must be opencode, claude, or grok.")
+        body["backend"] = backend
+    model = args.get("model")
+    if model not in (None, ""):
+        if not isinstance(model, str):
+            raise ValueError("model is not allowed.")
+        # An omitted backend lets PHP check the model against the saved default.
+        allowed = _model_ok(str(backend), model) if explicit else (
+            _model_ok("opencode", model) or _model_ok("claude", model)
+        )
+        if not allowed:
+            raise ValueError("model is not allowed.")
+        body["model"] = model
+    if body.get("backend") in {"claude", "grok"} and kind != "code":
+        raise ValueError("Review and preflight stay on opencode.")
     title = args.get("title")
     if title not in (None, ""):
         if not isinstance(title, str) or len(title) > 200 or "\n" in title or "\r" in title:
@@ -511,17 +557,34 @@ def _queue_body(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _settings_body(args: dict[str, Any]) -> dict[str, Any]:
-    unknown = set(args) - {"binary", "model", "port", "concurrency", "password", "repos"}
+    unknown = set(args) - {
+        "binary", "model", "port", "concurrency", "password", "repos",
+        "backend", "claude_model", "grok_model", "claude_binary", "grok_binary",
+        "anthropic_api_key", "xai_api_key",
+    }
     if unknown:
         raise ValueError("opencode_save_settings does not take a shell command.")
     body: dict[str, Any] = {}
-    for key in ("binary", "model", "password"):
+    for key in ("binary", "model", "password", "claude_model", "grok_model", "claude_binary", "grok_binary", "anthropic_api_key", "xai_api_key"):
         value = args.get(key)
         if value in (None, ""):
             continue
         if not isinstance(value, str) or "\n" in value or "\r" in value or "\0" in value:
             raise ValueError(f"{key} must be one line.")
+        if key == "model" and not _model_ok("opencode", value):
+            raise ValueError("model is not allowed.")
+        if key == "claude_model" and not _model_ok("claude", value):
+            raise ValueError("model is not allowed.")
+        if key == "grok_model" and not _model_ok("grok", value):
+            raise ValueError("model is not allowed.")
+        if key in {"anthropic_api_key", "xai_api_key"} and (len(value) < 8 or value.startswith("-") or any(ch.isspace() for ch in value)):
+            raise ValueError(f"{key} is not a usable key.")
         body[key] = value
+    backend = args.get("backend")
+    if backend not in (None, ""):
+        if backend not in _BACKENDS:
+            raise ValueError("backend must be opencode, claude, or grok.")
+        body["backend"] = backend
     port = args.get("port")
     if port is not None:
         if isinstance(port, bool) or not isinstance(port, int) or port != 4096:

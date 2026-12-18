@@ -24,7 +24,10 @@ $pageTitle = 'Repositories';
                 <button type="submit" class="btn-primary">Clone</button>
                 <p class="repo-note" data-clone-note></p>
             </form>
-            <p class="text-muted text-xs">The token and the owner list are saved under Settings, AI connections.</p>
+            <p class="text-muted text-xs">The token and the owner list are saved under <a href="/settings/agents#github-repos">Settings, AI connections</a>.</p>
+            <?php if (empty(($github ?? ['token_set' => false])['token_set'])): ?>
+            <?php require __DIR__ . '/partials/github-token-help.php'; ?>
+            <?php endif; ?>
         </section>
         <section>
             <p class="repo-note" data-list-note>Loading repositories…</p>

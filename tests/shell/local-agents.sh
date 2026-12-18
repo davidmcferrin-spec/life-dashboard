@@ -48,6 +48,47 @@ printf '%s\n' "$opencode" | grep -q '"hostname": "127.0.0.1"' || fail "opencode 
 printf '%s\n' "$opencode" | grep -qi 'opentunnel' && fail "opencode config must not use OpenTunnel"
 printf '%s\n' "$opencode" | grep -qi 'cloudflare' && fail "opencode config must not use Cloudflare"
 
+merge_src=$(mktemp)
+cat > "$merge_src" <<'EOF'
+{
+  "model": "anthropic/claude-sonnet-4-5",
+  "provider": {
+    "anthropic": {
+      "options": {"apiKey": "sk-ant-keep-this"}
+    },
+    "ollama": {
+      "options": {"apiKey": "ollama-keep", "baseURL": "http://example.invalid/v1"}
+    }
+  }
+}
+EOF
+merged=$(lifedash_opencode_merged "$merge_src")
+printf '%s\n' "$merged" | python3 -m json.tool >/dev/null || fail "merged opencode config must be json"
+printf '%s\n' "$merged" | grep -q 'sk-ant-keep-this' || fail "merge must keep a non-ollama provider key"
+printf '%s\n' "$merged" | grep -q 'ollama-keep' || fail "merge must keep ollama auth"
+printf '%s\n' "$merged" | grep -q 'http://127.0.0.1:11434/v1' || fail "merge must refresh the ollama url"
+printf '%s\n' "$merged" | grep -q 'anthropic/claude-sonnet-4-5' || fail "merge must keep a non-ollama default model"
+rm -f "$merge_src"
+
+write_dir=$(mktemp -d)
+cat > "$write_dir/opencode.json" <<'EOF'
+{
+  "model": "anthropic/claude-sonnet-4-5",
+  "provider": { "anthropic": { "options": { "apiKey": "sk-ant-keep-this" } } }
+}
+EOF
+lifedash_opencode_write "$write_dir/opencode.json"
+[[ $(stat -c %a "$write_dir/opencode.json") == 640 ]] || fail "opencode.json must be mode 0640"
+grep -q 'sk-ant-keep-this' "$write_dir/opencode.json" || fail "write must keep the other provider"
+compgen -G "$write_dir/.opencode.*" >/dev/null && fail "temp file was left beside the config"
+rm -rf "$write_dir"
+# The pattern is a literal snippet of the installer, not a command to expand.
+# shellcheck disable=SC2016
+grep -F 'mktemp "$(dirname "$dest")/.opencode.XXXXXX"' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "temp file must be created beside the config"
+grep -F 'chmod 0640 /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "opencode.json mode"
+grep -F 'chown root:lifedash /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "opencode.json owner"
+grep -F 'chmod 0644 /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null && fail "opencode.json must not be world-readable"
+
 openclaw=$(lifedash_openclaw_config)
 printf '%s\n' "$openclaw" | python3 -m json.tool >/dev/null || fail "openclaw config must be json"
 printf '%s\n' "$openclaw" | grep -q 'http://127.0.0.1:11434"' || fail "openclaw uses the native ollama url"

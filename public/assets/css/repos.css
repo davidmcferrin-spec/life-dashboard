@@ -14,6 +14,9 @@
 .repo-actions .input { max-width: 16rem; }
 .repo-diff { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45; margin: 0; max-height: 24rem; overflow: auto; white-space: pre-wrap; }
 .repo-note { color: var(--text-secondary); font-size: 13px; min-height: 1.2em; }
+.github-token-help { align-items: center; display: flex; flex-wrap: wrap; gap: 0.35rem 0.85rem; margin-top: 0.35rem; }
+.github-token-help a { align-items: center; display: inline-flex; gap: 0.25rem; }
+.github-token-help svg { display: block; height: 14px; width: 14px; }
 .repo-files { font-size: 13px; margin: 0; padding-left: 1.1rem; }
 @media (max-width: 800px) {
     .repo-layout { grid-template-columns: 1fr; }
