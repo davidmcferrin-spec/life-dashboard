@@ -126,7 +126,7 @@ require __DIR__ . '/_shell-top.php';
                         <input class="input w-full" name="password" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($hint === '' ? 'Optional. Leave blank to keep the saved password.' : 'Saved. Leave blank to keep it. A new port clears it.') ?>">
                         <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($hint !== ''): ?> <span class="secret-field-mask"><?= e($hint === 'set' ? '••••••••' : '•••••••• ' . $hint) ?></span><?php endif; ?></p>
                     </label>
-                    <p class="text-muted text-xs">Access is local only. This form cannot turn on OpenTunnel or a Cloudflare tunnel.</p>
+                    <p class="text-muted text-xs">The web UI is on the LAN at port <?= e((string) $opencode['port']) ?>, with basic auth. This form cannot turn on OpenTunnel or a Cloudflare tunnel.</p>
                     <button type="submit" class="btn text-sm">Save OpenCode</button>
                 </form>
                 <?php else: ?>

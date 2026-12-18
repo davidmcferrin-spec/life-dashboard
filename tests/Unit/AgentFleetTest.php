@@ -465,6 +465,9 @@ final class AgentFleetTest extends TestCase
         self::assertSame('orse', $view['password_hint']);
         self::assertStringNotContainsString('correct-horse', json_encode($view, JSON_THROW_ON_ERROR));
         self::assertStringContainsString('OpenTunnel', $view['detail']);
+        self::assertStringContainsString('port 4096', $view['detail']);
+        self::assertStringContainsString('basic auth', $view['detail']);
+        self::assertSame('http://127.0.0.1:4096', $view['local_url']);
         $kept = OpenCodeSettings::merge($stored, ['password' => '   ']);
         self::assertSame('correct-horse', $kept['password']);
         $cleared = OpenCodeSettings::merge($stored, ['port' => 4100]);
@@ -601,7 +604,11 @@ final class AgentFleetTest extends TestCase
         self::assertSame('Dashboard', $status['hermes']['sessions'][0]['title']);
         self::assertSame(1, $status['concurrency']['limit']);
         self::assertSame(1, $status['concurrency']['running']);
-        self::assertStringContainsString('ssh -L', $status['access']['detail']);
+        self::assertSame('0.0.0.0', $status['access']['bind']);
+        self::assertStringContainsString('port 4096', $status['access']['detail']);
+        self::assertStringContainsString('basic auth', $status['access']['detail']);
+        self::assertStringContainsString('LAN', $status['access']['detail']);
+        self::assertStringNotContainsString('ssh -L', $status['access']['detail']);
         self::assertStringNotContainsString($secret, json_encode($status, JSON_THROW_ON_ERROR));
     }
 

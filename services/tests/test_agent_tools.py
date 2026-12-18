@@ -2,8 +2,18 @@
 
 import pytest
 
-from lifedash.agent_tools import resolve_agent
+from lifedash.agent_tools import AGENT_TOOLS, resolve_agent
 from lifedash.mcp_server import TOOLS, resolve
+
+
+def test_agents_status_describes_the_lan_ui():
+    tool = next(row for row in AGENT_TOOLS if row["name"] == "agents_status")
+    text = tool["description"]
+    assert "0.0.0.0" in text
+    assert "basic auth" in text
+    assert "LAN" in text
+    assert "127.0.0.1 only" not in text
+    assert "Cloudflare" in text
 
 
 def test_agent_tools_are_in_the_catalog():

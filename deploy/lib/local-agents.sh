@@ -225,7 +225,7 @@ lifedash_opencode_review_install() {
     if [[ $live -eq 1 ]]; then
         systemctl daemon-reload
         if systemctl is-active --quiet opencode-serve.service; then
-            echo "opencode serve: unit updated, left running on 127.0.0.1:4096"
+            echo "opencode serve: unit updated, left running on 0.0.0.0:4096"
         else
             echo "opencode serve: unit installed, left stopped"
         fi

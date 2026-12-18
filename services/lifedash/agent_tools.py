@@ -2,7 +2,7 @@
 
 The Hermes API key stays in the gateway env file. These tools never take a
 shell command. OpenCode runs only after opencode_approve_job with confirm true.
-There is no opencode_run tool. The web UI stays on 127.0.0.1.
+There is no opencode_run tool. The web UI is on the LAN at its port, with basic auth.
 """
 
 from __future__ import annotations
@@ -107,7 +107,8 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "description": (
             "OpenCode, Ollama, and Hermes on one card: install, model, loopback URL, "
             "Ollama models, Hermes sessions, and the local job cap. Does not start a job. "
-            "The OpenCode web UI is 127.0.0.1 only. OpenTunnel and Cloudflare are not used."
+            "The OpenCode web UI listens on 0.0.0.0 at its port with basic auth, for the LAN. "
+            "OpenTunnel and Cloudflare are not used."
         ),
         "inputSchema": _EMPTY,
     },

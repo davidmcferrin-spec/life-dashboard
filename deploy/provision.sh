@@ -431,7 +431,8 @@ else
     ufw --force default deny incoming >/dev/null
     ufw --force default allow outgoing >/dev/null
     for src in $LAN_CIDR $ALLOW_CIDRS; do
-        for port in 22 80 443; do
+        # 4096 is opencode serve. Same sources as SSH and the dashboard, not a public allow.
+        for port in 22 80 443 4096; do
             ufw allow from "$src" to any port "$port" proto tcp comment "lifedash: $port from $src" >/dev/null
         done
     done
@@ -441,7 +442,7 @@ else
         ufw delete allow in on tailscale0 >/dev/null 2>&1 || true   # left by an earlier default install
     fi
     ufw --force enable >/dev/null
-    info "UFW: deny inbound except 22/80/443 from: $LAN_CIDR${ALLOW_CIDRS:+ $ALLOW_CIDRS}$($WITH_TS && echo ' + tailscale0')"
+    info "UFW: deny inbound except 22/80/443/4096 from: $LAN_CIDR${ALLOW_CIDRS:+ $ALLOW_CIDRS}$($WITH_TS && echo ' + tailscale0')"
     [[ -n $ALLOW_CIDRS ]] || warn "no --allow-cidr given: if UniFi Teleport clients get their own subnet, add it or remote access will be blocked"
 fi
 systemctl enable --now fail2ban >/dev/null

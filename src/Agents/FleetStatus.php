@@ -86,10 +86,11 @@ final class FleetStatus
             ],
             'access' => [
                 'web'        => 'local',
-                'bind'       => '127.0.0.1',
+                // The serve unit listens on every interface. Probes still use 127.0.0.1.
+                'bind'       => '0.0.0.0',
                 'relay'      => 'none',
                 'cloudflare' => false,
-                'detail'     => 'OpenCode\'s web UI listens on 127.0.0.1 only. Reach it on the LAN or through UniFi Teleport with ssh -L. OpenTunnel and Cloudflare are not used.',
+                'detail'     => 'OpenCode\'s web UI listens on 0.0.0.0 port ' . $port . ' with basic auth. Reach it on the LAN at that port. OpenTunnel and Cloudflare are not used.',
             ],
         ];
     }

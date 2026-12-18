@@ -13,7 +13,7 @@ use Dashboard\Support\ValidationException;
 
 /**
  * OpenCode binary, model, local port, and web password.
- * The password stays in the encrypted settings row. The web UI is loopback only.
+ * The password stays in the encrypted settings row. The web UI listens on the LAN.
  */
 final class OpenCodeSettings
 {
@@ -275,7 +275,7 @@ final class OpenCodeSettings
             'password_hint' => SecretMask::hint((string) ($stored['password'] ?? '')),
             'repos'         => self::publicRepos($merged['repos'] ?? []),
             'local_url'     => 'http://127.0.0.1:' . $port,
-            'detail'        => 'The web UI listens on 127.0.0.1 only. Reach it on the LAN or through UniFi Teleport with ssh -L. OpenTunnel and Cloudflare are not used.',
+            'detail'        => 'The web UI listens on 0.0.0.0 port ' . $port . ' with basic auth. Reach it on the LAN at that port. Coding jobs still attach to 127.0.0.1. OpenTunnel and Cloudflare are not used.',
         ];
     }
 

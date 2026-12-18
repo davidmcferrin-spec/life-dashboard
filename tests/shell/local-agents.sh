@@ -129,7 +129,7 @@ grep -q 'OPENCLAW_HOME=/var/lib/lifedash/openclaw' "$root/deploy/bin/lifedash-op
 page=$root/templates/hermes.php
 grep -q 'lifedash-coder' "$page" || fail "the chat page names the model"
 grep -q '65536' "$page" || fail "the chat page names the context"
-for tunnel in "$root/deploy/bin/lifedash-cloudflared" "$root/deploy/systemd/cloudflared.service"; do
+for tunnel in "$root/deploy/bin/lifedash-cloudflared" "$root/deploy/systemd/cloudflared.service" "$root/deploy/cloudflared/config.yml.template"; do
     [[ -f "$tunnel" ]] || fail "missing $tunnel"
     if grep -q '8642' "$tunnel"; then
         fail "the tunnel must not mention the Hermes port"

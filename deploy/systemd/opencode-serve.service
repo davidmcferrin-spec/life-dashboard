@@ -1,6 +1,13 @@
-# OpenCode shared local server for the web UI and headless clients.
-# Loopback only. Reach it from another device with ssh -L (LAN or UniFi Teleport).
-# No OpenTunnel, no Cloudflare tunnel, no LAN bind.
+# OpenCode shared server for the web UI and headless clients.
+# Listens on 0.0.0.0:4096 so a device on the LAN can open it.
+# Basic auth is OPENCODE_SERVER_PASSWORD. The flag overrides
+# server.hostname in /etc/lifedash/opencode.json, which stays on
+# 127.0.0.1 so a manual CLI without this password file does not publish.
+# deploy/provision.sh allows TCP 4096 from the same LAN CIDR and
+# --allow-cidr ranges as ports 22, 80, and 443. Default deny keeps
+# the port off the public internet.
+# No OpenTunnel, no Cloudflare tunnel. cloudflared does not publish 4096.
+# Ollama stays on 127.0.0.1.
 #
 # Deploy copies this unit and leaves it stopped. A missing password file must
 # not fail deploy. After the password is written into
@@ -11,12 +18,11 @@
 #   OPENCODE_SERVER_PASSWORD=<from the password manager>
 # Optional: OPENCODE_SERVER_USERNAME=opencode
 #
-# Tunnel from a laptop or phone on LAN or Teleport:
-#   ssh -N -L 4096:127.0.0.1:4096 <user>@<ai-vault-host>
-#   then open http://127.0.0.1:4096 and sign in with basic auth.
+# On the LAN, open http://<lan-host>:4096 and sign in with basic auth.
+# This machine still reaches the same server at http://127.0.0.1:4096.
 
 [Unit]
-Description=OpenCode local server (loopback, password protected)
+Description=OpenCode LAN server (basic auth, not on the public internet)
 After=network-online.target ollama.service
 Wants=ollama.service
 
@@ -31,7 +37,7 @@ EnvironmentFile=/etc/lifedash/opencode-serve.env
 WorkingDirectory=/var/lib/lifedash/opencode
 # An env file with an empty password must not start an open server.
 ExecStartPre=/bin/sh -c 'test -n "${OPENCODE_SERVER_PASSWORD:-}"'
-ExecStart=/var/lib/lifedash/opencode/.opencode/bin/opencode serve --hostname 127.0.0.1 --port 4096
+ExecStart=/var/lib/lifedash/opencode/.opencode/bin/opencode serve --hostname 0.0.0.0 --port 4096
 Restart=on-failure
 RestartSec=5
 
