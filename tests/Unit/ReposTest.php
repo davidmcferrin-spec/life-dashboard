@@ -820,6 +820,15 @@ PHP);
         } catch (ValidationException $e) {
             self::assertStringContainsString('/srv/dev', $e->getMessage());
         }
+        foreach (['/srv/dev/.', '/srv/dev/./sandbox', '/srv/dev/sandbox/.', '/srv/dev/foo/../sandbox'] as $root) {
+            try {
+                GitHubSettings::parseRoot($root);
+                self::fail('Accepted checkout root ' . $root);
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('/srv/dev', $e->getMessage());
+            }
+        }
+        self::assertSame('/srv/dev/my.repo', GitHubSettings::parseRoot('/srv/dev/my.repo'));
     }
 
     public function testDevDirPermissionScript(): void
@@ -848,7 +857,7 @@ PHP);
         mkdir($outside, 0777, true);
         mkdir($allowed, 0777, true);
         file_put_contents($outside . '/keep.txt', "stay\n");
-        mkdir($base . '/demo');
+        mkdir($base . '/demo/.git', 0777, true);
         file_put_contents($base . '/demo/README.md', "hello\n");
         symlink($outside, $base . '/jump');
         symlink($outside . '/keep.txt', $base . '/demo/linked.txt');
@@ -890,7 +899,7 @@ PHP);
         self::assertDirectoryDoesNotExist($base . '/demo');
         self::assertFileExists($outside . '/keep.txt');
 
-        mkdir($base . '/demo');
+        mkdir($base . '/demo/.git', 0777, true);
         file_put_contents($base . '/demo/README.md', "again\n");
         try {
             $repos->move('demo', 'other', $outside, true);
@@ -923,6 +932,73 @@ PHP);
         self::assertSame($allowed . '/demo-2', $moved['path']);
         self::assertFileExists($allowed . '/demo-2/README.md');
         self::assertDirectoryDoesNotExist($base . '/demo-2');
+    }
+
+    public function testMoveRefusesNestedCheckoutsAndReadOnlyChildren(): void
+    {
+        $root = $this->scratch();
+        $base = $root . '/srv/dev/sandbox';
+        $allowed = $root . '/allowed';
+        $locked = $allowed . '/locked';
+        mkdir($base . '/demo/.git', 0777, true);
+        mkdir($base . '/other/.git', 0777, true);
+        mkdir($locked . '/deeper', 0777, true);
+        file_put_contents($base . '/demo/README.md', "stay\n");
+
+        $db = new RepoMemoryDatabase();
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $filesystem = new FilesystemSettings($db);
+        $filesystem->save([
+            'roots' => [
+                ['name' => 'box', 'path' => $allowed, 'write' => true],
+                ['name' => 'sealed', 'path' => $locked, 'write' => false],
+            ],
+        ], 1, [$root . '/']);
+        $repos = new DevRepos($base, new GitHubSettings($db), new GitProcess(), $filesystem, [$root . '/']);
+
+        foreach ([$base . '/other', $base . '/other/.git'] as $destination) {
+            try {
+                $repos->move('demo', 'landed', $destination, true);
+                self::fail('Move into ' . $destination . ' was accepted.');
+            } catch (ValidationException) {
+                self::assertDirectoryExists($base . '/demo');
+                self::assertDirectoryDoesNotExist($destination . '/landed');
+            }
+        }
+        foreach ([$locked, $locked . '/deeper'] as $destination) {
+            try {
+                $repos->move('demo', 'landed', $destination, true);
+                self::fail('Move into read-only ' . $destination . ' was accepted.');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('writable', $e->getMessage());
+            }
+            self::assertDirectoryExists($base . '/demo');
+            self::assertDirectoryDoesNotExist($destination . '/landed');
+        }
+    }
+
+    public function testDeleteAndMoveRefuseADirectoryThatIsNotAGitRepository(): void
+    {
+        $root = $this->scratch();
+        $base = $root . '/srv/dev/sandbox';
+        mkdir($base . '/loose', 0777, true);
+        file_put_contents($base . '/loose/note.txt', "keep\n");
+        $repos = new DevRepos($base, new GitHubSettings(new RepoMemoryDatabase()), new GitProcess());
+
+        try {
+            $repos->delete('loose', true);
+            self::fail('A non-git directory was deleted.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('git repository', $e->getMessage());
+        }
+        try {
+            $repos->move('loose', 'renamed', '', true);
+            self::fail('A non-git directory was moved.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('git repository', $e->getMessage());
+        }
+        self::assertFileExists($base . '/loose/note.txt');
+        self::assertDirectoryDoesNotExist($base . '/renamed');
     }
 
     public function testGitHubCatalogFiltersClonesAndErrorsWithoutCallingTheNetwork(): void

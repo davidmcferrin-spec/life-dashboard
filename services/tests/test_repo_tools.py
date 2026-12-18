@@ -102,6 +102,13 @@ def test_repo_push_and_names_are_refused():
     with pytest.raises(ValueError):
         resolve_repo("repo_save_settings", {"root": "/etc/passwd"})
     with pytest.raises(ValueError):
+        resolve_repo("repo_save_settings", {"root": "/srv/dev/."})
+    with pytest.raises(ValueError):
+        resolve_repo("repo_save_settings", {"root": "/srv/dev/./sandbox"})
+    with pytest.raises(ValueError):
+        resolve_repo("repo_save_settings", {"root": "/srv/dev/sandbox/."})
+    assert resolve_repo("repo_save_settings", {"root": "/srv/dev/my.repo"})[2]["root"] == "/srv/dev/my.repo"
+    with pytest.raises(ValueError):
         resolve_repo("repo_missing", {})
 
 

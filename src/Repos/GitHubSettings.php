@@ -59,7 +59,14 @@ final class GitHubSettings
     public static function parseRoot(string $root): string
     {
         $root = rtrim(trim($root), '/');
-        if (preg_match('#^/srv/dev(?:/[A-Za-z0-9._-]{1,64})+$#', $root) !== 1 || str_contains($root, '..')) {
+        $dot = false;
+        foreach (explode('/', $root) as $segment) {
+            if ($segment === '.' || $segment === '..') {
+                $dot = true;
+                break;
+            }
+        }
+        if ($dot || preg_match('#^/srv/dev(?:/[A-Za-z0-9._-]{1,64})+$#', $root) !== 1 || str_contains($root, '..')) {
             throw ValidationException::withFields(['root' => 'The repo directory has to be under /srv/dev.']);
         }
 

@@ -353,7 +353,13 @@ def resolve_repo(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, A
             body["owners"] = owners
         if "root" in args:
             root = args["root"]
-            if not isinstance(root, str) or re.fullmatch(r"/srv/dev(?:/[A-Za-z0-9._-]{1,64})+", root) is None or ".." in root:
+            parts = root.split("/") if isinstance(root, str) else []
+            if (
+                not isinstance(root, str)
+                or re.fullmatch(r"/srv/dev(?:/[A-Za-z0-9._-]{1,64})+", root) is None
+                or ".." in root
+                or any(part in {".", ".."} for part in parts)
+            ):
                 raise ValueError("root must be a directory under /srv/dev.")
             body["root"] = root
         if "token" in args:

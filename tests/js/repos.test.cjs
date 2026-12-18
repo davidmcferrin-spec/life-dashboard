@@ -37,6 +37,10 @@ test('push sends confirm true and the page does not draw its own icons', () => {
     assert.match(script, /\/move/);
     assert.match(script, /data-delete-modal/);
     assert.match(script, /confirm: true/);
+    assert.match(script, /event\.key !== 'Escape'/);
+    const clonedNote = script.indexOf("githubNote.textContent = 'Cloned ");
+    const refreshAfterClone = script.indexOf('return loadGithub();');
+    assert.ok(refreshAfterClone !== -1 && clonedNote > refreshAfterClone);
     assert.equal(script.includes('window.confirm'), false);
     assert.match(script, /data-built/);
     assert.match(script, /refresh\(article, name\)/);

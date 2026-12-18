@@ -131,6 +131,7 @@ final class DevRepos
         $base = $this->base();
         $name = self::dirName($name);
         $path = $this->existing($name);
+        $this->workTree($path);
         if ($path === $base || !str_starts_with($path, $base . '/') || str_contains(substr($path, strlen($base) + 1), '/')) {
             throw ValidationException::withFields(['name' => 'Delete a directory directly inside the repo directory.']);
         }
@@ -150,6 +151,7 @@ final class DevRepos
         $base = $this->base();
         $name = self::dirName($name);
         $source = $this->existing($name);
+        $this->workTree($source);
         $newName = $newName === '' ? $name : self::dirName($newName);
         $destDir = $this->checkedDestination($destination, $base);
         if ($destDir === $source || str_starts_with($destDir, $source . '/')) {
@@ -162,7 +164,7 @@ final class DevRepos
         if (is_link($target) || file_exists($target)) {
             throw ValidationException::withFields(['name' => 'That directory already exists.']);
         }
-        if (!rename($source, $target)) {
+        if (!@rename($source, $target)) {
             throw ValidationException::withFields(['destination' => 'That repository could not be moved.']);
         }
         $real = realpath($target);
@@ -808,7 +810,9 @@ final class DevRepos
         if (!is_string($real) || $real !== $destination) {
             throw ValidationException::withFields(['destination' => 'That destination is a symlink.']);
         }
-        if ($real === $base || str_starts_with($real, $base . '/')) {
+        // A subdirectory of the checkout root is not a rename. It has to be an
+        // allowlisted writable directory, so a repo cannot land inside another checkout.
+        if ($real === $base) {
             return $real;
         }
         $this->assertWritableAllowlist($real);
@@ -829,6 +833,18 @@ final class DevRepos
         }
         if (($stat['writable'] ?? false) !== true || ($stat['type'] ?? '') !== 'dir') {
             throw ValidationException::withFields(['destination' => 'That destination is not writable.']);
+        }
+        foreach ($this->filesystem->roots() as $root) {
+            if (FilesystemSettings::writeFlag($root['write'] ?? false)) {
+                continue;
+            }
+            $rootPath = FilesystemSettings::canonical((string) ($root['path'] ?? ''));
+            if ($rootPath === '') {
+                continue;
+            }
+            if ($path === $rootPath || str_starts_with($path, $rootPath . '/')) {
+                throw ValidationException::withFields(['destination' => 'That destination is not writable.']);
+            }
         }
     }
 

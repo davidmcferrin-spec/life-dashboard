@@ -458,9 +458,10 @@
         button.disabled = true;
         githubNote.textContent = '';
         api.post('/repos/clone', { owner: repo.owner, repo: repo.name }).then(function () {
-            githubNote.textContent = 'Cloned ' + repo.owner + '/' + repo.name + '.';
             load();
             return loadGithub();
+        }).then(function () {
+            githubNote.textContent = 'Cloned ' + repo.owner + '/' + repo.name + '.';
         }).catch(function (err) {
             button.disabled = false;
             githubNote.textContent = err && err.message ? err.message : 'Clone did not work.';
@@ -480,6 +481,11 @@
     }
     bindModal(deleteModal);
     bindModal(moveModal);
+    document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape') return;
+        if (deleteModal && !deleteModal.classList.contains('hidden')) closeModal(deleteModal);
+        if (moveModal && !moveModal.classList.contains('hidden')) closeModal(moveModal);
+    });
 
     loadIcons();
     load();
