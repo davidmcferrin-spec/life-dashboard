@@ -1025,6 +1025,7 @@ final class ExtendedApi
         $this->registerOllama($r);
         $this->registerHermes($r);
         (new AssistApi($this->runner, $this->svc))->register($r);
+        (new FilesystemApi($this->runner, $this->svc))->register($r);
         $this->registerAgents($r);
         (new DigestApi($this->runner, $this->svc))->register($r);
         (new PlatformApi($this->runner, $this->svc))->register($r);

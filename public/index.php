@@ -1616,11 +1616,28 @@ $router->post('/settings/agents/opencode', function () use ($auth, $db): void {
     redirect('/settings/agents#opencode');
 });
 
+$router->post('/settings/agents/filesystem', function () use ($auth, $db): void {
+    validateCsrf();
+    $user = $auth->requireAdmin();
+    $userId = (int) $user['id'];
+    try {
+        (new \Dashboard\Mcp\FilesystemSettings($db))->save($_POST, $userId);
+        (new \Dashboard\Audit\AuditLog($db))->record($userId, 'user', null, 'POST', '/settings/agents/filesystem', [
+            'entity' => 'fs',
+        ]);
+        $_SESSION['settings_flash'] = 'MCP filesystem allowlist saved.';
+    } catch (\Dashboard\Support\ValidationException $e) {
+        $_SESSION['settings_flash'] = $e->getMessage();
+    }
+    redirect('/settings/agents#filesystem');
+});
+
 $router->get('/settings/agents', function () use ($auth, $db): void {
     $user = $auth->requireAuth();
     $oauthClients = (new \Dashboard\Auth\OAuthService(new \Dashboard\Auth\PgOAuthStore($db)))->listClients((int) $user['id']);
     $plainHttp = (new \Dashboard\Mcp\PlainHttpSettings($db))->state();
     $opencode = (new \Dashboard\Agents\OpenCodeSettings($db))->view();
+    $filesystem = (new \Dashboard\Mcp\FilesystemSettings($db))->view();
     require VIEWS_DIR . '/settings/agents.php';
 });
 

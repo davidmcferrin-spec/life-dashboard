@@ -9,6 +9,8 @@ from __future__ import annotations
 EXPLICIT = ("system:read", "system:deploy")
 BULK = ("pages:bulk",)
 CORE = ("metrics", "widgets", "life", "pages", "money", "invest", "search")
+# Same rule as PHP Scope::PRIVILEGED. "*" does not include these.
+PRIVILEGED = ("agents", "fs")
 
 
 class RefreshDenied(Exception):
@@ -18,7 +20,7 @@ class RefreshDenied(Exception):
 def within_allowed(scope: str, allowed: list[str]) -> bool:
     if scope in allowed:
         return True
-    if "*" in allowed and scope not in EXPLICIT and scope not in BULK:
+    if "*" in allowed and scope not in EXPLICIT and scope not in BULK and not _privileged(scope):
         return True
     if scope.endswith(":read") and (scope[:-5] + ":write") in allowed:
         return True
@@ -55,6 +57,12 @@ def call_allowed(granted: list[str], required: str) -> bool:
     """Whether the next MCP call with these scopes may use required."""
     if required in BULK:
         return required in granted
+    if _privileged(required):
+        if required in granted:
+            return True
+        if required.endswith(":read"):
+            return (required[:-5] + ":write") in granted
+        return False
     if required in EXPLICIT:
         if required in granted:
             return True
@@ -74,3 +82,8 @@ def call_allowed(granted: list[str], required: str) -> bool:
 
 def _has_core(granted: list[str], verb: str) -> bool:
     return all(f"{area}:{verb}" in granted for area in CORE)
+
+
+def _privileged(scope: str) -> bool:
+    area, sep, verb = scope.partition(":")
+    return sep == ":" and area in PRIVILEGED and verb in ("read", "write")

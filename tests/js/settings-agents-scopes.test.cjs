@@ -72,6 +72,8 @@ function scopeForm(id) {
         ['guarded_scope', 'strava:write'],
         ['privileged_scope', 'agents:read'],
         ['privileged_scope', 'agents:write'],
+        ['privileged_scope', 'fs:read'],
+        ['privileged_scope', 'fs:write'],
     ].map(([name, value]) => checkable({ name, value }));
     const flags = {
         spotify_playback: checkable({ name: 'spotify_playback' }),
@@ -168,7 +170,7 @@ test('create, edit, and oauth client forms keep agents scopes', async () => {
         areas: JSON.stringify(['metrics', 'pages']),
         homelab: JSON.stringify(['sonarr']),
         guarded: JSON.stringify(['health', 'strava']),
-        privileged: JSON.stringify(['agents']),
+        privileged: JSON.stringify(['agents', 'fs']),
     };
     nodes['agent-tokens'] = tokenRoot;
     nodes['oauth-clients'] = element('oauth-clients');
@@ -215,7 +217,7 @@ test('create, edit, and oauth client forms keep agents scopes', async () => {
                                 name: 'Read',
                                 prefix: 'ld_read',
                                 revoked: false,
-                                scopes: [...areas.map((area) => area + ':read'), 'agents:write'],
+                                scopes: [...areas.map((area) => area + ':read'), 'agents:write', 'fs:write'],
                             },
                             {
                                 id: 3,
@@ -290,6 +292,8 @@ test('create, edit, and oauth client forms keep agents scopes', async () => {
     assert.equal(editForm.boxes.access.find((item) => item.value === 'read').checked, true);
     assert.equal(editForm.boxes.access.find((item) => item.value === 'all').checked, false);
     assert.equal(box(editForm.boxes, 'agents:write').checked, true);
+    assert.equal(box(editForm.boxes, 'fs:write').checked, true);
+    assert.equal(box(editForm.boxes, 'fs:read').checked, false);
     assert.equal(box(editForm.boxes, 'agents:read').checked, false);
     assert.equal(box(editForm.boxes, 'health:read').checked, true);
 
@@ -422,7 +426,7 @@ test('stored read only drops implied health:read when narrowed on edit and oauth
         core: JSON.stringify(core),
         homelab: JSON.stringify(['sonarr']),
         guarded: JSON.stringify(['health', 'strava']),
-        privileged: JSON.stringify(['agents']),
+        privileged: JSON.stringify(['agents', 'fs']),
     };
     nodes['agent-tokens'] = tokenRoot;
     const sandbox = {
@@ -574,4 +578,16 @@ test('broad presets keep health:read indicated and a narrow health:read token st
     form.elements.access.value = 'reddit';
     api.reflectHealthRead(form);
     assert.equal(box(form.boxes, 'health:read').disabled, false);
+});
+
+test('filesystem scopes stay outside the read and write presets', () => {
+    const api = require(path.join(root, 'public/assets/js/settings-agents.js'));
+    const areas = ['metrics', 'pages', 'todos'];
+    const reads = areas.map((area) => area + ':read');
+    assert.equal(api.checksFor(reads.concat(['fs:write', 'agents:read']), areas, new Set()).read, true);
+    assert.equal(api.checksFor(['*', 'fs:read', 'fs:write'], areas, new Set()).all, true);
+    const form = scopeForm('fs-edit');
+    box(form.boxes, 'fs:write').checked = true;
+    box(form.boxes, 'agents:write').checked = true;
+    assert.deepEqual(api.scopesFromEdit(form), ['agents:write', 'fs:write']);
 });

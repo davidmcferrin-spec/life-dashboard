@@ -22,6 +22,7 @@ if (session_status() === PHP_SESSION_ACTIVE && isset($_SESSION['settings_flash']
     unset($_SESSION['settings_flash']);
 }
 $opencode = $opencode ?? \Dashboard\Agents\OpenCodeSettings::present([]);
+$filesystem = $filesystem ?? \Dashboard\Mcp\FilesystemSettings::present([]);
 
 require __DIR__ . '/_shell-top.php';
 ?>
@@ -132,6 +133,68 @@ require __DIR__ . '/_shell-top.php';
                 </form>
                 <?php else: ?>
                 <p class="text-muted text-xs mt-2">An admin saves the binary, model, port, cap, and password. The password is not shown on this page.</p>
+                <?php endif; ?>
+            </section>
+
+            <section class="settings-block mb-4" id="filesystem">
+                <h2 class="section-title">MCP filesystem</h2>
+                <p class="text-muted text-sm mt-1">
+                    Directories an agent can read through <span class="mono">fs:read</span>.
+                    A directory marked read and write also needs <span class="mono">fs:write</span> before a file can change.
+                    Each path has to be a real directory under <span class="mono">/srv/dev</span> or <span class="mono">/var/lib/lifedash/repos</span>.
+                    Symlinks, <span class="mono">.git</span>, and <span class="mono">.env</span> files are refused.
+                    Each saved directory shows whether it exists, is readable, is writable by lifedash, and is inside open_basedir.
+                </p>
+                <?php
+                $fsRoots = $filesystem['roots'] ?? [];
+                $fsSlots = $fsRoots;
+                if (count($fsSlots) < 20) {
+                    $fsSlots[] = ['name' => '', 'path' => '', 'write' => false];
+                }
+                ?>
+                <?php if ((int) ($user['is_admin'] ?? 0) === 1): ?>
+                <form method="POST" action="/settings/agents/filesystem" class="mt-3 space-y-3" autocomplete="off">
+                    <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                    <?php foreach ($fsSlots as $fsIndex => $fsRoot): ?>
+                    <div class="ld-form-grid">
+                        <label class="block ld-field">
+                            <span>Name</span>
+                            <input class="input w-full" name="roots[<?= (int) $fsIndex ?>][name]" maxlength="64" spellcheck="false" value="<?= e((string) ($fsRoot['name'] ?? '')) ?>" placeholder="life-dashboard">
+                        </label>
+                        <label class="block ld-field">
+                            <span>Directory</span>
+                            <input class="input w-full" name="roots[<?= (int) $fsIndex ?>][path]" maxlength="300" spellcheck="false" value="<?= e((string) ($fsRoot['path'] ?? '')) ?>" placeholder="/srv/dev/life-dashboard">
+                        </label>
+                        <label class="block ld-field">
+                            <span>Access</span>
+                            <select class="input w-full" name="roots[<?= (int) $fsIndex ?>][write]">
+                                <option value="0"<?= empty($fsRoot['write']) ? ' selected' : '' ?>>Read only</option>
+                                <option value="1"<?= !empty($fsRoot['write']) ? ' selected' : '' ?>>Read and write</option>
+                            </select>
+                        </label>
+                    </div>
+                    <?php if ((string) ($fsRoot['path'] ?? '') !== ''): ?>
+                    <p class="text-muted text-xs">
+                        <?= !empty($fsRoot['exists']) ? 'Exists' : 'Missing' ?>
+                        · <?= !empty($fsRoot['readable']) ? 'Readable' : 'Not readable' ?>
+                        · <?= !empty($fsRoot['writable']) ? 'Writable by lifedash' : 'Not writable by lifedash' ?>
+                        · <?= !empty($fsRoot['open_basedir']) ? 'Inside open_basedir' : 'Outside open_basedir' ?>
+                    </p>
+                    <?php endif; ?>
+                    <?php endforeach; ?>
+                    <p class="text-muted text-xs">Blank rows are ignored. At most 20 directories. A path with .. is refused, and the saved path is the resolved directory.</p>
+                    <button type="submit" class="btn text-sm">Save filesystem</button>
+                </form>
+                <?php else: ?>
+                <?php if ($fsRoots === []): ?>
+                <p class="text-muted text-xs mt-2">No directories are allowlisted. An admin adds them here.</p>
+                <?php else: ?>
+                <ul class="mt-2 text-sm">
+                    <?php foreach ($fsRoots as $fsRoot): ?>
+                    <li class="mono"><?= e((string) $fsRoot['name']) ?> <?= e((string) $fsRoot['path']) ?> · <?= !empty($fsRoot['write']) ? 'read and write' : 'read only' ?></li>
+                    <?php endforeach; ?>
+                </ul>
+                <?php endif; ?>
                 <?php endif; ?>
             </section>
 

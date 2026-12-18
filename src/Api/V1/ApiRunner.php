@@ -110,12 +110,14 @@ final class ApiRunner
                 $statusOut = $payload['http_status'];
                 unset($payload['http_status']);
             }
-            $deployRead = $method === 'GET' && str_contains(self::safePath(), '/system/deploy');
+            $safePath = self::safePath();
+            $deployRead = $method === 'GET' && str_contains($safePath, '/system/deploy');
+            $fsRead = $method === 'GET' && ($safePath === '/api/v1/fs' || str_starts_with($safePath, '/api/v1/fs/'));
             // find-replace writes its own row on apply and none on a dry run.
-            if ($mutating && !str_contains(self::safePath(), '/api/v1/pages/find-replace')) {
+            if ($mutating && !str_contains($safePath, '/api/v1/pages/find-replace')) {
                 $this->auditCall($userId, $payload);
-            } elseif (($this->actor()->kind === 'ai' && $method === 'GET' && !self::isMetaRead(self::safePath())) || $deployRead) {
-                $this->auditRead($userId);
+            } elseif (($this->actor()->kind === 'ai' && $method === 'GET' && !self::isMetaRead($safePath)) || $deployRead || $fsRead) {
+                $this->auditRead($userId, $payload);
             }
             jsonResponse($payload, $statusOut);
         } catch (UnauthorizedException $e) {
@@ -274,7 +276,10 @@ final class ApiRunner
         );
     }
 
-    private function auditRead(int $userId): void
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function auditRead(int $userId, array $payload = []): void
     {
         $actor = $this->actor();
         $this->audit->record(
@@ -283,7 +288,7 @@ final class ApiRunner
             $actor->tool,
             'GET',
             self::safePath(),
-            $this->auditDetail('read')
+            $this->auditDetail('read', $payload)
         );
     }
 
@@ -396,6 +401,9 @@ final class ApiRunner
                 $extra['entity_id'] = $id;
             }
         }
+        if ($path === '/api/v1/fs' || str_starts_with($path, '/api/v1/fs/')) {
+            $extra = array_merge($extra, self::filesystemAudit($payload));
+        }
         if ($entity === 'wake_hub') {
             if (isset($payload['device_id']) && is_numeric($payload['device_id'])) {
                 $extra['device_id'] = (int) $payload['device_id'];
@@ -479,6 +487,34 @@ final class ApiRunner
             $scopes[] = $scope;
         }
         return $scopes;
+    }
+
+    /**
+     * Root, relative path, size, and hash only. File contents stay out of the log.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public static function filesystemAudit(array $payload): array
+    {
+        $out = ['entity' => 'fs'];
+        $root = $payload['root'] ?? null;
+        if (is_string($root) && preg_match('/^[A-Za-z0-9._-]{1,64}$/', $root) === 1) {
+            $out['root'] = $root;
+        }
+        $rel = $payload['path'] ?? null;
+        if (is_string($rel) && preg_match('#^[A-Za-z0-9._/-]{0,300}$#', $rel) === 1) {
+            $out['path'] = $rel;
+        }
+        if (isset($payload['bytes']) && is_int($payload['bytes']) && $payload['bytes'] >= 0 && $payload['bytes'] <= 1048576) {
+            $out['bytes'] = $payload['bytes'];
+        }
+        $sha = $payload['sha256'] ?? null;
+        if (is_string($sha) && preg_match('/^[a-f0-9]{64}$/', $sha) === 1) {
+            $out['sha256'] = $sha;
+        }
+
+        return $out;
     }
 
     public static function entityFromPath(string $path): ?string
