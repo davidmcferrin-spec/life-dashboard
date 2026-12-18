@@ -56,7 +56,9 @@ ProtectSystem=strict
 ProtectHome=yes
 # Coding jobs attach to this process, so file tools need the same prefixes
 # PHP is allowed to use. The rest of the system stays read-only.
-ReadWritePaths=/var/lib/lifedash/opencode /srv/dev /var/lib/lifedash/repos
+# A missing ReadWritePaths entry fails the start with 226/NAMESPACE.
+# The dash skips a prefix this unit does not create.
+ReadWritePaths=/var/lib/lifedash/opencode -/srv/dev -/var/lib/lifedash/repos
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 SystemCallArchitectures=native
 LockPersonality=yes

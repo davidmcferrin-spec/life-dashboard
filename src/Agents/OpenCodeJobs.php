@@ -446,6 +446,7 @@ final class OpenCodeJobs
         if ($diff === '' && $workspace !== null && $workDir !== '' && (string) $job['kind'] === 'code') {
             $diff = OpenCodeWorkspace::changes($workDir, $workspace);
         }
+        $diff = self::redact($diff, $secret);
         $output = self::storedOutput($parsed);
         $id = (int) $job['id'];
         $moved = $this->ledger->transition($userId, $id, ['running'], [

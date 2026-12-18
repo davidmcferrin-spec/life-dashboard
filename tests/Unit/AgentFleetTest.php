@@ -207,7 +207,7 @@ final class AgentFleetTest extends TestCase
         self::assertStringContainsString("ProtectSystem=strict\n", $unit);
         self::assertStringContainsString("ProtectHome=yes\n", $unit);
         self::assertStringContainsString(
-            'ReadWritePaths=/var/lib/lifedash/opencode /srv/dev /var/lib/lifedash/repos',
+            'ReadWritePaths=/var/lib/lifedash/opencode -/srv/dev -/var/lib/lifedash/repos',
             $unit
         );
         $deploy = (string) file_get_contents($root . '/deploy/bin/lifedash-deploy');
