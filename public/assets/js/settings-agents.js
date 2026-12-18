@@ -177,12 +177,117 @@ const AgentScopes = (function () {
     };
 })();
 
+const FilesystemRows = (function () {
+    const MAX = 20;
+
+    function maxOf(form) {
+        const raw = Number(form.dataset && form.dataset.fsMax);
+        if (!Number.isFinite(raw) || raw < 1) return MAX;
+        return raw;
+    }
+
+    function rows(form) {
+        return Array.prototype.slice.call(form.querySelectorAll('[data-fs-rows] [data-fs-row]'));
+    }
+
+    function reindex(form) {
+        rows(form).forEach((row, index) => {
+            row.querySelectorAll('[data-fs-field]').forEach((field) => {
+                const key = field.dataset.fsField;
+                if (key) field.name = 'roots[' + index + '][' + key + ']';
+            });
+        });
+    }
+
+    function freshRow(form) {
+        const template = form.querySelector('[data-fs-template]');
+        if (!template || !template.content) return null;
+        const row = template.content.querySelector('[data-fs-row]');
+        if (!row) return null;
+        const copy = row.cloneNode(true);
+        copy.querySelectorAll('input').forEach((input) => {
+            input.value = '';
+        });
+        const select = copy.querySelector('select');
+        if (select) select.value = '0';
+        return copy;
+    }
+
+    function paint(form) {
+        const count = rows(form).length;
+        const max = maxOf(form);
+        const add = form.querySelector('[data-fs-add]');
+        if (add) add.disabled = count >= max;
+        const label = form.querySelector('[data-fs-count]');
+        if (label) label.textContent = count + ' / ' + max;
+    }
+
+    function addRow(form) {
+        if (rows(form).length >= maxOf(form)) return false;
+        const list = form.querySelector('[data-fs-rows]');
+        const row = freshRow(form);
+        if (!list || !row) return false;
+        list.appendChild(row);
+        reindex(form);
+        paint(form);
+        const name = row.querySelector('[data-fs-field="name"]');
+        if (name && name.focus) name.focus();
+        return true;
+    }
+
+    function removeRow(form, row) {
+        if (!row || !row.remove) return;
+        row.remove();
+        const list = form.querySelector('[data-fs-rows]');
+        if (list && rows(form).length === 0) {
+            const blank = freshRow(form);
+            if (blank) list.appendChild(blank);
+        }
+        reindex(form);
+        paint(form);
+    }
+
+    function bind(form) {
+        if (!form || !form.addEventListener || form.dataset.fsBound === '1') return;
+        form.dataset.fsBound = '1';
+        form.addEventListener('click', (event) => {
+            const target = event.target;
+            if (!target || !target.closest) return;
+            const add = target.closest('[data-fs-add]');
+            if (add && form.contains(add)) {
+                event.preventDefault();
+                addRow(form);
+                return;
+            }
+            const remove = target.closest('[data-fs-remove]');
+            if (!remove || !form.contains(remove)) return;
+            const row = remove.closest('[data-fs-row]');
+            if (row) removeRow(form, row);
+        });
+        reindex(form);
+        paint(form);
+    }
+
+    return {
+        MAX: MAX,
+        addRow: addRow,
+        removeRow: removeRow,
+        bind: bind,
+        paint: paint,
+        rows: rows,
+    };
+})();
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = AgentScopes;
+    module.exports.FilesystemRows = FilesystemRows;
 }
 
 if (typeof document !== 'undefined') {
 (function () {
+    const fsForm = document.getElementById('filesystem-form');
+    if (fsForm) FilesystemRows.bind(fsForm);
+
     const { api, esc } = window.LD;
     const modal = document.getElementById('agent-token-modal');
     const tokenEl = document.getElementById('agent-token-value');

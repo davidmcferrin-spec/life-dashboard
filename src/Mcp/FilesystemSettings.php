@@ -25,14 +25,16 @@ final class FilesystemSettings
 
     /**
      * @param array<string, mixed> $input
+     * @param list<string>|null $prefixes
+     * @param null|callable(string): array{link: bool, dir: bool, real: string|false} $probe
      * @return array<string, mixed>
      */
-    public function save(array $input, int $userId): array
+    public function save(array $input, int $userId, ?array $prefixes = null, ?callable $probe = null): array
     {
         if (!array_key_exists('roots', $input)) {
             throw ValidationException::withFields(['roots' => 'Include the directory list.']);
         }
-        $stored = ['roots' => self::normalizeRoots($input['roots'])];
+        $stored = ['roots' => self::normalizeRoots($input['roots'], $prefixes, $probe)];
         (new SystemSettingsRepository($this->db))->setJson(self::KEY, $stored, $userId);
 
         return self::present($stored);

@@ -194,43 +194,73 @@ require __DIR__ . '/_shell-top.php';
                 </p>
                 <?php
                 $fsRoots = $filesystem['roots'] ?? [];
+                $fsMax = \Dashboard\Mcp\FilesystemSettings::MAX_ROOTS;
                 $fsSlots = $fsRoots;
-                if (count($fsSlots) < 20) {
+                if (count($fsSlots) < $fsMax) {
                     $fsSlots[] = ['name' => '', 'path' => '', 'write' => false];
                 }
+                $fsCount = count($fsSlots);
                 ?>
                 <?php if ((int) ($user['is_admin'] ?? 0) === 1): ?>
-                <form method="POST" action="/settings/agents/filesystem" class="mt-3 space-y-3" autocomplete="off">
+                <form id="filesystem-form" method="POST" action="/settings/agents/filesystem" class="mt-3 space-y-3" data-fs-max="<?= (int) $fsMax ?>" autocomplete="off">
                     <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
-                    <?php foreach ($fsSlots as $fsIndex => $fsRoot): ?>
-                    <div class="ld-form-grid">
-                        <label class="block ld-field">
-                            <span>Name</span>
-                            <input class="input w-full" name="roots[<?= (int) $fsIndex ?>][name]" maxlength="64" spellcheck="false" value="<?= e((string) ($fsRoot['name'] ?? '')) ?>" placeholder="life-dashboard">
-                        </label>
-                        <label class="block ld-field">
-                            <span>Directory</span>
-                            <input class="input w-full" name="roots[<?= (int) $fsIndex ?>][path]" maxlength="300" spellcheck="false" value="<?= e((string) ($fsRoot['path'] ?? '')) ?>" placeholder="/srv/dev/life-dashboard">
-                        </label>
-                        <label class="block ld-field">
-                            <span>Access</span>
-                            <select class="input w-full" name="roots[<?= (int) $fsIndex ?>][write]">
-                                <option value="0"<?= empty($fsRoot['write']) ? ' selected' : '' ?>>Read only</option>
-                                <option value="1"<?= !empty($fsRoot['write']) ? ' selected' : '' ?>>Read and write</option>
-                            </select>
-                        </label>
+                    <div class="fs-rows" data-fs-rows>
+                        <?php foreach ($fsSlots as $fsIndex => $fsRoot): ?>
+                        <?php $fsPath = (string) ($fsRoot['path'] ?? ''); ?>
+                        <div class="fs-row" data-fs-row>
+                            <label class="block ld-field">
+                                <span>Name</span>
+                                <input class="input w-full" data-fs-field="name" name="roots[<?= (int) $fsIndex ?>][name]" maxlength="64" spellcheck="false" value="<?= e((string) ($fsRoot['name'] ?? '')) ?>" placeholder="life-dashboard">
+                            </label>
+                            <label class="block ld-field">
+                                <span>Directory</span>
+                                <input class="input w-full" data-fs-field="path" name="roots[<?= (int) $fsIndex ?>][path]" maxlength="300" spellcheck="false" value="<?= e($fsPath) ?>" placeholder="/srv/dev/life-dashboard">
+                            </label>
+                            <label class="block ld-field">
+                                <span>Access</span>
+                                <select class="input w-full" data-fs-field="write" name="roots[<?= (int) $fsIndex ?>][write]">
+                                    <option value="0"<?= empty($fsRoot['write']) ? ' selected' : '' ?>>Read only</option>
+                                    <option value="1"<?= !empty($fsRoot['write']) ? ' selected' : '' ?>>Read and write</option>
+                                </select>
+                            </label>
+                            <button type="button" class="ld-icon-btn ld-danger" data-fs-remove aria-label="Remove directory"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/trash-2.svg'); ?></button>
+                            <?php if ($fsPath !== ''): ?>
+                            <p class="fs-row-status text-muted text-xs">
+                                <?= !empty($fsRoot['exists']) ? 'Exists' : 'Missing' ?>
+                                · <?= !empty($fsRoot['readable']) ? 'Readable' : 'Not readable' ?>
+                                · <?= !empty($fsRoot['writable']) ? 'Writable by lifedash' : 'Not writable by lifedash' ?>
+                                · <?= !empty($fsRoot['open_basedir']) ? 'Inside open_basedir' : 'Outside open_basedir' ?>
+                            </p>
+                            <?php endif; ?>
+                        </div>
+                        <?php endforeach; ?>
                     </div>
-                    <?php if ((string) ($fsRoot['path'] ?? '') !== ''): ?>
-                    <p class="text-muted text-xs">
-                        <?= !empty($fsRoot['exists']) ? 'Exists' : 'Missing' ?>
-                        · <?= !empty($fsRoot['readable']) ? 'Readable' : 'Not readable' ?>
-                        · <?= !empty($fsRoot['writable']) ? 'Writable by lifedash' : 'Not writable by lifedash' ?>
-                        · <?= !empty($fsRoot['open_basedir']) ? 'Inside open_basedir' : 'Outside open_basedir' ?>
-                    </p>
-                    <?php endif; ?>
-                    <?php endforeach; ?>
-                    <p class="text-muted text-xs">Blank rows are ignored. At most 20 directories. A path with .. is refused, and the saved path is the resolved directory.</p>
-                    <button type="submit" class="btn text-sm">Save filesystem</button>
+                    <template data-fs-template>
+                        <div class="fs-row" data-fs-row>
+                            <label class="block ld-field">
+                                <span>Name</span>
+                                <input class="input w-full" data-fs-field="name" maxlength="64" spellcheck="false" value="" placeholder="life-dashboard">
+                            </label>
+                            <label class="block ld-field">
+                                <span>Directory</span>
+                                <input class="input w-full" data-fs-field="path" maxlength="300" spellcheck="false" value="" placeholder="/srv/dev/life-dashboard">
+                            </label>
+                            <label class="block ld-field">
+                                <span>Access</span>
+                                <select class="input w-full" data-fs-field="write">
+                                    <option value="0" selected>Read only</option>
+                                    <option value="1">Read and write</option>
+                                </select>
+                            </label>
+                            <button type="button" class="ld-icon-btn ld-danger" data-fs-remove aria-label="Remove directory"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/trash-2.svg'); ?></button>
+                        </div>
+                    </template>
+                    <p class="text-muted text-xs">Blank rows are ignored. At most <?= (int) $fsMax ?> directories. A path with .. is refused, and the saved path is the resolved directory.</p>
+                    <div class="fs-actions">
+                        <button type="submit" class="btn text-sm">Save filesystem</button>
+                        <button type="button" class="btn text-sm" data-fs-add<?= $fsCount >= $fsMax ? ' disabled' : '' ?>><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/plus.svg'); ?>Add directory</button>
+                        <p class="fs-count text-muted text-xs" data-fs-count><?= (int) $fsCount ?> / <?= (int) $fsMax ?></p>
+                    </div>
                 </form>
                 <?php else: ?>
                 <?php if ($fsRoots === []): ?>
