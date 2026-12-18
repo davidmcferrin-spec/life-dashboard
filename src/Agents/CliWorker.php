@@ -220,13 +220,13 @@ final class CliWorker
             $args[] = '--';
             $args[] = $prompt;
         } else {
-            // --prompt= keeps a leading dash inside the value.
+            // --single= keeps a leading dash inside the value.
             $args = [];
             if ($model !== '') {
                 $args[] = '--model';
                 $args[] = $model;
             }
-            $args[] = '--prompt=' . $prompt;
+            $args[] = '--single=' . $prompt;
         }
         $env = [];
         if ($backend === 'claude') {

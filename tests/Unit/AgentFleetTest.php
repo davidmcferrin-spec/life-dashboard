@@ -240,7 +240,7 @@ final class AgentFleetTest extends TestCase
         self::assertSame($prompt, $claude['args'][$dash + 1]);
         self::assertNotContains($prompt, array_slice($claude['args'], 0, $dash));
         $grok = CliWorker::command('grok', array_merge($cfg, ['model' => 'grok-4']), '/srv/dev/demo', $prompt);
-        self::assertSame(['--model', 'grok-4', '--prompt=' . $prompt], $grok['args']);
+        self::assertSame(['--model', 'grok-4', '--single=' . $prompt], $grok['args']);
         self::assertNotContains($prompt, $grok['args']);
     }
 
@@ -278,7 +278,7 @@ final class AgentFleetTest extends TestCase
             'backend' => 'grok',
             'model' => 'grok-4',
         ]), '/srv/dev/demo', 'edit the readme');
-        self::assertSame(['--model', 'grok-4', '--prompt=edit the readme'], $grok['args']);
+        self::assertSame(['--model', 'grok-4', '--single=edit the readme'], $grok['args']);
         self::assertSame($xai, $grok['env']['XAI_API_KEY']);
         self::assertNotContains($xai, $grok['args']);
         $env = Command::environment('/usr/local/bin/claude', ['ANTHROPIC_API_KEY' => $key, 'PATH' => '/tmp']);
