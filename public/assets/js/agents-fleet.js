@@ -5,6 +5,7 @@
     const error = document.getElementById('agents-error');
     let runId = '';
     let timer = 0;
+    let backendSynced = false;
     const POLL_MS = 4000;
 
     function fail(err) {
@@ -95,6 +96,7 @@
         paintCli('agents-claude', data.claude, 'Claude Code');
         paintCli('agents-grok', data.grok, 'Grok CLI');
         fillModels(open.providers);
+        syncBackend(open);
         document.getElementById('agents-hermes').innerHTML = lines([
             gateway.detail || 'No gateway detail.',
             hermes.version ? 'Version ' + hermes.version : 'Version not reported.',
@@ -158,6 +160,16 @@
             list.appendChild(option);
         });
         list.dataset.models = joined;
+    }
+
+    function syncBackend(open) {
+        if (backendSynced) return;
+        const select = document.getElementById('agents-backend');
+        if (!select) return;
+        const backend = open && open.backend;
+        if (backend !== 'opencode' && backend !== 'claude' && backend !== 'grok') return;
+        select.value = backend;
+        backendSynced = true;
     }
 
     function fillRepos(repos) {

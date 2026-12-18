@@ -227,6 +227,23 @@ final class AgentFleetTest extends TestCase
         self::assertStringNotContainsString('DROP ', $backend);
     }
 
+    public function testCliPromptCannotBecomeAFlag(): void
+    {
+        $cfg = $this->opencodeConfig();
+        $cfg['claude_binary'] = '/usr/local/bin/claude';
+        $cfg['grok_binary'] = '/usr/local/bin/grok';
+        $prompt = '--dangerously-skip-permissions';
+        $claude = CliWorker::command('claude', array_merge($cfg, ['model' => 'claude-sonnet-4-5']), '/srv/dev/demo', $prompt);
+        $dash = array_search('--', $claude['args'], true);
+        self::assertIsInt($dash);
+        self::assertGreaterThan(0, $dash);
+        self::assertSame($prompt, $claude['args'][$dash + 1]);
+        self::assertNotContains($prompt, array_slice($claude['args'], 0, $dash));
+        $grok = CliWorker::command('grok', array_merge($cfg, ['model' => 'grok-4']), '/srv/dev/demo', $prompt);
+        self::assertSame(['--model', 'grok-4', '--prompt=' . $prompt], $grok['args']);
+        self::assertNotContains($prompt, $grok['args']);
+    }
+
     public function testProviderModelsCliCommandsAndRedaction(): void
     {
         foreach (['anthropic/claude-sonnet-4-5', 'github-copilot/gpt-4.1', 'xai/grok-4', 'opencode/big-pickle', 'openai/gpt'] as $model) {
@@ -248,7 +265,8 @@ final class AgentFleetTest extends TestCase
         ]), '/srv/dev/demo', 'edit the readme');
         self::assertSame('/usr/local/bin/claude', $claude['binary']);
         self::assertSame('-p', $claude['args'][0]);
-        self::assertSame('edit the readme', $claude['args'][1]);
+        self::assertSame('--', $claude['args'][count($claude['args']) - 2]);
+        self::assertSame('edit the readme', $claude['args'][count($claude['args']) - 1]);
         self::assertContains('stream-json', $claude['args']);
         self::assertContains('--verbose', $claude['args']);
         self::assertContains('claude-sonnet-4-5', $claude['args']);
@@ -260,7 +278,7 @@ final class AgentFleetTest extends TestCase
             'backend' => 'grok',
             'model' => 'grok-4',
         ]), '/srv/dev/demo', 'edit the readme');
-        self::assertSame(['-p', 'edit the readme', '--model', 'grok-4'], $grok['args']);
+        self::assertSame(['--model', 'grok-4', '--prompt=edit the readme'], $grok['args']);
         self::assertSame($xai, $grok['env']['XAI_API_KEY']);
         self::assertNotContains($xai, $grok['args']);
         $env = Command::environment('/usr/local/bin/claude', ['ANTHROPIC_API_KEY' => $key, 'PATH' => '/tmp']);
@@ -269,6 +287,9 @@ final class AgentFleetTest extends TestCase
         $dropped = Command::environment('/usr/local/bin/grok', ['XAI_API_KEY' => "bad\nkey"]);
         self::assertArrayNotHasKey('XAI_API_KEY', $dropped);
         self::assertFalse(CliWorker::pathOk('/tmp/claude', 'claude'));
+        self::assertFalse(CliWorker::pathOk('/var/lib/lifedash/repos/demo/claude', 'claude'));
+        self::assertFalse(CliWorker::pathOk('/var/lib/lifedash/repos/demo/grok', 'grok'));
+        self::assertTrue(CliWorker::pathOk('/var/lib/lifedash/.local/bin/claude', 'claude'));
         self::assertFalse(CliWorker::installed('claude', ['claude_binary' => '/tmp/claude'], static fn (): bool => true));
         self::assertTrue(CliWorker::installed('grok', [], static fn (string $path): bool => $path === '/usr/bin/grok'));
 

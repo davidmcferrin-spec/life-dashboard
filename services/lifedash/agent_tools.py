@@ -530,15 +530,20 @@ def _queue_body(args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("repo must be an allowlisted name.")
     body: dict[str, Any] = {"kind": kind, "prompt": prompt, "repo": repo}
     backend = args.get("backend")
-    if backend not in (None, ""):
+    explicit = backend not in (None, "")
+    if explicit:
         if backend not in _BACKENDS:
             raise ValueError("backend must be opencode, claude, or grok.")
         body["backend"] = backend
-    else:
-        backend = "opencode"
     model = args.get("model")
     if model not in (None, ""):
-        if not isinstance(model, str) or not _model_ok(str(backend), model):
+        if not isinstance(model, str):
+            raise ValueError("model is not allowed.")
+        # An omitted backend lets PHP check the model against the saved default.
+        allowed = _model_ok(str(backend), model) if explicit else (
+            _model_ok("opencode", model) or _model_ok("claude", model)
+        )
+        if not allowed:
             raise ValueError("model is not allowed.")
         body["model"] = model
     if body.get("backend") in {"claude", "grok"} and kind != "code":

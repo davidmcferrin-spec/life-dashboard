@@ -224,3 +224,61 @@ test('agents status names the LAN web UI port', async () => {
     assert.equal(ids['agents-opencode'].innerHTML.includes('127.0.0.1'), false);
     assert.match(ids['agents-access'].textContent, /port 4096/);
 });
+
+test('the queue worker starts from the saved default and later polls leave it', async () => {
+    const ids = {};
+    const document = {
+        hidden: true,
+        listeners: {},
+        createElement: element,
+        createTextNode(text) {
+            return { tag: 'text', textContent: text, children: [], dataset: {} };
+        },
+        getElementById(id) {
+            return ids[id];
+        },
+        addEventListener(type, fn) {
+            document.listeners[type] = fn;
+        },
+    };
+    for (const id of ['agents-app', 'agents-error', 'agents-opencode', 'agents-ollama', 'agents-hermes', 'agents-access', 'agents-totals', 'agents-runs', 'agents-job-list', 'agents-repo', 'agents-backend', 'agents-queue', 'agents-send', 'agents-poll', 'agents-stop', 'agents-ask', 'agents-output']) {
+        ids[id] = element('div');
+        ids[id].id = id;
+    }
+    ids['agents-repo'].tag = 'select';
+    ids['agents-backend'].tag = 'select';
+    ids['agents-backend'].value = 'opencode';
+    let backend = 'claude';
+    const window = {
+        LD: {
+            esc: (value) => String(value),
+            api: {
+                get(url) {
+                    if (url === '/agents/status') {
+                        return Promise.resolve({
+                            opencode: { backend, repos: [] },
+                            ollama: {},
+                            hermes: { gateway: {}, sessions: [] },
+                            concurrency: { running: 0, limit: 1 },
+                        });
+                    }
+                    if (url === '/agents/activity') return Promise.resolve({ totals: {}, runs: [] });
+                    if (url === '/agents/opencode/jobs') return Promise.resolve({ jobs: [] });
+                    return Promise.resolve({});
+                },
+                post() { return Promise.resolve({}); },
+            },
+        },
+        setInterval() { return 1; },
+        clearInterval() {},
+    };
+    vm.runInNewContext(script, { document, window });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(ids['agents-backend'].value, 'claude');
+    ids['agents-backend'].value = 'grok';
+    backend = 'opencode';
+    document.hidden = false;
+    document.listeners.visibilitychange();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(ids['agents-backend'].value, 'grok');
+});

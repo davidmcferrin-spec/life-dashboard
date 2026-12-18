@@ -70,6 +70,23 @@ printf '%s\n' "$merged" | grep -q 'http://127.0.0.1:11434/v1' || fail "merge mus
 printf '%s\n' "$merged" | grep -q 'anthropic/claude-sonnet-4-5' || fail "merge must keep a non-ollama default model"
 rm -f "$merge_src"
 
+write_dir=$(mktemp -d)
+cat > "$write_dir/opencode.json" <<'EOF'
+{
+  "model": "anthropic/claude-sonnet-4-5",
+  "provider": { "anthropic": { "options": { "apiKey": "sk-ant-keep-this" } } }
+}
+EOF
+lifedash_opencode_write "$write_dir/opencode.json"
+[[ $(stat -c %a "$write_dir/opencode.json") == 640 ]] || fail "opencode.json must be mode 0640"
+grep -q 'sk-ant-keep-this' "$write_dir/opencode.json" || fail "write must keep the other provider"
+compgen -G "$write_dir/.opencode.*" >/dev/null && fail "temp file was left beside the config"
+rm -rf "$write_dir"
+grep -F 'mktemp "$(dirname "$dest")/.opencode.XXXXXX"' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "temp file must be created beside the config"
+grep -F 'chmod 0640 /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "opencode.json mode"
+grep -F 'chown root:lifedash /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "opencode.json owner"
+grep -F 'chmod 0644 /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null && fail "opencode.json must not be world-readable"
+
 openclaw=$(lifedash_openclaw_config)
 printf '%s\n' "$openclaw" | python3 -m json.tool >/dev/null || fail "openclaw config must be json"
 printf '%s\n' "$openclaw" | grep -q 'http://127.0.0.1:11434"' || fail "openclaw uses the native ollama url"

@@ -82,7 +82,8 @@ final class CliWorker
             }
         }
 
-        return preg_match('#^/var/lib/lifedash/(?:[A-Za-z0-9._-]+/)+' . $name . '$#', $path) === 1;
+        // Install roots only. A checkout under repos/ is not a CLI path.
+        return preg_match('#^/var/lib/lifedash/\.local/(?:[A-Za-z0-9._-]+/)*' . $name . '$#', $path) === 1;
     }
 
     public static function knownBinary(string $path): bool
@@ -209,19 +210,23 @@ final class CliWorker
             }
         }
         $model = (string) ($cfg['model'] ?? '');
-        $args = ['-p', $prompt];
         if ($backend === 'claude') {
-            $args = [
-                '-p', $prompt,
-                '--output-format', 'stream-json',
-                '--verbose',
-                '--permission-mode', 'acceptEdits',
-                '--add-dir', $dir,
-            ];
-        }
-        if ($model !== '') {
-            $args[] = '--model';
-            $args[] = $model;
+            // Flags come first. The prompt follows -- so a leading dash is not a flag.
+            $args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--add-dir', $dir];
+            if ($model !== '') {
+                $args[] = '--model';
+                $args[] = $model;
+            }
+            $args[] = '--';
+            $args[] = $prompt;
+        } else {
+            // --prompt= keeps a leading dash inside the value.
+            $args = [];
+            if ($model !== '') {
+                $args[] = '--model';
+                $args[] = $model;
+            }
+            $args[] = '--prompt=' . $prompt;
         }
         $env = [];
         if ($backend === 'claude') {

@@ -176,19 +176,22 @@ lifedash_opencode_write() {
     local dest=$1 tmp
     if [[ ! -e $dest ]]; then
         lifedash_opencode_config > "$dest"
+        chmod 0640 "$dest"
         return 0
     fi
     if ! command -v python3 >/dev/null 2>&1; then
         echo "opencode: python3 is missing, so $dest was left in place" >&2
         return 0
     fi
-    tmp=$(mktemp)
+    # Same directory so the rename stays on one filesystem.
+    tmp=$(mktemp "$(dirname "$dest")/.opencode.XXXXXX")
     if ! lifedash_opencode_merged "$dest" > "$tmp"; then
         rm -f "$tmp"
         echo "opencode: could not merge providers, so $dest was left in place" >&2
         return 0
     fi
     mv "$tmp" "$dest"
+    chmod 0640 "$dest"
 }
 
 # OpenClaw talks to Ollama's native API, not the OpenAI-compatible /v1 URL.
@@ -525,7 +528,8 @@ lifedash_local_agents_ensure() {
     lifedash_opencode_write /etc/lifedash/opencode.json
     chmod 0640 "$hermes_home/config.yaml"
     chmod 0600 "$envfile"
-    chmod 0644 /etc/lifedash/opencode.json
+    chmod 0640 /etc/lifedash/opencode.json
+    chown root:lifedash /etc/lifedash/opencode.json
     chown lifedash:lifedash "$hermes_home/config.yaml" "$envfile"
     unset key
 

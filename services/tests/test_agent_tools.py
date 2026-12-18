@@ -182,6 +182,12 @@ def test_queue_job_accepts_backend_and_model():
     )
     assert "backend" not in plain
     assert "model" not in plain
+    _method, _path, bare = resolve(
+        "opencode_queue_job",
+        {"kind": "code", "prompt": "edit", "repo": "demo", "model": "claude-sonnet-4-5"},
+    )
+    assert "backend" not in bare
+    assert bare["model"] == "claude-sonnet-4-5"
     with pytest.raises(ValueError):
         resolve("opencode_queue_job", {"kind": "review", "prompt": "x", "repo": "demo", "backend": "grok"})
     with pytest.raises(ValueError):
