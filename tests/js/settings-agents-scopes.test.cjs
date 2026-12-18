@@ -50,6 +50,8 @@ function checkable(fields) {
     return {
         ...fields,
         checked: false,
+        disabled: false,
+        dataset: {},
         addEventListener(type, fn) {
             (listeners[type] ||= []).push(fn);
         },
@@ -66,6 +68,8 @@ function scopeForm(id) {
         ['homelab_scope', 'sonarr:write'],
         ['guarded_scope', 'health:read'],
         ['guarded_scope', 'health:write'],
+        ['guarded_scope', 'strava:read'],
+        ['guarded_scope', 'strava:write'],
         ['privileged_scope', 'agents:read'],
         ['privileged_scope', 'agents:write'],
     ].map(([name, value]) => checkable({ name, value }));
@@ -86,6 +90,11 @@ function scopeForm(id) {
     form.boxes = { access, explicit, flags };
     form.fields = {};
     form.querySelectorAll = (selector) => selectBoxes(selector, form.boxes);
+    form.querySelector = (selector) => {
+        const found = selectBoxes(selector, form.boxes);
+        if (found.length) return found[0];
+        return { disabled: false, textContent: '', dataset: {}, checked: false, focus() {}, select() {} };
+    };
     form.reset = () => {
         form.fields = {};
         access.forEach((box) => { box.checked = false; });
@@ -97,6 +106,12 @@ function scopeForm(id) {
 function selectBoxes(selector, boxes) {
     if (selector === '[data-access]') return boxes.access;
     if (selector === '[data-access]:checked') return boxes.access.filter((box) => box.checked);
+    if (selector === 'input[name="guarded_scope"][value="health:read"]') {
+        return boxes.explicit.filter((box) => box.value === 'health:read');
+    }
+    if (selector === 'input[name="guarded_scope"][value="health:write"]') {
+        return boxes.explicit.filter((box) => box.value === 'health:write');
+    }
     if (selector.includes('[data-access]') && selector.includes('privileged_scope')) {
         return [
             ...boxes.access,
@@ -182,7 +197,7 @@ test('create, edit, and oauth client forms keep agents scopes', async () => {
                                 name: 'Wide',
                                 prefix: 'ld_wide',
                                 revoked: false,
-                                scopes: ['*', 'sonarr:write', 'health:write', 'pages:bulk', 'agents:read'],
+                                scopes: ['*', 'sonarr:write', 'health:write', 'strava:read', 'strava:write', 'pages:bulk', 'agents:read'],
                                 expires_at: null,
                                 last_transport: 'https',
                             },
@@ -192,6 +207,22 @@ test('create, edit, and oauth client forms keep agents scopes', async () => {
                                 prefix: 'ld_read',
                                 revoked: false,
                                 scopes: [...areas.map((area) => area + ':read'), 'agents:write'],
+                            },
+                            {
+                                id: 3,
+                                name: 'Todos',
+                                prefix: 'ld_todo',
+                                revoked: false,
+                                scopes: ['todos:read', 'health:read'],
+                                expires_at: null,
+                                last_transport: null,
+                            },
+                            {
+                                id: 4,
+                                name: 'Star',
+                                prefix: 'ld_star',
+                                revoked: false,
+                                scopes: ['*'],
                                 expires_at: null,
                                 last_transport: null,
                             },
@@ -228,6 +259,17 @@ test('create, edit, and oauth client forms keep agents scopes', async () => {
     assert.equal(box(editForm.boxes, 'health:write').checked, true);
     assert.equal(box(editForm.boxes, 'agents:read').checked, true);
     assert.equal(box(editForm.boxes, 'agents:write').checked, false);
+    assert.equal(box(editForm.boxes, 'health:read').checked, true);
+    assert.equal(box(editForm.boxes, 'health:write').checked, true);
+    assert.equal(box(editForm.boxes, 'strava:read').checked, true);
+    assert.equal(box(editForm.boxes, 'strava:write').checked, true);
+    editForm.elements.name.value = 'Wide';
+    await editForm.listeners.submit({ preventDefault() {}, target: editForm });
+    const wide = posts.at(-1).body.scopes;
+    ['*', 'sonarr:write', 'pages:bulk', 'health:write', 'strava:read', 'strava:write', 'agents:read'].forEach((scope) => {
+        assert.equal(wide.includes(scope), true, scope);
+    });
+    assert.equal(wide.includes('health:read'), false);
 
     tokenRoot.listeners.click({
         target: {
@@ -240,6 +282,7 @@ test('create, edit, and oauth client forms keep agents scopes', async () => {
     assert.equal(editForm.boxes.access.find((item) => item.value === 'all').checked, false);
     assert.equal(box(editForm.boxes, 'agents:write').checked, true);
     assert.equal(box(editForm.boxes, 'agents:read').checked, false);
+    assert.equal(box(editForm.boxes, 'health:read').checked, true);
 
     editForm.boxes.access.forEach((item) => { item.checked = item.value === 'read'; });
     editForm.boxes.explicit.forEach((item) => { item.checked = item.value === 'agents:write'; });
@@ -284,4 +327,93 @@ test('create, edit, and oauth client forms keep agents scopes', async () => {
     oauthForm.boxes.access.forEach((item) => { item.checked = false; });
     await oauthForm.listeners.submit({ preventDefault() {}, target: oauthForm });
     assert.equal(JSON.stringify(posts.at(-1).body.scopes), JSON.stringify(['sonarr:read', 'agents:read', 'agents:write']));
+
+    function openToken(id) {
+        tokenRoot.listeners.click({
+            target: {
+                closest(selector) {
+                    return selector === '[data-edit]' ? { dataset: { edit: String(id) } } : null;
+                },
+            },
+        });
+    }
+
+    openToken(4);
+    assert.equal(editForm.boxes.access.find((item) => item.value === 'all').checked, true);
+    assert.equal(box(editForm.boxes, 'health:read').checked, true);
+    assert.equal(box(editForm.boxes, 'health:write').checked, false);
+
+    openToken(3);
+    assert.equal(editForm.boxes.access.find((item) => item.value === 'todos').checked, true);
+    assert.equal(editForm.boxes.access.find((item) => item.value === 'all').checked, false);
+    assert.equal(editForm.boxes.access.find((item) => item.value === 'read').checked, false);
+    const health = box(editForm.boxes, 'health:read');
+    assert.equal(health.checked, true);
+    assert.equal(health.disabled, false);
+    health.checked = false;
+    health.fire('change');
+    editForm.elements.name.value = 'Todos';
+    await editForm.listeners.submit({ preventDefault() {}, target: editForm });
+    assert.equal(posts.at(-1).body.scopes.includes('health:read'), false);
+    assert.equal(posts.at(-1).body.scopes.includes('todos:read'), true);
+    assert.equal(posts.at(-1).body.scopes.includes('*'), false);
+
+    openToken(3);
+    box(editForm.boxes, 'health:read').checked = true;
+    box(editForm.boxes, 'health:read').fire('change');
+    editForm.elements.name.value = 'Todos';
+    await editForm.listeners.submit({ preventDefault() {}, target: editForm });
+    assert.equal(posts.at(-1).body.scopes.includes('health:read'), true);
+    assert.equal(posts.at(-1).body.scopes.includes('*'), false);
+    assert.equal(posts.at(-1).body.scopes.includes('read'), false);
+});
+
+test('broad presets keep health:read indicated and a narrow health:read token stays narrow', () => {
+    const api = require(path.join(root, 'public/assets/js/settings-agents.js'));
+    const areas = ['metrics', 'pages', 'todos'];
+    const ignored = new Set(['health:read', 'health:write', 'strava:read', 'strava:write', 'agents:read', 'agents:write', 'sonarr:read']);
+    const form = scopeForm('unit-edit');
+    api.bindHealthRead(form);
+
+    form.boxes.access.forEach((item) => { item.checked = item.value === 'all'; });
+    api.reflectHealthRead(form);
+    assert.equal(box(form.boxes, 'health:read').checked, true);
+    assert.equal(box(form.boxes, 'health:read').disabled, true);
+
+    form.boxes.access.forEach((item) => { item.checked = item.value === 'read'; });
+    form.boxes.access.find((item) => item.value === 'read').fire('change');
+    assert.equal(box(form.boxes, 'health:read').checked, true);
+    assert.equal(box(form.boxes, 'health:read').disabled, true);
+    let saved = api.scopesFromEdit(form);
+    assert.equal(saved.includes('read'), true);
+    assert.equal(saved.includes('health:read'), false);
+    assert.equal(api.checksFor(['*'], areas, ignored).all, true);
+    assert.equal(api.checksFor(saved, areas, ignored).all, false);
+
+    form.boxes.access.forEach((item) => { item.checked = false; });
+    form.boxes.access.find((item) => item.value === 'read').fire('change');
+    box(form.boxes, 'health:read').checked = true;
+    box(form.boxes, 'health:read').fire('change');
+    saved = api.scopesFromEdit(form);
+    assert.deepEqual(saved, ['health:read']);
+    assert.equal(api.checksFor(saved, areas, ignored).all, false);
+    assert.equal(api.checksFor(saved, areas, ignored).read, false);
+
+    const core = api.CORE;
+    api.restoreHealthRead(form, core.map((area) => area + ':read'), core);
+    assert.equal(box(form.boxes, 'health:read').checked, true);
+    api.restoreHealthRead(form, ['todos:read'], core);
+    assert.equal(box(form.boxes, 'health:read').checked, false);
+    assert.equal(box(form.boxes, 'health:read').disabled, false);
+    assert.equal(api.healthReadGranted(['*'], core), true);
+    assert.equal(api.healthReadGranted(['health:write'], core), true);
+    assert.equal(api.healthReadGranted(['todos:read'], core), false);
+    assert.equal(api.healthReadGranted(core.map((area) => area + ':write'), core), true);
+
+    form.elements.access = { value: 'all', dataset: {}, addEventListener() {}, fire() {} };
+    api.reflectHealthRead(form);
+    assert.equal(box(form.boxes, 'health:read').checked, true);
+    form.elements.access.value = 'reddit';
+    api.reflectHealthRead(form);
+    assert.equal(box(form.boxes, 'health:read').disabled, false);
 });

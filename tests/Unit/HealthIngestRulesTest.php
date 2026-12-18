@@ -177,6 +177,8 @@ final class HealthIngestRulesTest extends TestCase
         self::assertFalse(Scope::allows(['*'], Scope::forPath('/api/v1/health/ingest', true)));
         self::assertFalse(Scope::allows($write, Scope::forPath('/api/v1/health/ingest', true)));
         self::assertSame(['health:read'], Scope::normalize(['health:read']));
+        self::assertSame(['todos:read', 'health:read'], Scope::normalize(['todos:read', 'health:read']));
+        self::assertSame(['todos:read'], Scope::normalize(['todos:read']));
         self::assertSame(['health:write'], Scope::normalize(['health:write']));
         self::assertTrue(Scope::allows(['health:write'], 'health:read'));
         self::assertTrue(Scope::allows(['health:write'], Scope::forPath('/api/v1/health/ingest', true)));
@@ -187,6 +189,49 @@ final class HealthIngestRulesTest extends TestCase
         self::assertSame('health:write', Scope::forPath('/api/v1/health/ingest', true));
         self::assertSame('strava:read', Scope::forPath('/api/v1/strava/activities', false));
         self::assertSame('strava:write', Scope::forPath('/api/v1/strava/sync', true));
+    }
+
+    public function testStarKeepsExplicitScopesAndStillGrantsHealthRead(): void
+    {
+        $normalized = Scope::normalize([
+            '*',
+            'health:read',
+            'sonarr:read',
+            'pages:bulk',
+            'health:write',
+            'strava:read',
+            'strava:write',
+            'agents:read',
+            'agents:write',
+        ]);
+        self::assertSame([
+            '*',
+            'sonarr:read',
+            'pages:bulk',
+            'health:write',
+            'strava:read',
+            'strava:write',
+            'agents:read',
+            'agents:write',
+        ], $normalized);
+        self::assertTrue(Scope::allows($normalized, 'health:read'));
+        self::assertFalse(Scope::allows(['*'], 'health:write'));
+        self::assertFalse(Scope::allows(['*'], 'strava:read'));
+        self::assertFalse(Scope::allows(['*'], 'strava:write'));
+        self::assertFalse(Scope::allows(['*'], 'agents:read'));
+        self::assertFalse(Scope::allows(['*'], 'agents:write'));
+        self::assertFalse(Scope::allows(['todos:read'], 'health:read'));
+        self::assertTrue(Scope::allows(['todos:read', 'health:read'], 'health:read'));
+        $coreRead = [];
+        $coreWrite = [];
+        foreach (Scope::CORE as $area) {
+            $coreRead[] = $area . ':read';
+            $coreWrite[] = $area . ':write';
+        }
+        self::assertTrue(Scope::allows($coreRead, 'health:read'));
+        self::assertTrue(Scope::allows($coreWrite, 'health:read'));
+        self::assertFalse(Scope::allows($coreRead, 'health:write'));
+        self::assertFalse(Scope::allows($coreWrite, 'strava:read'));
     }
 
     public function testWebhookEventsNeedTheStoredSubscription(): void
