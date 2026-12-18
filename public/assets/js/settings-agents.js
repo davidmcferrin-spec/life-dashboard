@@ -316,6 +316,13 @@ const FilesystemBrowser = (function () {
         let ticket = 0;
 
         function open() {
+            listing = null;
+            if (current) current.textContent = '';
+            if (note) note.textContent = '';
+            if (error) error.textContent = '';
+            if (up) up.hidden = true;
+            clear(crumbs);
+            clear(list);
             modal.classList.remove('hidden');
             document.body.classList.add('app-modal-open');
             const select = modal.querySelector('[data-fs-browse-select]');
@@ -376,12 +383,18 @@ const FilesystemBrowser = (function () {
 
         function show(directory) {
             const mine = ++ticket;
+            listing = null;
             if (error) error.textContent = '';
             return Promise.resolve(load(directory == null ? '' : directory)).then((data) => {
                 if (mine !== ticket) return;
                 paint(data || {});
             }).catch((err) => {
                 if (mine !== ticket) return;
+                listing = null;
+                clear(crumbs);
+                clear(list);
+                if (current) current.textContent = '';
+                if (up) up.hidden = true;
                 if (error) error.textContent = (err && err.message) ? err.message : 'That directory could not be opened.';
             });
         }

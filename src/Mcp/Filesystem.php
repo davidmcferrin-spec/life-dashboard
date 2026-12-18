@@ -343,32 +343,34 @@ final class Filesystem
         } else {
             $candidate = FilesystemSettings::canonical($path);
         }
-        $matches = [];
+        // Lexical match first. A missing or symlinked child must not fall through to a writable ancestor.
+        $configured = [];
         foreach ($this->roots as $root) {
             if (!is_array($root)) {
                 continue;
             }
-            try {
-                $live = $this->checkedRoot($root);
-            } catch (ValidationException) {
+            $configuredPath = FilesystemSettings::canonical((string) ($root['path'] ?? ''));
+            if ($configuredPath === '' || !$this->inside($configuredPath, $candidate)) {
                 continue;
             }
-            if ($this->inside($live['path'], $candidate)) {
-                $matches[] = $live;
-            }
+            $configured[] = ['root' => $root, 'path' => $configuredPath];
         }
-        if ($matches === []) {
+        if ($configured === []) {
             throw ValidationException::withFields(['path' => 'That path is not inside an allowlisted root.']);
         }
-        usort($matches, static fn (array $a, array $b): int => strlen($b['path']) <=> strlen($a['path']));
-        $best = $matches[0];
-        foreach ($matches as $row) {
-            if (strlen($row['path']) === strlen($best['path']) && $row['path'] !== $best['path']) {
+        usort($configured, static fn (array $a, array $b): int => strlen($b['path']) <=> strlen($a['path']));
+        $bestPath = $configured[0]['path'];
+        $bestLen = strlen($bestPath);
+        foreach ($configured as $row) {
+            if (strlen($row['path']) < $bestLen) {
+                break;
+            }
+            if ($row['path'] !== $bestPath) {
                 throw ValidationException::withFields(['path' => 'That path matches more than one root.']);
             }
         }
 
-        return $this->finish($best, $candidate, $allowMissing);
+        return $this->finish($this->checkedRoot($configured[0]['root']), $candidate, $allowMissing);
     }
 
     /**
@@ -691,7 +693,7 @@ final class Filesystem
         } elseif (is_link($absolute)) {
             throw ValidationException::withFields(['path' => 'Symlinks are not allowed.']);
         }
-        $tmp = $dir . '/.lifedash-fs-' . bin2hex(random_bytes(8)) . '.tmp';
+        $tmp = ($dir === '/' ? '' : $dir) . '/.lifedash-fs-' . bin2hex(random_bytes(8)) . '.tmp';
         $written = file_put_contents($tmp, $bytes, LOCK_EX);
         if ($written !== strlen($bytes)) {
             @unlink($tmp);

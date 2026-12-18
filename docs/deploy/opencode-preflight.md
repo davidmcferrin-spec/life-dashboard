@@ -43,7 +43,7 @@ Permissions deny every tool except `read`, `glob`, `grep`, and `list`. `*.env` a
 
 ## State directory
 
-Override the root with `PREFLIGHT_STATE_DIR`. PHP may read it: `deploy/php/lifedash-pool.conf` lists `/var/lib/lifedash/preflight` in `open_basedir`. The dashboard reads these files. It does not write them and it does not start OpenCode for a preflight run.
+Override the root with `PREFLIGHT_STATE_DIR`. The dashboard reads these files. It does not write them and it does not start OpenCode for a preflight run.
 
 ```
 /var/lib/lifedash/preflight/

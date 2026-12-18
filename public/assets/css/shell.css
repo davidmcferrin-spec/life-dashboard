@@ -1975,6 +1975,10 @@ html[data-theme="dark"] .settings-shell {
     width: 16px;
 }
 
+.fs-caption {
+    display: block;
+}
+
 .fs-path {
     align-items: center;
     display: flex;

@@ -650,6 +650,95 @@ final class FilesystemTest extends TestCase
         $this->rejects(static fn () => FilesystemSettings::browse($dev . "/a\0b"));
     }
 
+    public function testMissingReadOnlyChildDoesNotFallThroughToAWritableAncestor(): void
+    {
+        [, $dev] = $this->sandbox();
+        $missing = $dev . '/secrets';
+        $fs = new Filesystem([
+            ['name' => 'dev', 'path' => $dev, 'write' => true],
+            ['name' => 'secrets', 'path' => $missing, 'write' => false],
+        ], null);
+        foreach ([
+            static fn () => $fs->readFile('', $missing . '/note.txt'),
+            static fn () => $fs->readFile('dev', 'secrets/note.txt'),
+            static fn () => $fs->writeFile('', $missing . '/note.txt', 'x', 'utf-8', null, true),
+            static fn () => $fs->writeFile('dev', 'secrets/note.txt', 'x', 'utf-8', null, true),
+            static fn () => $fs->mkdir('', $missing . '/nested', true),
+            static fn () => $fs->mkdir('dev', 'secrets/nested', true),
+        ] as $call) {
+            try {
+                $call();
+                self::fail('A missing read-only root should fail closed.');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('not found', $e->getMessage());
+            }
+        }
+        self::assertDirectoryDoesNotExist($missing);
+
+        $link = $dev . '/linked';
+        symlink($dev, $link);
+        $linked = new Filesystem([
+            ['name' => 'dev', 'path' => $dev, 'write' => true],
+            ['name' => 'linked', 'path' => $link, 'write' => false],
+        ], null);
+        foreach ([
+            static fn () => $linked->readFile('', $link . '/note.txt'),
+            static fn () => $linked->readFile('dev', 'linked/note.txt'),
+            static fn () => $linked->writeFile('', $link . '/note.txt', 'x', 'utf-8', null, true),
+            static fn () => $linked->mkdir('dev', 'linked/nested', true),
+        ] as $call) {
+            try {
+                $call();
+                self::fail('A symlinked read-only root should fail closed.');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('symlink', $e->getMessage());
+            }
+        }
+        self::assertFileDoesNotExist($dev . '/note.txt');
+        self::assertDirectoryDoesNotExist($dev . '/nested');
+        $linked->writeFile('dev', 'top.txt', 'yes');
+        self::assertSame('yes', (string) file_get_contents($dev . '/top.txt'));
+    }
+
+    public function testOpenBasedirIsCheckedBeforeTheFilesystem(): void
+    {
+        [, $dev] = $this->sandbox();
+        $probed = false;
+        $probe = static function (string $path) use (&$probed): array {
+            $probed = true;
+
+            return ['link' => false, 'dir' => true, 'real' => $path];
+        };
+        try {
+            FilesystemSettings::checkedPath('/etc/outside-basedir', ['/'], $probe, $dev);
+            self::fail('checkedPath should refuse a path outside open_basedir.');
+        } catch (ValidationException $e) {
+            self::assertSame(FilesystemSettings::OPEN_BASEDIR_MESSAGE, $e->getMessage());
+        }
+        self::assertFalse($probed);
+
+        $warnings = [];
+        set_error_handler(static function (int $errno, string $errstr) use (&$warnings): bool {
+            $warnings[] = $errstr;
+
+            return true;
+        });
+        try {
+            FilesystemSettings::browse('/etc/outside-basedir', $dev);
+            self::fail('browse should refuse a path outside open_basedir.');
+        } catch (ValidationException $e) {
+            self::assertSame(FilesystemSettings::OPEN_BASEDIR_MESSAGE, $e->getMessage());
+        } finally {
+            restore_error_handler();
+        }
+        self::assertSame([], $warnings);
+        self::assertSame($dev, FilesystemSettings::browseStart($dev));
+        self::assertSame($dev, FilesystemSettings::browse($dev, $dev)['path']);
+        self::assertTrue(FilesystemSettings::inOpenBasedir($dev . '/child', $dev));
+        self::assertFalse(FilesystemSettings::inOpenBasedir('/etc/outside-basedir', $dev));
+        self::assertTrue(FilesystemSettings::inOpenBasedir('/etc/outside-basedir', ''));
+    }
+
     public function testSaveKeepsSeveralDirectoriesThenDropsOne(): void
     {
         Config::overlay('APP_SECRET', 'unit-test-app-secret-value');

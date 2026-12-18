@@ -11,9 +11,9 @@ source "$root/deploy/lib/deploy-guard.sh"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 pool=$root/deploy/php/lifedash-pool.conf
-grep -q '/srv/lifedash/venv' "$pool" || fail "open_basedir must allow the venv"
-grep -q '/var/lib/lifedash/service' "$pool" || fail "open_basedir must allow the service spool"
-grep -q '/usr/bin' "$pool" || fail "open_basedir must allow the venv python symlink target"
+if grep -q '^php_admin_value\[open_basedir\]' "$pool"; then
+    fail "the pool must not set open_basedir"
+fi
 
 if lifedash_spotify_args spotify-pull 4 "" python3 >/dev/null; then
     fail "bare python3 must be rejected"

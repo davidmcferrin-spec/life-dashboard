@@ -218,13 +218,13 @@ require __DIR__ . '/_shell-top.php';
                                 <span>Name</span>
                                 <input class="input w-full" data-fs-field="name" name="roots[<?= (int) $fsIndex ?>][name]" maxlength="64" spellcheck="false" value="<?= e((string) ($fsRoot['name'] ?? '')) ?>" placeholder="life-dashboard">
                             </label>
-                            <label class="block ld-field">
-                                <span>Directory</span>
+                            <div class="block ld-field">
+                                <span class="fs-caption">Directory</span>
                                 <span class="fs-path">
-                                    <input class="input w-full" data-fs-field="path" name="roots[<?= (int) $fsIndex ?>][path]" maxlength="300" spellcheck="false" value="<?= e($fsPath) ?>" placeholder="/mnt/data">
+                                    <input class="input w-full" data-fs-field="path" name="roots[<?= (int) $fsIndex ?>][path]" maxlength="300" spellcheck="false" value="<?= e($fsPath) ?>" placeholder="/mnt/data" aria-label="Directory">
                                     <button type="button" class="btn text-sm fs-browse" data-fs-browse><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/folder-open.svg'); ?>Browse</button>
                                 </span>
-                            </label>
+                            </div>
                             <label class="block ld-field">
                                 <span>Access</span>
                                 <select class="input w-full" data-fs-field="write" name="roots[<?= (int) $fsIndex ?>][write]">
@@ -250,13 +250,13 @@ require __DIR__ . '/_shell-top.php';
                                 <span>Name</span>
                                 <input class="input w-full" data-fs-field="name" maxlength="64" spellcheck="false" value="" placeholder="life-dashboard">
                             </label>
-                            <label class="block ld-field">
-                                <span>Directory</span>
+                            <div class="block ld-field">
+                                <span class="fs-caption">Directory</span>
                                 <span class="fs-path">
-                                    <input class="input w-full" data-fs-field="path" maxlength="300" spellcheck="false" value="" placeholder="/mnt/data">
+                                    <input class="input w-full" data-fs-field="path" maxlength="300" spellcheck="false" value="" placeholder="/mnt/data" aria-label="Directory">
                                     <button type="button" class="btn text-sm fs-browse" data-fs-browse><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/folder-open.svg'); ?>Browse</button>
                                 </span>
-                            </label>
+                            </div>
                             <label class="block ld-field">
                                 <span>Access</span>
                                 <select class="input w-full" data-fs-field="write">

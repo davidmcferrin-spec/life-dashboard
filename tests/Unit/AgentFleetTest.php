@@ -989,41 +989,22 @@ final class AgentFleetTest extends TestCase
         }
     }
 
-    public function testPoolOpenBasedirIncludesProc(): void
+    public function testPoolDoesNotSetOpenBasedir(): void
     {
         $pool = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/php/lifedash-pool.conf');
-        $basedir = '';
-        foreach (explode("\n", $pool) as $line) {
-            if (preg_match('/^php_admin_value\[open_basedir\]\s*=\s*(.*)$/', $line, $match) === 1) {
-                $basedir = trim($match[1]);
-            }
-        }
-        self::assertNotSame('', $basedir);
-        $entries = explode(':', $basedir);
-        self::assertContains('/proc', $entries);
-        self::assertContains('/dev/null', $entries);
-        self::assertNotContains('/dev', $entries);
-        self::assertNotContains('/dev/', $entries);
-        $dev = array_values(array_filter(
-            $entries,
-            static fn (string $entry): bool => str_starts_with($entry, '/dev')
-        ));
-        self::assertSame(['/dev/null'], $dev);
-        self::assertStringContainsString('Command::readProc()', $pool);
-        self::assertStringContainsString('/proc/<pid>/stat', $pool);
-        self::assertStringContainsString('/proc/<pid>/cmdline', $pool);
-        self::assertStringContainsString('/dev/null', $pool);
+        self::assertDoesNotMatchRegularExpression('/^php_admin_value\[open_basedir\]/m', $pool);
+        self::assertStringContainsString('admin filesystem allowlist', $pool);
     }
 
     public function testProcOpenDevNullHonorsOpenBasedir(): void
     {
-        $pool = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/php/lifedash-pool.conf');
-        $basedir = '';
-        foreach (explode("\n", $pool) as $line) {
-            if (preg_match('/^php_admin_value\[open_basedir\]\s*=\s*(.*)$/', $line, $match) === 1) {
-                $basedir = trim($match[1]);
-            }
-        }
+        $basedir = implode(':', array_unique(array_filter([
+            dirname(PHP_BINARY),
+            sys_get_temp_dir(),
+            '/tmp',
+            '/proc',
+            '/dev/null',
+        ])));
         $entries = explode(':', $basedir);
         $blocked = implode(':', array_values(array_filter(
             $entries,

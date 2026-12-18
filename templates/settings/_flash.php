@@ -31,22 +31,3 @@ if ($settingsFlash['kind'] === 'error'):
     <button type="button" class="toast-dismiss" data-flash-dismiss>Dismiss</button>
 </div>
 <?php endif; ?>
-<script>
-(function () {
-    function dismiss(node) {
-        if (node && node.parentNode) node.parentNode.removeChild(node);
-    }
-    document.querySelectorAll('[data-flash-dismiss]').forEach(function (button) {
-        button.addEventListener('click', function () {
-            dismiss(button.closest('#settings-flash-error, #settings-flash-ok'));
-        });
-    });
-    var dialog = document.getElementById('settings-flash-error');
-    if (!dialog) return;
-    var ok = dialog.querySelector('[data-flash-ok]');
-    if (ok && ok.focus) ok.focus();
-    document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && dialog.parentNode) dismiss(dialog);
-    });
-})();
-</script>

@@ -139,7 +139,7 @@ final class FilesystemSettings
      * @param list<string> $prefixes
      * @param callable(string): array{link: bool, dir: bool, real: string|false} $probe
      */
-    public static function checkedPath(string $path, array $prefixes, callable $probe): string
+    public static function checkedPath(string $path, array $prefixes, callable $probe, ?string $openBasedir = null): string
     {
         // trim() strips NUL, so the byte has to be refused before that.
         if (str_contains($path, "\0") || !self::shape(self::canonical($path)) || self::gitSegment($path)) {
@@ -148,6 +148,9 @@ final class FilesystemSettings
         $path = self::canonical($path);
         if (!self::lexical($path, $prefixes)) {
             throw ValidationException::withFields(['path' => 'That directory path is not allowed.']);
+        }
+        if (!self::inOpenBasedir($path, $openBasedir)) {
+            throw ValidationException::withFields(['path' => self::OPEN_BASEDIR_MESSAGE]);
         }
         $seen = $probe($path);
         if (($seen['link'] ?? false) === true) {
@@ -192,7 +195,7 @@ final class FilesystemSettings
         $prefixes = self::activePrefixes($prefixes);
         $path = self::canonical($path);
         $missing = ['exists' => false, 'readable' => false, 'writable' => false, 'open_basedir' => false];
-        if (!self::shape($path) || is_link($path) || !is_dir($path)) {
+        if (!self::shape($path) || !self::inOpenBasedir($path) || is_link($path) || !is_dir($path)) {
             return $missing;
         }
         $real = realpath($path);
@@ -212,10 +215,17 @@ final class FilesystemSettings
         ];
     }
 
-    public static function inOpenBasedir(string $path): bool
+    public const OPEN_BASEDIR_MESSAGE = "That directory is outside PHP's open_basedir restriction.";
+
+    public static function inOpenBasedir(string $path, ?string $openBasedir = null): bool
     {
-        $basedir = ini_get('open_basedir');
-        if (!is_string($basedir) || $basedir === '') {
+        if ($openBasedir === null) {
+            $ini = ini_get('open_basedir');
+            $basedir = is_string($ini) ? $ini : '';
+        } else {
+            $basedir = $openBasedir;
+        }
+        if ($basedir === '') {
             return true;
         }
         $path = self::canonical($path);
@@ -350,17 +360,20 @@ final class FilesystemSettings
     /**
      * @return array{path: string, parent: ?string, breadcrumbs: list<array{label: string, path: string}>, dirs: list<array{name: string, path: string, readable: bool, writable: bool}>, truncated: bool, readable: bool}
      */
-    public static function browse(string $path): array
+    public static function browse(string $path, ?string $openBasedir = null): array
     {
         if (str_contains($path, "\0")) {
             throw ValidationException::withFields(['path' => 'That directory path is not allowed.']);
         }
         if (trim($path) === '') {
-            $path = self::browseStart();
+            $path = self::browseStart($openBasedir);
         }
         $path = self::canonical($path);
         if (!self::shape($path) || self::gitSegment($path)) {
             throw ValidationException::withFields(['path' => 'That directory path is not allowed.']);
+        }
+        if (!self::inOpenBasedir($path, $openBasedir)) {
+            throw ValidationException::withFields(['path' => self::OPEN_BASEDIR_MESSAGE]);
         }
         if (is_link($path)) {
             throw ValidationException::withFields(['path' => 'That directory is a symlink.']);
@@ -386,7 +399,7 @@ final class FilesystemSettings
                         continue;
                     }
                     $child = $path === '/' ? '/' . $name : $path . '/' . $name;
-                    if (is_link($child) || !is_dir($child)) {
+                    if (!self::inOpenBasedir($child, $openBasedir) || is_link($child) || !is_dir($child)) {
                         continue;
                     }
                     if (count($dirs) >= self::BROWSE_LIMIT) {
@@ -413,16 +426,38 @@ final class FilesystemSettings
         ];
     }
 
-    public static function browseStart(): string
+    public static function browseStart(?string $openBasedir = null): string
     {
-        if (is_dir('/srv/dev') && !is_link('/srv/dev')) {
-            $real = realpath('/srv/dev');
-            if (is_string($real) && self::canonical($real) === '/srv/dev') {
-                return '/srv/dev';
+        $candidates = ['/srv/dev'];
+        $basedir = $openBasedir;
+        if ($basedir === null) {
+            $ini = ini_get('open_basedir');
+            $basedir = is_string($ini) ? $ini : '';
+        }
+        if ($basedir === '') {
+            $candidates[] = '/';
+        } else {
+            foreach (explode(PATH_SEPARATOR, $basedir) as $entry) {
+                $entry = self::canonical($entry);
+                if ($entry !== '') {
+                    $candidates[] = $entry;
+                }
+            }
+        }
+        foreach ($candidates as $path) {
+            if (!self::inOpenBasedir($path, $openBasedir)) {
+                continue;
+            }
+            if (is_link($path) || !is_dir($path)) {
+                continue;
+            }
+            $real = realpath($path);
+            if (is_string($real) && self::canonical($real) === $path) {
+                return $path;
             }
         }
 
-        return '/';
+        throw ValidationException::withFields(['path' => self::OPEN_BASEDIR_MESSAGE]);
     }
 
     public static function parentOf(string $path): ?string
