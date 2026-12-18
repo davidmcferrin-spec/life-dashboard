@@ -70,7 +70,8 @@ grep -q -- '--hostname 127.0.0.1' "$unit" && fail "serve unit must not bind loop
 # shellcheck source=deploy/lib/ollama.sh
 source "$root/deploy/lib/ollama.sh"
 lifedash_ollama_bind_ok "$(lifedash_ollama_dropin)" || fail "ollama stays on loopback"
-grep -F -q 'for port in 22 80 443 4096; do' "$root/deploy/provision.sh" || fail "ufw must allow 4096 from the LAN CIDR"
+grep -F -q 'to any port 4096 proto tcp' "$root/deploy/provision.sh" || fail "ufw must allow 4096 from the LAN CIDR"
+grep -q 'lifedash_opencode_cidr_wildcard' "$root/deploy/provision.sh" || fail "provision must reject a wildcard OpenCode source"
 if grep -q '4096' "$root/deploy/cloudflared/config.yml.template" "$root/deploy/bin/lifedash-cloudflared" "$root/deploy/systemd/cloudflared.service"; then
     fail "cloudflared must not publish 4096"
 fi

@@ -35,7 +35,7 @@ final class FleetStatus
     public function snapshot(int $userId): array
     {
         $binary = (string) ($this->config['binary'] ?? Command::OPENCODE);
-        $port = (int) ($this->config['port'] ?? OpenCodeSettings::DEFAULT_PORT);
+        $port = OpenCodeSettings::DEFAULT_PORT;
         $installed = is_file($binary) && is_executable($binary);
         $server = $this->server !== null
             ? ($this->server)($port)
@@ -85,7 +85,7 @@ final class FleetStatus
                 'running' => $running,
             ],
             'access' => [
-                'web'        => 'local',
+                'web'        => 'lan',
                 // The serve unit listens on every interface. Probes still use 127.0.0.1.
                 'bind'       => '0.0.0.0',
                 'relay'      => 'none',

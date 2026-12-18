@@ -156,6 +156,132 @@ lifedash_openclaw_config() {
 EOF
 }
 
+# 0.0.0.0/0 and ::/0 would publish OpenCode past the LAN.
+lifedash_opencode_cidr_wildcard() {
+    case $1 in
+        0.0.0.0/0|::/0) return 0 ;;
+    esac
+    return 1
+}
+
+# An IPv4 LAN CIDR. A /0 network is not a LAN.
+lifedash_opencode_lan_cidr_ok() {
+    local c=$1 prefix
+    lifedash_opencode_cidr_wildcard "$c" && return 1
+    [[ $c =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] || return 1
+    prefix=${c##*/}
+    [[ $prefix -ge 1 && $prefix -le 32 ]]
+}
+
+# LAN_CIDR and ALLOW_CIDRS from a provision.conf, one CIDR per line.
+lifedash_opencode_conf_cidrs() {
+    local file=$1 line value c
+    [[ -f $file ]] || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        case $line in
+            LAN_CIDR=*|ALLOW_CIDRS=*)
+                value=${line#*=}
+                value=${value#\'}
+                value=${value%\'}
+                value=${value#\"}
+                value=${value%\"}
+                for c in $value; do
+                    [[ -n $c ]] && printf '%s\n' "$c"
+                done
+                ;;
+        esac
+    done < "$file"
+}
+
+# CIDRs already allowed to 22, 80, or 443. Those are the LAN sources.
+lifedash_opencode_ufw_lan_cidrs() {
+    local status=$1 line cidr
+    while IFS= read -r line; do
+        [[ $line =~ ^[[:space:]]*(22|80|443)/tcp[[:space:]]+ALLOW[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+) ]] || continue
+        cidr=${BASH_REMATCH[2]}
+        lifedash_opencode_lan_cidr_ok "$cidr" || continue
+        printf '%s\n' "$cidr"
+    done <<<"$status"
+}
+
+lifedash_opencode_ufw_has_4096() {
+    local status=$1 cidr=$2 line
+    while IFS= read -r line; do
+        [[ $line == *4096/tcp* && $line == *" $cidr"* ]] && return 0
+    done <<<"$status"
+    return 1
+}
+
+# When UFW is active, allow TCP 4096 from the provisioned LAN CIDR, or from
+# the existing 22/80/443 sources. A wildcard is refused. With no safe CIDR,
+# say so instead of opening the port.
+lifedash_opencode_ufw_ensure() {
+    local status conf line src
+    local -a cidrs=()
+    conf=${OPENCODE_UFW_CONF:-/etc/lifedash/provision.conf}
+    if [[ -n ${OPENCODE_UFW_STATUS_FILE:-} ]]; then
+        status=$(cat "$OPENCODE_UFW_STATUS_FILE")
+    elif command -v ufw >/dev/null 2>&1; then
+        status=$(ufw status 2>/dev/null || true)
+    else
+        return 0
+    fi
+    [[ $status == *'Status: active'* ]] || return 0
+    if [[ -f $conf ]]; then
+        while IFS= read -r line; do
+            [[ -n $line ]] && cidrs+=("$line")
+        done < <(lifedash_opencode_conf_cidrs "$conf")
+    fi
+    if [[ ${#cidrs[@]} -eq 0 ]]; then
+        while IFS= read -r line; do
+            [[ -n $line ]] && cidrs+=("$line")
+        done < <(lifedash_opencode_ufw_lan_cidrs "$status")
+    fi
+    local allowed=0
+    if [[ ${#cidrs[@]} -gt 0 ]]; then
+        for src in "${cidrs[@]}"; do
+            if lifedash_opencode_cidr_wildcard "$src"; then
+                echo "opencode serve: refusing UFW allow for 4096 from $src" >&2
+                continue
+            fi
+            lifedash_opencode_lan_cidr_ok "$src" || continue
+            if lifedash_opencode_ufw_has_4096 "$status" "$src"; then
+                allowed=1
+                continue
+            fi
+            if ufw allow from "$src" to any port 4096 proto tcp comment "lifedash: 4096 from $src" >/dev/null; then
+                echo "opencode serve: UFW allows TCP 4096 from $src"
+                allowed=1
+            else
+                echo "opencode serve: UFW did not allow TCP 4096 from $src" >&2
+            fi
+        done
+    fi
+    if [[ $allowed -eq 0 ]]; then
+        echo "opencode serve: UFW is active and port 4096 has no LAN allow. Set LAN_CIDR in /etc/lifedash/provision.conf, or add: ufw allow from <lan-cidr> to any port 4096 proto tcp" >&2
+    fi
+}
+
+# Restart a running unit after its file changes. try-restart runs ExecStartPre,
+# so an empty OPENCODE_SERVER_PASSWORD still refuses to start.
+lifedash_opencode_serve_refresh() {
+    local changed=$1
+    systemctl daemon-reload
+    if [[ $changed -eq 1 ]] && systemctl is-active --quiet opencode-serve.service; then
+        if systemctl try-restart opencode-serve.service; then
+            echo "opencode serve: unit updated, restarted on 0.0.0.0:4096"
+            return 0
+        fi
+        echo "opencode serve: unit updated, restart refused by the password guard" >&2
+        return 1
+    fi
+    if systemctl is-active --quiet opencode-serve.service; then
+        echo "opencode serve: unit unchanged, left running on 0.0.0.0:4096"
+        return 0
+    fi
+    echo "opencode serve: unit installed, left stopped"
+}
+
 # True when the serve env file has a non-empty password. The value is not printed.
 lifedash_opencode_serve_password_ready() {
     local file=$1 line value
@@ -220,15 +346,15 @@ lifedash_opencode_review_install() {
     lifedash_opencode_review_place lifedash -d -m 0750 "$state" "$state/runs" "$state/worktrees"
     install -d -m 0755 "$bin" "$unit_dir"
     install -m 0755 "$app/deploy/bin/lifedash-preflight" "$bin/lifedash-preflight"
-    install -m 0644 "$app/deploy/systemd/opencode-serve.service" "$unit_dir/opencode-serve.service"
+    local unit_path=$unit_dir/opencode-serve.service
+    local changed=0
+    if ! cmp -s "$app/deploy/systemd/opencode-serve.service" "$unit_path"; then
+        changed=1
+    fi
+    install -m 0644 "$app/deploy/systemd/opencode-serve.service" "$unit_path"
 
     if [[ $live -eq 1 ]]; then
-        systemctl daemon-reload
-        if systemctl is-active --quiet opencode-serve.service; then
-            echo "opencode serve: unit updated, left running on 0.0.0.0:4096"
-        else
-            echo "opencode serve: unit installed, left stopped"
-        fi
+        lifedash_opencode_serve_refresh "$changed"
         if ! lifedash_opencode_serve_password_ready "$etc/opencode-serve.env"; then
             echo "opencode serve: set OPENCODE_SERVER_PASSWORD in $etc/opencode-serve.env; the unit stays stopped"
         fi
@@ -363,4 +489,5 @@ lifedash_local_agents_ensure() {
         fi
     fi
     lifedash_opencode_review_install "$app"
+    lifedash_opencode_ufw_ensure
 }

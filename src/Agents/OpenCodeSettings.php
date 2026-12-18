@@ -88,13 +88,13 @@ final class OpenCodeSettings
         foreach (['hostname', 'bind', 'public_url', 'tunnel', 'cloudflare', 'opentunnel'] as $blocked) {
             if (array_key_exists($blocked, $input)) {
                 throw ValidationException::withFields([
-                    $blocked => 'OpenCode stays on 127.0.0.1. OpenTunnel and Cloudflare are not used.',
+                    $blocked => 'OpenCode listens on the LAN at port 4096 with basic auth. OpenTunnel and Cloudflare are not used.',
                 ]);
             }
         }
         if (array_key_exists('access', $input) && (string) $input['access'] !== 'local') {
             throw ValidationException::withFields([
-                'access' => 'OpenCode stays on 127.0.0.1. OpenTunnel and Cloudflare are not used.',
+                'access' => 'OpenCode listens on the LAN at port 4096 with basic auth. OpenTunnel and Cloudflare are not used.',
             ]);
         }
         $binary = array_key_exists('binary', $input) ? trim((string) $input['binary']) : (string) ($stored['binary'] ?? '');
@@ -115,12 +115,14 @@ final class OpenCodeSettings
         if (preg_match('/^ollama\/[A-Za-z0-9][A-Za-z0-9._:-]{0,64}$/', $model) !== 1) {
             throw ValidationException::withFields(['model' => 'Use an ollama/ model name.']);
         }
-        $port = array_key_exists('port', $input) ? $input['port'] : ($stored['port'] ?? self::DEFAULT_PORT);
+        $port = array_key_exists('port', $input) ? $input['port'] : self::DEFAULT_PORT;
         if (is_string($port) && preg_match('/^\d+$/', $port) === 1) {
             $port = (int) $port;
         }
-        if (!is_int($port) || $port < 1024 || $port > 65535) {
-            throw ValidationException::withFields(['port' => 'Use a port from 1024 to 65535.']);
+        if (!is_int($port) || $port !== self::DEFAULT_PORT) {
+            throw ValidationException::withFields([
+                'port' => 'The OpenCode server port is 4096. systemd and UFW use that port.',
+            ]);
         }
         $cap = array_key_exists('concurrency', $input) ? $input['concurrency'] : ($stored['concurrency'] ?? self::DEFAULT_CONCURRENCY);
         if (is_string($cap) && preg_match('/^\d+$/', $cap) === 1) {
@@ -261,7 +263,7 @@ final class OpenCodeSettings
     public static function present(array $stored): array
     {
         $merged = $stored === [] ? self::merge([], []) : $stored;
-        $port = (int) ($merged['port'] ?? self::DEFAULT_PORT);
+        $port = self::DEFAULT_PORT;
 
         return [
             'binary'        => (string) ($merged['binary'] ?? Command::OPENCODE),
@@ -317,7 +319,7 @@ final class OpenCodeSettings
         foreach (['0.0.0.0', 'opentunnel', 'trycloudflare', 'cloudflare', 'ngrok', '[::]'] as $bad) {
             if (str_contains($lower, $bad)) {
                 throw ValidationException::withFields([
-                    $field => 'OpenCode stays on 127.0.0.1. OpenTunnel and Cloudflare are not used.',
+                    $field => 'OpenCode listens on the LAN at port 4096 with basic auth. OpenTunnel and Cloudflare are not used.',
                 ]);
             }
         }

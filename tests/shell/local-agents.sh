@@ -139,4 +139,85 @@ for tunnel in "$root/deploy/bin/lifedash-cloudflared" "$root/deploy/systemd/clou
     fi
 done
 
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+grep -q 'try-restart opencode-serve.service' "$root/deploy/lib/local-agents.sh" || fail "a changed unit must try-restart a running serve"
+grep -q 'lifedash_opencode_ufw_ensure' "$root/deploy/lib/local-agents.sh" || fail "ensure must open 4096 when UFW is active"
+lifedash_opencode_cidr_wildcard '0.0.0.0/0' || fail "0.0.0.0/0 is a wildcard"
+lifedash_opencode_cidr_wildcard '::/0' || fail "::/0 is a wildcard"
+lifedash_opencode_cidr_wildcard '10.1.0.0/24' && fail "a LAN CIDR is not a wildcard"
+lifedash_opencode_lan_cidr_ok '10.1.0.0/24' || fail "a LAN CIDR should be accepted"
+lifedash_opencode_lan_cidr_ok '0.0.0.0/0' && fail "a /0 network is not a LAN"
+
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/systemctl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$SYSTEMCTL_LOG"
+if [ "$1" = is-active ]; then
+    exit "${SYSTEMCTL_ACTIVE:-0}"
+fi
+if [ "$1" = try-restart ]; then
+    exit "${SYSTEMCTL_RESTART:-0}"
+fi
+exit 0
+EOF
+chmod 755 "$tmp/bin/systemctl"
+restart_log=$tmp/restart.log
+: > "$restart_log"
+SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=0 PATH="$tmp/bin:$PATH" \
+    lifedash_opencode_serve_refresh 1 >"$tmp/restart.out"
+grep -q 'try-restart opencode-serve.service' "$restart_log" || fail "an active changed unit must try-restart"
+grep -q 'restarted on 0.0.0.0:4096' "$tmp/restart.out" || fail "restart log must name the LAN bind"
+: > "$restart_log"
+SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=0 PATH="$tmp/bin:$PATH" \
+    lifedash_opencode_serve_refresh 0 >"$tmp/unchanged.out"
+grep -q 'try-restart' "$restart_log" && fail "an unchanged unit must stay running"
+grep -q 'left running on 0.0.0.0:4096' "$tmp/unchanged.out" || fail "an unchanged unit should say it was left running"
+: > "$restart_log"
+SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=3 PATH="$tmp/bin:$PATH" \
+    lifedash_opencode_serve_refresh 1 >"$tmp/stopped.out"
+grep -q 'try-restart' "$restart_log" && fail "a stopped unit must not be started"
+grep -q 'left stopped' "$tmp/stopped.out" || fail "a stopped unit should stay stopped"
+
+cat > "$tmp/bin/ufw" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$UFW_LOG"
+exit 0
+EOF
+chmod 755 "$tmp/bin/ufw"
+printf 'LAN_CIDR=%s\nALLOW_CIDRS=%s\n' '10.1.0.0/24' '0.0.0.0/0' > "$tmp/provision.conf"
+cat > "$tmp/ufw-status" <<'EOF'
+Status: active
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW       10.1.0.0/24
+80/tcp                     ALLOW       10.1.0.0/24
+443/tcp                    ALLOW       10.1.0.0/24
+EOF
+ufw_log=$tmp/ufw.log
+: > "$ufw_log"
+UFW_LOG=$ufw_log OPENCODE_UFW_CONF=$tmp/provision.conf OPENCODE_UFW_STATUS_FILE=$tmp/ufw-status \
+    PATH="$tmp/bin:$PATH" lifedash_opencode_ufw_ensure >"$tmp/ufw.out" 2>"$tmp/ufw.err"
+grep -q 'allow from 10.1.0.0/24 to any port 4096 proto tcp' "$ufw_log" || fail "active UFW should allow 4096 from the LAN CIDR"
+grep -q 'refusing UFW allow for 4096 from 0.0.0.0/0' "$tmp/ufw.err" || fail "a wildcard source must be refused"
+grep -q '0.0.0.0/0' "$ufw_log" && fail "ufw must not be asked to allow a wildcard"
+: > "$ufw_log"
+printf 'Status: active\n\n22/tcp ALLOW 10.2.0.0/24\n' > "$tmp/ufw-from-rules"
+UFW_LOG=$ufw_log OPENCODE_UFW_CONF=$tmp/missing.conf OPENCODE_UFW_STATUS_FILE=$tmp/ufw-from-rules \
+    PATH="$tmp/bin:$PATH" lifedash_opencode_ufw_ensure >"$tmp/ufw-rules.out" 2>"$tmp/ufw-rules.err"
+grep -q 'allow from 10.2.0.0/24 to any port 4096 proto tcp' "$ufw_log" || fail "4096 should follow an existing LAN allow"
+: > "$ufw_log"
+printf 'Status: active\n' > "$tmp/ufw-empty"
+UFW_LOG=$ufw_log OPENCODE_UFW_CONF=$tmp/missing.conf OPENCODE_UFW_STATUS_FILE=$tmp/ufw-empty \
+    PATH="$tmp/bin:$PATH" lifedash_opencode_ufw_ensure >"$tmp/ufw-empty.out" 2>"$tmp/ufw-empty.err"
+[[ ! -s $ufw_log ]] || fail "UFW with no LAN CIDR must not be changed"
+grep -q 'port 4096 has no LAN allow' "$tmp/ufw-empty.err" || fail "UFW with no LAN CIDR must warn"
+: > "$ufw_log"
+printf 'Status: inactive\n' > "$tmp/ufw-off"
+UFW_LOG=$ufw_log OPENCODE_UFW_CONF=$tmp/provision.conf OPENCODE_UFW_STATUS_FILE=$tmp/ufw-off \
+    PATH="$tmp/bin:$PATH" lifedash_opencode_ufw_ensure >"$tmp/ufw-off.out" 2>"$tmp/ufw-off.err"
+[[ ! -s $ufw_log ]] || fail "inactive UFW must be left alone"
+grep -q 'no LAN allow' "$tmp/ufw-off.err" && fail "inactive UFW must not warn"
+
 echo ok

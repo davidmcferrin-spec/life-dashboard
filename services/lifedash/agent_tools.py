@@ -2,7 +2,7 @@
 
 The Hermes API key stays in the gateway env file. These tools never take a
 shell command. OpenCode runs only after opencode_approve_job with confirm true.
-There is no opencode_run tool. The web UI is on the LAN at its port, with basic auth.
+There is no opencode_run tool. The web UI is on the LAN at port 4096, with basic auth.
 """
 
 from __future__ import annotations
@@ -107,7 +107,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "description": (
             "OpenCode, Ollama, and Hermes on one card: install, model, loopback URL, "
             "Ollama models, Hermes sessions, and the local job cap. Does not start a job. "
-            "The OpenCode web UI listens on 0.0.0.0 at its port with basic auth, for the LAN. "
+            "The OpenCode web UI listens on 0.0.0.0 port 4096 with basic auth, for the LAN. "
             "OpenTunnel and Cloudflare are not used."
         ),
         "inputSchema": _EMPTY,
@@ -232,8 +232,9 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         "name": "opencode_save_settings",
         "description": (
             "Save OpenCode settings. Needs agents:write and Allow MCP updates. "
-            "Leave password blank to keep it, except a port change clears it. "
-            "repos is a list of {name, path} under the allowlist. The server stays on 127.0.0.1."
+            "Leave password blank to keep it. "
+            "repos is a list of {name, path} under the allowlist. "
+            "The web UI listens on the LAN at port 4096 with basic auth. A different port is refused."
         ),
         "inputSchema": {
             "type": "object",
@@ -521,13 +522,16 @@ def _settings_body(args: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(value, str) or "\n" in value or "\r" in value or "\0" in value:
             raise ValueError(f"{key} must be one line.")
         body[key] = value
-    for key, low, high in (("port", 1024, 65535), ("concurrency", 1, 4)):
-        value = args.get(key)
-        if value is None:
-            continue
-        if isinstance(value, bool) or not isinstance(value, int) or value < low or value > high:
-            raise ValueError(f"{key} is out of range.")
-        body[key] = value
+    port = args.get("port")
+    if port is not None:
+        if isinstance(port, bool) or not isinstance(port, int) or port != 4096:
+            raise ValueError("The OpenCode server port is 4096.")
+        body["port"] = port
+    value = args.get("concurrency")
+    if value is not None:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1 or value > 4:
+            raise ValueError("concurrency is out of range.")
+        body["concurrency"] = value
     repos = args.get("repos")
     if repos is not None:
         if not isinstance(repos, list) or len(repos) > 20:

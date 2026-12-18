@@ -1609,7 +1609,7 @@ $router->post('/settings/agents/opencode', function () use ($auth, $db): void {
         (new \Dashboard\Audit\AuditLog($db))->record($userId, 'user', null, 'POST', '/settings/agents/opencode', [
             'entity' => 'opencode',
         ]);
-        $_SESSION['settings_flash'] = 'OpenCode saved. The web UI is on the LAN at the saved port, with basic auth.';
+        $_SESSION['settings_flash'] = 'OpenCode saved. The web UI is on the LAN at port 4096, with basic auth.';
     } catch (\Dashboard\Support\ValidationException $e) {
         $_SESSION['settings_flash'] = $e->getMessage();
     }

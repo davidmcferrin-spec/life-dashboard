@@ -90,13 +90,15 @@ def test_hermes_and_openclaw_routes():
     method, path, body = resolve("opencode_pump_jobs", {"confirm": True})
     assert (method, path, body) == ("POST", "/api/v1/agents/opencode/jobs/pump", {"confirm": True})
     assert resolve("opencode_get_settings", {})[1] == "/api/v1/agents/opencode/settings"
-    method, path, body = resolve("opencode_save_settings", {"port": 4097, "password": "local-secret"})
+    method, path, body = resolve("opencode_save_settings", {"port": 4096, "password": "local-secret"})
     assert (method, path, body["port"], body["password"]) == (
         "POST",
         "/api/v1/agents/opencode/settings",
-        4097,
+        4096,
         "local-secret",
     )
+    with pytest.raises(ValueError, match="4096"):
+        resolve("opencode_save_settings", {"port": 4097})
     method, path, body = resolve("opencode_approve_job", {"job_id": 4, "confirm": True})
     assert (method, path, body) == (
         "POST",

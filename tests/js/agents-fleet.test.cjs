@@ -197,7 +197,7 @@ test('agents status names the LAN web UI port', async () => {
                 get(url) {
                     if (url === '/agents/status') {
                         return Promise.resolve({
-                            opencode: { server: { port: 4096, url: 'http://127.0.0.1:4096' }, repos: [] },
+                            opencode: { server: { port: 4100, url: 'http://127.0.0.1:4100' }, repos: [] },
                             ollama: {},
                             hermes: { gateway: {}, sessions: [] },
                             concurrency: { running: 0, limit: 1 },
@@ -217,6 +217,7 @@ test('agents status names the LAN web UI port', async () => {
     vm.runInNewContext(script, { document, window });
     await new Promise((resolve) => setImmediate(resolve));
     assert.match(ids['agents-opencode'].innerHTML, /Web UI on the LAN, port 4096, with basic auth/);
+    assert.equal(ids['agents-opencode'].innerHTML.includes('4100'), false);
     assert.equal(ids['agents-opencode'].innerHTML.includes('127.0.0.1'), false);
     assert.match(ids['agents-access'].textContent, /port 4096/);
 });
