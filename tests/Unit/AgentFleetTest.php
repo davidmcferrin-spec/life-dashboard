@@ -211,11 +211,22 @@ final class AgentFleetTest extends TestCase
             'ReadWritePaths=/var/lib/lifedash/opencode -/srv/dev -/var/lib/lifedash/repos',
             $unit
         );
+        self::assertStringContainsString("WorkingDirectory=-/srv/dev/sandbox\n", $unit);
+        self::assertStringContainsString("Environment=HOME=/var/lib/lifedash/opencode\n", $unit);
+        self::assertStringNotContainsString("WorkingDirectory=/var/lib/lifedash/opencode\n", $unit);
         $deploy = (string) file_get_contents($root . '/deploy/bin/lifedash-deploy');
         self::assertStringContainsString('lifedash_install_runtime_units', $deploy);
         self::assertStringContainsString('lifedash-local-agents-ensure', $deploy);
+        self::assertLessThan(
+            strpos($deploy, 'lifedash-local-agents-ensure'),
+            strpos($deploy, 'deploy/bin/lifedash-perms')
+        );
         $provision = (string) file_get_contents($root . '/deploy/provision.sh');
         self::assertStringContainsString('lifedash-local-agents-ensure', $provision);
+        self::assertLessThan(
+            strpos($provision, 'lifedash-local-agents-ensure'),
+            strpos($provision, 'deploy/bin/lifedash-perms')
+        );
         $agents = (string) file_get_contents($root . '/deploy/lib/local-agents.sh');
         self::assertStringContainsString('systemctl daemon-reload', $agents);
         self::assertStringContainsString('systemctl try-restart opencode-serve.service', $agents);

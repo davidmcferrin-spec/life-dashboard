@@ -62,6 +62,7 @@ final class DevRepos
             } catch (ValidationException $e) {
                 $repos[] = [
                     'name' => $name,
+                    'path' => $path,
                     'error' => GitProcess::clip(GitProcess::redact($e->getMessage())),
                 ];
             }
@@ -407,6 +408,7 @@ final class DevRepos
 
         return [
             'name' => $name,
+            'path' => $path,
             'branch' => $parsed['branch'],
             'dirty' => $parsed['staged'] !== [] || $parsed['unstaged'] !== [] || $parsed['untracked'] !== [],
             'head' => $head,

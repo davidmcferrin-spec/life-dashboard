@@ -27,11 +27,30 @@
         return 'Public';
     }
 
+    function localPath(repo) {
+        if (!repo || repo.path == null) return '';
+        return String(repo.path).trim();
+    }
+
+    function manualCloneNote(result) {
+        var path = localPath(result);
+        return path ? 'Cloned to ' + path + '.' : 'Cloned.';
+    }
+
+    function githubCloneNote(repo, result) {
+        var label = String(repo && repo.owner || '') + '/' + String(repo && repo.name || '');
+        var path = localPath(result);
+        return path ? 'Cloned ' + label + ' to ' + path + '.' : 'Cloned ' + label + '.';
+    }
+
     root.RepoDesk = {
         pushBody: pushBody,
         fileLists: fileLists,
         githubPath: githubPath,
-        visibilityLabel: visibilityLabel
+        visibilityLabel: visibilityLabel,
+        localPath: localPath,
+        manualCloneNote: manualCloneNote,
+        githubCloneNote: githubCloneNote
     };
 
     if (typeof document === 'undefined') {
@@ -102,6 +121,14 @@
         return bits.map(esc).join(' · ');
     }
 
+    function showPath(article, repo) {
+        var el = article.querySelector('[data-path]');
+        if (!el) return;
+        var path = localPath(repo);
+        el.textContent = path;
+        el.hidden = path === '';
+    }
+
     function card(repo) {
         var article = document.createElement('article');
         article.className = 'repo-card';
@@ -111,6 +138,7 @@
             + '<button type="button" class="repo-card-head" data-toggle>'
             + '<span class="repo-icon" data-icon="folder">' + icon('folder') + '</span>'
             + '<span><span class="repo-name">' + esc(repo.name) + '</span>'
+            + '<span class="repo-path" data-path' + (localPath(repo) ? '' : ' hidden') + '>' + esc(localPath(repo)) + '</span>'
             + '<span class="repo-meta" data-meta>' + meta(repo) + '</span></span>'
             + '</button>'
             + '<div class="repo-card-tools">'
@@ -230,6 +258,7 @@
             if (gen !== refreshGen) return null;
             var metaEl = article.querySelector('[data-meta]');
             if (metaEl) metaEl.innerHTML = meta(repo);
+            showPath(article, repo);
             var files = article.querySelector('[data-files]');
             if (!files) return null;
             files.innerHTML = fileLists(repo).map(function (pair) {
@@ -263,6 +292,7 @@
             }
             var metaEl = article.querySelector('[data-meta]');
             if (metaEl) metaEl.innerHTML = meta(repo);
+            showPath(article, repo);
         });
         listEl.querySelectorAll('[data-repo]').forEach(function (article) {
             var name = article.getAttribute('data-repo');
@@ -293,8 +323,8 @@
         };
         if (form.name.value.trim()) body.name = form.name.value.trim();
         if (form.add_to_allowlist.checked) body.add_to_allowlist = true;
-        api.post('/repos/clone', body).then(function () {
-            cloneNote.textContent = 'Cloned.';
+        api.post('/repos/clone', body).then(function (result) {
+            cloneNote.textContent = manualCloneNote(result);
             form.repo.value = '';
             form.name.value = '';
             load();
@@ -457,11 +487,13 @@
     function cloneGithub(repo, button) {
         button.disabled = true;
         githubNote.textContent = '';
-        api.post('/repos/clone', { owner: repo.owner, repo: repo.name }).then(function () {
+        var cloned = null;
+        api.post('/repos/clone', { owner: repo.owner, repo: repo.name }).then(function (result) {
+            cloned = result;
             load();
             return loadGithub();
         }).then(function () {
-            githubNote.textContent = 'Cloned ' + repo.owner + '/' + repo.name + '.';
+            githubNote.textContent = githubCloneNote(repo, cloned);
         }).catch(function (err) {
             button.disabled = false;
             githubNote.textContent = err && err.message ? err.message : 'Clone did not work.';
