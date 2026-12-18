@@ -115,7 +115,7 @@ final class FilesystemSettings
             throw ValidationException::withFields(['path' => 'That directory is not under /srv/dev or /var/lib/lifedash/repos.']);
         }
         $path = rtrim(trim($path), '/');
-        if (!self::lexical($path, $prefixes)) {
+        if (!self::lexical($path, $prefixes) || self::gitSegment($path)) {
             throw ValidationException::withFields(['path' => 'That directory is not under /srv/dev or /var/lib/lifedash/repos.']);
         }
         $seen = $probe($path);
@@ -130,8 +130,8 @@ final class FilesystemSettings
             throw ValidationException::withFields(['path' => 'That directory was not found.']);
         }
         $real = rtrim($real, '/');
-        // realpath can land on a sibling such as /srv/devX when the check is only a string prefix.
-        if (!self::lexical($real, $prefixes)) {
+        // realpath can land on a sibling such as /srv/devX, or inside .git, when the check is only a string prefix.
+        if (!self::lexical($real, $prefixes) || self::gitSegment($real)) {
             throw ValidationException::withFields(['path' => 'That directory leaves the allowlist.']);
         }
 
@@ -190,6 +190,17 @@ final class FilesystemSettings
                 continue;
             }
             if ($path === $entry || str_starts_with($path, $entry . '/')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static function gitSegment(string $path): bool
+    {
+        foreach (explode('/', str_replace('\\', '/', $path)) as $part) {
+            if (strtolower($part) === '.git') {
                 return true;
             }
         }

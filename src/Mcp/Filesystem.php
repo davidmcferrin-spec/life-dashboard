@@ -238,7 +238,8 @@ final class Filesystem
             if ($children !== [] && $recursive !== true) {
                 throw ValidationException::withFields(['path' => 'That directory is not empty.']);
             }
-            $this->assertNoSymlinkTree($absolute);
+            // A parent delete must not remove .git, .env, or a symlink underneath it.
+            $this->assertDeletableTree($absolute);
             $this->purge($located['root'], $absolute);
         } elseif (!unlink($absolute)) {
             throw ValidationException::withFields(['path' => 'That file could not be deleted.']);
@@ -370,7 +371,7 @@ final class Filesystem
     {
         $name = (string) ($root['name'] ?? '');
         $path = rtrim((string) ($root['path'] ?? ''), '/');
-        if (!FilesystemSettings::lexical($path, $this->prefixes)) {
+        if (!FilesystemSettings::lexical($path, $this->prefixes) || FilesystemSettings::gitSegment($path)) {
             throw ValidationException::withFields(['root' => 'That root leaves the allowlist.']);
         }
         if (is_link($path)) {
@@ -380,7 +381,7 @@ final class Filesystem
             throw ValidationException::withFields(['root' => 'That root directory was not found.']);
         }
         $real = realpath($path);
-        if (!is_string($real) || !FilesystemSettings::lexical($real, $this->prefixes)) {
+        if (!is_string($real) || !FilesystemSettings::lexical($real, $this->prefixes) || FilesystemSettings::gitSegment($real)) {
             throw ValidationException::withFields(['root' => 'That root leaves the allowlist.']);
         }
 
@@ -649,10 +650,13 @@ final class Filesystem
         }
     }
 
-    private function assertNoSymlinkTree(string $absolute): void
+    private function assertDeletableTree(string $absolute): void
     {
         if (is_link($absolute)) {
             throw ValidationException::withFields(['path' => 'Symlinks are not allowed.']);
+        }
+        if (self::blocked(basename($absolute))) {
+            throw ValidationException::withFields(['path' => 'That file is blocked.']);
         }
         if (!is_dir($absolute)) {
             return;
@@ -665,7 +669,7 @@ final class Filesystem
             if ($name === '.' || $name === '..') {
                 continue;
             }
-            $this->assertNoSymlinkTree($absolute . '/' . $name);
+            $this->assertDeletableTree($absolute . '/' . $name);
         }
     }
 
@@ -674,8 +678,8 @@ final class Filesystem
         if (!$this->inside($root, $absolute) || $absolute === rtrim($root, '/')) {
             throw ValidationException::withFields(['path' => 'Refusing to delete a filesystem root.']);
         }
-        if (is_link($absolute)) {
-            throw ValidationException::withFields(['path' => 'Symlinks are not allowed.']);
+        if (is_link($absolute) || self::blocked(basename($absolute))) {
+            throw ValidationException::withFields(['path' => 'That file is blocked.']);
         }
         if (is_dir($absolute)) {
             $names = scandir($absolute);
@@ -701,6 +705,8 @@ final class Filesystem
 
     public static function blocked(string $name): bool
     {
+        $name = strtolower($name);
+
         return $name === '.git' || $name === '.env' || str_ends_with($name, '.env') || str_contains($name, '.env.');
     }
 

@@ -152,6 +152,71 @@ final class FilesystemTest extends TestCase
         }
     }
 
+    public function testRecursiveDeleteStopsForBlockedNamesAndSymlinks(): void
+    {
+        [$fs, $dev, , , $outside] = $this->sandbox();
+        mkdir($dev . '/keep/.git', 0777, true);
+        file_put_contents($dev . '/keep/.git/config', "secret\n");
+        file_put_contents($dev . '/keep/.env', "TOKEN=1\n");
+        file_put_contents($dev . '/keep/plain.txt', 'keep');
+        file_put_contents($outside . '/secret.txt', 'outside');
+        symlink($outside, $dev . '/keep/escape');
+
+        $this->rejects(static fn () => $fs->delete('dev', 'keep', true, true));
+        self::assertFileExists($dev . '/keep/.git/config');
+        self::assertFileExists($dev . '/keep/.env');
+        self::assertFileExists($dev . '/keep/plain.txt');
+        self::assertTrue(is_link($dev . '/keep/escape'));
+        self::assertDirectoryExists($dev . '/keep');
+    }
+
+    public function testGitRootsAndCaseVariantsStayBlocked(): void
+    {
+        [$fs, $dev] = $this->sandbox();
+        file_put_contents($dev . '/.ENV', "TOKEN=1\n");
+        file_put_contents($dev . '/foo.ENV', "A=1\n");
+        file_put_contents($dev . '/.ENV.local', "B=1\n");
+        mkdir($dev . '/.GIT');
+        file_put_contents($dev . '/.GIT/config', "secret\n");
+
+        $this->rejects(static fn () => $fs->readFile('dev', '.ENV'));
+        $this->rejects(static fn () => $fs->readFile('dev', 'foo.ENV'));
+        $this->rejects(static fn () => $fs->readFile('dev', '.ENV.local'));
+        $this->rejects(static fn () => $fs->readFile('dev', '.GIT/config'));
+        $this->rejects(static fn () => $fs->writeFile('dev', '.ENV', 'nope'));
+        $names = array_column($fs->listDir('dev', '')['entries'], 'name');
+        self::assertNotContains('.ENV', $names);
+        self::assertNotContains('foo.ENV', $names);
+        self::assertNotContains('.GIT', $names);
+
+        mkdir($dev . '/repo/.GIT', 0777, true);
+        file_put_contents($dev . '/repo/.GIT/config', "secret\n");
+        $gitRoot = new Filesystem([
+            ['name' => 'git', 'path' => $dev . '/repo/.GIT', 'write' => true],
+        ], [$this->base . '/srv/']);
+        $this->rejects(static fn () => $gitRoot->readFile('git', 'config'));
+        self::assertSame("secret\n", (string) file_get_contents($dev . '/repo/.GIT/config'));
+
+        $probe = static function (string $path): array {
+            if (str_ends_with($path, '/alias')) {
+                return ['link' => false, 'dir' => true, 'real' => '/srv/dev/repo/.git'];
+            }
+
+            return ['link' => false, 'dir' => true, 'real' => $path];
+        };
+        $this->rejects(static fn () => FilesystemSettings::normalizeRoots([
+            ['name' => 'git', 'path' => '/srv/dev/repo/.git', 'write' => false],
+        ], null, $probe));
+        $this->rejects(static fn () => FilesystemSettings::normalizeRoots([
+            ['name' => 'git', 'path' => '/srv/dev/repo/.GIT/objects', 'write' => false],
+        ], null, $probe));
+        $this->rejects(static fn () => FilesystemSettings::normalizeRoots([
+            ['name' => 'git', 'path' => '/srv/dev/alias', 'write' => false],
+        ], null, $probe));
+        self::assertFalse(FilesystemSettings::gitSegment('/srv/dev/repo'));
+        self::assertTrue(FilesystemSettings::gitSegment('/srv/dev/repo/.GIT'));
+    }
+
     public function testMostSpecificRootWinsAndAuditOmitsContents(): void
     {
         [$fs, $dev] = $this->sandbox();
