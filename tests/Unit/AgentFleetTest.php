@@ -731,10 +731,64 @@ final class AgentFleetTest extends TestCase
             }
         }
         self::assertNotSame('', $basedir);
-        self::assertContains('/proc', explode(':', $basedir));
+        $entries = explode(':', $basedir);
+        self::assertContains('/proc', $entries);
+        self::assertContains('/dev/null', $entries);
+        self::assertNotContains('/dev', $entries);
+        self::assertNotContains('/dev/', $entries);
+        $dev = array_values(array_filter(
+            $entries,
+            static fn (string $entry): bool => str_starts_with($entry, '/dev')
+        ));
+        self::assertSame(['/dev/null'], $dev);
         self::assertStringContainsString('Command::readProc()', $pool);
         self::assertStringContainsString('/proc/<pid>/stat', $pool);
         self::assertStringContainsString('/proc/<pid>/cmdline', $pool);
+        self::assertStringContainsString('/dev/null', $pool);
+    }
+
+    public function testProcOpenDevNullHonorsOpenBasedir(): void
+    {
+        $pool = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/php/lifedash-pool.conf');
+        $basedir = '';
+        foreach (explode("\n", $pool) as $line) {
+            if (preg_match('/^php_admin_value\[open_basedir\]\s*=\s*(.*)$/', $line, $match) === 1) {
+                $basedir = trim($match[1]);
+            }
+        }
+        $entries = explode(':', $basedir);
+        $blocked = implode(':', array_values(array_filter(
+            $entries,
+            static fn (string $entry): bool => $entry !== '/dev/null'
+        )));
+        $probe = <<<'PHP'
+$spec = [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']];
+$proc = proc_open([PHP_BINARY, '-r', 'sleep(5);'], $spec, $pipes);
+if (!is_resource($proc)) {
+    echo "blocked\n";
+    exit(0);
+}
+$status = proc_get_status($proc);
+$pid = (int) ($status['pid'] ?? 0);
+$stat = file_get_contents('/proc/' . $pid . '/stat');
+$cmd = file_get_contents('/proc/' . $pid . '/cmdline');
+$zero = fopen('/dev/zero', 'r');
+proc_terminate($proc, 9);
+proc_close($proc);
+$alive = $pid > 1 && is_string($stat) && $stat !== '' && is_string($cmd) && $cmd !== '';
+echo $alive ? "open\n" : "noproc\n";
+echo is_resource($zero) ? "zero-open\n" : "zero-closed\n";
+if (is_resource($zero)) {
+    fclose($zero);
+}
+PHP;
+        $without = $this->phpUnderOpenBasedir($blocked, $probe);
+        self::assertSame("blocked\n", $without['out']);
+        self::assertStringContainsString('open_basedir restriction in effect', $without['err']);
+        self::assertStringContainsString('/dev/null', $without['err']);
+
+        $with = $this->phpUnderOpenBasedir($basedir, $probe);
+        self::assertSame("open\nzero-closed\n", $with['out'], $with['err']);
     }
 
     public function testDetachFailureMessages(): void
@@ -846,6 +900,27 @@ final class AgentFleetTest extends TestCase
             }
             @rmdir($dir);
         }
+    }
+
+    /**
+     * @return array{out: string, err: string}
+     */
+    private function phpUnderOpenBasedir(string $basedir, string $code): array
+    {
+        $proc = proc_open(
+            [PHP_BINARY, '-d', 'open_basedir=' . $basedir, '-d', 'display_errors=stderr', '-d', 'log_errors=0', '-r', $code],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes
+        );
+        self::assertIsResource($proc);
+        fclose($pipes[0]);
+        $out = stream_get_contents($pipes[1]);
+        $err = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertSame(0, proc_close($proc), (string) $err);
+
+        return ['out' => (string) $out, 'err' => (string) $err];
     }
 
     private function assertDetachMessage(callable $run, string $message): void

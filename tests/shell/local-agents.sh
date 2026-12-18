@@ -121,6 +121,22 @@ case ":${basedir}:" in
     *:/proc:*) ;;
     *) fail "open_basedir must allow /proc for OpenCode worker identity" ;;
 esac
+case ":${basedir}:" in
+    *:/dev/null:*) ;;
+    *) fail "open_basedir must allow /dev/null" ;;
+esac
+dev_nodes=0
+IFS=':' read -ra basedir_entries <<< "$basedir"
+for entry in "${basedir_entries[@]}"; do
+    case "$entry" in
+        /dev|/dev/) fail "open_basedir must not allow all of /dev" ;;
+        /dev/*)
+            [[ $entry == /dev/null ]] || fail "open_basedir must not open $entry"
+            dev_nodes=$((dev_nodes + 1))
+            ;;
+    esac
+done
+[[ $dev_nodes -eq 1 ]] || fail "open_basedir must list /dev/null once"
 grep -q 'install-cli.sh' "$root/deploy/lib/local-agents.sh" || fail "ensure must install openclaw"
 grep -q -- '--no-onboard' "$root/deploy/lib/local-agents.sh" || fail "openclaw install skips onboarding"
 if grep -E '(^|[[:space:]])--onboard([[:space:]]|$)' "$root/deploy/lib/local-agents.sh"; then
