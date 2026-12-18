@@ -10,7 +10,8 @@ use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
 
 /**
- * Git checkouts under /srv/dev. The directory is checked with realpath on every call.
+ * Git checkouts under the configured repo directory, /srv/dev/sandbox unless settings say otherwise.
+ * The directory is checked with realpath on every call.
  */
 final class DevRepos
 {
@@ -116,6 +117,64 @@ final class DevRepos
             'path' => $dest,
             'allowlisted' => $allowlisted,
             'action' => 'clone',
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function delete(string $name, bool $confirm): array
+    {
+        if ($confirm !== true) {
+            throw ValidationException::withFields(['confirm' => 'Delete requires confirm.']);
+        }
+        $base = $this->base();
+        $name = self::dirName($name);
+        $path = $this->existing($name);
+        if ($path === $base || !str_starts_with($path, $base . '/') || str_contains(substr($path, strlen($base) + 1), '/')) {
+            throw ValidationException::withFields(['name' => 'Delete a directory directly inside the repo directory.']);
+        }
+        $this->removeTree($path);
+
+        return ['name' => $name, 'path' => $path, 'action' => 'delete'];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function move(string $name, string $newName, string $destination, bool $confirm): array
+    {
+        if ($confirm !== true) {
+            throw ValidationException::withFields(['confirm' => 'Move requires confirm.']);
+        }
+        $base = $this->base();
+        $name = self::dirName($name);
+        $source = $this->existing($name);
+        $newName = $newName === '' ? $name : self::dirName($newName);
+        $destDir = $this->checkedDestination($destination, $base);
+        if ($destDir === $source || str_starts_with($destDir, $source . '/')) {
+            throw ValidationException::withFields(['destination' => 'That destination is inside the repository.']);
+        }
+        $target = $destDir . '/' . $newName;
+        if ($target === $source) {
+            throw ValidationException::withFields(['name' => 'That repository is already at that path.']);
+        }
+        if (is_link($target) || file_exists($target)) {
+            throw ValidationException::withFields(['name' => 'That directory already exists.']);
+        }
+        if (!rename($source, $target)) {
+            throw ValidationException::withFields(['destination' => 'That repository could not be moved.']);
+        }
+        $real = realpath($target);
+        if (!is_string($real) || $real !== $target || is_link($target)) {
+            throw ValidationException::withFields(['destination' => 'That repository could not be moved.']);
+        }
+
+        return [
+            'name' => $newName,
+            'from' => $name,
+            'path' => $target,
+            'action' => 'move',
         ];
     }
 
@@ -299,6 +358,7 @@ final class DevRepos
             || $name === '..'
             || $name === 'settings'
             || $name === 'clone'
+            || $name === 'github'
             || str_starts_with($name, '-')
             || str_contains($name, '..')
         ) {
@@ -725,6 +785,110 @@ final class DevRepos
         throw ValidationException::withFields(['owner' => 'That GitHub owner is not on the allowlist.']);
     }
 
+    private function checkedDestination(string $destination, string $base): string
+    {
+        $destination = trim($destination);
+        if ($destination === '') {
+            return $base;
+        }
+        if (
+            $destination[0] !== '/'
+            || str_contains($destination, "\0")
+            || str_contains($destination, '..')
+            || str_contains($destination, '//')
+            || str_contains($destination, "\n")
+        ) {
+            throw ValidationException::withFields(['destination' => 'That destination is not allowed.']);
+        }
+        $destination = rtrim($destination, '/');
+        if ($destination === '' || is_link($destination) || !is_dir($destination)) {
+            throw ValidationException::withFields(['destination' => 'That destination was not found.']);
+        }
+        $real = realpath($destination);
+        if (!is_string($real) || $real !== $destination) {
+            throw ValidationException::withFields(['destination' => 'That destination is a symlink.']);
+        }
+        if ($real === $base || str_starts_with($real, $base . '/')) {
+            return $real;
+        }
+        $this->assertWritableAllowlist($real);
+
+        return $real;
+    }
+
+    private function assertWritableAllowlist(string $path): void
+    {
+        if ($this->filesystem === null) {
+            throw ValidationException::withFields(['destination' => 'That destination leaves the repo directory.']);
+        }
+        $fs = new Filesystem($this->filesystem->roots(), $this->filesystemPrefixes);
+        try {
+            $stat = $fs->stat('', $path);
+        } catch (ValidationException) {
+            throw ValidationException::withFields(['destination' => 'That destination leaves the repo directory.']);
+        }
+        if (($stat['writable'] ?? false) !== true || ($stat['type'] ?? '') !== 'dir') {
+            throw ValidationException::withFields(['destination' => 'That destination is not writable.']);
+        }
+    }
+
+    private function removeTree(string $root): void
+    {
+        $real = realpath($root);
+        if (!is_string($real) || $real !== $root || is_link($root) || !is_dir($root)) {
+            throw ValidationException::withFields(['name' => 'That repository could not be removed.']);
+        }
+        $state = ['count' => 0];
+        $this->removeChildren($root, $real, 0, $state);
+        if (!@rmdir($root)) {
+            throw ValidationException::withFields(['name' => 'That repository could not be removed.']);
+        }
+    }
+
+    /**
+     * @param array{count: int} $state
+     */
+    private function removeChildren(string $dir, string $rootReal, int $depth, array &$state): void
+    {
+        if ($depth > 40) {
+            throw ValidationException::withFields(['name' => 'That repository is too deep to remove.']);
+        }
+        $items = scandir($dir);
+        if (!is_array($items)) {
+            throw ValidationException::withFields(['name' => 'That repository could not be removed.']);
+        }
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $state['count']++;
+            if ($state['count'] > 200000) {
+                throw ValidationException::withFields(['name' => 'That repository is too large to remove.']);
+            }
+            $path = $dir . '/' . $item;
+            if (is_link($path)) {
+                if (!@unlink($path)) {
+                    throw ValidationException::withFields(['name' => 'That repository could not be removed.']);
+                }
+                continue;
+            }
+            if (is_dir($path)) {
+                $child = realpath($path);
+                if (!is_string($child) || !str_starts_with($child, $rootReal . '/')) {
+                    throw ValidationException::withFields(['name' => 'That repository leaves the repo directory.']);
+                }
+                $this->removeChildren($path, $rootReal, $depth + 1, $state);
+                if (!@rmdir($path)) {
+                    throw ValidationException::withFields(['name' => 'That repository could not be removed.']);
+                }
+                continue;
+            }
+            if (!@unlink($path)) {
+                throw ValidationException::withFields(['name' => 'That repository could not be removed.']);
+            }
+        }
+    }
+
     private function requireFilesystem(): void
     {
         if ($this->filesystem === null) {
@@ -746,7 +910,7 @@ final class DevRepos
         }
         $real = realpath($base);
         if (!is_string($real) || rtrim($real, '/') !== $base) {
-            throw ValidationException::withFields(['path' => 'The repo directory leaves /srv/dev.']);
+            throw ValidationException::withFields(['path' => 'The repo directory leaves its configured path.']);
         }
 
         return $base;
@@ -772,7 +936,7 @@ final class DevRepos
         }
         $real = realpath($path);
         if (!is_string($real) || $real !== $path || !str_starts_with($real, $base . '/')) {
-            throw ValidationException::withFields(['name' => 'That repository leaves /srv/dev.']);
+            throw ValidationException::withFields(['name' => 'That repository leaves the repo directory.']);
         }
 
         return $real;

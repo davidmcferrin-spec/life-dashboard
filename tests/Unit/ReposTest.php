@@ -17,6 +17,7 @@ use Dashboard\Config;
 use Dashboard\DB\Database;
 use Dashboard\Mcp\FilesystemSettings;
 use Dashboard\Repos\DevRepos;
+use Dashboard\Repos\GitHubCatalog;
 use Dashboard\Repos\GitHubSettings;
 use Dashboard\Repos\GitProcess;
 use Dashboard\Router\Router;
@@ -40,6 +41,9 @@ final class ReposTest extends TestCase
     public function testScopesStayExplicitAndNonAdminsCannotReceiveThem(): void
     {
         self::assertSame('repos:read', Scope::forPath('/api/v1/repos', false));
+        self::assertSame('repos:read', Scope::forPath('/api/v1/repos/github', false));
+        self::assertSame('repos:write', Scope::forPath('/api/v1/repos/demo/delete', true));
+        self::assertSame('repos:write', Scope::forPath('/api/v1/repos/demo/move', true));
         self::assertSame('repos:write', Scope::forPath('/api/v1/repos/demo/push', true));
         self::assertSame('repos:read', Scope::forPath('/api/v1/repos/settings', false));
         self::assertSame('widgets:read', Scope::forPath('/api/v1/widgets/repos-note', false));
@@ -152,7 +156,7 @@ final class ReposTest extends TestCase
         } catch (ValidationException $e) {
             self::assertStringContainsString('symlink', $e->getMessage());
         }
-        foreach (['.', '..', '../etc', '-demo', 'a/b', "bad\0", 'settings', 'clone'] as $name) {
+        foreach (['.', '..', '../etc', '-demo', 'a/b', "bad\0", 'settings', 'clone', 'github'] as $name) {
             try {
                 DevRepos::dirName($name);
                 self::fail('Accepted directory name ' . $name);
@@ -798,6 +802,263 @@ PHP);
         $dropin = (string) file_get_contents(dirname(__DIR__, 2) . '/deploy/systemd/php-fpm-lifedash.conf');
         self::assertStringNotContainsString('ReadWritePaths=', $dropin);
         self::assertTrue(is_executable(dirname(__DIR__, 2) . '/scripts/git-askpass'));
+    }
+
+    public function testSandboxRootDefaultsAndSettingsRoundTrip(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $settings = new GitHubSettings(new RepoMemoryDatabase());
+        self::assertSame('/srv/dev/sandbox', $settings->root());
+        $saved = $settings->save(['root' => '/srv/dev/sandbox/work', 'owners' => ['davidmcferrin-spec']], 1);
+        self::assertSame('/srv/dev/sandbox/work', $saved['root']);
+        self::assertSame('/srv/dev/sandbox/work', $settings->root());
+        $cleared = $settings->save(['root' => ''], 1);
+        self::assertSame('/srv/dev/sandbox', $cleared['root']);
+        try {
+            $settings->save(['root' => '/tmp/elsewhere'], 1);
+            self::fail('A root outside /srv/dev was saved.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('/srv/dev', $e->getMessage());
+        }
+    }
+
+    public function testDevDirPermissionScript(): void
+    {
+        $script = dirname(__DIR__) . '/shell/dev-dir-perms.sh';
+        $proc = proc_open(['bash', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $out = is_resource($proc) ? (string) stream_get_contents($pipes[1]) : '';
+        $err = is_resource($proc) ? (string) stream_get_contents($pipes[2]) : '';
+        if (!is_resource($proc)) {
+            self::fail('Could not run the dev directory permission script.');
+        }
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($proc);
+        self::assertSame(0, $code, trim($err . "\n" . $out));
+        self::assertStringContainsString('ok', $out);
+    }
+
+    public function testDeleteAndMoveStayInsideTheRepoDirectory(): void
+    {
+        $root = $this->scratch();
+        $base = $root . '/srv/dev/sandbox';
+        $outside = $root . '/outside';
+        $allowed = $root . '/allowed';
+        mkdir($base, 0777, true);
+        mkdir($outside, 0777, true);
+        mkdir($allowed, 0777, true);
+        file_put_contents($outside . '/keep.txt', "stay\n");
+        mkdir($base . '/demo');
+        file_put_contents($base . '/demo/README.md', "hello\n");
+        symlink($outside, $base . '/jump');
+        symlink($outside . '/keep.txt', $base . '/demo/linked.txt');
+
+        $db = new RepoMemoryDatabase();
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $filesystem = new FilesystemSettings($db);
+        $filesystem->save([
+            'roots' => [
+                ['name' => 'box', 'path' => $allowed, 'write' => true],
+                ['name' => 'look', 'path' => $outside, 'write' => false],
+            ],
+        ], 1, [$root . '/']);
+        $repos = new DevRepos($base, new GitHubSettings($db), new GitProcess(), $filesystem, [$root . '/']);
+
+        try {
+            $repos->delete('demo', false);
+            self::fail('Delete ran without confirm.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('confirm', $e->getMessage());
+        }
+        self::assertDirectoryExists($base . '/demo');
+        try {
+            $repos->delete('..', true);
+            self::fail('Delete accepted a parent path.');
+        } catch (ValidationException) {
+            self::assertDirectoryExists($base);
+        }
+        try {
+            $repos->delete('jump', true);
+            self::fail('A symlink was deleted.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('symlink', $e->getMessage());
+        }
+        self::assertFileExists($outside . '/keep.txt');
+
+        $removed = $repos->delete('demo', true);
+        self::assertSame('delete', $removed['action']);
+        self::assertDirectoryDoesNotExist($base . '/demo');
+        self::assertFileExists($outside . '/keep.txt');
+
+        mkdir($base . '/demo');
+        file_put_contents($base . '/demo/README.md', "again\n");
+        try {
+            $repos->move('demo', 'other', $outside, true);
+            self::fail('A read-only allowlist accepted a move.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('writable', $e->getMessage());
+        }
+        self::assertDirectoryExists($base . '/demo');
+        try {
+            $repos->move('demo', 'other', '/etc', true);
+            self::fail('A move outside the allowlist was accepted.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('leaves', $e->getMessage());
+        }
+        mkdir($base . '/taken');
+        try {
+            $repos->move('demo', 'taken', '', true);
+            self::fail('A colliding rename was accepted.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('exists', $e->getMessage());
+        }
+        self::assertDirectoryExists($base . '/demo');
+
+        $renamed = $repos->move('demo', 'demo-2', '', true);
+        self::assertSame('demo-2', $renamed['name']);
+        self::assertDirectoryDoesNotExist($base . '/demo');
+        self::assertFileExists($base . '/demo-2/README.md');
+
+        $moved = $repos->move('demo-2', '', $allowed, true);
+        self::assertSame($allowed . '/demo-2', $moved['path']);
+        self::assertFileExists($allowed . '/demo-2/README.md');
+        self::assertDirectoryDoesNotExist($base . '/demo-2');
+    }
+
+    public function testGitHubCatalogFiltersClonesAndErrorsWithoutCallingTheNetwork(): void
+    {
+        $root = $this->scratch();
+        $base = $root . '/sandbox';
+        mkdir($base . '/life-dashboard/.git', 0777, true);
+        file_put_contents($base . '/life-dashboard/.git/config', "[remote \"origin\"]\n\turl = https://user:ghp_superSecretTokenValue@github.com/davidmcferrin-spec/life-dashboard.git\n");
+        mkdir($base . '/notes/.git', 0777, true);
+        file_put_contents($base . '/notes/.git/config', "[remote \"origin\"]\n\turl = https://github.com/other/notes.git\n");
+        mkdir($base . '/bare-name/.git', 0777, true);
+        symlink($root, $base . '/linked');
+
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new RepoMemoryDatabase();
+        $settings = new GitHubSettings($db);
+        $token = 'ghp_unitTestTokenValue1234567890';
+        $calls = 0;
+        $catalog = new GitHubCatalog($settings, $base, function () use (&$calls): array {
+            $calls++;
+
+            return ['status' => 500, 'headers' => '', 'body' => '', 'error' => null];
+        });
+        $missing = $catalog->list('');
+        self::assertSame(0, $calls);
+        self::assertFalse($missing['configured']);
+        self::assertSame('/settings/agents#github-repos', $missing['settings_path']);
+        self::assertSame([], $missing['repos']);
+        self::assertStringNotContainsString($token, json_encode($missing));
+
+        $settings->save(['token' => $token, 'owners' => ['DavidMcFerrin-Spec']], 1);
+        $pages = [];
+        $catalog = new GitHubCatalog($settings, $base, function (string $url, string $sent) use (&$pages, $token): array {
+            self::assertSame($token, $sent);
+            self::assertStringNotContainsString($token, $url);
+            self::assertStringStartsWith('https://api.github.com/user/repos', $url);
+            $pages[] = $url;
+            if (!str_contains($url, 'page=2')) {
+                return [
+                    'status' => 200,
+                    'headers' => 'Link: <https://evil.example/user/repos?page=2>; rel="next", <https://api.github.com/user/repos?page=2&per_page=100>; rel="next"',
+                    'body' => json_encode([
+                        [
+                            'name' => 'life-dashboard',
+                            'private' => true,
+                            'visibility' => 'private',
+                            'default_branch' => 'main',
+                            'updated_at' => '2026-12-18T12:00:00Z',
+                            'description' => 'Home dashboard',
+                            'owner' => ['login' => 'davidmcferrin-spec'],
+                        ],
+                        [
+                            'name' => 'other-app',
+                            'private' => false,
+                            'visibility' => 'public',
+                            'default_branch' => 'main',
+                            'description' => 'not allowed',
+                            'owner' => ['login' => 'someone-else'],
+                        ],
+                        [
+                            'name' => 'bare-name',
+                            'private' => false,
+                            'visibility' => 'public',
+                            'default_branch' => 'trunk',
+                            'description' => 'Local folder',
+                            'owner' => ['login' => 'davidmcferrin-spec'],
+                        ],
+                    ]),
+                ];
+            }
+
+            return [
+                'status' => 200,
+                'headers' => '',
+                'body' => json_encode([
+                    [
+                        'name' => 'notes',
+                        'private' => false,
+                        'visibility' => 'public',
+                        'description' => 'Second page',
+                        'owner' => ['login' => 'davidmcferrin-spec'],
+                    ],
+                ]),
+            ];
+        });
+        $listed = $catalog->list('');
+        self::assertCount(2, $pages);
+        self::assertStringNotContainsString('evil.example', implode(' ', $pages));
+        self::assertCount(3, $listed['repos']);
+        self::assertTrue($listed['repos'][0]['cloned']);
+        self::assertSame('life-dashboard', $listed['repos'][0]['directory']);
+        self::assertSame('private', $listed['repos'][0]['visibility']);
+        $names = array_column($listed['repos'], 'name');
+        self::assertNotContains('other-app', $names);
+        self::assertContains('bare-name', $names);
+        self::assertContains('notes', $names);
+        $bare = $listed['repos'][array_search('bare-name', $names, true)];
+        self::assertTrue($bare['cloned']);
+        self::assertSame('bare-name', $bare['directory']);
+        $notes = $listed['repos'][array_search('notes', $names, true)];
+        self::assertFalse($notes['cloned']);
+        self::assertStringNotContainsString('ghp_superSecretTokenValue', json_encode($listed));
+        self::assertStringNotContainsString($token, json_encode($listed));
+
+        $filtered = $catalog->list('dashboard');
+        self::assertSame(['life-dashboard'], array_column($filtered['repos'], 'name'));
+
+        $refused = new GitHubCatalog($settings, $base, function (): array {
+            return ['status' => 401, 'headers' => '', 'body' => 'ghp_unitTestTokenValue1234567890', 'error' => null];
+        });
+        try {
+            $refused->list('');
+            self::fail('A refused token was treated as a list.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('refused', $e->getMessage());
+            self::assertStringNotContainsString($token, $e->getMessage());
+        }
+        $limited = new GitHubCatalog($settings, $base, function (): array {
+            return ['status' => 403, 'headers' => "X-RateLimit-Remaining: 0\n", 'body' => '', 'error' => null];
+        });
+        try {
+            $limited->list('');
+            self::fail('A rate limit was treated as a list.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('rate limit', $e->getMessage());
+        }
+        $offline = new GitHubCatalog($settings, $base, function (): array {
+            return ['status' => 0, 'headers' => '', 'body' => '', 'error' => 'timed out while holding ghp_unitTestTokenValue1234567890'];
+        });
+        try {
+            $offline->list('');
+            self::fail('A transport error was treated as a list.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('reached', $e->getMessage());
+            self::assertStringNotContainsString($token, $e->getMessage());
+        }
     }
 
     private function scratch(): string

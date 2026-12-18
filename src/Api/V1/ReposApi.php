@@ -6,6 +6,7 @@ namespace Dashboard\Api\V1;
 
 use Dashboard\Mcp\FilesystemSettings;
 use Dashboard\Repos\DevRepos;
+use Dashboard\Repos\GitHubCatalog;
 use Dashboard\Repos\GitHubSettings;
 use Dashboard\Repos\GitProcess;
 use Dashboard\Router\Router;
@@ -19,6 +20,7 @@ final class ReposApi
         private readonly ApiRunner $runner,
         private readonly Services $svc,
         private readonly ?DevRepos $repos = null,
+        private readonly ?GitHubCatalog $github = null,
     ) {}
 
     public function register(Router $r): void
@@ -37,6 +39,11 @@ final class ReposApi
             $this->assertAdmin($u);
 
             return $this->repos()->list();
+        }));
+        $r->get('/api/v1/repos/github', fn () => $this->run(function (int $u): array {
+            $this->assertAdmin($u);
+
+            return $this->github()->list($this->query('q'));
         }));
         $r->post('/api/v1/repos/clone', fn () => $this->run(function (int $u): array {
             $this->assertAdmin($u);
@@ -85,6 +92,23 @@ final class ReposApi
 
             return $this->reposFor($u)->commit($this->name($p), $this->text($body, 'message'), $this->paths($body));
         }, true));
+        $r->post('/api/v1/repos/{name}/delete', fn (array $p) => $this->run(function (int $u) use ($p): array {
+            $this->assertAdmin($u);
+            $body = $this->runner->body();
+
+            return $this->reposFor($u)->delete($this->name($p), $this->flag($body, 'confirm'));
+        }, true));
+        $r->post('/api/v1/repos/{name}/move', fn (array $p) => $this->run(function (int $u) use ($p): array {
+            $this->assertAdmin($u);
+            $body = $this->runner->body();
+
+            return $this->reposFor($u)->move(
+                $this->name($p),
+                $this->text($body, 'name'),
+                $this->text($body, 'destination'),
+                $this->flag($body, 'confirm'),
+            );
+        }, true));
         $r->post('/api/v1/repos/{name}/push', fn (array $p) => $this->run(function (int $u) use ($p): array {
             $this->assertAdmin($u);
             $body = $this->runner->body();
@@ -109,14 +133,26 @@ final class ReposApi
             return $this->repos;
         }
 
+        $settings = $this->settings();
+
         return new DevRepos(
-            '/srv/dev',
-            $this->settings(),
+            $settings->root(),
+            $settings,
             new GitProcess(),
             new FilesystemSettings($this->svc->db),
             null,
             $userId,
         );
+    }
+
+    private function github(): GitHubCatalog
+    {
+        if ($this->github !== null) {
+            return $this->github;
+        }
+        $settings = $this->settings();
+
+        return new GitHubCatalog($settings, $settings->root());
     }
 
     private function settings(): GitHubSettings

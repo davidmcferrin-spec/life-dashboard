@@ -16,6 +16,8 @@ final class GitHubSettings
 {
     public const KEY = 'github_repos';
 
+    public const DEFAULT_ROOT = '/srv/dev/sandbox';
+
     /** @var list<string> */
     public const DEFAULT_OWNERS = ['davidmcferrin-spec'];
 
@@ -41,8 +43,31 @@ final class GitHubSettings
         return $owners === [] ? self::DEFAULT_OWNERS : $owners;
     }
 
+    public function root(): string
+    {
+        $stored = $this->read()['root'] ?? null;
+        if (!is_string($stored) || trim($stored) === '') {
+            return self::DEFAULT_ROOT;
+        }
+        try {
+            return self::parseRoot($stored);
+        } catch (ValidationException) {
+            return self::DEFAULT_ROOT;
+        }
+    }
+
+    public static function parseRoot(string $root): string
+    {
+        $root = rtrim(trim($root), '/');
+        if (preg_match('#^/srv/dev(?:/[A-Za-z0-9._-]{1,64})+$#', $root) !== 1 || str_contains($root, '..')) {
+            throw ValidationException::withFields(['root' => 'The repo directory has to be under /srv/dev.']);
+        }
+
+        return $root;
+    }
+
     /**
-     * @return array{token_set: bool, token_hint: string, owners: list<string>}
+     * @return array{token_set: bool, token_hint: string, owners: list<string>, root: string}
      */
     public function view(): array
     {
@@ -52,12 +77,13 @@ final class GitHubSettings
             'token_set' => $token !== null,
             'token_hint' => SecretMask::hint($token),
             'owners' => $this->owners(),
+            'root' => $this->root(),
         ];
     }
 
     /**
      * @param array<string, mixed> $input
-     * @return array{token_set: bool, token_hint: string, owners: list<string>}
+     * @return array{token_set: bool, token_hint: string, owners: list<string>, root: string}
      */
     public function save(array $input, int $userId): array
     {
@@ -72,6 +98,14 @@ final class GitHubSettings
         }
         if (array_key_exists('owners', $input)) {
             $stored['owners'] = self::parseOwners($input['owners']);
+        }
+        if (array_key_exists('root', $input)) {
+            $root = trim((string) $input['root']);
+            if ($root === '') {
+                unset($stored['root']);
+            } else {
+                $stored['root'] = self::parseRoot($root);
+            }
         }
         (new SystemSettingsRepository($this->db))->setJson(self::KEY, $stored, $userId);
 

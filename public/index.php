@@ -1670,6 +1670,7 @@ $router->post('/settings/agents/github', function () use ($auth, $db): void {
             'token' => (string) ($_POST['token'] ?? ''),
             'clear_token' => (string) ($_POST['clear_token'] ?? '') === '1',
             'owners' => $owners,
+            'root' => (string) ($_POST['root'] ?? ''),
         ], $userId);
         (new \Dashboard\Audit\AuditLog($db))->record($userId, 'user', null, 'POST', '/settings/agents/github', [
             'entity' => 'repos',

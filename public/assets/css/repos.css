@@ -1,6 +1,18 @@
 .repo-page { display: flex; flex-direction: column; gap: var(--sp-4); }
 .repo-layout { display: grid; gap: var(--sp-4); grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr); align-items: start; }
+.repo-column { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
 .repo-list { display: flex; flex-direction: column; gap: var(--sp-2); }
+.repo-github-head { align-items: center; display: flex; gap: var(--sp-3); justify-content: space-between; }
+.repo-github-head .section-title { margin: 0; }
+.repo-card-row { align-items: flex-start; display: flex; gap: var(--sp-2); justify-content: space-between; }
+.repo-card-row .repo-card-head { flex: 1; }
+.repo-card-tools { display: flex; flex: none; gap: var(--sp-2); }
+.repo-icon-btn { align-items: center; display: inline-flex; gap: 0.35rem; }
+.repo-icon-btn .repo-icon { height: 14px; width: 14px; }
+.repo-badge { border: 1px solid var(--border); border-radius: 999px; display: inline-flex; font-size: 11px; line-height: 1.4; padding: 0 0.45rem; }
+.repo-badge.is-cloned { align-items: center; display: inline-flex; gap: 0.25rem; }
+.repo-github-main { min-width: 0; }
+.repo-desc { color: var(--text-secondary); font-size: 13px; margin: 0.2rem 0 0; }
 .repo-card { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 12px; padding: var(--sp-3); }
 .repo-card.is-open { border-color: var(--text-secondary); }
 .repo-card-head { align-items: center; background: transparent; border: 0; color: inherit; cursor: pointer; display: grid; gap: var(--sp-3); grid-template-columns: 1.25rem minmax(0, 1fr); padding: 0; text-align: left; width: 100%; }
