@@ -518,6 +518,69 @@ PHP);
         file_put_contents($config, $original);
     }
 
+    public function testGitParserBypassesDoNotRunFilters(): void
+    {
+        if (!is_executable('/usr/bin/git')) {
+            self::markTestSkipped('git is not installed.');
+        }
+        $root = $this->scratch();
+        $base = $root . '/srv/dev';
+        mkdir($base, 0777, true);
+        $repo = $base . '/demo';
+        $this->git(['init', '-b', 'main', $repo]);
+        $this->git(['-C', $repo, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '--allow-empty', '-m', 'init']);
+        file_put_contents($repo . '/README.md', "hello\n");
+        file_put_contents($repo . '/.gitattributes', "* filter=evil\n");
+        $marker = $root . '/marker';
+        $script = $root . '/run.sh';
+        $included = $root . '/included.gitconfig';
+        file_put_contents($script, "#!/bin/sh\ntouch " . escapeshellarg($marker) . "\n");
+        chmod($script, 0755);
+        file_put_contents($included, "[filter \"evil\"]\n\tclean = {$script}\n");
+        $config = $repo . '/.git/config';
+        $original = (string) file_get_contents($config);
+        $work = $repo . '/.git/config.worktree';
+        $ran = false;
+        $git = new GitProcess(function (string $cwd, array $args, ?string $token) use (&$ran): ?array {
+            foreach (['commit', 'add'] as $cmd) {
+                if (in_array($cmd, $args, true)) {
+                    $ran = true;
+                }
+            }
+
+            return null;
+        });
+        $repos = new DevRepos($base, new GitHubSettings(new RepoMemoryDatabase()), $git);
+        $cases = [
+            'include-comment' => "[include] # c\n\tpath = {$included}\n",
+            'includeif-comment' => "[includeIf \"gitdir:/x/\"] # c\n\tpath = {$included}\n",
+            'same-line' => "[filter \"evil\"] clean = {$script}\n",
+            'worktree' => "[extensions]\n\tworktreeConfig = true\n",
+        ];
+        foreach ($cases as $kind => $extra) {
+            if (is_link($work) || file_exists($work)) {
+                unlink($work);
+            }
+            file_put_contents($config, $original . "\n" . $extra);
+            if ($kind === 'worktree') {
+                file_put_contents($work, "[filter \"evil\"]\n\tclean = {$script}\n");
+            }
+            @unlink($marker);
+            $ran = false;
+            try {
+                $repos->commit('demo', 'should not run the filter', ['README.md']);
+                self::fail($kind . ' committed through a config parser bypass.');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('not allowed', $e->getMessage(), $kind);
+            }
+            self::assertFileDoesNotExist($marker, $kind);
+            self::assertFalse($ran, $kind);
+        }
+        if (is_link($work) || file_exists($work)) {
+            unlink($work);
+        }
+    }
+
     public function testGitInvocationDisablesRepoCommands(): void
     {
         $seen = [];

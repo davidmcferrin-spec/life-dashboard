@@ -459,56 +459,77 @@ final class DevRepos
         if (!is_int($size) || $size < 0 || $size > 65536) {
             throw ValidationException::withFields(['name' => 'That git config is not a regular file.']);
         }
-        $text = file_get_contents($config);
-        if (!is_string($text)) {
-            throw ValidationException::withFields(['name' => 'That git config could not be read.']);
+        $worktree = $git . '/config.worktree';
+        if (is_link($worktree) || file_exists($worktree)) {
+            throw ValidationException::withFields(['name' => 'That repository git config is not allowed.']);
         }
-        $section = '';
-        foreach (preg_split("/\r\n|\n|\r/", $text) ?: [] as $line) {
-            $trim = trim($line);
-            if ($trim === '' || str_starts_with($trim, '#') || str_starts_with($trim, ';')) {
-                continue;
-            }
-            if (preg_match('/^\[([^\]]+)\]$/', $trim, $header) === 1) {
-                $section = strtolower(trim($header[1]));
-                $name = strtolower((string) (preg_split('/\s+/', $section)[0] ?? ''));
-                if (in_array($name, ['include', 'includeif', 'url', 'credential', 'alias'], true)) {
-                    throw ValidationException::withFields(['name' => 'That repository git config is not allowed.']);
-                }
-                continue;
-            }
-            if (preg_match('/^([A-Za-z0-9_.-]+)\s*=/', $trim, $key) !== 1) {
-                continue;
-            }
-            if ($this->configKeyBlocked($section, strtolower($key[1]))) {
+        // Git accepts a trailing comment on a header and a key on that same line. Ask git to list the file.
+        $listed = $this->git->listConfigFile($config);
+        if ($listed['code'] !== 0 || $listed['truncated']) {
+            throw ValidationException::withFields(['name' => 'That repository git config is not allowed.']);
+        }
+        foreach ($this->configEntries($listed['out']) as $key) {
+            if ($this->listedKeyBlocked($key)) {
                 throw ValidationException::withFields(['name' => 'That repository git config is not allowed.']);
             }
         }
     }
 
-    private function configKeyBlocked(string $section, string $key): bool
+    /**
+     * @return list<string>
+     */
+    private function configEntries(string $out): array
     {
-        $name = strtolower((string) (preg_split('/\s+/', $section)[0] ?? ''));
-        if (in_array($key, ['insteadof', 'pushinsteadof', 'pushurl', 'helper', 'fsmonitor', 'hookspath', 'sshcommand', 'askpass', 'textconv'], true)) {
+        $keys = [];
+        foreach (explode("\0", $out) as $record) {
+            if ($record === '') {
+                continue;
+            }
+            $break = strpos($record, "\n");
+            if ($break === false || $break === 0) {
+                throw ValidationException::withFields(['name' => 'That repository git config is not allowed.']);
+            }
+            $keys[] = strtolower(substr($record, 0, $break));
+        }
+
+        return $keys;
+    }
+
+    private function listedKeyBlocked(string $key): bool
+    {
+        if (
+            str_starts_with($key, 'include.')
+            || str_starts_with($key, 'includeif.')
+            || str_starts_with($key, 'filter.')
+            || str_starts_with($key, 'credential.')
+            || str_starts_with($key, 'alias.')
+            || str_starts_with($key, 'url.')
+        ) {
             return true;
         }
-        if ($name === 'core' && in_array($key, ['fsmonitor', 'hookspath', 'sshcommand', 'askpass', 'pager', 'editor'], true)) {
+        if (in_array($key, [
+            'extensions.worktreeconfig',
+            'core.fsmonitor',
+            'core.hookspath',
+            'core.sshcommand',
+            'core.askpass',
+            'core.pager',
+            'core.editor',
+            'sequence.editor',
+        ], true)) {
             return true;
         }
-        if ($name === 'sequence' && $key === 'editor') {
+        if (preg_match('/^remote\..+\.pushurl$/', $key) === 1) {
             return true;
         }
-        if ($name === 'filter' && in_array($key, ['clean', 'smudge', 'process'], true)) {
+        if (str_starts_with($key, 'diff.') && preg_match('/\.(?:textconv|command|external)$/', $key) === 1) {
             return true;
         }
-        if ($name === 'diff' && in_array($key, ['textconv', 'command', 'external'], true)) {
-            return true;
-        }
-        if ($name === 'merge' && $key === 'driver') {
+        if (str_starts_with($key, 'merge.') && str_ends_with($key, '.driver')) {
             return true;
         }
 
-        return $name === 'credential' || $name === 'alias' || $name === 'url' || $name === 'include' || $name === 'includeif';
+        return str_ends_with($key, '.insteadof') || str_ends_with($key, '.pushinsteadof');
     }
 
     private function configValue(string $path, string $key): ?string

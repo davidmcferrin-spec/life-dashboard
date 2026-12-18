@@ -68,6 +68,27 @@ final class GitProcess
         return $this->sanitize($this->exec($cwd, $full, $token, $timeout), $token);
     }
 
+    /**
+     * Lists one config file. The process cwd is not the repository, and includes are not followed.
+     *
+     * @return array{code: int, out: string, err: string, truncated: bool}
+     */
+    public function listConfigFile(string $file): array
+    {
+        if ($file === '' || str_contains($file, "\0") || is_link($file) || !is_file($file)) {
+            throw ValidationException::withFields(['name' => 'That git config is not a regular file.']);
+        }
+
+        return $this->run($this->privateDir('lifedash-git-home'), [
+            'config',
+            '--file',
+            $file,
+            '--no-includes',
+            '--list',
+            '--null',
+        ], null, 10);
+    }
+
     public static function redact(string $text, string $token = ''): string
     {
         if ($token !== '') {
