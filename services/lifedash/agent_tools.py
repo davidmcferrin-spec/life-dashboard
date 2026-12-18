@@ -163,7 +163,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "opencode_get_job",
-        "description": "One OpenCode job, including its diff and test output. Does not start a job.",
+        "description": "One OpenCode job, including its reply, diff, and test output. Does not start a job.",
         "inputSchema": {
             "type": "object",
             "properties": {"job_id": {"type": "integer", "minimum": 1}},

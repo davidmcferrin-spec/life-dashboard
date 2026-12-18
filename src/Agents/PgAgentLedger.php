@@ -299,7 +299,7 @@ final class PgAgentLedger implements AgentLedger
         $allowed = [
             'status', 'approved_at', 'started_at', 'finished_at', 'model', 'steps', 'duration_ms',
             'prompt_tokens', 'completion_tokens', 'total_tokens', 'cost_usd', 'exit_code',
-            'diff_text', 'test_output', 'error', 'repo', 'work_dir', 'pid', 'pgid', 'proc_start',
+            'diff_text', 'test_output', 'output_text', 'error', 'repo', 'work_dir', 'pid', 'pgid', 'proc_start',
         ];
         $sets = [];
         $params = [];
