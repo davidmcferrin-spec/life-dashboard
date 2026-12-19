@@ -561,7 +561,7 @@ const OpenCodeModelField = (function () {
         const note = field.querySelector('[data-opencode-models-note]');
         const name = fieldName(field);
         const optional = fieldOptional(field);
-        const saved = text.value;
+        const saved = select.getAttribute('name') === name ? select.value : text.value;
         const next = plan(saved, payload, extras, optional);
         if (next.mode === 'select') {
             fill(select, next.groups, optional);
@@ -577,7 +577,7 @@ const OpenCodeModelField = (function () {
             select.removeAttribute('name');
             select.required = false;
             text.setAttribute('name', name);
-            text.required = !optional && saved !== '';
+            text.required = !optional;
             show(select, next.reason === 'missing' || (next.reason === 'unreachable' && next.groups && next.groups.length > 0));
             show(text, true);
         }
@@ -604,7 +604,8 @@ const OpenCodeModelField = (function () {
             const text = item.querySelector('[data-opencode-model-text]');
             if (!select || !text || typeof select.addEventListener !== 'function') return;
             select.addEventListener('change', () => {
-                if (text.getAttribute('name') === fieldName(item) && select.value) text.value = select.value;
+                const active = select.getAttribute('name') === fieldName(item);
+                if (active || select.value !== '') text.value = select.value;
             });
         });
         const plugin = root.querySelector('[data-opencode-router-plugin]');

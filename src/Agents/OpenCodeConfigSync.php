@@ -66,7 +66,7 @@ final class OpenCodeConfigSync
     public static function status(?string $path = null): array
     {
         $path ??= self::PATH;
-        if (!self::writable($path)) {
+        if (self::linked($path) || !self::writable($path)) {
             return ['synced' => false, 'notice' => self::unwritable($path)];
         }
         if (is_file($path) && self::read($path) === null) {
@@ -84,6 +84,9 @@ final class OpenCodeConfigSync
     {
         $path ??= self::PATH;
         $preview = self::preview($view);
+        if (self::linked($path)) {
+            return ['synced' => false, 'notice' => self::unwritable($path), 'preview' => $preview];
+        }
         $ready = self::status($path);
         if (!$ready['synced']) {
             return ['synced' => false, 'notice' => $ready['notice'], 'preview' => $preview];
@@ -98,20 +101,9 @@ final class OpenCodeConfigSync
         }
         $next = self::mergeFile($loaded, $view);
         $json = json_encode($next, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        if (!is_string($json)) {
+        if (!is_string($json) || !self::replace($path, $json)) {
             return ['synced' => false, 'notice' => self::unwritable($path), 'preview' => $preview];
         }
-        $dir = dirname($path);
-        $tmp = $dir . '/.opencode.' . bin2hex(random_bytes(4));
-        if (file_put_contents($tmp, $json . "\n") === false) {
-            return ['synced' => false, 'notice' => self::unwritable($path), 'preview' => $preview];
-        }
-        if (!rename($tmp, $path)) {
-            @unlink($tmp);
-
-            return ['synced' => false, 'notice' => self::unwritable($path), 'preview' => $preview];
-        }
-        @chmod($path, 0640);
 
         return ['synced' => true, 'notice' => '', 'preview' => $preview];
     }
@@ -202,6 +194,10 @@ final class OpenCodeConfigSync
         if ($fallback === '') {
             $fallback = trim((string) ($view['model'] ?? ''));
         }
+        // A router id as its own fallback would loop the first decision.
+        if ($fallback === self::virtualModel($plugin)) {
+            $fallback = '';
+        }
         $tiers = [];
         $stored = is_array($view['auto_router_tiers'] ?? null) ? $view['auto_router_tiers'] : [];
         foreach (self::TIERS as $tier) {
@@ -258,14 +254,65 @@ final class OpenCodeConfigSync
         return false;
     }
 
+    private static function linked(string $path): bool
+    {
+        return is_link($path) || is_link(dirname($path));
+    }
+
     private static function writable(string $path): bool
     {
+        if (self::linked($path)) {
+            return false;
+        }
+        $dir = dirname($path);
+        if (!is_dir($dir) || !is_writable($dir)) {
+            return false;
+        }
         if (is_file($path)) {
             return is_writable($path);
         }
-        $dir = dirname($path);
 
-        return is_dir($dir) && is_writable($dir);
+        return !file_exists($path);
+    }
+
+    /**
+     * The temp file is mode 0640 before any JSON is written, so a crash cannot leave it world-readable.
+     */
+    private static function replace(string $path, string $json): bool
+    {
+        $tmp = dirname($path) . '/.opencode.' . bin2hex(random_bytes(4));
+        $mask = umask(0137);
+        $handle = @fopen($tmp, 'xb');
+        umask($mask);
+        if (!is_resource($handle)) {
+            return false;
+        }
+        $ready = false;
+        try {
+            if (!@chmod($tmp, 0640)) {
+                return false;
+            }
+            $payload = $json . "\n";
+            if (@fwrite($handle, $payload) !== strlen($payload) || !@fflush($handle)) {
+                return false;
+            }
+            @fclose($handle);
+            $handle = null;
+            if (!@rename($tmp, $path)) {
+                return false;
+            }
+            $ready = true;
+            @chmod($path, 0640);
+
+            return true;
+        } finally {
+            if (is_resource($handle)) {
+                @fclose($handle);
+            }
+            if (!$ready) {
+                @unlink($tmp);
+            }
+        }
     }
 
     /** @return array<string, mixed>|null */
@@ -275,9 +322,13 @@ final class OpenCodeConfigSync
         if (!is_string($raw) || trim($raw) === '') {
             return null;
         }
-        $decoded = json_decode($raw, true);
+        $decoded = json_decode($raw);
+        if (!$decoded instanceof \stdClass) {
+            return null;
+        }
+        $object = json_decode($raw, true);
 
-        return is_array($decoded) ? $decoded : null;
+        return is_array($object) ? $object : null;
     }
 
     private static function unwritable(string $path): string

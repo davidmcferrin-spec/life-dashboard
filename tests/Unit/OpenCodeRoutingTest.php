@@ -149,6 +149,67 @@ final class OpenCodeRoutingTest extends TestCase
         $this->removeTree($dir);
     }
 
+    public function testConfigSyncRefusesLinksArraysAndARouterFallback(): void
+    {
+        $dir = sys_get_temp_dir() . '/opencode-sync-' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        $view = OpenCodeSettings::present(OpenCodeSettings::merge([], [
+            'model' => 'ollama/lifedash-coder',
+            'auto_router_plugin' => 'opencode-auto-model',
+        ]));
+
+        $target = $dir . '/target.json';
+        file_put_contents($target, "{\"model\":\"keep\"}\n");
+        $link = $dir . '/opencode.json';
+        symlink($target, $link);
+        $throughLink = OpenCodeConfigSync::apply($view, $link);
+        self::assertFalse($throughLink['synced']);
+        self::assertStringContainsString('could not be updated', $throughLink['notice']);
+        self::assertSame("{\"model\":\"keep\"}\n", (string) file_get_contents($target));
+
+        $real = $dir . '/real';
+        mkdir($real);
+        $parent = $dir . '/linked-parent';
+        symlink($real, $parent);
+        $inside = $parent . '/opencode.json';
+        file_put_contents($inside, "{\"model\":\"keep\"}\n");
+        $throughParent = OpenCodeConfigSync::apply($view, $inside);
+        self::assertFalse($throughParent['synced']);
+        self::assertSame("{\"model\":\"keep\"}\n", (string) file_get_contents($inside));
+
+        $plain = $dir . '/plain.json';
+        foreach (['[]', '[1, 2]'] as $body) {
+            file_put_contents($plain, $body);
+            $refused = OpenCodeConfigSync::apply($view, $plain);
+            self::assertFalse($refused['synced']);
+            self::assertStringContainsString('not a JSON object', $refused['notice']);
+            self::assertSame($body, (string) file_get_contents($plain));
+        }
+
+        file_put_contents($plain, "{\"model\":\"old\"}\n");
+        $written = OpenCodeConfigSync::apply($view, $plain);
+        self::assertTrue($written['synced']);
+        self::assertSame(0640, fileperms($plain) & 0777);
+
+        $loop = OpenCodeSettings::present(OpenCodeSettings::merge([], [
+            'model' => 'router/auto',
+            'auto_router_plugin' => 'opencode-auto-model',
+            'tier_simple' => 'ollama/lifedash-coder',
+        ]));
+        $options = $loop['routing_preview']['plugins'][0]['options'];
+        self::assertArrayNotHasKey('fallback', $options);
+        self::assertSame('simple', $options['models']['ollama/lifedash-coder']);
+
+        $explicit = OpenCodeSettings::present(OpenCodeSettings::merge([], [
+            'model' => 'router/auto',
+            'auto_router_plugin' => 'opencode-auto-model',
+            'auto_router_fallback' => 'ollama/lifedash-coder',
+        ]));
+        self::assertSame('ollama/lifedash-coder', $explicit['routing_preview']['plugins'][0]['options']['fallback']);
+
+        $this->removeTree($dir);
+    }
+
     private function removeTree(string $dir): void
     {
         foreach (scandir($dir) ?: [] as $name) {
@@ -156,10 +217,10 @@ final class OpenCodeRoutingTest extends TestCase
                 continue;
             }
             $path = $dir . '/' . $name;
-            if (is_dir($path)) {
-                $this->removeTree($path);
-            } else {
+            if (is_link($path) || !is_dir($path)) {
                 unlink($path);
+            } else {
+                $this->removeTree($path);
             }
         }
         rmdir($dir);

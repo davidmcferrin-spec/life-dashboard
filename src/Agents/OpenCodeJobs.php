@@ -238,7 +238,7 @@ final class OpenCodeJobs
         $started = hrtime(true);
         $workspace = null;
         $workDir = '';
-        if ((string) $job['kind'] === 'code') {
+        if (in_array((string) $job['kind'], ['code', 'quick'], true)) {
             $workDir = (string) $plan['dir'];
             $workspace = OpenCodeWorkspace::snapshot($workDir);
         }
@@ -483,7 +483,7 @@ final class OpenCodeJobs
         }
         $error = mb_substr(trim($error), 0, 300);
         $diff = (string) $parsed['diff'];
-        if ($diff === '' && $workspace !== null && $workDir !== '' && (string) $job['kind'] === 'code') {
+        if ($diff === '' && $workspace !== null && $workDir !== '' && in_array((string) $job['kind'], ['code', 'quick'], true)) {
             $diff = OpenCodeWorkspace::changes($workDir, $workspace);
         }
         $diff = self::redact($diff, $secrets);

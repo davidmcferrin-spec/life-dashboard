@@ -154,3 +154,51 @@ test('an optional blank slot stays on Default', () => {
     assert.equal(text.getAttribute('name'), null);
     assert.equal(select.children[0].textContent, 'Default');
 });
+
+test('a blank required model stays required when the server is down', () => {
+    const root = field('');
+    const next = OpenCodeModelField.apply(root, { reachable: false, providers: [], detail: 'down' });
+    assert.equal(next.reason, 'unreachable');
+    assert.equal(root.querySelector('[data-opencode-model-text]').required, true);
+    assert.equal(root.querySelector('[data-opencode-model-text]').getAttribute('name'), 'model');
+});
+
+test('refresh and a plugin change keep an unsaved select choice', async () => {
+    const root = field('ollama/lifedash-coder');
+    const button = element('button');
+    const plugin = element('select');
+    plugin.value = 'none';
+    const form = element('form');
+    function listen(node) {
+        node.listeners = {};
+        node.addEventListener = (type, fn) => { node.listeners[type] = fn; };
+    }
+    listen(button);
+    listen(plugin);
+    const select = root.querySelector('[data-opencode-model-select]');
+    listen(select);
+    form.querySelector = (selector) => {
+        if (selector === '[data-opencode-models-refresh]') return button;
+        if (selector === '[data-opencode-router-plugin]') return plugin;
+        return null;
+    };
+    form.querySelectorAll = (selector) => (selector === '[data-opencode-model-field]' ? [root] : []);
+    root.closest = () => form;
+    let loads = 0;
+    OpenCodeModelField.bind(root, async () => {
+        loads += 1;
+        return { reachable: true, providers };
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(select.value, 'ollama/lifedash-coder');
+    select.value = 'xai/grok-4';
+    select.listeners.change();
+    assert.equal(root.querySelector('[data-opencode-model-text]').value, 'xai/grok-4');
+    await button.listeners.click({ preventDefault() {} });
+    assert.equal(select.value, 'xai/grok-4');
+    plugin.value = 'opencode-auto-model';
+    plugin.listeners.change();
+    assert.equal(select.value, 'xai/grok-4');
+    assert.equal(select.children[0].label, 'routing');
+    assert.equal(loads, 2);
+});
