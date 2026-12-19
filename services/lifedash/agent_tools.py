@@ -242,7 +242,9 @@ AGENT_TOOLS: list[dict[str, Any]] = [
             "OpenCode binary, model, port, cap, allowlisted repos, job models, role models, and auto-router settings. "
             "repos is the merged allowlist. discovered_repos are the git checkouts from /repos. "
             "additional_repos is the saved list for other directories. "
-            "routing_preview is the managed opencode.json fragment. config_notice is set when that file could not be updated. "
+            "routing_preview is the managed fragment of /etc/lifedash/opencode/opencode.json. "
+            "config_notice is set when that file could not be updated. "
+            "The read-only reviewer at /etc/lifedash/opencode-review is not written. "
             "The web password and API keys are masked. This does not start a job."
         ),
         "inputSchema": _EMPTY,
@@ -258,7 +260,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
             "small_model and agent_models (plan, build, explore, review) are optional OpenCode roles. "
             "auto_router_plugin is none, opencode-auto-model, or opencode-auto-router. "
             "auto_router_tiers maps simple, medium, complex, and reasoning to model ids. "
-            "A missing or unwritable opencode.json is reported and does not reject the save. "
+            "A missing or unwritable /etc/lifedash/opencode/opencode.json is reported and does not reject the save. "
             "The web UI listens on the LAN at port 4096 with basic auth. A different port is refused."
         ),
         "inputSchema": {

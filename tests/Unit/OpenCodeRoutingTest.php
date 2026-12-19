@@ -177,6 +177,18 @@ final class OpenCodeRoutingTest extends TestCase
         self::assertFalse($throughParent['synced']);
         self::assertSame("{\"model\":\"keep\"}\n", (string) file_get_contents($inside));
 
+        $realGrand = $dir . '/real-grand';
+        mkdir($realGrand);
+        $grand = $dir . '/grand-link';
+        symlink($realGrand, $grand);
+        mkdir($grand . '/nested');
+        $deep = $grand . '/nested/opencode.json';
+        file_put_contents($deep, "{\"model\":\"keep\"}\n");
+        $throughGrand = OpenCodeConfigSync::apply($view, $deep);
+        self::assertFalse($throughGrand['synced']);
+        self::assertSame("{\"model\":\"keep\"}\n", (string) file_get_contents($deep));
+        self::assertSame('/etc/lifedash/opencode/opencode.json', OpenCodeConfigSync::DEFAULT_PATH);
+
         $plain = $dir . '/plain.json';
         foreach (['[]', '[1, 2]'] as $body) {
             file_put_contents($plain, $body);

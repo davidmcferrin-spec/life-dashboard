@@ -19,7 +19,9 @@ final class Command
 
     public const HERMES_HOME = '/var/lib/lifedash/hermes';
 
-    public const OPENCODE_CONFIG = '/etc/lifedash/opencode.json';
+    // Own directory so the lifedash PHP-FPM pool can rename a temp file here.
+    // /etc/lifedash stays root-owned. The review config is a different directory.
+    public const OPENCODE_CONFIG = '/etc/lifedash/opencode/opencode.json';
 
     public const PREFLIGHT = '/usr/local/bin/lifedash-preflight';
 
