@@ -108,33 +108,75 @@ require __DIR__ . '/_shell-top.php';
                             <?php endforeach; ?>
                         </select>
                     </label>
-                    <label class="block ld-field">
+                    <div class="block ld-field" id="opencode-model-field" data-opencode-model-field data-model-name="model">
                         <span>OpenCode model</span>
-                        <input class="input w-full" name="model" required maxlength="161" spellcheck="false" value="<?= e((string) $opencode['model']) ?>">
-                        <p class="text-muted text-xs">A provider and model, such as ollama/lifedash-coder, anthropic/claude-sonnet, or xai/grok.</p>
-                    </label>
-                    <?php $cli = \Dashboard\Agents\CliWorker::status($opencode); ?>
-                    <div class="ld-form-grid">
-                        <label class="block ld-field">
-                            <span>Claude Code model</span>
-                            <input class="input w-full" name="claude_model" maxlength="120" spellcheck="false" value="<?= e((string) ($opencode['claude_model'] ?? '')) ?>" placeholder="Optional">
-                            <p class="text-muted text-xs"><?= !empty($cli['claude']['installed']) ? 'Installed' . ($cli['claude']['version'] ? ' · ' . e((string) $cli['claude']['version']) : '') : 'Not installed on this machine yet.' ?></p>
-                        </label>
-                        <label class="block ld-field">
-                            <span>Grok CLI model</span>
-                            <input class="input w-full" name="grok_model" maxlength="120" spellcheck="false" value="<?= e((string) ($opencode['grok_model'] ?? '')) ?>" placeholder="Optional">
-                            <p class="text-muted text-xs"><?= !empty($cli['grok']['installed']) ? 'Installed' . ($cli['grok']['version'] ? ' · ' . e((string) $cli['grok']['version']) : '') : 'Not installed on this machine yet.' ?></p>
-                        </label>
+                        <div class="opencode-model-row">
+                            <select class="input w-full hidden" data-opencode-model-select hidden aria-label="OpenCode model"></select>
+                            <input class="input w-full" name="model" data-opencode-model-text required maxlength="161" spellcheck="false" value="<?= e((string) $opencode['model']) ?>">
+                            <button type="button" class="btn text-sm" data-opencode-models-refresh><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/refresh-cw.svg'); ?>Refresh</button>
+                        </div>
+                        <p class="text-muted text-xs" data-opencode-models-note>A provider and model, such as ollama/lifedash-coder. Refresh loads the live list for every model below.</p>
                     </div>
-                    <div class="ld-form-grid">
+                    <?php
+                    $agentModels = is_array($opencode['agent_models'] ?? null) ? $opencode['agent_models'] : [];
+                    $tiers = is_array($opencode['auto_router_tiers'] ?? null) ? $opencode['auto_router_tiers'] : [];
+                    $modelSlot = static function (string $name, string $label, string $value): void {
+                        ?>
+                        <div class="block ld-field" data-opencode-model-field data-model-name="<?= e($name) ?>" data-model-optional="1">
+                            <span><?= e($label) ?></span>
+                            <div class="opencode-model-row">
+                                <select class="input w-full hidden" data-opencode-model-select hidden aria-label="<?= e($label) ?>"></select>
+                                <input class="input w-full" name="<?= e($name) ?>" data-opencode-model-text maxlength="161" spellcheck="false" value="<?= e($value) ?>" placeholder="Default">
+                            </div>
+                        </div>
+                        <?php
+                    };
+                    ?>
+                    <div class="opencode-routing">
+                        <p class="platform-kicker">Job models</p>
+                        <p class="text-muted text-xs">Blank uses the default model. A job can still name its own model.</p>
+                        <div class="ld-form-grid">
+                            <?php $modelSlot('model_code', 'Coding', (string) ($opencode['model_code'] ?? '')); ?>
+                            <?php $modelSlot('model_review', 'Review', (string) ($opencode['model_review'] ?? '')); ?>
+                            <?php $modelSlot('model_preflight', 'Preflight', (string) ($opencode['model_preflight'] ?? '')); ?>
+                            <?php $modelSlot('model_quick', 'Quick', (string) ($opencode['model_quick'] ?? '')); ?>
+                        </div>
+                    </div>
+                    <div class="opencode-routing">
+                        <p class="platform-kicker">OpenCode roles</p>
+                        <p class="text-muted text-xs">Blank leaves that OpenCode role on its own default. Small model is for lightweight background work.</p>
+                        <div class="ld-form-grid">
+                            <?php $modelSlot('small_model', 'Small model', (string) ($opencode['small_model'] ?? '')); ?>
+                            <?php $modelSlot('agent_plan', 'Plan', (string) ($agentModels['plan'] ?? '')); ?>
+                            <?php $modelSlot('agent_build', 'Build', (string) ($agentModels['build'] ?? '')); ?>
+                            <?php $modelSlot('agent_explore', 'Explore', (string) ($agentModels['explore'] ?? '')); ?>
+                            <?php $modelSlot('agent_review', 'Review role', (string) ($agentModels['review'] ?? '')); ?>
+                        </div>
+                    </div>
+                    <div class="opencode-routing" id="opencode-auto-router">
+                        <p class="platform-kicker">Auto-Model Routing</p>
+                        <?php $plugin = (string) ($opencode['auto_router_plugin'] ?? 'none'); ?>
                         <label class="block ld-field">
-                            <span>Claude Code binary</span>
-                            <input class="input w-full" name="claude_binary" maxlength="180" spellcheck="false" value="<?= e((string) ($opencode['claude_binary'] ?? '')) ?>" placeholder="/usr/local/bin/claude">
+                            <span>Plugin</span>
+                            <select class="input w-full" name="auto_router_plugin" data-opencode-router-plugin>
+                                <?php foreach (['none' => 'None', 'opencode-auto-model' => 'opencode-auto-model', 'opencode-auto-router' => 'opencode-auto-router'] as $pluginId => $pluginLabel): ?>
+                                    <option value="<?= e($pluginId) ?>"<?= $plugin === $pluginId ? ' selected' : '' ?>><?= e($pluginLabel) ?></option>
+                                <?php endforeach; ?>
+                            </select>
                         </label>
-                        <label class="block ld-field">
-                            <span>Grok CLI binary</span>
-                            <input class="input w-full" name="grok_binary" maxlength="180" spellcheck="false" value="<?= e((string) ($opencode['grok_binary'] ?? '')) ?>" placeholder="/usr/local/bin/grok">
-                        </label>
+                        <div class="ld-form-grid">
+                            <?php $modelSlot('auto_router_decider', 'Decider', (string) ($opencode['auto_router_decider'] ?? '')); ?>
+                            <?php $modelSlot('auto_router_fallback', 'Fallback', (string) ($opencode['auto_router_fallback'] ?? '')); ?>
+                            <?php $modelSlot('tier_simple', 'Simple', (string) ($tiers['simple'] ?? '')); ?>
+                            <?php $modelSlot('tier_medium', 'Medium', (string) ($tiers['medium'] ?? '')); ?>
+                            <?php $modelSlot('tier_complex', 'Complex', (string) ($tiers['complex'] ?? '')); ?>
+                            <?php $modelSlot('tier_reasoning', 'Reasoning', (string) ($tiers['reasoning'] ?? '')); ?>
+                        </div>
+                        <?php $notice = (string) ($opencode['config_notice'] ?? ''); ?>
+                        <?php if ($notice !== ''): ?>
+                        <p class="text-muted text-xs" role="status"><?= e($notice) ?></p>
+                        <?php endif; ?>
+                        <pre class="opencode-preview" id="opencode-routing-preview"><?= e((string) json_encode($opencode['routing_preview'] ?? [], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) ?></pre>
                     </div>
                     <div class="ld-form-grid">
                         <label class="block ld-field">
@@ -147,35 +189,81 @@ require __DIR__ . '/_shell-top.php';
                             <input class="input w-full" name="concurrency" required inputmode="numeric" min="1" max="4" value="<?= e((string) $opencode['concurrency']) ?>">
                         </label>
                     </div>
+                    <?php $discoveredRepos = is_array($opencode['discovered_repos'] ?? null) ? $opencode['discovered_repos'] : []; ?>
+                    <div class="block ld-field">
+                        <span>Repos from /repos</span>
+                        <?php if ($discoveredRepos === []): ?>
+                        <p class="text-muted text-xs">No git checkouts yet. Clone one on <a class="nav-link" href="/repos">repositories</a> and it is included here.</p>
+                        <?php else: ?>
+                        <ul class="opencode-repo-list">
+                            <?php foreach ($discoveredRepos as $repo): ?>
+                            <li><span><?= e((string) ($repo['name'] ?? '')) ?></span><span class="text-muted"><?= e((string) ($repo['path'] ?? '')) ?></span></li>
+                            <?php endforeach; ?>
+                        </ul>
+                        <?php endif; ?>
+                    </div>
                     <label class="block ld-field">
-                        <span>Allowlisted repos</span>
-                        <textarea class="input w-full" name="repos" rows="4" spellcheck="false" placeholder="demo /srv/dev/demo"><?php
-                            foreach ($opencode['repos'] ?? [] as $repo) {
+                        <span>Additional repos</span>
+                        <textarea class="input w-full" name="repos" rows="4" spellcheck="false" placeholder="sandbox /srv/dev/sandbox"><?php
+                            foreach ($opencode['additional_repos'] ?? [] as $repo) {
                                 echo e((string) $repo['name'] . ' ' . (string) $repo['path']) . "\n";
                             }
                         ?></textarea>
-                        <p class="text-muted text-xs">One repo per line: name, then a directory under /srv/dev or /var/lib/lifedash/repos. Paths with .. are refused.</p>
+                        <p class="text-muted text-xs">One extra directory per line, under /srv/dev or /var/lib/lifedash/repos. Git checkouts on /repos are already included above.</p>
                     </label>
                     <label class="block ld-field">
                         <span>Web UI password</span>
                         <input class="input w-full" name="password" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($hint === '' ? 'Optional. Leave blank to keep the saved password.' : 'Saved. Leave blank to keep it.') ?>">
                         <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($hint !== ''): ?> <span class="secret-field-mask"><?= e($hint === 'set' ? '••••••••' : '•••••••• ' . $hint) ?></span><?php endif; ?></p>
                     </label>
-                    <?php $anthropicHint = (string) ($opencode['anthropic_api_key_hint'] ?? ''); ?>
-                    <?php $xaiHint = (string) ($opencode['xai_api_key_hint'] ?? ''); ?>
-                    <div class="ld-form-grid">
-                        <label class="block ld-field">
-                            <span>Anthropic API key</span>
-                            <input class="input w-full" name="anthropic_api_key" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($anthropicHint === '' ? 'Optional. Claude Code can use its own login.' : 'Saved. Leave blank to keep it.') ?>">
-                            <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($anthropicHint !== ''): ?> <span class="secret-field-mask"><?= e($anthropicHint === 'set' ? '••••••••' : '•••••••• ' . $anthropicHint) ?></span><?php endif; ?></p>
-                        </label>
-                        <label class="block ld-field">
-                            <span>xAI API key</span>
-                            <input class="input w-full" name="xai_api_key" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($xaiHint === '' ? 'Optional. Grok CLI can use its own login.' : 'Saved. Leave blank to keep it.') ?>">
-                            <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($xaiHint !== ''): ?> <span class="secret-field-mask"><?= e($xaiHint === 'set' ? '••••••••' : '•••••••• ' . $xaiHint) ?></span><?php endif; ?></p>
-                        </label>
-                    </div>
-                    <p class="text-muted text-xs">Keys are passed only in the worker environment. Leave a key blank to keep the saved one, or leave both blank to use each CLI's own login. The web UI is on the LAN at port 4096, with basic auth. This form cannot turn on OpenTunnel or a Cloudflare tunnel.</p>
+                    <?php
+                    $anthropicHint = (string) ($opencode['anthropic_api_key_hint'] ?? '');
+                    $xaiHint = (string) ($opencode['xai_api_key_hint'] ?? '');
+                    $cli = \Dashboard\Agents\CliWorker::status($opencode);
+                    $cliOpen = \Dashboard\Agents\OpenCodeSettings::cliWorkersOpen(
+                        $opencode,
+                        !empty($cli['claude']['installed']),
+                        !empty($cli['grok']['installed'])
+                    );
+                    ?>
+                    <details class="opencode-cli" id="opencode-cli-workers"<?= $cliOpen ? ' open' : '' ?>>
+                        <summary>Optional CLI workers (Claude Code / Grok CLI)</summary>
+                        <p class="text-muted text-xs">These keys are only for the standalone claude and grok CLIs. They are not needed when the keys are already configured in OpenCode.</p>
+                        <div class="ld-form-grid">
+                            <label class="block ld-field">
+                                <span>Claude Code model</span>
+                                <input class="input w-full" name="claude_model" maxlength="120" spellcheck="false" value="<?= e((string) ($opencode['claude_model'] ?? '')) ?>" placeholder="Optional">
+                                <p class="text-muted text-xs"><?= !empty($cli['claude']['installed']) ? 'Installed' . ($cli['claude']['version'] ? ' · ' . e((string) $cli['claude']['version']) : '') : 'Not installed on this machine yet.' ?></p>
+                            </label>
+                            <label class="block ld-field">
+                                <span>Grok CLI model</span>
+                                <input class="input w-full" name="grok_model" maxlength="120" spellcheck="false" value="<?= e((string) ($opencode['grok_model'] ?? '')) ?>" placeholder="Optional">
+                                <p class="text-muted text-xs"><?= !empty($cli['grok']['installed']) ? 'Installed' . ($cli['grok']['version'] ? ' · ' . e((string) $cli['grok']['version']) : '') : 'Not installed on this machine yet.' ?></p>
+                            </label>
+                        </div>
+                        <div class="ld-form-grid">
+                            <label class="block ld-field">
+                                <span>Claude Code binary</span>
+                                <input class="input w-full" name="claude_binary" maxlength="180" spellcheck="false" value="<?= e((string) ($opencode['claude_binary'] ?? '')) ?>" placeholder="/usr/local/bin/claude">
+                            </label>
+                            <label class="block ld-field">
+                                <span>Grok CLI binary</span>
+                                <input class="input w-full" name="grok_binary" maxlength="180" spellcheck="false" value="<?= e((string) ($opencode['grok_binary'] ?? '')) ?>" placeholder="/usr/local/bin/grok">
+                            </label>
+                        </div>
+                        <div class="ld-form-grid">
+                            <label class="block ld-field">
+                                <span>Anthropic API key</span>
+                                <input class="input w-full" name="anthropic_api_key" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($anthropicHint === '' ? 'Optional. Claude Code can use its own login.' : 'Saved. Leave blank to keep it.') ?>">
+                                <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($anthropicHint !== ''): ?> <span class="secret-field-mask"><?= e($anthropicHint === 'set' ? '••••••••' : '•••••••• ' . $anthropicHint) ?></span><?php endif; ?></p>
+                            </label>
+                            <label class="block ld-field">
+                                <span>xAI API key</span>
+                                <input class="input w-full" name="xai_api_key" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($xaiHint === '' ? 'Optional. Grok CLI can use its own login.' : 'Saved. Leave blank to keep it.') ?>">
+                                <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($xaiHint !== ''): ?> <span class="secret-field-mask"><?= e($xaiHint === 'set' ? '••••••••' : '•••••••• ' . $xaiHint) ?></span><?php endif; ?></p>
+                            </label>
+                        </div>
+                    </details>
                     <button type="submit" class="btn text-sm">Save OpenCode</button>
                 </form>
                 <?php else: ?>

@@ -13,7 +13,7 @@ final class CliWorker
     /** @var list<string> */
     public const BACKENDS = ['opencode', 'claude', 'grok'];
 
-    public const OPENCODE_MODEL = '/^[a-z0-9][a-z0-9._-]{0,39}\/[A-Za-z0-9][A-Za-z0-9._:@\/-]{0,119}$/';
+    public const OPENCODE_MODEL = '/^[a-z0-9][a-z0-9._-]{0,39}\/[A-Za-z0-9][A-Za-z0-9._:@\/#-]{0,119}$/';
 
     public const CLI_MODEL = '/^[A-Za-z0-9][A-Za-z0-9._:@\/-]{0,119}$/';
 

@@ -224,7 +224,7 @@ final class LocalAgentsTest extends TestCase
             'opencode_status', 'openclaw_status', 'openclaw_ask',
             'agents_status', 'agent_activity_list', 'agent_activity_record',
             'opencode_queue_job', 'opencode_approve_job', 'opencode_reject_job',
-            'opencode_pump_jobs', 'opencode_get_settings', 'opencode_save_settings',
+            'opencode_pump_jobs', 'opencode_list_models', 'opencode_get_settings', 'opencode_save_settings',
         ] as $name) {
             self::assertStringContainsString($name, $prompt);
         }

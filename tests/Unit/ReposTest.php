@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dashboard\Tests\Unit;
 
+use Dashboard\Agents\OpenCodeSettings;
 use Dashboard\Api\V1\ApiRunner;
 use Dashboard\Api\V1\ReposApi;
 use Dashboard\Api\V1\Scope;
@@ -1154,6 +1155,53 @@ PHP);
             self::assertStringContainsString('reached', $e->getMessage());
             self::assertStringNotContainsString($token, $e->getMessage());
         }
+    }
+
+    public function testListedCheckoutsFeedTheOpenCodeAllowlistAndASymlinkDoesNot(): void
+    {
+        $root = $this->scratch();
+        $base = $root . '/sandbox';
+        mkdir($base . '/demo/.git', 0777, true);
+        mkdir($base . '/fresh/.git', 0777, true);
+        mkdir($base . '/loose', 0777, true);
+        symlink($base . '/loose', $base . '/linked');
+        $git = new GitProcess(static function (string $cwd, array $args, ?string $token): array {
+            unset($cwd, $args, $token);
+
+            return [
+                'code' => 1,
+                'out' => '',
+                'err' => 'no commits',
+                'truncated' => false,
+            ];
+        });
+        $listed = (new DevRepos($base, new GitHubSettings(new RepoMemoryDatabase()), $git))->list();
+        $names = array_column($listed['repos'], 'name');
+        sort($names);
+        self::assertSame(['demo', 'fresh'], $names);
+        self::assertNotContains('linked', $names);
+        self::assertNotContains('loose', $names);
+
+        $rows = [];
+        foreach ($listed['repos'] as $row) {
+            self::assertArrayHasKey('path', $row);
+            self::assertSame($base . '/' . $row['name'], $row['path']);
+            $rows[] = [
+                'name' => $row['name'],
+                'path' => '/srv/dev/sandbox/' . $row['name'],
+                'error' => $row['error'] ?? null,
+            ];
+        }
+        $resolve = static fn (string $path): string => $path;
+        $manual = [
+            ['name' => 'sandbox', 'path' => '/srv/dev/sandbox'],
+            ['name' => 'demo', 'path' => '/srv/dev/sandbox/demo'],
+        ];
+        $allow = OpenCodeSettings::allowlist($manual, $rows, $resolve, true);
+        self::assertSame(['demo', 'fresh', 'sandbox'], array_column($allow['repos'], 'name'));
+        self::assertSame(['demo', 'fresh'], array_column($allow['discovered_repos'], 'name'));
+        self::assertSame([['name' => 'sandbox', 'path' => '/srv/dev/sandbox']], $allow['additional_repos']);
+        self::assertSame('/srv/dev/sandbox/demo', $allow['repos'][0]['path']);
     }
 
     private function scratch(): string

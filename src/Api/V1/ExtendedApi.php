@@ -8,6 +8,7 @@ use Dashboard\Agents\AgentActivity;
 use Dashboard\Agents\FleetStatus;
 use Dashboard\Agents\LocalAgents;
 use Dashboard\Agents\OpenCodeJobs;
+use Dashboard\Agents\OpenCodeModels;
 use Dashboard\Agents\OpenCodeSettings;
 use Dashboard\Agents\PgAgentLedger;
 use Dashboard\Auth\OAuthClientEndpoint;
@@ -1241,6 +1242,19 @@ final class ExtendedApi
             $this->assertAgentsAdmin($u);
 
             return $settings()->view();
+        }));
+        $models = function () use ($settings): array {
+            return (new OpenCodeModels())->list($settings()->serverPassword());
+        };
+        $r->get('/api/v1/opencode/models', fn () => $this->run(function (int $u) use ($models): array {
+            $this->assertAgentsAdmin($u);
+
+            return $models();
+        }));
+        $r->get('/api/v1/agents/opencode/models', fn () => $this->run(function (int $u) use ($models): array {
+            $this->assertAgentsAdmin($u);
+
+            return $models();
         }));
         $r->post('/api/v1/agents/opencode/settings', fn () => $this->run(function (int $u) use ($settings): array {
             $this->assertAgentsAdmin($u);

@@ -6,6 +6,7 @@
     let runId = '';
     let timer = 0;
     let backendSynced = false;
+    let fleetOpen = {};
     const POLL_MS = 4000;
 
     function fail(err) {
@@ -73,6 +74,7 @@
 
     function renderStatus(data) {
         const open = data.opencode || {};
+        fleetOpen = open;
         const server = open.server || {};
         const ollama = data.ollama || {};
         const hermes = data.hermes || {};
@@ -95,7 +97,8 @@
         ]);
         paintCli('agents-claude', data.claude, 'Claude Code');
         paintCli('agents-grok', data.grok, 'Grok CLI');
-        fillModels(open.providers);
+        fillModels(open);
+        paintModelHint(open);
         syncBackend(open);
         document.getElementById('agents-hermes').innerHTML = lines([
             gateway.detail || 'No gateway detail.',
@@ -142,10 +145,28 @@
         if (label) el.dataset.label = label;
     }
 
-    function fillModels(providers) {
+    function paintModelHint(open) {
+        const note = document.getElementById('agents-model-note');
+        const kind = document.getElementById('agents-kind');
+        if (!note || !kind) return;
+        const slots = {
+            code: open.model_code,
+            review: open.model_review,
+            preflight: open.model_preflight,
+            quick: open.model_quick,
+        };
+        const picked = slots[kind.value] || open.model || '';
+        note.textContent = picked
+            ? 'Blank uses ' + picked + ' for this kind.'
+            : 'Blank uses the default model for this kind.';
+    }
+
+    function fillModels(open) {
         const list = document.getElementById('agents-models');
         if (!list) return;
+        const providers = open && open.providers ? open.providers : open;
         const ids = [];
+        if (open && open.router_model && ids.indexOf(open.router_model) === -1) ids.push(open.router_model);
         (providers || []).forEach(function (row) {
             (row.models || []).forEach(function (model) {
                 if (ids.indexOf(model) === -1) ids.push(model);
@@ -405,6 +426,12 @@
         });
     }
 
+    const kindSelect = document.getElementById('agents-kind');
+    if (kindSelect && typeof kindSelect.addEventListener === 'function') {
+        kindSelect.addEventListener('change', function () {
+            paintModelHint(fleetOpen);
+        });
+    }
     document.getElementById('agents-queue').addEventListener('submit', function (event) {
         event.preventDefault();
         const form = new FormData(event.target);

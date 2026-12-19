@@ -222,6 +222,9 @@ final class Scope
         if ($path === '/api/v1/repos' || str_starts_with($path, '/api/v1/repos/')) {
             return 'repos' . ($write ? ':write' : ':read');
         }
+        if ($path === '/api/v1/opencode' || str_starts_with($path, '/api/v1/opencode/')) {
+            return 'agents' . ($write ? ':write' : ':read');
+        }
         foreach (array_merge(self::HOMELAB, self::GUARDED, self::PRIVILEGED) as $area) {
             if ($area === 'fs' || $area === 'repos') {
                 continue;

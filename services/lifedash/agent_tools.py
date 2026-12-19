@@ -176,8 +176,9 @@ AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "name": "opencode_queue_job",
         "description": (
-            "Queue a coding, review, or preflight job. "
-            "backend is opencode, claude, or grok. model overrides the default for that job. "
+            "Queue a coding, quick, review, or preflight job. "
+            "backend is opencode, claude, or grok. model overrides the model for that kind. "
+            "Leave model blank to use the saved model for the kind, then the default model. "
             "Review and preflight stay on opencode. "
             "This does not run it. Approve the job afterwards with confirm true."
         ),
@@ -227,9 +228,21 @@ AGENT_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "opencode_list_models",
+        "description": (
+            "Models the local OpenCode server is advertising on 127.0.0.1:4096, grouped by provider. "
+            "Needs agents:read. The web password is not returned. "
+            "reachable is false when that server does not answer, and providers is then empty."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
         "name": "opencode_get_settings",
         "description": (
-            "OpenCode binary, model, port, cap, allowlisted repos, and the Claude Code and Grok CLI defaults. "
+            "OpenCode binary, model, port, cap, allowlisted repos, job models, role models, and auto-router settings. "
+            "repos is the merged allowlist. discovered_repos are the git checkouts from /repos. "
+            "additional_repos is the saved list for other directories. "
+            "routing_preview is the managed opencode.json fragment. config_notice is set when that file could not be updated. "
             "The web password and API keys are masked. This does not start a job."
         ),
         "inputSchema": _EMPTY,
@@ -240,7 +253,12 @@ AGENT_TOOLS: list[dict[str, Any]] = [
             "Save OpenCode settings and the Claude Code and Grok CLI defaults. "
             "Needs agents:write and Allow MCP updates. "
             "Leave password and API keys blank to keep them. "
-            "repos is a list of {name, path} under the allowlist. "
+            "repos is the additional list of {name, path}. Git checkouts on /repos are included automatically. "
+            "model_code, model_review, model_preflight, and model_quick are optional. Blank uses the default model. "
+            "small_model and agent_models (plan, build, explore, review) are optional OpenCode roles. "
+            "auto_router_plugin is none, opencode-auto-model, or opencode-auto-router. "
+            "auto_router_tiers maps simple, medium, complex, and reasoning to model ids. "
+            "A missing or unwritable opencode.json is reported and does not reject the save. "
             "The web UI listens on the LAN at port 4096 with basic auth. A different port is refused."
         ),
         "inputSchema": {
@@ -258,6 +276,34 @@ AGENT_TOOLS: list[dict[str, Any]] = [
                 "grok_binary": {"type": "string"},
                 "anthropic_api_key": {"type": "string"},
                 "xai_api_key": {"type": "string"},
+                "model_code": {"type": "string"},
+                "model_review": {"type": "string"},
+                "model_preflight": {"type": "string"},
+                "model_quick": {"type": "string"},
+                "small_model": {"type": "string"},
+                "auto_router_plugin": {"type": "string"},
+                "auto_router_decider": {"type": "string"},
+                "auto_router_fallback": {"type": "string"},
+                "agent_models": {
+                    "type": "object",
+                    "properties": {
+                        "plan": {"type": "string"},
+                        "build": {"type": "string"},
+                        "explore": {"type": "string"},
+                        "review": {"type": "string"},
+                    },
+                    "additionalProperties": False,
+                },
+                "auto_router_tiers": {
+                    "type": "object",
+                    "properties": {
+                        "simple": {"type": "string"},
+                        "medium": {"type": "string"},
+                        "complex": {"type": "string"},
+                        "reasoning": {"type": "string"},
+                    },
+                    "additionalProperties": False,
+                },
                 "repos": {
                     "type": "array",
                     "items": {
@@ -403,6 +449,9 @@ def resolve_agent(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, 
         if args.get("confirm") is not True:
             raise ValueError("opencode_pump_jobs requires confirm true and does not run without it.")
         return "POST", "/api/v1/agents/opencode/jobs/pump", {"confirm": True}
+    if name == "opencode_list_models":
+        _empty(name, args)
+        return "GET", "/api/v1/opencode/models", None
     if name == "opencode_get_settings":
         _empty(name, args)
         return "GET", "/api/v1/agents/opencode/settings", None
@@ -501,7 +550,7 @@ def _activity_body(args: dict[str, Any]) -> dict[str, Any]:
 
 
 _BACKENDS = {"opencode", "claude", "grok"}
-_OPENCODE_MODEL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}/[A-Za-z0-9][A-Za-z0-9._:@/-]{0,119}$")
+_OPENCODE_MODEL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}/[A-Za-z0-9][A-Za-z0-9._:@/#-]{0,119}$")
 _CLI_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,119}$")
 
 
@@ -518,8 +567,8 @@ def _queue_body(args: dict[str, Any]) -> dict[str, Any]:
     if unknown:
         raise ValueError("opencode_queue_job accepts only kind, title, prompt, repo, backend, and model. It does not run the job.")
     kind = args.get("kind")
-    if kind not in {"code", "review", "preflight"}:
-        raise ValueError("kind must be code, review, or preflight.")
+    if kind not in {"code", "review", "preflight", "quick"}:
+        raise ValueError("kind must be code, review, preflight, or quick.")
     prompt = args.get("prompt")
     if not isinstance(prompt, str) or prompt.strip() == "":
         raise ValueError("prompt is required.")
@@ -546,7 +595,7 @@ def _queue_body(args: dict[str, Any]) -> dict[str, Any]:
         if not allowed:
             raise ValueError("model is not allowed.")
         body["model"] = model
-    if body.get("backend") in {"claude", "grok"} and kind != "code":
+    if body.get("backend") in {"claude", "grok"} and kind not in {"code", "quick"}:
         raise ValueError("Review and preflight stay on opencode.")
     title = args.get("title")
     if title not in (None, ""):
@@ -561,6 +610,9 @@ def _settings_body(args: dict[str, Any]) -> dict[str, Any]:
         "binary", "model", "port", "concurrency", "password", "repos",
         "backend", "claude_model", "grok_model", "claude_binary", "grok_binary",
         "anthropic_api_key", "xai_api_key",
+        "model_code", "model_review", "model_preflight", "model_quick",
+        "small_model", "agent_models", "auto_router_plugin",
+        "auto_router_decider", "auto_router_fallback", "auto_router_tiers",
     }
     if unknown:
         raise ValueError("opencode_save_settings does not take a shell command.")
@@ -611,4 +663,41 @@ def _settings_body(args: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError("repo path is not on the allowlist.")
             cleaned.append({"name": name, "path": path})
         body["repos"] = cleaned
+    for key in (
+        "model_code", "model_review", "model_preflight", "model_quick",
+        "small_model", "auto_router_decider", "auto_router_fallback",
+    ):
+        if key not in args:
+            continue
+        body[key] = _optional_opencode_model(key, args.get(key))
+    if "auto_router_plugin" in args:
+        plugin = args.get("auto_router_plugin")
+        if plugin not in {"none", "opencode-auto-model", "opencode-auto-router"}:
+            raise ValueError("auto_router_plugin must be none, opencode-auto-model, or opencode-auto-router.")
+        body["auto_router_plugin"] = plugin
+    if "agent_models" in args:
+        body["agent_models"] = _model_map("agent_models", args.get("agent_models"), ("plan", "build", "explore", "review"))
+    if "auto_router_tiers" in args:
+        body["auto_router_tiers"] = _model_map(
+            "auto_router_tiers", args.get("auto_router_tiers"), ("simple", "medium", "complex", "reasoning")
+        )
     return body
+
+
+def _optional_opencode_model(key: str, value: Any) -> str:
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or not _model_ok("opencode", value):
+        raise ValueError(f"{key} is not allowed.")
+    return value
+
+
+def _model_map(key: str, value: Any, names: tuple[str, ...]) -> dict[str, str]:
+    if not isinstance(value, dict) or set(value) - set(names):
+        raise ValueError(f"{key} has an unknown model slot.")
+    cleaned: dict[str, str] = {}
+    for name in names:
+        if name not in value:
+            continue
+        cleaned[name] = _optional_opencode_model(name, value.get(name))
+    return cleaned

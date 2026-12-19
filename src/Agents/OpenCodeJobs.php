@@ -15,7 +15,7 @@ use Dashboard\Support\ValidationException;
  */
 final class OpenCodeJobs
 {
-    public const KINDS = ['code', 'review', 'preflight'];
+    public const KINDS = ['code', 'review', 'preflight', 'quick'];
 
     public const TIMEOUT = 120;
 
@@ -71,7 +71,7 @@ final class OpenCodeJobs
         }
         $kind = (string) ($input['kind'] ?? '');
         if (!in_array($kind, self::KINDS, true)) {
-            throw ValidationException::withFields(['kind' => 'Choose code, review, or preflight.']);
+            throw ValidationException::withFields(['kind' => 'Choose code, review, preflight, or quick.']);
         }
         $prompt = trim((string) ($input['prompt'] ?? ''));
         if ($prompt === '') {
@@ -85,6 +85,7 @@ final class OpenCodeJobs
             $title = match ($kind) {
                 'review'    => 'Read-only review',
                 'preflight' => 'Preflight',
+                'quick'     => 'Quick job',
                 default     => 'Coding job',
             };
         }
@@ -96,20 +97,11 @@ final class OpenCodeJobs
         if (!in_array($backend, CliWorker::BACKENDS, true)) {
             throw ValidationException::withFields(['backend' => 'Choose OpenCode, Claude Code, or Grok CLI.']);
         }
-        if ($backend !== 'opencode' && $kind !== 'code') {
+        if ($backend !== 'opencode' && !in_array($kind, ['code', 'quick'], true)) {
             throw ValidationException::withFields(['backend' => 'Review and preflight stay on OpenCode.']);
         }
-        $model = array_key_exists('model', $input) ? trim((string) $input['model']) : '';
-        if ($model === '') {
-            $model = match ($backend) {
-                'claude' => (string) ($cfg['claude_model'] ?? ''),
-                'grok' => (string) ($cfg['grok_model'] ?? ''),
-                default => (string) ($cfg['model'] ?? 'ollama/lifedash-coder'),
-            };
-        }
-        if ($backend === 'opencode' && $model === '') {
-            $model = 'ollama/lifedash-coder';
-        }
+        $explicit = array_key_exists('model', $input) ? trim((string) $input['model']) : '';
+        $model = self::modelFor($kind, $cfg, $explicit, $backend);
         if ($model !== '' && !CliWorker::modelOk($backend, $model)) {
             throw ValidationException::withFields(['model' => 'That model name is not allowed.']);
         }
@@ -246,7 +238,7 @@ final class OpenCodeJobs
         $started = hrtime(true);
         $workspace = null;
         $workDir = '';
-        if ((string) $job['kind'] === 'code') {
+        if (in_array((string) $job['kind'], ['code', 'quick'], true)) {
             $workDir = (string) $plan['dir'];
             $workspace = OpenCodeWorkspace::snapshot($workDir);
         }
@@ -270,7 +262,7 @@ final class OpenCodeJobs
     {
         $backend = (string) ($cfg['backend'] ?? 'opencode');
         if ($backend === 'claude' || $backend === 'grok') {
-            if ($kind !== 'code') {
+            if (!in_array($kind, ['code', 'quick'], true)) {
                 throw ValidationException::withFields(['backend' => 'Review and preflight stay on OpenCode.']);
             }
             $cli = CliWorker::command($backend, $cfg, $dir, $prompt);
@@ -491,7 +483,7 @@ final class OpenCodeJobs
         }
         $error = mb_substr(trim($error), 0, 300);
         $diff = (string) $parsed['diff'];
-        if ($diff === '' && $workspace !== null && $workDir !== '' && (string) $job['kind'] === 'code') {
+        if ($diff === '' && $workspace !== null && $workDir !== '' && in_array((string) $job['kind'], ['code', 'quick'], true)) {
             $diff = OpenCodeWorkspace::changes($workDir, $workspace);
         }
         $diff = self::redact($diff, $secrets);
@@ -719,7 +711,42 @@ final class OpenCodeJobs
             'grok_binary'       => (string) ($cfg['grok_binary'] ?? ''),
             'anthropic_api_key' => (string) ($cfg['anthropic_api_key'] ?? ''),
             'xai_api_key'       => (string) ($cfg['xai_api_key'] ?? ''),
+            'model_code'        => (string) ($cfg['model_code'] ?? ''),
+            'model_review'      => (string) ($cfg['model_review'] ?? ''),
+            'model_preflight'   => (string) ($cfg['model_preflight'] ?? ''),
+            'model_quick'       => (string) ($cfg['model_quick'] ?? ''),
         ];
+    }
+
+    /**
+     * An explicit model wins. Otherwise the slot for the kind, then the default model.
+     *
+     * @param array<string, mixed> $cfg
+     */
+    public static function modelFor(string $kind, array $cfg, string $explicit, string $backend): string
+    {
+        if ($explicit !== '') {
+            return $explicit;
+        }
+        if ($backend === 'claude') {
+            return (string) ($cfg['claude_model'] ?? '');
+        }
+        if ($backend === 'grok') {
+            return (string) ($cfg['grok_model'] ?? '');
+        }
+        $slot = match ($kind) {
+            'code' => (string) ($cfg['model_code'] ?? ''),
+            'review' => (string) ($cfg['model_review'] ?? ''),
+            'preflight' => (string) ($cfg['model_preflight'] ?? ''),
+            'quick' => (string) ($cfg['model_quick'] ?? ''),
+            default => '',
+        };
+        if ($slot !== '') {
+            return $slot;
+        }
+        $model = (string) ($cfg['model'] ?? '');
+
+        return $model !== '' ? $model : 'ollama/lifedash-coder';
     }
 
     /**

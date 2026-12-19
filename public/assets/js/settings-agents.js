@@ -443,10 +443,205 @@ const FilesystemBrowser = (function () {
     };
 })();
 
+const OpenCodeModelField = (function () {
+    function groupsOf(payload) {
+        const groups = [];
+        const rows = payload && Array.isArray(payload.providers) ? payload.providers : [];
+        rows.forEach((row) => {
+            const provider = String(row && row.provider || '');
+            const models = [];
+            (row && row.models || []).forEach((model) => {
+                if (typeof model === 'string' && model && models.indexOf(model) === -1) models.push(model);
+            });
+            if (provider && models.length) groups.push({ provider: provider, models: models });
+        });
+        return groups;
+    }
+
+    function listed(groups) {
+        const models = [];
+        groups.forEach((group) => group.models.forEach((model) => {
+            if (models.indexOf(model) === -1) models.push(model);
+        }));
+        return models;
+    }
+
+    function withExtras(groups, extras) {
+        const extra = [];
+        (extras || []).forEach((model) => {
+            if (typeof model === 'string' && model && extra.indexOf(model) === -1) extra.push(model);
+        });
+        const rest = [];
+        groups.forEach((group) => {
+            const models = group.models.filter((model) => extra.indexOf(model) === -1);
+            if (models.length) rest.push({ provider: group.provider, models: models });
+        });
+        if (!extra.length) return rest;
+        return [{ provider: 'routing', models: extra }].concat(rest);
+    }
+
+    function plan(saved, payload, extras, optional) {
+        const live = groupsOf(payload);
+        const groups = withExtras(live, extras);
+        const models = listed(groups);
+        const liveModels = listed(live);
+        const serverUp = !!(payload && payload.reachable && liveModels.length);
+        const detail = payload && typeof payload.detail === 'string' && payload.detail
+            ? payload.detail
+            : 'OpenCode is not answering on 127.0.0.1:4096.';
+        if (!serverUp && models.length === 0) {
+            return { mode: 'fallback', reason: 'unreachable', groups: groups, note: detail };
+        }
+        if (!serverUp && models.indexOf(saved) === -1 && !(optional && saved === '')) {
+            return { mode: 'fallback', reason: 'unreachable', groups: groups, note: detail };
+        }
+        if (saved !== '' && models.indexOf(saved) === -1) {
+            return {
+                mode: 'fallback',
+                reason: 'missing',
+                groups: groups,
+                note: 'Saved model is not in the live list. Type a provider/model, or pick one below.',
+            };
+        }
+        return {
+            mode: 'select',
+            reason: 'listed',
+            groups: groups,
+            note: serverUp
+                ? 'Models from the OpenCode server on 127.0.0.1:4096.'
+                : detail,
+        };
+    }
+
+    function fill(select, groups, optional) {
+        select.replaceChildren();
+        if (optional) {
+            const blank = document.createElement('option');
+            blank.value = '';
+            blank.textContent = 'Default';
+            select.appendChild(blank);
+        }
+        groups.forEach((group) => {
+            const optgroup = document.createElement('optgroup');
+            optgroup.label = group.provider;
+            group.models.forEach((model) => {
+                const option = document.createElement('option');
+                option.value = model;
+                option.textContent = model;
+                optgroup.appendChild(option);
+            });
+            select.appendChild(optgroup);
+        });
+    }
+
+    function show(node, visible) {
+        node.hidden = !visible;
+        node.classList.toggle('hidden', !visible);
+    }
+
+    function fieldName(field) {
+        return field.getAttribute('data-model-name') || 'model';
+    }
+
+    function fieldOptional(field) {
+        return field.getAttribute('data-model-optional') === '1';
+    }
+
+    function routerModels(root) {
+        const plugin = root.querySelector ? root.querySelector('[data-opencode-router-plugin]') : null;
+        const value = plugin ? plugin.value : 'none';
+        if (value === 'opencode-auto-model') return ['router/auto'];
+        if (value === 'opencode-auto-router') return ['auto-router/default'];
+        return [];
+    }
+
+    function apply(field, payload, extras) {
+        const select = field.querySelector('[data-opencode-model-select]');
+        const text = field.querySelector('[data-opencode-model-text]');
+        const note = field.querySelector('[data-opencode-models-note]');
+        const name = fieldName(field);
+        const optional = fieldOptional(field);
+        const saved = select.getAttribute('name') === name ? select.value : text.value;
+        const next = plan(saved, payload, extras, optional);
+        if (next.mode === 'select') {
+            fill(select, next.groups, optional);
+            select.value = saved;
+            select.setAttribute('name', name);
+            select.required = !optional;
+            text.removeAttribute('name');
+            text.required = false;
+            show(select, true);
+            show(text, false);
+        } else {
+            if (next.reason === 'missing' || (next.groups && next.groups.length)) fill(select, next.groups, optional);
+            select.removeAttribute('name');
+            select.required = false;
+            text.setAttribute('name', name);
+            text.required = !optional;
+            show(select, next.reason === 'missing' || (next.reason === 'unreachable' && next.groups && next.groups.length > 0));
+            show(text, true);
+        }
+        if (note) note.textContent = next.note;
+        return next;
+    }
+
+    function bind(field, load) {
+        const root = field.closest && typeof field.closest === 'function' ? (field.closest('form') || field) : field;
+        const button = root.querySelector ? root.querySelector('[data-opencode-models-refresh]') : null;
+        const fields = root.querySelectorAll ? Array.from(root.querySelectorAll('[data-opencode-model-field]')) : [field];
+        if (!button || typeof button.addEventListener !== 'function') return;
+        let last = { reachable: false, providers: [], detail: 'OpenCode is not answering on 127.0.0.1:4096.' };
+        function paint() {
+            const extras = routerModels(root);
+            fields.forEach((item) => {
+                const select = item.querySelector('[data-opencode-model-select]');
+                if (!select || typeof select.addEventListener !== 'function') return;
+                apply(item, last, extras);
+            });
+        }
+        fields.forEach((item) => {
+            const select = item.querySelector('[data-opencode-model-select]');
+            const text = item.querySelector('[data-opencode-model-text]');
+            if (!select || !text || typeof select.addEventListener !== 'function') return;
+            select.addEventListener('change', () => {
+                const active = select.getAttribute('name') === fieldName(item);
+                if (active || select.value !== '') text.value = select.value;
+            });
+        });
+        const plugin = root.querySelector('[data-opencode-router-plugin]');
+        if (plugin && typeof plugin.addEventListener === 'function') {
+            plugin.addEventListener('change', paint);
+        }
+        async function refresh() {
+            button.disabled = true;
+            try {
+                last = await load();
+            } catch (err) {
+                last = {
+                    reachable: false,
+                    providers: [],
+                    detail: (err && err.message) || 'OpenCode is not answering on 127.0.0.1:4096.',
+                };
+            } finally {
+                button.disabled = false;
+                paint();
+            }
+        }
+        button.addEventListener('click', (event) => {
+            event.preventDefault();
+            refresh();
+        });
+        refresh();
+    }
+
+    return { plan: plan, apply: apply, bind: bind };
+})();
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = AgentScopes;
     module.exports.FilesystemRows = FilesystemRows;
     module.exports.FilesystemBrowser = FilesystemBrowser;
+    module.exports.OpenCodeModelField = OpenCodeModelField;
 }
 
 if (typeof document !== 'undefined') {
@@ -460,6 +655,11 @@ if (typeof document !== 'undefined') {
                 load: (directory) => window.LD.api.get('/settings/filesystem/browse?path=' + encodeURIComponent(directory || '')),
             });
         }
+    }
+
+    const modelField = document.getElementById('opencode-model-field');
+    if (modelField && window.LD && window.LD.api) {
+        OpenCodeModelField.bind(modelField, () => window.LD.api.get('/opencode/models'));
     }
 
     const { api, esc } = window.LD;
