@@ -1,7 +1,7 @@
 # OpenCode shared server for the web UI and headless clients.
 # Listens on 0.0.0.0:4096 so a device on the LAN can open it.
 # Basic auth is OPENCODE_SERVER_PASSWORD. The flag overrides
-# server.hostname in /etc/lifedash/opencode.json, which stays on
+# server.hostname in /etc/lifedash/opencode/opencode.json, which stays on
 # 127.0.0.1 so a manual CLI without this password file does not publish.
 # deploy/provision.sh allows TCP 4096 from the same LAN CIDR and
 # --allow-cidr ranges as ports 22, 80, and 443. Default deny keeps
@@ -31,13 +31,15 @@ Type=simple
 User=lifedash
 Group=lifedash
 Environment=HOME=/var/lib/lifedash/opencode
-Environment=OPENCODE_CONFIG=/etc/lifedash/opencode.json
+Environment=OPENCODE_CONFIG=/etc/lifedash/opencode/opencode.json
 Environment=OPENCODE_DISABLE_AUTOUPDATE=1
 EnvironmentFile=/etc/lifedash/opencode-serve.env
 # A missing sandbox must not fail the start with 200/CHDIR. lifedash-perms
 # creates it before deploy or provision restarts this unit.
 WorkingDirectory=-/srv/dev/sandbox
 # An env file with an empty password must not start an open server.
+# A symlink config would be read from outside the dedicated directory.
+ExecStartPre=/bin/sh -c 'test ! -L /etc/lifedash && test ! -L /etc/lifedash/opencode && test ! -L /etc/lifedash/opencode/opencode.json'
 ExecStartPre=/bin/sh -c 'test -n "${OPENCODE_SERVER_PASSWORD:-}"'
 ExecStart=/var/lib/lifedash/opencode/.opencode/bin/opencode serve --hostname 0.0.0.0 --port 4096
 Restart=on-failure

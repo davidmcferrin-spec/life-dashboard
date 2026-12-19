@@ -3,6 +3,10 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
+bash -n "$root/deploy/lib/local-agents.sh"
+bash -n "$root/deploy/bin/lifedash-opencode"
+bash -n "$root/deploy/bin/lifedash-local-agents-ensure"
+bash -n "$root/deploy/bin/lifedash-deploy"
 # shellcheck source=deploy/lib/local-agents.sh
 source "$root/deploy/lib/local-agents.sh"
 # shellcheck source=deploy/lib/ollama.sh
@@ -85,9 +89,17 @@ rm -rf "$write_dir"
 # The pattern is a literal snippet of the installer, not a command to expand.
 # shellcheck disable=SC2016
 grep -F 'mktemp "$(dirname "$dest")/.opencode.XXXXXX"' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "temp file must be created beside the config"
-grep -F 'chmod 0640 /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "opencode.json mode"
-grep -F 'chown root:lifedash /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "opencode.json owner"
+# The pattern is a literal snippet of the installer, not a command to expand.
+# shellcheck disable=SC2016
+grep -F 'chmod 0640 "$dest"' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "opencode.json mode"
+# shellcheck disable=SC2016
+grep -F 'chmod 2750 "$dir"' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "opencode config dir mode"
+# shellcheck disable=SC2016
+grep -F 'chown lifedash:lifedash "$dir" "$dest"' "$root/deploy/lib/local-agents.sh" >/dev/null || fail "opencode.json owner"
+grep -F 'chown root:lifedash /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null && fail "interactive config must not stay root-owned"
+grep -F 'chown www-data' "$root/deploy/lib/local-agents.sh" >/dev/null && fail "www-data must not own the opencode config"
 grep -F 'chmod 0644 /etc/lifedash/opencode.json' "$root/deploy/lib/local-agents.sh" >/dev/null && fail "opencode.json must not be world-readable"
+grep -F 'chmod 0775 /etc/lifedash' "$root/deploy/lib/local-agents.sh" >/dev/null && fail "/etc/lifedash must not become group-writable"
 
 openclaw=$(lifedash_openclaw_config)
 printf '%s\n' "$openclaw" | python3 -m json.tool >/dev/null || fail "openclaw config must be json"
@@ -157,6 +169,10 @@ done
 
 unit=$root/deploy/systemd/opencode-serve.service
 grep -q '^ProtectSystem=strict$' "$unit" || fail "serve unit must keep ProtectSystem=strict"
+grep -q '^Environment=OPENCODE_CONFIG=/etc/lifedash/opencode/opencode.json$' "$unit" || fail "serve unit must read the dedicated config"
+grep -F 'Environment=OPENCODE_CONFIG=/etc/lifedash/opencode.json' "$unit" >/dev/null && fail "serve unit must not keep the legacy config path"
+grep -q 'test ! -L /etc/lifedash/opencode/opencode.json' "$unit" || fail "serve unit must refuse a symlink config"
+grep -q 'OPENCODE_CONFIG:-/etc/lifedash/opencode/opencode.json' "$root/deploy/bin/lifedash-opencode" || fail "wrapper must default to the dedicated config"
 grep -q '^ProtectHome=yes$' "$unit" || fail "serve unit must keep ProtectHome=yes"
 grep -q '^ReadWritePaths=/var/lib/lifedash/opencode -/srv/dev -/var/lib/lifedash/repos$' "$unit" || fail "serve unit must write the repo allowlist"
 grep -q '^WorkingDirectory=-/srv/dev/sandbox$' "$unit" || fail "serve unit working directory is not the sandbox"
@@ -179,6 +195,107 @@ grep -q 'try-restart opencode-serve.service' "$root/deploy/lib/local-agents.sh" 
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+
+# Migration: copy a regular legacy file once, leave /etc/lifedash unwritable
+# by the group, and leave the reviewer file untouched.
+migrate=$tmp/migrate
+mkdir -p "$migrate/etc/lifedash/opencode-review"
+chmod 751 "$migrate/etc/lifedash"
+printf 'review-sentinel\n' > "$migrate/etc/lifedash/opencode-review/opencode.json"
+chmod 0640 "$migrate/etc/lifedash/opencode-review/opencode.json"
+printf 'root-sibling\n' > "$migrate/etc/lifedash/provision.conf"
+chmod 600 "$migrate/etc/lifedash/provision.conf"
+cat > "$migrate/etc/lifedash/opencode.json" <<'EOF'
+{
+  "model": "anthropic/claude-sonnet-4-5",
+  "provider": { "anthropic": { "options": { "apiKey": "sk-ant-keep-this" } } }
+}
+EOF
+lifedash_opencode_config_install "$migrate"
+[[ $(stat -c %a "$migrate/etc/lifedash") == 751 ]] || fail "migration must not loosen /etc/lifedash"
+[[ $(stat -c %a "$migrate/etc/lifedash/provision.conf") == 600 ]] || fail "sibling config mode changed"
+[[ $(cat "$migrate/etc/lifedash/provision.conf") == root-sibling ]] || fail "sibling config was rewritten"
+[[ $(stat -c %a "$migrate/etc/lifedash/opencode") == 2750 ]] || fail "dedicated dir must be mode 2750"
+[[ $(stat -c %a "$migrate/etc/lifedash/opencode/opencode.json") == 640 ]] || fail "dedicated config must be mode 0640"
+grep -q 'sk-ant-keep-this' "$migrate/etc/lifedash/opencode/opencode.json" || fail "migration must keep the legacy provider"
+grep -q 'http://127.0.0.1:11434/v1' "$migrate/etc/lifedash/opencode/opencode.json" || fail "migration must merge the ollama url"
+[[ $(cat "$migrate/etc/lifedash/opencode-review/opencode.json") == review-sentinel ]] || fail "review config was rewritten"
+[[ $(stat -c %a "$migrate/etc/lifedash/opencode-review/opencode.json") == 640 ]] || fail "review config mode changed"
+printf '%s\n' '{"provider":{"anthropic":{"options":{"apiKey":"sk-ant-should-not-replace"}}}}' > "$migrate/etc/lifedash/opencode.json"
+chmod 755 "$migrate/etc/lifedash/opencode"
+lifedash_opencode_config_install "$migrate"
+grep -q 'sk-ant-keep-this' "$migrate/etc/lifedash/opencode/opencode.json" || fail "an existing dedicated config must not be replaced from the legacy file"
+grep -q 'sk-ant-should-not-replace' "$migrate/etc/lifedash/opencode/opencode.json" && fail "legacy file must not clobber the dedicated config"
+[[ $(stat -c %a "$migrate/etc/lifedash/opencode") == 2750 ]] || fail "a second install must restore mode 2750"
+[[ $(stat -c %a "$migrate/etc/lifedash") == 751 ]] || fail "a second install must still leave /etc/lifedash alone"
+[[ $(cat "$migrate/etc/lifedash/opencode-review/opencode.json") == review-sentinel ]] || fail "review config changed on the second install"
+
+fresh=$tmp/fresh
+mkdir -p "$fresh/etc/lifedash"
+chmod 751 "$fresh/etc/lifedash"
+lifedash_opencode_config_install "$fresh"
+[[ -f $fresh/etc/lifedash/opencode/opencode.json ]] || fail "a fresh install must create the dedicated config"
+[[ $(stat -c %a "$fresh/etc/lifedash") == 751 ]] || fail "a fresh install must not loosen /etc/lifedash"
+[[ $(stat -c %a "$fresh/etc/lifedash/opencode") == 2750 ]] || fail "a fresh dedicated dir must be mode 2750"
+[[ $(stat -c %a "$fresh/etc/lifedash/opencode/opencode.json") == 640 ]] || fail "a fresh dedicated config must be mode 0640"
+grep -q '"hostname": "127.0.0.1"' "$fresh/etc/lifedash/opencode/opencode.json" || fail "a fresh config must stay on loopback"
+
+refuse_symlink() {
+    local base=$1
+    if lifedash_opencode_config_place "$base"; then
+        fail "symlink layout under $base must be refused"
+    fi
+}
+link_dir=$tmp/link-dir
+mkdir -p "$link_dir/etc/lifedash" "$link_dir/outside"
+printf 'outside-keep\n' > "$link_dir/outside/opencode.json"
+ln -s "$link_dir/outside" "$link_dir/etc/lifedash/opencode"
+printf '%s\n' '{"model":"legacy"}' > "$link_dir/etc/lifedash/opencode.json"
+refuse_symlink "$link_dir"
+[[ $(cat "$link_dir/outside/opencode.json") == outside-keep ]] || fail "a directory symlink was followed"
+
+link_src=$tmp/link-src
+mkdir -p "$link_src/etc/lifedash" "$link_src/secret"
+printf '%s\n' '{"apiKey":"from-link"}' > "$link_src/secret/opencode.json"
+ln -s "$link_src/secret/opencode.json" "$link_src/etc/lifedash/opencode.json"
+refuse_symlink "$link_src"
+[[ ! -e $link_src/etc/lifedash/opencode/opencode.json ]] || fail "a legacy symlink was copied"
+
+link_dest=$tmp/link-dest
+mkdir -p "$link_dest/etc/lifedash/opencode" "$link_dest/secret"
+printf 'keep-dest\n' > "$link_dest/secret/opencode.json"
+ln -s "$link_dest/secret/opencode.json" "$link_dest/etc/lifedash/opencode/opencode.json"
+printf '%s\n' '{"model":"legacy"}' > "$link_dest/etc/lifedash/opencode.json"
+refuse_symlink "$link_dest"
+[[ $(cat "$link_dest/secret/opencode.json") == keep-dest ]] || fail "a destination symlink was replaced"
+if lifedash_opencode_config_install "$link_dest"; then
+    fail "install must refuse a destination symlink"
+fi
+[[ $(cat "$link_dest/secret/opencode.json") == keep-dest ]] || fail "install followed a destination symlink"
+
+link_parent=$tmp/link-parent
+mkdir -p "$link_parent/etc" "$link_parent/real"
+printf 'kept-parent\n' > "$link_parent/real/marker"
+ln -s "$link_parent/real" "$link_parent/etc/lifedash"
+refuse_symlink "$link_parent"
+[[ ! -e $link_parent/real/opencode/opencode.json ]] || fail "a parent symlink was followed"
+[[ $(cat "$link_parent/real/marker") == kept-parent ]] || fail "parent symlink target changed"
+
+write_link=$tmp/write-link
+mkdir -p "$write_link"
+printf 'keep-write\n' > "$write_link/target.json"
+ln -s "$write_link/target.json" "$write_link/opencode.json"
+if lifedash_opencode_write "$write_link/opencode.json"; then
+    fail "write must refuse a symlink dest"
+fi
+[[ $(cat "$write_link/target.json") == keep-write ]] || fail "write followed a symlink dest"
+mkdir -p "$write_link/real"
+printf '%s\n' '{"model":"x"}' > "$write_link/real/opencode.json"
+ln -s "$write_link/real" "$write_link/linked-parent"
+if lifedash_opencode_write "$write_link/linked-parent/opencode.json"; then
+    fail "write must refuse a symlink parent"
+fi
+[[ $(cat "$write_link/real/opencode.json") == '{"model":"x"}' ]] || fail "write followed a symlink parent"
 grep -q 'try-restart opencode-serve.service' "$root/deploy/lib/local-agents.sh" || fail "a changed unit must try-restart a running serve"
 grep -q 'lifedash_opencode_ufw_ensure' "$root/deploy/lib/local-agents.sh" || fail "ensure must open 4096 when UFW is active"
 lifedash_opencode_cidr_wildcard '0.0.0.0/0' || fail "0.0.0.0/0 is a wildcard"

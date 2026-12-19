@@ -10,7 +10,9 @@ namespace Dashboard\Agents;
  */
 final class OpenCodeConfigSync
 {
-    public const PATH = Command::OPENCODE_CONFIG;
+    public const DEFAULT_PATH = Command::OPENCODE_CONFIG;
+
+    public const PATH = self::DEFAULT_PATH;
 
     /** @var list<string> */
     public const PLUGINS = ['opencode-auto-model', 'opencode-auto-router'];
@@ -254,9 +256,22 @@ final class OpenCodeConfigSync
         return false;
     }
 
+    // A symlink on the file or any parent would let rename() leave this directory.
     private static function linked(string $path): bool
     {
-        return is_link($path) || is_link(dirname($path));
+        $current = $path;
+        while ($current !== '' && $current !== '.' && $current !== '/') {
+            if (is_link($current)) {
+                return true;
+            }
+            $parent = dirname($current);
+            if ($parent === $current) {
+                break;
+            }
+            $current = $parent;
+        }
+
+        return false;
     }
 
     private static function writable(string $path): bool

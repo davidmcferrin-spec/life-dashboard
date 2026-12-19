@@ -12,6 +12,7 @@ use Dashboard\Agents\Command;
 use Dashboard\Agents\FleetStatus;
 use Dashboard\Agents\LocalAgents;
 use Dashboard\Agents\MemoryAgentLedger;
+use Dashboard\Agents\OpenCodeConfigSync;
 use Dashboard\Agents\OpenCodeJobs;
 use Dashboard\Agents\OpenCodeOutput;
 use Dashboard\Agents\OpenCodeSettings;
@@ -206,6 +207,18 @@ final class AgentFleetTest extends TestCase
         $root = dirname(__DIR__, 2);
         $unit = (string) file_get_contents($root . '/deploy/systemd/opencode-serve.service');
         self::assertStringContainsString("ProtectSystem=strict\n", $unit);
+        self::assertStringContainsString(
+            "Environment=OPENCODE_CONFIG=/etc/lifedash/opencode/opencode.json\n",
+            $unit
+        );
+        self::assertStringNotContainsString(
+            "Environment=OPENCODE_CONFIG=/etc/lifedash/opencode.json\n",
+            $unit
+        );
+        self::assertStringNotContainsString('ReadWritePaths=/etc/lifedash', $unit);
+        self::assertSame('/etc/lifedash/opencode/opencode.json', Command::OPENCODE_CONFIG);
+        self::assertSame(Command::OPENCODE_CONFIG, OpenCodeConfigSync::DEFAULT_PATH);
+        self::assertSame('/etc/lifedash/opencode-review', Command::REVIEW_CONFIG);
         self::assertStringContainsString("ProtectHome=yes\n", $unit);
         self::assertStringContainsString(
             'ReadWritePaths=/var/lib/lifedash/opencode -/srv/dev -/var/lib/lifedash/repos',

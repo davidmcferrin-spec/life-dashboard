@@ -6,6 +6,19 @@ from lifedash.agent_tools import AGENT_TOOLS, resolve_agent
 from lifedash.mcp_server import TOOLS, resolve
 
 
+def test_opencode_settings_name_the_dedicated_config():
+    get_tool = next(row for row in AGENT_TOOLS if row["name"] == "opencode_get_settings")
+    save_tool = next(row for row in AGENT_TOOLS if row["name"] == "opencode_save_settings")
+    dedicated = "/etc/lifedash/opencode/opencode.json"
+    legacy = "/etc/lifedash/opencode.json"
+    for tool in (get_tool, save_tool):
+        text = tool["description"]
+        assert dedicated in text
+        assert legacy not in text
+    assert "/etc/lifedash/opencode-review" in get_tool["description"]
+    assert "not written" in get_tool["description"]
+
+
 def test_agents_status_describes_the_lan_ui():
     tool = next(row for row in AGENT_TOOLS if row["name"] == "agents_status")
     text = tool["description"]

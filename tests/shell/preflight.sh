@@ -77,6 +77,8 @@ if grep -q '4096' "$root/deploy/cloudflared/config.yml.template" "$root/deploy/b
 fi
 grep -q 'User=lifedash' "$unit" || fail "serve unit must run as lifedash"
 grep -q 'EnvironmentFile=/etc/lifedash/opencode-serve.env' "$unit" || fail "serve unit must require the password file"
+grep -q '^Environment=OPENCODE_CONFIG=/etc/lifedash/opencode/opencode.json$' "$unit" || fail "serve unit must read the dedicated config"
+grep -q 'test ! -L /etc/lifedash/opencode' "$unit" || fail "serve unit must refuse a symlink config directory"
 # shellcheck disable=SC2016 # the dollar is the unit line, not a shell expansion
 grep -F -q 'ExecStartPre=/bin/sh -c '"'"'test -n "${OPENCODE_SERVER_PASSWORD:-}"'"'"'' "$unit" || fail "serve unit must refuse an empty password"
 if grep -q -i -E 'cloudflare|opentunnel' "$unit" "$cfg"; then
@@ -102,8 +104,9 @@ rm -f "$tmp/missing.env"
 lifedash_opencode_serve_password_ready "$tmp/missing.env" && fail "a missing env file is not ready"
 
 install_root=$tmp/root
-mkdir -p "$install_root/etc/lifedash"
+mkdir -p "$install_root/etc/lifedash/opencode"
 printf 'interactive-config-sentinel\n' > "$install_root/etc/lifedash/opencode.json"
+printf 'dedicated-config-sentinel\n' > "$install_root/etc/lifedash/opencode/opencode.json"
 printf 'OPENCODE_SERVER_PASSWORD=kept-secret\n' > "$install_root/etc/lifedash/opencode-serve.env"
 marker=$tmp/systemctl-called
 mkdir -p "$tmp/bin"
@@ -119,6 +122,7 @@ printf 'drift\n' > "$install_root/etc/lifedash/opencode-review/opencode.json"
 SYSTEMCTL_MARK=$marker PATH="$tmp/bin:$PATH" lifedash_opencode_review_install "$root" "$install_root"
 [[ ! -e $marker ]] || fail "a prefixed install must not call systemctl"
 [[ $(cat "$install_root/etc/lifedash/opencode.json") == interactive-config-sentinel ]] || fail "interactive opencode.json was overwritten"
+[[ $(cat "$install_root/etc/lifedash/opencode/opencode.json") == dedicated-config-sentinel ]] || fail "dedicated opencode.json was overwritten"
 grep -q 'kept-secret' "$install_root/etc/lifedash/opencode-serve.env" || fail "password file was overwritten"
 cmp -s "$cfg" "$install_root/etc/lifedash/opencode-review/opencode.json" || fail "review config was not restored"
 cmp -s "$root/deploy/opencode-review/agents/pr-reviewer.md" \

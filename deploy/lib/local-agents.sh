@@ -171,9 +171,25 @@ sys.stdout.write("\n")
 PY
 }
 
+# A symlink would let the rename land outside the dedicated directory.
+lifedash_opencode_refuse_symlink() {
+    local path=$1
+    if [[ -L $path ]]; then
+        echo "opencode: refusing symlink $path" >&2
+        return 1
+    fi
+}
+
 # Write a new file as-is. An existing file is merged so other providers stay.
 lifedash_opencode_write() {
-    local dest=$1 tmp
+    local dest=$1 tmp parent
+    parent=$(dirname "$dest")
+    lifedash_opencode_refuse_symlink "$dest" || return 1
+    lifedash_opencode_refuse_symlink "$parent" || return 1
+    if [[ -e $dest && ! -f $dest ]]; then
+        echo "opencode: $dest is not a regular file" >&2
+        return 1
+    fi
     if [[ ! -e $dest ]]; then
         lifedash_opencode_config > "$dest"
         chmod 0640 "$dest"
@@ -192,6 +208,75 @@ lifedash_opencode_write() {
     fi
     mv "$tmp" "$dest"
     chmod 0640 "$dest"
+}
+
+# Interactive config directory. PHP-FPM and opencode-serve both run as lifedash,
+# so this directory is lifedash:lifedash. /etc/lifedash stays root-owned.
+# A regular legacy file is copied once and an existing dest is never replaced by that copy.
+# opencode-review is not touched.
+lifedash_opencode_config_place() {
+    local prefix=${1:-}
+    local etc="${prefix}/etc/lifedash"
+    local dir="${etc}/opencode"
+    local legacy="${etc}/opencode.json"
+    local dest="${dir}/opencode.json"
+    local live=0
+    [[ -z $prefix ]] && live=1
+
+    lifedash_opencode_refuse_symlink "$etc" || return 1
+    lifedash_opencode_refuse_symlink "$dir" || return 1
+    lifedash_opencode_refuse_symlink "$legacy" || return 1
+    lifedash_opencode_refuse_symlink "$dest" || return 1
+    if [[ -e $etc && ! -d $etc ]]; then
+        echo "opencode: $etc is not a directory" >&2
+        return 1
+    fi
+    if [[ ! -d $etc ]]; then
+        install -d -m 0755 "$etc"
+    fi
+    if [[ -e $dir && ! -d $dir ]]; then
+        echo "opencode: $dir is not a directory" >&2
+        return 1
+    fi
+    install -d -m 2750 "$dir"
+    # install -d does not leave an existing directory at 2750 until chmod.
+    chmod 2750 "$dir"
+    if [[ $live -eq 1 ]]; then
+        chown lifedash:lifedash "$dir"
+    fi
+    if [[ -e $dest ]]; then
+        if [[ ! -f $dest ]]; then
+            echo "opencode: $dest is not a regular file" >&2
+            return 1
+        fi
+        return 0
+    fi
+    if [[ -f $legacy ]]; then
+        cp -- "$legacy" "$dest"
+        chmod 0640 "$dest"
+        if [[ $live -eq 1 ]]; then
+            chown lifedash:lifedash "$dest"
+        fi
+    fi
+}
+
+# Place the directory, merge the managed provider block, and keep mode 0640.
+# A prefixed install skips chown so shell tests can run without root.
+lifedash_opencode_config_install() {
+    local prefix=${1:-}
+    local dir dest live=0
+    [[ -z $prefix ]] && live=1
+    lifedash_opencode_config_place "$prefix" || return 1
+    dir="${prefix}/etc/lifedash/opencode"
+    dest="${dir}/opencode.json"
+    lifedash_opencode_write "$dest" || return 1
+    lifedash_opencode_refuse_symlink "$dest" || return 1
+    lifedash_opencode_refuse_symlink "$dir" || return 1
+    chmod 0640 "$dest"
+    chmod 2750 "$dir"
+    if [[ $live -eq 1 ]]; then
+        chown lifedash:lifedash "$dir" "$dest"
+    fi
 }
 
 # OpenClaw talks to Ollama's native API, not the OpenAI-compatible /v1 URL.
@@ -427,9 +512,10 @@ lifedash_opencode_serve_password_ready() {
 }
 
 # Install the read-only reviewer beside the interactive OpenCode config.
-# Does not write /etc/lifedash/opencode.json (deploy rewrites that file) and
-# does not write opencode-serve.env. The unit is reloaded and left stopped, so
-# a missing password cannot fail deploy. Pass a prefix as the second argument
+# Does not write /etc/lifedash/opencode/opencode.json (deploy rewrites that file)
+# or the legacy /etc/lifedash/opencode.json, and does not write opencode-serve.env.
+# The unit is reloaded and left stopped, so a missing password cannot fail deploy.
+# Pass a prefix as the second argument
 # to install under a temp root without systemctl (shell tests).
 # OPENCODE_SERVE_FORCE_REFRESH=1 still reloads a prefixed install, so a test
 # can run the copy-then-ensure order without root.
@@ -519,17 +605,16 @@ lifedash_local_agents_ensure() {
     install -d -o lifedash -g lifedash -m 0750 "$hermes_home"
     install -d -o lifedash -g lifedash -m 0755 "$opencode_home"
     install -d -o lifedash -g lifedash -m 0750 "$openclaw_home"
+    # 0755 and root-owned. Group and other can traverse, not create files.
     install -d -m 0755 /etc/lifedash
+    lifedash_opencode_config_install ""
     if ! key=$(lifedash_hermes_existing_key "$envfile"); then
         key=$(openssl rand -hex 32)
     fi
     lifedash_hermes_config > "$hermes_home/config.yaml"
     lifedash_hermes_env "$key" > "$envfile"
-    lifedash_opencode_write /etc/lifedash/opencode.json
     chmod 0640 "$hermes_home/config.yaml"
     chmod 0600 "$envfile"
-    chmod 0640 /etc/lifedash/opencode.json
-    chown root:lifedash /etc/lifedash/opencode.json
     chown lifedash:lifedash "$hermes_home/config.yaml" "$envfile"
     unset key
 

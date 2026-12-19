@@ -317,6 +317,7 @@ final class FilesystemTest extends TestCase
             '/srv/lifedash/app',
             '/run/lifedash/state',
             '/etc/lifedash/opencode.json',
+            '/etc/lifedash/opencode/opencode.json',
             '/',
         ] as $path) {
             $this->rejects(static fn () => FilesystemSettings::normalizeRoots([

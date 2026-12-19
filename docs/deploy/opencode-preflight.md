@@ -4,13 +4,14 @@
 
 | Installed path | Source | Notes |
 | --- | --- | --- |
-| `/etc/lifedash/opencode-review/` | `deploy/opencode-review/` | Reviewer config. Mode 0750, files 0640, `root:lifedash`. |
+| `/etc/lifedash/opencode/` | created, then merged | Interactive config directory. `lifedash:lifedash`, mode 2750. File `opencode.json` is mode 0640. `/etc/lifedash` stays root-owned and is not writable by the pool. |
+| `/etc/lifedash/opencode-review/` | `deploy/opencode-review/` | Reviewer config. Mode 0750, files 0640, `root:lifedash`. Not written by the settings sync. |
 | `/usr/local/bin/lifedash-preflight` | `deploy/bin/lifedash-preflight` | Executable. |
 | `/var/lib/lifedash/preflight` | created | State directory, `lifedash:lifedash`, mode 0750. |
 | `/etc/systemd/system/opencode-serve.service` | `deploy/systemd/opencode-serve.service` | Installed and daemon-reloaded. Not enabled or started. |
 | `/etc/lifedash/opencode-serve.env.example` | `deploy/opencode-review/opencode-serve.env.example` | Template only. |
 
-`/etc/lifedash/opencode.json` is the interactive CLI config. Deploy rewrites it from `lifedash_opencode_config` and the reviewer install does not touch it. The reviewer is a separate directory so a repo cannot redefine it: preflight sets `OPENCODE_CONFIG_DIR=/etc/lifedash/opencode-review` and `OPENCODE_DISABLE_PROJECT_CONFIG=1`.
+`/etc/lifedash/opencode/opencode.json` is the interactive CLI config. PHP-FPM for this app runs as `lifedash` (the pool in `deploy/php/lifedash-pool.conf`), and `opencode-serve.service` runs as the same user, so the directory is `lifedash:lifedash` mode 2750. That lets the pool create a temporary file and `rename` it into place. `www-data` is not given write access, and `/etc/lifedash` itself stays mode 0755 and root-owned. A regular file at the previous path `/etc/lifedash/opencode.json` is copied once, and only when the new file is absent. Deploy then merges `lifedash_opencode_config` into the new file. Symlinks on `/etc/lifedash`, the dedicated directory, the legacy file, and the destination are refused. The reviewer install does not touch either file. The reviewer is a separate directory so a repo cannot redefine it: preflight sets `OPENCODE_CONFIG_DIR=/etc/lifedash/opencode-review` and `OPENCODE_DISABLE_PROJECT_CONFIG=1`. That directory stays `root:lifedash`.
 
 ## Serve unit
 
@@ -20,7 +21,7 @@
 sudo systemctl enable --now opencode-serve
 ```
 
-On the LAN, open `http://<lan-host>:4096` and sign in with basic auth. This machine still reaches it at `http://127.0.0.1:4096`. `deploy/provision.sh` allows TCP 4096 from the detected LAN CIDR and any `--allow-cidr`, the same sources as ports 22, 80, and 443. `0.0.0.0/0` and `::/0` are refused for that port. A later deploy adds the same allow when UFW is already active and a non-wildcard LAN CIDR is known, and it restarts `opencode-serve` when the service is running and the unit changed, including when that file was already copied earlier in the same deploy. If UFW is active and no safe CIDR can be found, deploy prints a warning and does not open the port. Do not publish the port with cloudflared or OpenTunnel. Ollama stays on `127.0.0.1:11434`. The interactive config at `/etc/lifedash/opencode.json` keeps `server.hostname` on `127.0.0.1`; the unit's `--hostname` is what opens the LAN listener. The dashboard port is 4096. Settings refuses any other value.
+On the LAN, open `http://<lan-host>:4096` and sign in with basic auth. This machine still reaches it at `http://127.0.0.1:4096`. `deploy/provision.sh` allows TCP 4096 from the detected LAN CIDR and any `--allow-cidr`, the same sources as ports 22, 80, and 443. `0.0.0.0/0` and `::/0` are refused for that port. A later deploy adds the same allow when UFW is already active and a non-wildcard LAN CIDR is known, and it restarts `opencode-serve` when the service is running and the unit changed, including when that file was already copied earlier in the same deploy. If UFW is active and no safe CIDR can be found, deploy prints a warning and does not open the port. Do not publish the port with cloudflared or OpenTunnel. Ollama stays on `127.0.0.1:11434`. The interactive config at `/etc/lifedash/opencode/opencode.json` keeps `server.hostname` on `127.0.0.1`; the unit's `--hostname` is what opens the LAN listener. The dashboard port is 4096. Settings refuses any other value.
 
 The unit's `EnvironmentFile=` is required, so a start without that file fails closed. `ExecStartPre` also refuses a file whose `OPENCODE_SERVER_PASSWORD` is empty. Deploy never starts the unit, which is why a missing file does not fail deploy.
 
