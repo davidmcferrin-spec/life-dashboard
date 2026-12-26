@@ -53,6 +53,8 @@ final class Scope
 
     public const HEALTH_ENTITIES = ['health_point', 'health_workout', 'meal_log', 'blood_pressure', 'medication', 'medication_dose', 'appointment'];
 
+    public const FITNESS_ENTITIES = ['fitness_profile', 'fitness_program', 'fitness_day', 'fitness_benchmark', 'fitness_flag', 'fitness_workout'];
+
     public const BRIEF_ENTITIES = ['brief'];
 
     public const HANDOFF_ENTITIES = ['handoff'];
@@ -82,8 +84,9 @@ final class Scope
      * Strava is not implied by read, write, "*", or a full core token.
      * health:read still is. health:write is not, including ingest.
      * An explicit health:write still includes health:read.
+     * fitness:read follows health:read. fitness:write is explicit.
      */
-    public const GUARDED = ['health', 'strava'];
+    public const GUARDED = ['health', 'strava', 'fitness'];
 
     /** Privileged scopes. Present only when an admin put them on the token. */
     public const EXPLICIT = ['system:read', 'system:deploy'];
@@ -106,6 +109,7 @@ final class Scope
         'spotify',
         'digest',
         'health_point', 'health_workout', 'meal_log', 'blood_pressure', 'medication', 'medication_dose', 'appointment',
+        'fitness_profile', 'fitness_program', 'fitness_day', 'fitness_benchmark', 'fitness_flag', 'fitness_workout',
         'strava',
         'brief',
         'handoff',
@@ -151,13 +155,14 @@ final class Scope
                     $out[] = $area . ':' . $scope;
                 }
                 $out[] = 'health:read';
+                $out[] = 'fitness:read';
                 continue;
             }
             if (in_array($scope, self::EXPLICIT, true)) {
                 $out[] = $scope;
                 continue;
             }
-            if ($scope === 'health:read' || $scope === self::BULK || self::isHomelab($scope) || self::isGuarded($scope) || self::isPrivileged($scope)) {
+            if ($scope === 'health:read' || $scope === 'fitness:read' || $scope === self::BULK || self::isHomelab($scope) || self::isGuarded($scope) || self::isPrivileged($scope)) {
                 $out[] = $scope;
                 continue;
             }
@@ -197,7 +202,7 @@ final class Scope
         if (preg_match('/^([a-z]+):(read|write)$/', $scope, $m) !== 1) {
             return false;
         }
-        if ($m[1] === 'health') {
+        if ($m[1] === 'health' || $m[1] === 'fitness') {
             return $m[2] === 'write';
         }
 
@@ -362,6 +367,9 @@ final class Scope
         }
         if (self::allows($granted, 'health:read')) {
             $allow = array_merge($allow, self::HEALTH_ENTITIES);
+        }
+        if (self::allows($granted, 'fitness:read')) {
+            $allow = array_merge($allow, self::FITNESS_ENTITIES);
         }
         if (self::allows($granted, 'strava:read')) {
             $allow[] = 'strava';

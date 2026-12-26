@@ -47,6 +47,7 @@ from .assist_tools import ASSIST_TOOLS, resolve_assist
 from .fs_tools import FS_TOOLS, resolve_fs
 from .repo_tools import REPO_TOOLS, resolve_repo
 from .spotify_tools import SPOTIFY_TOOLS, resolve_spotify
+from .fitness_tools import FITNESS_TOOLS, resolve_fitness
 
 LOG = logging.getLogger("lifedash.mcp")
 PROTOCOL = "2025-03-26"
@@ -2993,6 +2994,7 @@ TOOLS.extend(STOCK_SHEET_TOOLS)
 TOOLS.extend(HOST_TOOLS)
 TOOLS.extend(WAKEHUB_TOOLS)
 TOOLS.extend(HOMELAB_TOOLS)
+TOOLS.extend(FITNESS_TOOLS)
 TOOLS.extend([
     {
         "name": "list_digest_items",
@@ -4198,6 +4200,9 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     mapped = resolve_homelab(name, args)
     if mapped is not None:
         return mapped
+    mapped = resolve_fitness(name, args)
+    if mapped is not None:
+        return mapped
     if name == "list_digest_items":
         query = {}
         if args.get("product"):
@@ -4287,8 +4292,8 @@ OAUTH_AREAS = (
 )
 # Homelab scopes are explicit. read, write, and * do not grant them.
 HOMELAB_AREAS = ("sonarr", "radarr", "prowlarr", "qbittorrent", "unraid", "jellyfin", "plex")
-# health:write and Strava are explicit. read, write, and * still grant health:read.
-GUARDED_AREAS = ("health", "strava")
+# health:write, fitness:write, and Strava are explicit. read, write, and * still grant health:read and fitness:read.
+GUARDED_AREAS = ("health", "strava", "fitness")
 
 
 class RpcReply(dict[str, Any]):

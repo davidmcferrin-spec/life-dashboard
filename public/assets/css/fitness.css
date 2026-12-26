@@ -1,0 +1,7 @@
+.fitness-grid { display: grid; gap: 6px; grid-template-columns: repeat(6, 1.5rem); margin-top: var(--sp-3); }
+.fitness-square { width: 1.5rem; height: 1.5rem; border-radius: 4px; border: 1px solid var(--text-secondary); background: var(--surface-raised); }
+.fitness-square.is-green { background: var(--ok); border-color: var(--ok); }
+.fitness-square.is-yellow { background: var(--warn); border-color: var(--warn); }
+.fitness-week { margin-top: var(--sp-3); }
+.fitness-change { color: var(--text-secondary); font-size: 13px; }
+#fitness-error-dialog.hidden { display: none; }

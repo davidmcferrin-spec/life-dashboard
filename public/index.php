@@ -239,6 +239,11 @@ $router->get('/health', function () use ($auth): void {
     require VIEWS_DIR . '/health.php';
 });
 
+$router->get('/fitness', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/fitness.php';
+});
+
 $router->get('/brief', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/brief.php';

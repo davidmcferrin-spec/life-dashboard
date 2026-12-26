@@ -12,6 +12,7 @@ use Dashboard\Findings\FindingService;
 use Dashboard\Digest\DigestService;
 use Dashboard\Graph\GraphService;
 use Dashboard\Handoff\HandoffService;
+use Dashboard\Fitness\FitnessService;
 use Dashboard\Health\HealthLogService;
 use Dashboard\Health\HealthService;
 use Dashboard\Auth\ApiTokenService;
@@ -70,6 +71,7 @@ final class Services
     public readonly DigestService $digest;
     public readonly HealthService $health;
     public readonly HealthLogService $healthLog;
+    public readonly FitnessService $fitness;
     public readonly GraphService $graph;
     public readonly MorningBriefService $briefs;
     public readonly HandoffService $handoffs;
@@ -109,6 +111,7 @@ final class Services
         $this->digest = new DigestService($db);
         $this->health = new HealthService($db, $clock);
         $this->healthLog = new HealthLogService($db, $clock, $this->habits);
+        $this->fitness = new FitnessService($db, $clock);
         $this->graph = new GraphService($db);
         $this->sheets = StockSheetSync::make($db, $clock);
         $this->briefs = new MorningBriefService($db, $clock, $this->bills, $this->digest, $this->health, $this->sheets);

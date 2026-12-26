@@ -162,6 +162,12 @@ final class WidgetTypeRegistry
                 'size' => ['w' => 3, 'h' => 4], 'min' => ['w' => 2, 'h' => 3],
                 'fields' => [],
             ],
+            'fitness' => [
+                'label' => 'Fitness', 'category' => 'life', 'singleton' => true,
+                'description' => 'Today\'s session and the current challenge grid row.',
+                'size' => ['w' => 4, 'h' => 3], 'min' => ['w' => 3, 'h' => 3],
+                'fields' => [],
+            ],
             'health' => [
                 'label' => 'Health', 'category' => 'life', 'singleton' => true,
                 'description' => 'Steps, sleep stages, resting heart rate, weight, and recent Strava activities.',
@@ -393,6 +399,7 @@ final class WidgetTypeRegistry
             'gauge' => 'gauge',
             'table' => 'square-pen',
             'life' => 'cloud-sun',
+            'fitness' => 'activity',
             'health' => 'activity',
             'vitals' => 'heart-pulse',
             'agenda' => 'calendar-days',

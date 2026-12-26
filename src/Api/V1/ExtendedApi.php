@@ -1033,6 +1033,7 @@ final class ExtendedApi
         (new HandoffApi($this->runner, $this->svc))->register($r);
         (new ProjectApi($this->runner, $this->svc))->register($r);
         (new BoardApi($this->runner, $this->svc))->register($r);
+        (new FitnessApi($this->runner, $this->svc))->register($r);
     }
 
     private function registerWakeHub(Router $r): void
