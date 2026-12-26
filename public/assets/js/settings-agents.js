@@ -21,6 +21,14 @@ const AgentScopes = (function () {
         return hasCore(list, 'write', core) || hasCore(list, 'read', core);
     }
 
+    function fitnessReadGranted(scopes, core) {
+        const list = listOf(scopes);
+        if (list.indexOf('fitness:read') !== -1 || list.indexOf('*') !== -1 || list.indexOf('fitness:write') !== -1) {
+            return true;
+        }
+        return hasCore(list, 'write', core) || hasCore(list, 'read', core);
+    }
+
     function isPresetNoise(scope, ignored) {
         if (scope === 'system:read' || scope === 'system:deploy' || scope === 'spotify:playback' || scope === 'pages:bulk') {
             return true;
@@ -73,6 +81,14 @@ const AgentScopes = (function () {
 
     function healthWriteBox(form) {
         return form.querySelector('input[name="guarded_scope"][value="health:write"]');
+    }
+
+    function fitnessReadBox(form) {
+        return form.querySelector('input[name="guarded_scope"][value="fitness:read"]');
+    }
+
+    function fitnessWriteBox(form) {
+        return form.querySelector('input[name="guarded_scope"][value="fitness:write"]');
     }
 
     function broadPreset(form) {
@@ -140,9 +156,63 @@ const AgentScopes = (function () {
         }
     }
 
+    function reflectFitnessRead(form) {
+        if (!form) return;
+        const box = fitnessReadBox(form);
+        if (!box) return;
+        const write = fitnessWriteBox(form);
+        if (broadPreset(form) || (write && write.checked)) {
+            box.checked = true;
+            box.disabled = true;
+            return;
+        }
+        box.disabled = false;
+        box.checked = box.dataset.explicit === '1';
+    }
+
+    function restoreFitnessRead(form, scopes, core) {
+        if (!form) return;
+        const box = fitnessReadBox(form);
+        if (!box) return;
+        const list = listOf(scopes);
+        const without = list.filter((scope) => scope !== 'fitness:read');
+        box.dataset.explicit = list.indexOf('fitness:read') !== -1 && !fitnessReadGranted(without, core) ? '1' : '0';
+        reflectFitnessRead(form);
+        if (!box.checked && fitnessReadGranted(list, core)) {
+            box.checked = true;
+            box.disabled = true;
+        }
+    }
+
+    function bindFitnessRead(form) {
+        if (!form) return;
+        const box = fitnessReadBox(form);
+        if (box && box.dataset.fitnessBound !== '1') {
+            box.dataset.fitnessBound = '1';
+            box.addEventListener('change', () => {
+                if (!box.disabled) box.dataset.explicit = box.checked ? '1' : '0';
+            });
+        }
+        form.querySelectorAll('[data-access]').forEach((access) => {
+            if (access.dataset.fitnessPresetBound === '1') return;
+            access.dataset.fitnessPresetBound = '1';
+            access.addEventListener('change', () => reflectFitnessRead(form));
+        });
+        const select = form.elements && form.elements.access;
+        if (select && select.addEventListener && select.dataset.fitnessPresetBound !== '1') {
+            select.dataset.fitnessPresetBound = '1';
+            select.addEventListener('change', () => reflectFitnessRead(form));
+        }
+        const write = fitnessWriteBox(form);
+        if (write && write.dataset.fitnessWriteBound !== '1') {
+            write.dataset.fitnessWriteBound = '1';
+            write.addEventListener('change', () => reflectFitnessRead(form));
+        }
+    }
+
     function appendGuarded(form, scopes) {
         form.querySelectorAll('input[name="homelab_scope"]:checked, input[name="guarded_scope"]:checked, input[name="privileged_scope"]:checked').forEach((box) => {
-            if (box.value === 'health:read' && box.disabled) return;
+            if ((box.value === 'health:read' || box.value === 'fitness:read') && box.disabled) return;
             scopes.push(box.value);
         });
     }
@@ -168,10 +238,14 @@ const AgentScopes = (function () {
     return {
         CORE: CORE,
         healthReadGranted: healthReadGranted,
+        fitnessReadGranted: fitnessReadGranted,
         checksFor: checksFor,
         reflectHealthRead: reflectHealthRead,
         restoreHealthRead: restoreHealthRead,
         bindHealthRead: bindHealthRead,
+        reflectFitnessRead: reflectFitnessRead,
+        restoreFitnessRead: restoreFitnessRead,
+        bindFitnessRead: bindFitnessRead,
         appendGuarded: appendGuarded,
         scopesFromEdit: scopesFromEdit,
     };
@@ -828,6 +902,7 @@ if (typeof document !== 'undefined') {
             const createdHealth = form.querySelector('input[name="guarded_scope"][value="health:read"]');
             if (createdHealth) createdHealth.dataset.explicit = '0';
             AgentScopes.reflectHealthRead(form);
+            AgentScopes.reflectFitnessRead(form);
             openTokenModal(token);
             await load();
         } catch (err) {
@@ -917,11 +992,13 @@ if (typeof document !== 'undefined') {
             box.checked = set.has(box.value);
         });
         AgentScopes.restoreHealthRead(form, scopes, coreAreas);
+        AgentScopes.restoreFitnessRead(form, scopes, coreAreas);
     }
 
     if (editModal) {
         bindExclusive(editModal);
         AgentScopes.bindHealthRead(document.getElementById('agent-edit'));
+        AgentScopes.bindFitnessRead(document.getElementById('agent-edit'));
         editModal.addEventListener('click', (e) => {
             if (e.target.closest('[data-close]')) closeModal(editModal);
         });
@@ -1033,6 +1110,7 @@ if (typeof document !== 'undefined') {
     if (oauthModal) {
         bindExclusive(oauthModal);
         AgentScopes.bindHealthRead(document.getElementById('oauth-edit'));
+        AgentScopes.bindFitnessRead(document.getElementById('oauth-edit'));
         oauthModal.querySelectorAll('[data-access], input[name="spotify_playback"], input[name="system_read"], input[name="system_deploy"], input[name="pages_bulk"], input[name="homelab_scope"], input[name="guarded_scope"], input[name="privileged_scope"]').forEach((box) => {
             box.addEventListener('change', () => {
                 document.getElementById('oauth-edit').dataset.touched = '1';
@@ -1068,6 +1146,8 @@ if (typeof document !== 'undefined') {
     const createForm = document.getElementById('agent-create');
     AgentScopes.bindHealthRead(createForm);
     AgentScopes.reflectHealthRead(createForm);
+    AgentScopes.bindFitnessRead(createForm);
+    AgentScopes.reflectFitnessRead(createForm);
 
     document.getElementById('agent-copy-prompt').addEventListener('click', async () => {
         await navigator.clipboard.writeText(document.getElementById('agent-prompt').value);

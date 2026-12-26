@@ -69,7 +69,7 @@ final class SettingsRailTest extends TestCase
         self::assertStringContainsString('name="access"', $agents);
         self::assertStringContainsString('>Read and write</option>', $agents);
         self::assertStringContainsString(
-            'health:read is included in Read and write and Read only. health:write, strava:read, and strava:write are granted explicitly.',
+            'health:read is included in Read and write and Read only. fitness:read is included the same way. health:write, fitness:write, strava:read, and strava:write are granted explicitly.',
             $agents
         );
         self::assertStringNotContainsString(

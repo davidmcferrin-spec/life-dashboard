@@ -1537,6 +1537,33 @@
         return `<div><span class="ld-sub">${esc(label)}</span><strong>${esc(value)}</strong></div>`;
     }
 
+    function fitness(ctx) {
+        tools(ctx, '<a href="/fitness" class="nav-link">Fitness</a>');
+        const d = ctx.data || {};
+        const today = d.today || {};
+        const session = today.session || {};
+        const row = d.row || [];
+        if (!today.challenge_day && !session.session_text) {
+            ctx.body.innerHTML = emptyPanel(
+                'No cycle yet',
+                'Save a fitness profile with a Day 1 date.',
+                'Fitness',
+                '/fitness'
+            );
+            return;
+        }
+        let squares = '<div class="fitness-grid">';
+        row.forEach((cell) => {
+            const cls = cell.square === 'green' ? 'fitness-square is-green' : (cell.square === 'yellow' ? 'fitness-square is-yellow' : 'fitness-square');
+            squares += '<span class="' + cls + '"></span>';
+        });
+        squares += '</div>';
+        ctx.body.innerHTML = '<p class="ld-sub">Day ' + esc(String(today.challenge_day || '—'))
+            + ' · streak ' + esc(String(d.streak || 0)) + '</p>'
+            + '<p>' + esc(session.session_text || today.floor || '') + '</p>'
+            + squares;
+    }
+
     function health(ctx) {
         tools(ctx, '<a href="/health" class="nav-link">Health</a>');
         const d = ctx.data || {};
@@ -1594,6 +1621,6 @@
         }
     }
 
-        window.LD.renderers = { habits, mood, stat, chart, gauge, goal, table, streak, life, shopping, pantry, calls, spending, networth, baby_step: babyStep, debt_snowball: debtSnowball, food_week: foodWeek, budget_actual: budgetActual, sinking_funds: sinkingFunds, bills_due: billsDue, retirement, credit, money_summary: moneySummary, portfolio, pages, youtube: carousel, reddit: carousel, x: carousel, reddit_feed: redditFeed, spotify, digest, handoffs, briefs, trips, health, vitals, agenda, quick_actions: quickActions, custom };
+        window.LD.renderers = { habits, mood, stat, chart, gauge, goal, table, streak, life, shopping, pantry, calls, spending, networth, baby_step: babyStep, debt_snowball: debtSnowball, food_week: foodWeek, budget_actual: budgetActual, sinking_funds: sinkingFunds, bills_due: billsDue, retirement, credit, money_summary: moneySummary, portfolio, pages, youtube: carousel, reddit: carousel, x: carousel, reddit_feed: redditFeed, spotify, digest, handoffs, briefs, trips, health, fitness, vitals, agenda, quick_actions: quickActions, custom };
     window.LD.charts = { drawLineChart, drawBarChart, extent };
 })();

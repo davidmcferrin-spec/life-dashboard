@@ -68,6 +68,8 @@ function scopeForm(id) {
         ['homelab_scope', 'sonarr:write'],
         ['guarded_scope', 'health:read'],
         ['guarded_scope', 'health:write'],
+        ['guarded_scope', 'fitness:read'],
+        ['guarded_scope', 'fitness:write'],
         ['guarded_scope', 'strava:read'],
         ['guarded_scope', 'strava:write'],
         ['privileged_scope', 'agents:read'],
@@ -113,6 +115,12 @@ function selectBoxes(selector, boxes) {
     }
     if (selector === 'input[name="guarded_scope"][value="health:write"]') {
         return boxes.explicit.filter((box) => box.value === 'health:write');
+    }
+    if (selector === 'input[name="guarded_scope"][value="fitness:read"]') {
+        return boxes.explicit.filter((box) => box.value === 'fitness:read');
+    }
+    if (selector === 'input[name="guarded_scope"][value="fitness:write"]') {
+        return boxes.explicit.filter((box) => box.value === 'fitness:write');
     }
     if (selector.includes('[data-access]') && selector.includes('privileged_scope')) {
         return [

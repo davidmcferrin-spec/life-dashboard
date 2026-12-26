@@ -632,6 +632,13 @@ final class ApiRunner
             '/health/medications'   => 'medication',
             '/health/appointments'  => 'appointment',
             '/strava'               => 'strava',
+            '/fitness/program'      => 'fitness_program',
+            '/fitness/log'          => 'fitness_day',
+            '/fitness/days'         => 'fitness_day',
+            '/fitness/benchmarks'   => 'fitness_benchmark',
+            '/fitness/flags'        => 'fitness_flag',
+            '/fitness/workouts'     => 'fitness_workout',
+            '/fitness'              => 'fitness_profile',
             '/health'               => 'health_point',
             '/digests'              => 'news_digest',
             '/trips'                => 'trip',
@@ -743,7 +750,7 @@ final class ApiRunner
 
     public static function sectorFromPath(string $path): ?string
     {
-        foreach (['money', 'health', 'strava', 'home', 'mail', 'agents'] as $sector) {
+        foreach (['money', 'health', 'fitness', 'strava', 'home', 'mail', 'agents'] as $sector) {
             if (str_contains($path, '/api/v1/' . $sector)) {
                 return $sector;
             }

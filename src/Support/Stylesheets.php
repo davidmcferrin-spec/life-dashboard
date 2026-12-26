@@ -56,6 +56,7 @@ final class Stylesheets
             '/assets/css/host.css',
             '/assets/css/assist.css',
             '/assets/css/repos.css',
+            '/assets/css/fitness.css',
         ];
     }
 

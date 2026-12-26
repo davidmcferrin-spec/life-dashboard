@@ -90,6 +90,7 @@ if (!function_exists('settings_nav_groups')) {
             ['Homelab', '/homelab'],
             ['Pantry', '/pantry'],
             ['Health', '/health'],
+            ['Fitness', '/fitness'],
             ['Morning brief', '/brief'],
             ['Agents', '/agents'],
             ['Repos', '/repos'],
