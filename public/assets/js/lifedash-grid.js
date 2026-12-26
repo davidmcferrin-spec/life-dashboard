@@ -1866,6 +1866,16 @@
             case 'spotify_top_items':
                 refreshTypes(['spotify']);
                 break;
+            case 'fitness_profiles':
+            case 'fitness_cycles':
+            case 'fitness_program_days':
+            case 'fitness_program_changes':
+            case 'fitness_days':
+            case 'fitness_benchmarks':
+            case 'fitness_flags':
+            case 'fitness_workouts_seen':
+                refreshTypes(['fitness']);
+                break;
             default:
                 break;
         }

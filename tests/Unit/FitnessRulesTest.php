@@ -60,6 +60,28 @@ final class FitnessRulesTest extends TestCase
         self::assertNull($empty['fields']['sleep_hours']);
         self::assertNull($empty['fields']['hrv_ms']);
         self::assertArrayNotHasKey('sleep_hours', $empty['provenance']);
+
+        $kept = FitnessRules::prefill(
+            ['sleep_hours' => 7.5, 'hrv_ms' => 42.0, 'steps' => 8000.0, 'weight' => null, 'session_done' => 'yes'],
+            ['sleep_minutes' => 450, 'hrv_ms' => 42, 'resting_hr' => 58, 'steps' => 8000, 'weight_kg' => 80],
+            [['id' => 1]],
+            'lb',
+            ['sleep_hours' => 'health_daily.sleep_minutes', 'hrv_ms' => 'health_daily.hrv_ms', 'steps' => 'health_daily.steps', 'session_done' => 'health_workouts'],
+            ['notes']
+        );
+        self::assertSame('health_daily.sleep_minutes', $kept['provenance']['sleep_hours']);
+        self::assertSame('health_workouts', $kept['provenance']['session_done']);
+
+        $changed = FitnessRules::prefill(
+            ['sleep_hours' => 6.0, 'hrv_ms' => 42.0],
+            ['sleep_minutes' => 450, 'hrv_ms' => 42],
+            [],
+            'lb',
+            ['sleep_hours' => 'health_daily.sleep_minutes', 'hrv_ms' => 'health_daily.hrv_ms'],
+            ['sleep_hours']
+        );
+        self::assertSame('log', $changed['provenance']['sleep_hours']);
+        self::assertSame('health_daily.hrv_ms', $changed['provenance']['hrv_ms']);
     }
 
     public function testRecentTopicLooksAtSentFlagsInTheWindow(): void

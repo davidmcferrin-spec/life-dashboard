@@ -60,6 +60,7 @@ final class FitnessCycleTest extends PgsqlTestCase
         $again = $this->fitness->logDay($this->user, ['date' => '2026-12-08', 'notes' => 'same day']);
         self::assertSame('same day', $again['day']['notes']);
         self::assertSame(8.0, $again['day']['sleep_hours']);
+        self::assertSame('health_daily.sleep_minutes', $again['day']['provenance']['sleep_hours']);
 
         $today = $this->fitness->today($this->user);
         self::assertSame(1, $today['challenge_day']);
@@ -104,5 +105,86 @@ final class FitnessCycleTest extends PgsqlTestCase
         self::assertTrue($this->fitness->workoutSeen($this->user, 'w1')['seen']);
         $this->fitness->markWorkout($this->user, 'w1');
         self::assertTrue($this->fitness->workoutSeen($this->user, 'w1')['seen']);
+    }
+
+    public function testBlankTodayDoesNotBreakTheStreak(): void
+    {
+        $this->fitness->saveProfile($this->user, ['start_date' => '2026-12-07', 'safety_screen' => 'clear']);
+        $this->fitness->logDay($this->user, [
+            'date' => '2026-12-07',
+            'move' => 'yes',
+            'fuel' => 'yes',
+            'recover' => 'yes',
+        ]);
+        $grid = $this->fitness->grid($this->user);
+        self::assertSame(1, $grid['streak']);
+        self::assertFalse($grid['warning']);
+        self::assertFalse($grid['reset']);
+    }
+
+    public function testChangingStartDateMovesTheCurrentCycle(): void
+    {
+        $this->fitness->saveProfile($this->user, ['start_date' => '2026-12-08', 'safety_screen' => 'clear']);
+        $this->fitness->saveProfile($this->user, ['start_date' => '2026-12-06']);
+        $grid = $this->fitness->grid($this->user);
+        self::assertSame('2026-12-06', $grid['start_date']);
+        self::assertSame(3, $this->fitness->today($this->user)['challenge_day']);
+    }
+
+    public function testNewCycleRejectsAShortDayList(): void
+    {
+        $this->fitness->saveProfile($this->user, ['start_date' => '2026-12-01', 'safety_screen' => 'clear']);
+        $this->expectException(ValidationException::class);
+        $this->fitness->newCycle($this->user, [
+            'start_date' => '2026-12-08',
+            'days' => [['day' => 1, 'session_type' => 'walk', 'session_text' => 'Walk']],
+        ]);
+    }
+
+    public function testRangeErrorsAreValidationFailures(): void
+    {
+        $this->expectException(ValidationException::class);
+        $this->fitness->logDay($this->user, ['date' => '2026-12-08', 'readiness_1to5' => 9]);
+    }
+
+    public function testLongWorkoutIdsAreRejected(): void
+    {
+        $this->expectException(ValidationException::class);
+        $this->fitness->markWorkout($this->user, str_repeat('w', 81));
+    }
+
+    public function testEveningChicagoWorkoutStaysOnTheLocalDay(): void
+    {
+        $this->db->execute(
+            'INSERT INTO health_workouts (user_id, title, started_at, minutes, authority, provenance, dedupe_key, zone_offset_minutes)
+             VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?)',
+            [$this->user, 'Evening walk', '2026-12-09 01:00:00', 30, 'manual', '{}', 'walk-evening', -360]
+        );
+        $logged = $this->fitness->logDay($this->user, ['date' => '2026-12-08']);
+        self::assertSame('yes', $logged['day']['session_done']);
+        self::assertSame('health_workouts', $logged['day']['provenance']['session_done']);
+        self::assertCount(1, $logged['workouts']);
+
+        $next = $this->fitness->logDay($this->user, ['date' => '2026-12-09']);
+        self::assertNull($next['day']['session_done']);
+        self::assertCount(0, $next['workouts']);
+    }
+
+    public function testTrendsUseOneWeightPerDayAndScoreReadiness(): void
+    {
+        $this->fitness->saveProfile($this->user, [
+            'start_date' => '2026-12-08',
+            'units' => 'lb',
+            'safety_screen' => 'clear',
+        ]);
+        $this->db->execute(
+            'INSERT INTO health_daily (user_id, day, weight_kg, readiness_score) VALUES (?, ?, ?, ?), (?, ?, ?, ?)',
+            [$this->user, '2026-12-07', 70, 80, $this->user, '2026-12-08', 80, 60]
+        );
+        $this->fitness->logDay($this->user, ['date' => '2026-12-07', 'readiness_1to5' => 4]);
+        $this->fitness->logDay($this->user, ['date' => '2026-12-08', 'weight' => 160, 'readiness_1to5' => 2]);
+        $trends = $this->fitness->trends($this->user);
+        self::assertSame(157.15, $trends['weight']['avg_7']);
+        self::assertSame(70.0, $trends['readiness']['avg_7']);
     }
 }

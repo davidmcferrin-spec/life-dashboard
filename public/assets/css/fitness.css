@@ -4,4 +4,6 @@
 .fitness-square.is-yellow { background: var(--warn); border-color: var(--warn); }
 .fitness-week { margin-top: var(--sp-3); }
 .fitness-change { color: var(--text-secondary); font-size: 13px; }
+.fitness-day-pick { width: 100%; background: transparent; border: 0; text-align: left; cursor: pointer; }
+.fitness-provenance { margin-top: var(--sp-3); }
 #fitness-error-dialog.hidden { display: none; }

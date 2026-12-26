@@ -80,8 +80,23 @@ final class FitnessService
                 $this->now(),
             ]
         );
-        if ($next['start_date'] !== null && $this->currentCycle($userId) === null) {
-            $this->newCycle($userId, ['start_date' => $next['start_date'], 'generate' => true]);
+        if ($next['start_date'] !== null) {
+            $cycle = $this->currentCycle($userId);
+            if ($cycle === null) {
+                $this->newCycle($userId, ['start_date' => $next['start_date']]);
+            } elseif ((string) $cycle['start_date'] !== $next['start_date']) {
+                $taken = $this->db->fetchOne(
+                    'SELECT id FROM fitness_cycles WHERE user_id = ? AND start_date = ? AND id <> ?',
+                    [$userId, $next['start_date'], (int) $cycle['id']]
+                );
+                if ($taken !== null) {
+                    throw ValidationException::withFields(['start_date' => 'A cycle already starts on that date.']);
+                }
+                $this->db->execute(
+                    'UPDATE fitness_cycles SET start_date = ? WHERE id = ? AND user_id = ?',
+                    [$next['start_date'], (int) $cycle['id'], $userId]
+                );
+            }
         }
 
         return $this->profile($userId);
@@ -208,8 +223,10 @@ final class FitnessService
                 [$userId, $start]
             );
             $days = $body['days'] ?? null;
-            if (!is_array($days) || count($days) !== 30) {
+            if ($days === null) {
                 $days = FitnessPlan::days($profile);
+            } elseif (!is_array($days) || count($days) !== 30) {
+                throw ValidationException::withFields(['days' => 'Send all 30 days.']);
             }
             foreach ($days as $row) {
                 if (!is_array($row)) {
@@ -234,24 +251,38 @@ final class FitnessService
     public function logDay(int $userId, array $body): array
     {
         $day = $this->day((string) ($body['date'] ?? $body['day'] ?? $this->clock->today()));
-        $existing = $this->db->fetchOne('SELECT * FROM fitness_days WHERE user_id = ? AND day = ?', [$userId, $day]);
-        $base = $existing === null ? $this->emptyLog($day) : $this->logRow($existing);
-        foreach ($body as $key => $value) {
-            if (array_key_exists($key, $base) && $key !== 'provenance' && $key !== 'square') {
-                $base[$key] = $value;
+        $workouts = [];
+        $this->db->transaction(function () use ($userId, $day, $body, &$workouts): void {
+            // Insert first so two writers lock the same row instead of racing a missing day.
+            $this->db->execute(
+                'INSERT INTO fitness_days (user_id, day) VALUES (?, ?) ON CONFLICT (user_id, day) DO NOTHING',
+                [$userId, $day]
+            );
+            $existing = $this->db->fetchOne(
+                'SELECT * FROM fitness_days WHERE user_id = ? AND day = ? FOR UPDATE',
+                [$userId, $day]
+            );
+            $base = $existing === null ? $this->emptyLog($day) : $this->logRow($existing);
+            $storedProvenance = is_array($base['provenance'] ?? null) ? $base['provenance'] : [];
+            $supplied = [];
+            foreach ($body as $key => $value) {
+                if (array_key_exists($key, $base) && !in_array($key, ['provenance', 'square', 'date', 'cycle_id', 'challenge_day'], true)) {
+                    $base[$key] = $value;
+                    $supplied[] = $key;
+                }
             }
-        }
-        $profile = $this->profile($userId)['profile'];
-        $health = $this->healthDaily($userId, $day);
-        $workouts = $this->workoutsOn($userId, $day);
-        $filled = FitnessRules::prefill($base, $health, $workouts, (string) $profile['units']);
-        $fields = $filled['fields'];
-        $fields['square'] = FitnessRules::square($fields);
-        $cycle = $this->currentCycle($userId);
-        $start = $cycle['start_date'] ?? $profile['start_date'];
-        $fields['challenge_day'] = FitnessRules::challengeDay(is_string($start) ? $start : null, $day);
-        $fields['cycle_id'] = $cycle['id'] ?? null;
-        $this->upsertLog($userId, $day, $fields, $filled['provenance']);
+            $profile = $this->profile($userId)['profile'];
+            $health = $this->healthDaily($userId, $day);
+            $workouts = $this->workoutsOn($userId, $day);
+            $filled = FitnessRules::prefill($base, $health, $workouts, (string) $profile['units'], $storedProvenance, $supplied);
+            $fields = $filled['fields'];
+            $fields['square'] = FitnessRules::square($fields);
+            $cycle = $this->currentCycle($userId);
+            $start = $cycle['start_date'] ?? $profile['start_date'];
+            $fields['challenge_day'] = FitnessRules::challengeDay(is_string($start) ? $start : null, $day);
+            $fields['cycle_id'] = $cycle['id'] ?? null;
+            $this->upsertLog($userId, $day, $fields, $filled['provenance']);
+        });
 
         return ['day' => $this->logged($userId, $day), 'workouts' => $workouts];
     }
@@ -300,7 +331,8 @@ final class FitnessService
                 'square' => $row['square'] ?? 'blank',
             ];
             $squares[] = $cell;
-            if ($date <= $today) {
+            // A blank today is still open, so it does not warn or reset the streak yet.
+            if ($date < $today || ($date === $today && ($cell['square'] ?? 'blank') !== 'blank')) {
                 $elapsed[] = $cell;
             }
             $cursor = $cursor->modify('+1 day');
@@ -347,15 +379,15 @@ final class FitnessService
                 (int) $cycle['id'],
                 $which,
                 $this->optionalDay($body['date'] ?? $body['taken_on'] ?? null),
-                $this->optionalInt($body['pushups'] ?? null),
+                $this->boundedInt($body['pushups'] ?? null, 'pushups', 0, 500),
                 $version === '' ? null : $version,
-                $this->optionalInt($body['sit_to_stand'] ?? null),
-                $this->optionalInt($body['plank_sec'] ?? null),
+                $this->boundedInt($body['sit_to_stand'] ?? null, 'sit_to_stand', 0, 300),
+                $this->boundedInt($body['plank_sec'] ?? null, 'plank_sec', 0, 3600),
                 $this->optionalText($body['mile_time'] ?? null, 16),
-                $this->optionalInt($body['mile_avg_hr'] ?? null),
+                $this->boundedInt($body['mile_avg_hr'] ?? null, 'mile_avg_hr', 30, 230),
                 $this->optionalText($body['lift_name'] ?? ($body['lift']['name'] ?? null), 80),
-                $this->optionalNum($body['lift_load'] ?? ($body['lift']['load'] ?? null)),
-                $this->optionalInt($body['lift_reps'] ?? ($body['lift']['reps'] ?? null)),
+                $this->nonNegative($body['lift_load'] ?? ($body['lift']['load'] ?? null), 'lift_load'),
+                $this->boundedInt($body['lift_reps'] ?? ($body['lift']['reps'] ?? null), 'lift_reps', 0, 500),
             ]
         );
 
@@ -411,20 +443,20 @@ final class FitnessService
         $sleep = $this->mergeSeries($health, $logs, 'sleep_minutes', 'sleep_hours', true);
         $hrv = $this->mergeSeries($health, $logs, 'hrv_ms', 'hrv_ms', false);
         $rhr = $this->mergeSeries($health, $logs, 'resting_hr', 'rhr_bpm', false);
-        $ready = $this->mergeSeries($health, $logs, 'readiness_score', 'readiness_1to5', false);
+        $ready = $this->healthSeries($health, 'readiness_score');
         $steps = $this->mergeSeries($health, $logs, 'steps', 'steps', false);
-        $weight = [];
+        $weightHealth = [];
         foreach ($health as $row) {
-            if ($row['weight_kg'] !== null) {
-                $kg = (float) $row['weight_kg'];
-                $weight[] = ['day' => (string) $row['day'], 'value' => $units === 'kg' ? $kg : round($kg * 2.2046226218, 1)];
+            if ($row['weight_kg'] === null) {
+                continue;
             }
+            $kg = (float) $row['weight_kg'];
+            $weightHealth[] = [
+                'day' => (string) $row['day'],
+                'weight' => $units === 'kg' ? $kg : round($kg * 2.2046226218, 1),
+            ];
         }
-        foreach ($logs as $row) {
-            if ($row['weight'] !== null) {
-                $weight[] = ['day' => (string) $row['day'], 'value' => (float) $row['weight']];
-            }
-        }
+        $weight = $this->mergeSeries($weightHealth, $logs, 'weight', 'weight', false);
         $protein = [];
         $sessions = [];
         $zone2 = [];
@@ -475,6 +507,7 @@ final class FitnessService
         }
         $log = $this->db->fetchOne('SELECT * FROM fitness_days WHERE user_id = ? AND day = ?', [$userId, $today]);
         $health = $this->healthDaily($userId, $today);
+        $logged = $log === null ? $this->emptyLog($today) : $this->logRow($log);
 
         return [
             'date' => $today,
@@ -482,12 +515,13 @@ final class FitnessService
             'session' => $plan,
             'floor' => $plan['floor_text'] ?? '10 minute walk',
             'focus' => $plan['focus_text'] ?? null,
-            'daily3' => $log === null ? ['move' => 'unknown', 'fuel' => 'unknown', 'recover' => 'unknown', 'square' => 'blank'] : [
-                'move' => $log['move'],
-                'fuel' => $log['fuel'],
-                'recover' => $log['recover'],
-                'square' => $log['square'],
+            'daily3' => [
+                'move' => $logged['move'],
+                'fuel' => $logged['fuel'],
+                'recover' => $logged['recover'],
+                'square' => $logged['square'],
             ],
+            'log' => $logged,
             'readiness' => $health['readiness_score'] ?? null,
             'milestone' => FitnessRules::milestone($challenge !== null && $challenge <= 30 ? $challenge : null),
             'safety_screen' => $profile['safety_screen'],
@@ -560,10 +594,7 @@ final class FitnessService
      */
     public function workoutSeen(int $userId, string $workoutId): array
     {
-        $workoutId = trim($workoutId);
-        if ($workoutId === '') {
-            throw ValidationException::withFields(['workout_id' => 'workout_id is required.']);
-        }
+        $workoutId = $this->workoutId($workoutId);
         $row = $this->db->fetchOne(
             'SELECT workout_id, seen_at FROM fitness_workouts_seen WHERE user_id = ? AND workout_id = ?',
             [$userId, $workoutId]
@@ -577,14 +608,11 @@ final class FitnessService
      */
     public function markWorkout(int $userId, string $workoutId): array
     {
-        $workoutId = trim($workoutId);
-        if ($workoutId === '') {
-            throw ValidationException::withFields(['workout_id' => 'workout_id is required.']);
-        }
+        $workoutId = $this->workoutId($workoutId);
         $this->db->execute(
             'INSERT INTO fitness_workouts_seen (user_id, workout_id) VALUES (?, ?)
              ON CONFLICT (user_id, workout_id) DO NOTHING',
-            [$userId, mb_substr($workoutId, 0, 80)]
+            [$userId, $workoutId]
         );
 
         return $this->workoutSeen($userId, $workoutId);
@@ -1032,17 +1060,17 @@ final class FitnessService
                 $this->yesNo($fields['session_done'] ?? null),
                 $this->yesNo($fields['floor_day'] ?? null),
                 $this->optionalText($fields['top_set'] ?? null, 200),
-                $this->optionalNum($fields['zone2_min'] ?? null),
-                $this->optionalNum($fields['mobility_min'] ?? null),
+                $this->nonNegative($fields['zone2_min'] ?? null, 'zone2_min'),
+                $this->nonNegative($fields['mobility_min'] ?? null, 'mobility_min'),
                 $this->yesNo($fields['bedtime_hit'] ?? null),
                 $this->nonNegative($fields['protein_g'] ?? null, 'protein_g'),
-                $this->optionalNum($fields['steps'] ?? null),
-                $this->optionalNum($fields['sleep_hours'] ?? null),
-                $this->optionalInt($fields['readiness_1to5'] ?? null),
-                $this->optionalNum($fields['recovery_pct'] ?? null),
-                $this->optionalNum($fields['hrv_ms'] ?? null),
-                $this->optionalNum($fields['rhr_bpm'] ?? null),
-                $this->optionalNum($fields['weight'] ?? null),
+                $this->nonNegative($fields['steps'] ?? null, 'steps'),
+                $this->boundedNum($fields['sleep_hours'] ?? null, 'sleep_hours', 0, 24),
+                $this->boundedInt($fields['readiness_1to5'] ?? null, 'readiness_1to5', 1, 5),
+                $this->boundedNum($fields['recovery_pct'] ?? null, 'recovery_pct', 0, 100),
+                $this->nonNegative($fields['hrv_ms'] ?? null, 'hrv_ms'),
+                $this->boundedNum($fields['rhr_bpm'] ?? null, 'rhr_bpm', 20, 230),
+                $this->nonNegative($fields['weight'] ?? null, 'weight'),
                 $this->optionalText($fields['notes'] ?? null, 2000),
                 json_encode($provenance, JSON_THROW_ON_ERROR),
                 $this->now(),
@@ -1080,11 +1108,15 @@ final class FitnessService
      */
     private function workoutsOn(int $userId, string $day): array
     {
+        $noon = new \DateTimeImmutable($day . ' 12:00:00', $this->clock->timezone());
+        $fallback = (int) ($noon->getOffset() / 60);
+
         return $this->db->fetchAll(
             'SELECT id, title, minutes, sport, started_at FROM health_workouts
-             WHERE user_id = ? AND CAST(started_at AS date) = ?
+             WHERE user_id = ?
+               AND (started_at + (COALESCE(zone_offset_minutes, ?) * INTERVAL \'1 minute\'))::date = ?::date
              ORDER BY started_at',
-            [$userId, $day]
+            [$userId, $fallback, $day]
         );
     }
 
@@ -1173,6 +1205,23 @@ final class FitnessService
     }
 
     /**
+     * @param list<array<string, mixed>> $health
+     * @return list<array{day: string, value: float}>
+     */
+    private function healthSeries(array $health, string $key): array
+    {
+        $out = [];
+        foreach ($health as $row) {
+            if ($row[$key] === null) {
+                continue;
+            }
+            $out[] = ['day' => (string) $row['day'], 'value' => (float) $row[$key]];
+        }
+
+        return $out;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function flag(int $userId, int $id): array
@@ -1228,11 +1277,50 @@ final class FitnessService
         if ($value === null || $value === '') {
             return null;
         }
-        if (!is_numeric($value)) {
-            throw ValidationException::withFields(['number' => 'Expected a number.']);
+        if (!is_numeric($value) || (float) $value != (int) $value) {
+            throw ValidationException::withFields(['number' => 'Expected a whole number.']);
         }
 
         return (int) $value;
+    }
+
+    private function boundedInt(mixed $value, string $field, int $min, int $max): ?int
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        if (!is_numeric($value) || (float) $value != (int) $value) {
+            throw ValidationException::withFields([$field => $field . ' must be a whole number.']);
+        }
+        $n = (int) $value;
+        if ($n < $min || $n > $max) {
+            throw ValidationException::withFields([$field => $field . ' must be ' . $min . ' to ' . $max . '.']);
+        }
+
+        return $n;
+    }
+
+    private function boundedNum(mixed $value, string $field, float $min, float $max): ?float
+    {
+        $n = $this->optionalNum($value);
+        if ($n !== null && ($n < $min || $n > $max)) {
+            throw ValidationException::withFields([$field => $field . ' must be ' . $min . ' to ' . $max . '.']);
+        }
+
+        return $n;
+    }
+
+    private function workoutId(string $workoutId): string
+    {
+        $workoutId = trim($workoutId);
+        if ($workoutId === '') {
+            throw ValidationException::withFields(['workout_id' => 'workout_id is required.']);
+        }
+        if (mb_strlen($workoutId) > 80) {
+            throw ValidationException::withFields(['workout_id' => 'workout_id must be 80 characters or fewer.']);
+        }
+
+        return $workoutId;
     }
 
     private function optionalNum(mixed $value): ?float

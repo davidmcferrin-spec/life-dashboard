@@ -1,6 +1,9 @@
 'use strict';
 
 (function () {
+    const LOG_TEXT = ['session_type', 'session_done', 'floor_day', 'top_set', 'bedtime_hit', 'notes'];
+    const LOG_NUM = ['zone2_min', 'mobility_min', 'protein_g', 'steps', 'sleep_hours', 'readiness_1to5', 'recovery_pct', 'hrv_ms', 'rhr_bpm', 'weight'];
+
     const FitnessPage = {
         splitList(value) {
             return String(value || '').split(',').map((part) => part.trim()).filter(Boolean);
@@ -17,6 +20,48 @@
             if (square === 'yellow') return 'fitness-square is-yellow';
             return 'fitness-square';
         },
+        fillLog(form, day) {
+            const row = day || {};
+            form.move.value = row.move || 'unknown';
+            form.fuel.value = row.fuel || 'unknown';
+            form.recover.value = row.recover || 'unknown';
+            LOG_TEXT.forEach((key) => {
+                form[key].value = row[key] == null ? '' : String(row[key]);
+            });
+            LOG_NUM.forEach((key) => {
+                form[key].value = row[key] == null ? '' : String(row[key]);
+            });
+        },
+        logPayload(form, saved) {
+            const prior = saved || {};
+            const body = {
+                date: form.date.value,
+                move: form.move.value,
+                fuel: form.fuel.value,
+                recover: form.recover.value,
+            };
+            LOG_TEXT.forEach((key) => {
+                const next = form[key].value;
+                if (next !== '') {
+                    body[key] = next;
+                } else if (prior[key] != null && prior[key] !== '') {
+                    body[key] = null;
+                }
+            });
+            LOG_NUM.forEach((key) => {
+                const next = form[key].value;
+                if (next !== '') {
+                    body[key] = Number(next);
+                } else if (prior[key] != null && prior[key] !== '') {
+                    body[key] = null;
+                }
+            });
+            return body;
+        },
+        provenanceLines(provenance) {
+            const src = provenance || {};
+            return Object.keys(src).map((key) => key + ': ' + src[key]);
+        },
     };
     window.FitnessPage = FitnessPage;
 
@@ -26,6 +71,10 @@
     const errorEl = document.getElementById('fitness-error');
     const dialog = document.getElementById('fitness-error-dialog');
     const dialogText = document.getElementById('fitness-error-text');
+    let savedDay = {};
+    let logDirty = false;
+    let profileDirty = false;
+    let programDays = [];
 
     function showError(message) {
         const text = message || 'Something went wrong.';
@@ -60,6 +109,10 @@
 
     function toastOk(message) {
         if (window.DashboardToast) window.DashboardToast.show(message, 'ok');
+    }
+
+    function numOrNull(value) {
+        return value === '' ? null : Number(value);
     }
 
     function renderToday(today) {
@@ -97,17 +150,18 @@
 
     function renderProgram(program) {
         const el = document.getElementById('fitness-program');
-        const days = program.days || [];
+        programDays = program.days || [];
         let html = '<p class="platform-kicker">Program</p>';
         let week = '';
-        days.forEach((day) => {
+        programDays.forEach((day) => {
             const label = FitnessPage.weekLabel(day.day);
             if (label !== week) {
                 week = label;
                 html += '<p class="fitness-week platform-meta">' + LD.esc(label) + '</p>';
             }
-            html += '<div class="platform-row"><span>Day ' + LD.esc(String(day.day)) + ' · '
-                + LD.esc(day.session_type) + '</span><span>' + LD.esc(day.session_text) + '</span></div>';
+            html += '<button type="button" class="platform-row fitness-day-pick" data-day="' + LD.esc(String(day.day)) + '"><span>Day '
+                + LD.esc(String(day.day)) + ' · ' + LD.esc(day.session_type) + '</span><span>'
+                + LD.esc(day.session_text) + '</span></button>';
         });
         html += '<p class="platform-kicker">Change log</p>';
         (program.changes || []).forEach((change) => {
@@ -117,6 +171,20 @@
             html += '<p class="platform-meta">No edits yet.</p>';
         }
         el.innerHTML = html;
+        el.querySelectorAll('[data-day]').forEach((btn) => {
+            btn.addEventListener('click', () => fillProgramDay(Number(btn.getAttribute('data-day'))));
+        });
+    }
+
+    function fillProgramDay(dayNum) {
+        const form = document.getElementById('fitness-program-form');
+        const day = programDays.find((row) => Number(row.day) === dayNum);
+        if (!form || !day) return;
+        form.day.value = String(day.day);
+        form.session_type.value = day.session_type || 'walk';
+        form.session_text.value = day.session_text || '';
+        form.floor_text.value = day.floor_text || '10 minute walk';
+        form.focus_text.value = day.focus_text || '';
     }
 
     function renderBenchmarks(data) {
@@ -150,11 +218,25 @@
         el.innerHTML = html;
     }
 
-    function fillLog(daily) {
-        const form = document.getElementById('fitness-log-form');
-        form.move.value = daily.move || 'unknown';
-        form.fuel.value = daily.fuel || 'unknown';
-        form.recover.value = daily.recover || 'unknown';
+    function renderFlags(data) {
+        const el = document.getElementById('fitness-flags');
+        let html = '<p class="platform-kicker">Coach flags</p>';
+        (data.flags || []).forEach((flag) => {
+            html += '<p class="fitness-change">' + LD.esc(flag.day + ' ' + flag.slot + ' ' + flag.status + ' · ' + flag.topic + ': ' + flag.gist) + '</p>';
+        });
+        if (!(data.flags || []).length) {
+            html += '<p class="platform-meta">No flags yet.</p>';
+        }
+        el.innerHTML = html;
+    }
+
+    function renderProvenance(day) {
+        const el = document.getElementById('fitness-provenance');
+        const lines = FitnessPage.provenanceLines(day && day.provenance);
+        el.innerHTML = '<p class="platform-kicker">Sources</p>'
+            + (lines.length
+                ? lines.map((line) => '<p class="platform-meta">' + LD.esc(line) + '</p>').join('')
+                : '<p class="platform-meta">No prefilled values yet.</p>');
     }
 
     function fillProfile(profile) {
@@ -182,28 +264,65 @@
         form.safety_screen.value = profile.safety_screen || '';
     }
 
-    async function load() {
+    async function loadDay(date) {
+        const form = document.getElementById('fitness-log-form');
+        if (!form.date.value) form.date.value = date;
+        const want = form.date.value || date;
+        const packed = await LD.api.get('/fitness/days?from=' + encodeURIComponent(want) + '&to=' + encodeURIComponent(want));
+        savedDay = (packed.days && packed.days[0]) || { date: want };
+        if (!logDirty) {
+            FitnessPage.fillLog(form, savedDay);
+            form.date.value = want;
+        }
+        renderProvenance(savedDay);
+    }
+
+    async function load(keepForms) {
         clearError();
         try {
-            const [today, grid, program, benchmarks, trends, profile] = await Promise.all([
+            const [today, grid, program, benchmarks, trends, profile, flags] = await Promise.all([
                 LD.api.get('/fitness/today'),
                 LD.api.get('/fitness/grid'),
                 LD.api.get('/fitness/program'),
                 LD.api.get('/fitness/benchmarks'),
                 LD.api.get('/fitness/trends'),
                 LD.api.get('/fitness/profile'),
+                LD.api.get('/fitness/flags'),
             ]);
             renderToday(today);
             renderGrid(grid);
             renderProgram(program);
             renderBenchmarks(benchmarks);
             renderTrends(trends);
-            fillProfile(profile.profile || {});
-            fillLog(today.daily3 || {});
+            renderFlags(flags);
+            if (!keepForms || !profileDirty) {
+                fillProfile(profile.profile || {});
+                profileDirty = false;
+            }
+            const logForm = document.getElementById('fitness-log-form');
+            if (!logForm.date.value) logForm.date.value = today.date;
+            if (!keepForms || !logDirty) {
+                logDirty = false;
+                await loadDay(today.date);
+            }
+            const flagForm = document.getElementById('fitness-flag-form');
+            if (!flagForm.date.value) flagForm.date.value = today.date;
+            if (programDays[0]) fillProgramDay(Number(document.getElementById('fitness-program-form').day.value || 1));
         } catch (err) {
             showError(err.message);
         }
     }
+
+    document.getElementById('fitness-log-form').addEventListener('input', () => { logDirty = true; });
+    document.getElementById('fitness-profile-form').addEventListener('input', () => { profileDirty = true; });
+    document.getElementById('fitness-log-form').date.addEventListener('change', async () => {
+        logDirty = false;
+        try {
+            await loadDay(document.getElementById('fitness-log-form').date.value);
+        } catch (err) {
+            showError(err.message);
+        }
+    });
 
     document.getElementById('fitness-profile-form').addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -235,6 +354,7 @@
                 safety_screen: form.safety_screen.value || null,
             });
             toastOk('Profile saved.');
+            profileDirty = false;
             await load();
         } catch (err) {
             showError(err.message);
@@ -245,19 +365,132 @@
         event.preventDefault();
         const form = event.target;
         try {
-            await LD.api.post('/fitness/log', {
-                move: form.move.value,
-                fuel: form.fuel.value,
-                recover: form.recover.value,
-                protein_g: form.protein_g.value ? Number(form.protein_g.value) : null,
-                notes: form.notes.value || null,
-            });
+            await LD.api.post('/fitness/log', FitnessPage.logPayload(form, savedDay));
             toastOk('Day saved.');
+            logDirty = false;
             await load();
         } catch (err) {
             showError(err.message);
         }
     });
+
+    document.getElementById('fitness-program-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.target;
+        try {
+            await LD.api.post('/fitness/program/change', {
+                reason: form.reason.value,
+                days: [{
+                    day: Number(form.day.value),
+                    session_type: form.session_type.value,
+                    session_text: form.session_text.value,
+                    floor_text: form.floor_text.value,
+                    focus_text: form.focus_text.value,
+                }],
+            });
+            toastOk('Program updated.');
+            await load();
+        } catch (err) {
+            showError(err.message);
+        }
+    });
+
+    document.getElementById('fitness-cycle-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.target;
+        try {
+            await LD.api.post('/fitness/program/cycle', { start_date: form.start_date.value });
+            toastOk('Cycle started.');
+            await load();
+        } catch (err) {
+            showError(err.message);
+        }
+    });
+
+    document.getElementById('fitness-benchmark-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.target;
+        try {
+            await LD.api.post('/fitness/benchmarks', {
+                which: form.which.value,
+                date: form.date.value || null,
+                pushups: numOrNull(form.pushups.value),
+                pushup_version: form.pushup_version.value || null,
+                sit_to_stand: numOrNull(form.sit_to_stand.value),
+                plank_sec: numOrNull(form.plank_sec.value),
+                mile_time: form.mile_time.value || null,
+                mile_avg_hr: numOrNull(form.mile_avg_hr.value),
+                lift_name: form.lift_name.value || null,
+                lift_load: numOrNull(form.lift_load.value),
+                lift_reps: numOrNull(form.lift_reps.value),
+            });
+            toastOk('Benchmark saved.');
+            await load();
+        } catch (err) {
+            showError(err.message);
+        }
+    });
+
+    document.getElementById('fitness-flag-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.target;
+        try {
+            await LD.api.post('/fitness/flags', {
+                date: form.date.value,
+                slot: form.slot.value,
+                topic: form.topic.value,
+                status: form.status.value,
+                gist: form.gist.value,
+            });
+            toastOk('Flag saved.');
+            await load();
+        } catch (err) {
+            showError(err.message);
+        }
+    });
+
+    document.getElementById('fitness-topic-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.target;
+        try {
+            const data = await LD.api.get('/fitness/flags?recent_topic=' + encodeURIComponent(form.recent_topic.value)
+                + '&days=' + encodeURIComponent(form.days.value || '3'));
+            const sent = data.recent && data.recent.sent;
+            document.getElementById('fitness-topic-result').textContent = sent
+                ? 'That topic was sent in the last ' + (data.recent.days || 3) + ' days.'
+                : 'That topic was not sent in the last ' + ((data.recent && data.recent.days) || 3) + ' days.';
+        } catch (err) {
+            showError(err.message);
+        }
+    });
+
+    document.getElementById('fitness-workout-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.target;
+        const action = (event.submitter && event.submitter.value) || 'check';
+        const id = form.workout_id.value;
+        try {
+            const data = action === 'mark'
+                ? await LD.api.post('/fitness/workouts/seen', { workout_id: id })
+                : await LD.api.get('/fitness/workouts/seen?workout_id=' + encodeURIComponent(id));
+            document.getElementById('fitness-workout-result').textContent = data.seen
+                ? 'That workout is already handled.'
+                : 'That workout is not handled yet.';
+            if (action === 'mark') toastOk('Workout marked handled.');
+        } catch (err) {
+            showError(err.message);
+        }
+    });
+
+    function fitnessTable(table) {
+        return String(table || '').indexOf('fitness_') === 0;
+    }
+
+    window.addEventListener('lifedash:event', (event) => {
+        if (fitnessTable(event.detail && event.detail.table)) load(true);
+    });
+    window.addEventListener('lifedash:poll', () => { load(true); });
+    window.addEventListener('lifedash:resync', () => { load(true); });
 
     load();
 })();

@@ -87,25 +87,39 @@ final class FitnessRules
 
     /**
      * Fill empty log fields from stored health. Never invent a missing number.
+     * A later upsert keeps the stored source unless the caller sent a new value.
      *
      * @param array<string, mixed> $incoming
      * @param array<string, mixed>|null $healthDaily
      * @param list<array<string, mixed>> $workouts
+     * @param array<string, string> $storedProvenance
+     * @param list<string> $supplied
      * @return array{fields: array<string, mixed>, provenance: array<string, string>}
      */
-    public static function prefill(array $incoming, ?array $healthDaily, array $workouts, string $units): array
-    {
+    public static function prefill(
+        array $incoming,
+        ?array $healthDaily,
+        array $workouts,
+        string $units,
+        array $storedProvenance = [],
+        array $supplied = [],
+    ): array {
         $fields = $incoming;
         $provenance = [];
         $health = $healthDaily ?? [];
 
-        self::take($fields, $provenance, 'sleep_hours', self::sleepHours($health['sleep_minutes'] ?? null), 'health_daily.sleep_minutes');
-        self::take($fields, $provenance, 'hrv_ms', self::num($health['hrv_ms'] ?? null), 'health_daily.hrv_ms');
-        self::take($fields, $provenance, 'rhr_bpm', self::num($health['resting_hr'] ?? null), 'health_daily.resting_hr');
-        self::take($fields, $provenance, 'steps', self::num($health['steps'] ?? null), 'health_daily.steps');
-        self::take($fields, $provenance, 'weight', self::weight($health['weight_kg'] ?? null, $units), $units === 'kg' ? 'health_daily.weight_kg' : 'health_daily.weight_kg as lb');
+        self::take($fields, $provenance, $storedProvenance, $supplied, 'sleep_hours', self::sleepHours($health['sleep_minutes'] ?? null), 'health_daily.sleep_minutes');
+        self::take($fields, $provenance, $storedProvenance, $supplied, 'hrv_ms', self::num($health['hrv_ms'] ?? null), 'health_daily.hrv_ms');
+        self::take($fields, $provenance, $storedProvenance, $supplied, 'rhr_bpm', self::num($health['resting_hr'] ?? null), 'health_daily.resting_hr');
+        self::take($fields, $provenance, $storedProvenance, $supplied, 'steps', self::num($health['steps'] ?? null), 'health_daily.steps');
+        self::take($fields, $provenance, $storedProvenance, $supplied, 'weight', self::weight($health['weight_kg'] ?? null, $units), $units === 'kg' ? 'health_daily.weight_kg' : 'health_daily.weight_kg as lb');
 
-        if (self::empty($fields['session_done'] ?? null) && $workouts !== []) {
+        $sessionSupplied = in_array('session_done', $supplied, true);
+        if ($sessionSupplied && !self::empty($fields['session_done'] ?? null)) {
+            $provenance['session_done'] = 'log';
+        } elseif (!self::empty($fields['session_done'] ?? null)) {
+            $provenance['session_done'] = $storedProvenance['session_done'] ?? 'log';
+        } elseif ($workouts !== []) {
             $fields['session_done'] = 'yes';
             $provenance['session_done'] = 'health_workouts';
         }
@@ -189,14 +203,29 @@ final class FitnessRules
     /**
      * @param array<string, mixed> $fields
      * @param array<string, string> $provenance
+     * @param array<string, string> $storedProvenance
+     * @param list<string> $supplied
      */
-    private static function take(array &$fields, array &$provenance, string $key, mixed $value, string $source): void
-    {
-        if (!self::empty($fields[$key] ?? null) || $value === null) {
-            if (!self::empty($fields[$key] ?? null) && !isset($provenance[$key])) {
+    private static function take(
+        array &$fields,
+        array &$provenance,
+        array $storedProvenance,
+        array $supplied,
+        string $key,
+        mixed $value,
+        string $source,
+    ): void {
+        $callerSet = in_array($key, $supplied, true);
+        if (!self::empty($fields[$key] ?? null)) {
+            if ($callerSet) {
                 $provenance[$key] = 'log';
+            } else {
+                $provenance[$key] = $storedProvenance[$key] ?? 'log';
             }
 
+            return;
+        }
+        if ($value === null) {
             return;
         }
         $fields[$key] = $value;
