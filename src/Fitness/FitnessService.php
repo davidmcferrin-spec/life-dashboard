@@ -37,67 +37,69 @@ final class FitnessService
         $this->rejectMedical($body);
         $current = $this->profile($userId)['profile'];
         $next = $this->mergeProfile($current, $body);
-        $this->db->execute(
-            'INSERT INTO fitness_profiles (
-                user_id, goals, experience, equipment, days_per_week, session_min, preferred_time, units,
-                height, weight, food_restrictions, prep_day, protein_mode, protein_target_g, grocery_budget,
-                grocery_period, wearable, bedtime, wake, morning_messages, start_date, limits, safety_screen, updated_at
-             ) VALUES (?, ?::jsonb, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
-             ON CONFLICT (user_id) DO UPDATE SET
-                goals = EXCLUDED.goals, experience = EXCLUDED.experience, equipment = EXCLUDED.equipment,
-                days_per_week = EXCLUDED.days_per_week, session_min = EXCLUDED.session_min,
-                preferred_time = EXCLUDED.preferred_time, units = EXCLUDED.units, height = EXCLUDED.height,
-                weight = EXCLUDED.weight, food_restrictions = EXCLUDED.food_restrictions, prep_day = EXCLUDED.prep_day,
-                protein_mode = EXCLUDED.protein_mode, protein_target_g = EXCLUDED.protein_target_g,
-                grocery_budget = EXCLUDED.grocery_budget, grocery_period = EXCLUDED.grocery_period,
-                wearable = EXCLUDED.wearable, bedtime = EXCLUDED.bedtime, wake = EXCLUDED.wake,
-                morning_messages = EXCLUDED.morning_messages, start_date = EXCLUDED.start_date,
-                limits = EXCLUDED.limits, safety_screen = EXCLUDED.safety_screen, updated_at = EXCLUDED.updated_at',
-            [
-                $userId,
-                json_encode($next['goals'], JSON_THROW_ON_ERROR),
-                $next['experience'],
-                json_encode($next['equipment'], JSON_THROW_ON_ERROR),
-                $next['days_per_week'],
-                $next['session_min'],
-                $next['preferred_time'],
-                $next['units'],
-                $next['height'],
-                $next['weight'],
-                json_encode($next['food']['restrictions'], JSON_THROW_ON_ERROR),
-                $next['food']['prep_day'],
-                $next['food']['protein_mode'],
-                $next['food']['protein_target_g'],
-                $next['budget']['amount'],
-                $next['budget']['period'],
-                $next['wearable'],
-                $next['bedtime'],
-                $next['wake'],
-                $next['morning_messages'],
-                $next['start_date'],
-                json_encode($next['limits'], JSON_THROW_ON_ERROR),
-                $next['safety_screen'],
-                $this->now(),
-            ]
-        );
-        if ($next['start_date'] !== null) {
-            $cycle = $this->currentCycle($userId);
-            if ($cycle === null) {
-                $this->newCycle($userId, ['start_date' => $next['start_date']]);
-            } elseif ((string) $cycle['start_date'] !== $next['start_date']) {
-                $taken = $this->db->fetchOne(
-                    'SELECT id FROM fitness_cycles WHERE user_id = ? AND start_date = ? AND id <> ?',
-                    [$userId, $next['start_date'], (int) $cycle['id']]
-                );
-                if ($taken !== null) {
-                    throw ValidationException::withFields(['start_date' => 'A cycle already starts on that date.']);
+        $this->db->transaction(function () use ($userId, $next): void {
+            $this->db->execute(
+                'INSERT INTO fitness_profiles (
+                    user_id, goals, experience, equipment, days_per_week, session_min, preferred_time, units,
+                    height, weight, food_restrictions, prep_day, protein_mode, protein_target_g, grocery_budget,
+                    grocery_period, wearable, bedtime, wake, morning_messages, start_date, limits, safety_screen, updated_at
+                 ) VALUES (?, ?::jsonb, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+                 ON CONFLICT (user_id) DO UPDATE SET
+                    goals = EXCLUDED.goals, experience = EXCLUDED.experience, equipment = EXCLUDED.equipment,
+                    days_per_week = EXCLUDED.days_per_week, session_min = EXCLUDED.session_min,
+                    preferred_time = EXCLUDED.preferred_time, units = EXCLUDED.units, height = EXCLUDED.height,
+                    weight = EXCLUDED.weight, food_restrictions = EXCLUDED.food_restrictions, prep_day = EXCLUDED.prep_day,
+                    protein_mode = EXCLUDED.protein_mode, protein_target_g = EXCLUDED.protein_target_g,
+                    grocery_budget = EXCLUDED.grocery_budget, grocery_period = EXCLUDED.grocery_period,
+                    wearable = EXCLUDED.wearable, bedtime = EXCLUDED.bedtime, wake = EXCLUDED.wake,
+                    morning_messages = EXCLUDED.morning_messages, start_date = EXCLUDED.start_date,
+                    limits = EXCLUDED.limits, safety_screen = EXCLUDED.safety_screen, updated_at = EXCLUDED.updated_at',
+                [
+                    $userId,
+                    json_encode($next['goals'], JSON_THROW_ON_ERROR),
+                    $next['experience'],
+                    json_encode($next['equipment'], JSON_THROW_ON_ERROR),
+                    $next['days_per_week'],
+                    $next['session_min'],
+                    $next['preferred_time'],
+                    $next['units'],
+                    $next['height'],
+                    $next['weight'],
+                    json_encode($next['food']['restrictions'], JSON_THROW_ON_ERROR),
+                    $next['food']['prep_day'],
+                    $next['food']['protein_mode'],
+                    $next['food']['protein_target_g'],
+                    $next['budget']['amount'],
+                    $next['budget']['period'],
+                    $next['wearable'],
+                    $next['bedtime'],
+                    $next['wake'],
+                    $next['morning_messages'],
+                    $next['start_date'],
+                    json_encode($next['limits'], JSON_THROW_ON_ERROR),
+                    $next['safety_screen'],
+                    $this->now(),
+                ]
+            );
+            if ($next['start_date'] !== null) {
+                $cycle = $this->currentCycle($userId);
+                if ($cycle === null) {
+                    $this->newCycle($userId, ['start_date' => $next['start_date']]);
+                } elseif ((string) $cycle['start_date'] !== $next['start_date']) {
+                    $taken = $this->db->fetchOne(
+                        'SELECT id FROM fitness_cycles WHERE user_id = ? AND start_date = ? AND id <> ?',
+                        [$userId, $next['start_date'], (int) $cycle['id']]
+                    );
+                    if ($taken !== null) {
+                        throw ValidationException::withFields(['start_date' => 'A cycle already starts on that date.']);
+                    }
+                    $this->db->execute(
+                        'UPDATE fitness_cycles SET start_date = ? WHERE id = ? AND user_id = ?',
+                        [$next['start_date'], (int) $cycle['id'], $userId]
+                    );
                 }
-                $this->db->execute(
-                    'UPDATE fitness_cycles SET start_date = ? WHERE id = ? AND user_id = ?',
-                    [$next['start_date'], (int) $cycle['id'], $userId]
-                );
             }
-        }
+        });
 
         return $this->profile($userId);
     }
@@ -263,12 +265,16 @@ final class FitnessService
                 [$userId, $day]
             );
             $base = $existing === null ? $this->emptyLog($day) : $this->logRow($existing);
+            $stored = $base;
             $storedProvenance = is_array($base['provenance'] ?? null) ? $base['provenance'] : [];
             $supplied = [];
             foreach ($body as $key => $value) {
                 if (array_key_exists($key, $base) && !in_array($key, ['provenance', 'square', 'date', 'cycle_id', 'challenge_day'], true)) {
                     $base[$key] = $value;
-                    $supplied[] = $key;
+                    // An unchanged resubmit is not a new log entry, so the stored source stays.
+                    if (!$this->sameLogValue($stored[$key] ?? null, $value)) {
+                        $supplied[] = $key;
+                    }
                 }
             }
             $profile = $this->profile($userId)['profile'];
@@ -360,9 +366,58 @@ final class FitnessService
         if ($which !== 'day1' && $which !== 'day29') {
             throw ValidationException::withFields(['which' => 'which must be day1 or day29.']);
         }
-        $version = $body['pushup_version'] ?? null;
-        if ($version !== null && $version !== '' && !in_array($version, ['wall', 'incline', 'floor'], true)) {
-            throw ValidationException::withFields(['pushup_version' => 'pushup_version must be wall, incline, or floor.']);
+        $existing = $this->db->fetchOne(
+            'SELECT taken_on, pushups, pushup_version, sit_to_stand, plank_sec, mile_time, mile_avg_hr,
+                    lift_name, lift_load, lift_reps
+             FROM fitness_benchmarks WHERE user_id = ? AND cycle_id = ? AND which = ?',
+            [$userId, (int) $cycle['id'], $which]
+        );
+        $merged = $existing === null ? [
+            'taken_on' => null,
+            'pushups' => null,
+            'pushup_version' => null,
+            'sit_to_stand' => null,
+            'plank_sec' => null,
+            'mile_time' => null,
+            'mile_avg_hr' => null,
+            'lift_name' => null,
+            'lift_load' => null,
+            'lift_reps' => null,
+        ] : $existing;
+        if (array_key_exists('date', $body) || array_key_exists('taken_on', $body)) {
+            $merged['taken_on'] = $this->optionalDay($body['date'] ?? $body['taken_on'] ?? null);
+        }
+        if (array_key_exists('pushups', $body)) {
+            $merged['pushups'] = $this->boundedInt($body['pushups'], 'pushups', 0, 500);
+        }
+        if (array_key_exists('pushup_version', $body)) {
+            $version = $body['pushup_version'];
+            if ($version !== null && $version !== '' && !in_array($version, ['wall', 'incline', 'floor'], true)) {
+                throw ValidationException::withFields(['pushup_version' => 'pushup_version must be wall, incline, or floor.']);
+            }
+            $merged['pushup_version'] = $version === '' ? null : $version;
+        }
+        if (array_key_exists('sit_to_stand', $body)) {
+            $merged['sit_to_stand'] = $this->boundedInt($body['sit_to_stand'], 'sit_to_stand', 0, 300);
+        }
+        if (array_key_exists('plank_sec', $body)) {
+            $merged['plank_sec'] = $this->boundedInt($body['plank_sec'], 'plank_sec', 0, 3600);
+        }
+        if (array_key_exists('mile_time', $body)) {
+            $merged['mile_time'] = $this->optionalText($body['mile_time'], 16);
+        }
+        if (array_key_exists('mile_avg_hr', $body)) {
+            $merged['mile_avg_hr'] = $this->boundedInt($body['mile_avg_hr'], 'mile_avg_hr', 30, 230);
+        }
+        $lift = is_array($body['lift'] ?? null) ? $body['lift'] : [];
+        if (array_key_exists('lift_name', $body) || array_key_exists('name', $lift)) {
+            $merged['lift_name'] = $this->optionalText($body['lift_name'] ?? $lift['name'] ?? null, 80);
+        }
+        if (array_key_exists('lift_load', $body) || array_key_exists('load', $lift)) {
+            $merged['lift_load'] = $this->nonNegative($body['lift_load'] ?? $lift['load'] ?? null, 'lift_load');
+        }
+        if (array_key_exists('lift_reps', $body) || array_key_exists('reps', $lift)) {
+            $merged['lift_reps'] = $this->boundedInt($body['lift_reps'] ?? $lift['reps'] ?? null, 'lift_reps', 0, 500);
         }
         $this->db->execute(
             'INSERT INTO fitness_benchmarks (
@@ -378,16 +433,16 @@ final class FitnessService
                 $userId,
                 (int) $cycle['id'],
                 $which,
-                $this->optionalDay($body['date'] ?? $body['taken_on'] ?? null),
-                $this->boundedInt($body['pushups'] ?? null, 'pushups', 0, 500),
-                $version === '' ? null : $version,
-                $this->boundedInt($body['sit_to_stand'] ?? null, 'sit_to_stand', 0, 300),
-                $this->boundedInt($body['plank_sec'] ?? null, 'plank_sec', 0, 3600),
-                $this->optionalText($body['mile_time'] ?? null, 16),
-                $this->boundedInt($body['mile_avg_hr'] ?? null, 'mile_avg_hr', 30, 230),
-                $this->optionalText($body['lift_name'] ?? ($body['lift']['name'] ?? null), 80),
-                $this->nonNegative($body['lift_load'] ?? ($body['lift']['load'] ?? null), 'lift_load'),
-                $this->boundedInt($body['lift_reps'] ?? ($body['lift']['reps'] ?? null), 'lift_reps', 0, 500),
+                $merged['taken_on'],
+                $merged['pushups'] !== null ? (int) $merged['pushups'] : null,
+                $merged['pushup_version'],
+                $merged['sit_to_stand'] !== null ? (int) $merged['sit_to_stand'] : null,
+                $merged['plank_sec'] !== null ? (int) $merged['plank_sec'] : null,
+                $merged['mile_time'],
+                $merged['mile_avg_hr'] !== null ? (int) $merged['mile_avg_hr'] : null,
+                $merged['lift_name'],
+                $merged['lift_load'] !== null ? (float) $merged['lift_load'] : null,
+                $merged['lift_reps'] !== null ? (int) $merged['lift_reps'] : null,
             ]
         );
 
@@ -1308,6 +1363,18 @@ final class FitnessService
         }
 
         return $n;
+    }
+
+    private function sameLogValue(mixed $stored, mixed $incoming): bool
+    {
+        if (($stored === null || $stored === '') && ($incoming === null || $incoming === '')) {
+            return true;
+        }
+        if (is_numeric($stored) && is_numeric($incoming)) {
+            return (float) $stored === (float) $incoming;
+        }
+
+        return (string) $stored === (string) $incoming;
     }
 
     private function workoutId(string $workoutId): string

@@ -32,31 +32,76 @@
                 form[key].value = row[key] == null ? '' : String(row[key]);
             });
         },
+        sameValue(left, right) {
+            if ((left == null || left === '') && (right == null || right === '')) return true;
+            if (left !== '' && right !== '' && !Number.isNaN(Number(left)) && !Number.isNaN(Number(right))) {
+                return Number(left) === Number(right);
+            }
+            return String(left) === String(right);
+        },
+        changedField(next, prior, numeric) {
+            if (next !== '') {
+                if (this.sameValue(next, prior)) return undefined;
+                return numeric ? Number(next) : next;
+            }
+            if (prior != null && prior !== '') return null;
+            return undefined;
+        },
         logPayload(form, saved) {
             const prior = saved || {};
-            const body = {
-                date: form.date.value,
-                move: form.move.value,
-                fuel: form.fuel.value,
-                recover: form.recover.value,
-            };
+            const body = { date: form.date.value };
+            ['move', 'fuel', 'recover'].forEach((key) => {
+                const next = this.changedField(form[key].value, prior[key] || 'unknown', false);
+                if (next !== undefined) body[key] = next;
+            });
             LOG_TEXT.forEach((key) => {
-                const next = form[key].value;
-                if (next !== '') {
-                    body[key] = next;
-                } else if (prior[key] != null && prior[key] !== '') {
-                    body[key] = null;
-                }
+                const next = this.changedField(form[key].value, prior[key], false);
+                if (next !== undefined) body[key] = next;
             });
             LOG_NUM.forEach((key) => {
-                const next = form[key].value;
-                if (next !== '') {
-                    body[key] = Number(next);
-                } else if (prior[key] != null && prior[key] !== '') {
-                    body[key] = null;
-                }
+                const next = this.changedField(form[key].value, prior[key], true);
+                if (next !== undefined) body[key] = next;
             });
             return body;
+        },
+        fillBenchmark(form, row) {
+            const saved = row || {};
+            form.date.value = saved.date || '';
+            form.pushups.value = saved.pushups == null ? '' : String(saved.pushups);
+            form.pushup_version.value = saved.pushup_version || '';
+            form.sit_to_stand.value = saved.sit_to_stand == null ? '' : String(saved.sit_to_stand);
+            form.plank_sec.value = saved.plank_sec == null ? '' : String(saved.plank_sec);
+            form.mile_time.value = saved.mile_time || '';
+            form.mile_avg_hr.value = saved.mile_avg_hr == null ? '' : String(saved.mile_avg_hr);
+            const lift = saved.lift || {};
+            form.lift_name.value = saved.lift_name || lift.name || '';
+            form.lift_load.value = saved.lift_load == null ? (lift.load == null ? '' : String(lift.load)) : String(saved.lift_load);
+            form.lift_reps.value = saved.lift_reps == null ? (lift.reps == null ? '' : String(lift.reps)) : String(saved.lift_reps);
+        },
+        benchmarkPayload(form, saved) {
+            const prior = saved || {};
+            const lift = prior.lift || {};
+            const body = { which: form.which.value };
+            const fields = {
+                date: [form.date.value, prior.date, false],
+                pushups: [form.pushups.value, prior.pushups, true],
+                pushup_version: [form.pushup_version.value, prior.pushup_version, false],
+                sit_to_stand: [form.sit_to_stand.value, prior.sit_to_stand, true],
+                plank_sec: [form.plank_sec.value, prior.plank_sec, true],
+                mile_time: [form.mile_time.value, prior.mile_time, false],
+                mile_avg_hr: [form.mile_avg_hr.value, prior.mile_avg_hr, true],
+                lift_name: [form.lift_name.value, prior.lift_name || lift.name, false],
+                lift_load: [form.lift_load.value, prior.lift_load == null ? lift.load : prior.lift_load, true],
+                lift_reps: [form.lift_reps.value, prior.lift_reps == null ? lift.reps : prior.lift_reps, true],
+            };
+            Object.keys(fields).forEach((key) => {
+                const next = this.changedField(fields[key][0], fields[key][1], fields[key][2]);
+                if (next !== undefined) body[key] = next;
+            });
+            return body;
+        },
+        skipFill(keepForms, dirty) {
+            return Boolean(keepForms && dirty);
         },
         provenanceLines(provenance) {
             const src = provenance || {};
@@ -72,8 +117,13 @@
     const dialog = document.getElementById('fitness-error-dialog');
     const dialogText = document.getElementById('fitness-error-text');
     let savedDay = {};
+    let savedBenchmarks = { day1: null, day29: null };
     let logDirty = false;
     let profileDirty = false;
+    let programDirty = false;
+    let benchmarkDirty = false;
+    let flagDirty = false;
+    let cycleDirty = false;
     let programDays = [];
 
     function showError(message) {
@@ -109,10 +159,6 @@
 
     function toastOk(message) {
         if (window.DashboardToast) window.DashboardToast.show(message, 'ok');
-    }
-
-    function numOrNull(value) {
-        return value === '' ? null : Number(value);
     }
 
     function renderToday(today) {
@@ -185,6 +231,13 @@
         form.session_text.value = day.session_text || '';
         form.floor_text.value = day.floor_text || '10 minute walk';
         form.focus_text.value = day.focus_text || '';
+        programDirty = false;
+    }
+
+    function fillBenchmarkForm() {
+        const form = document.getElementById('fitness-benchmark-form');
+        FitnessPage.fillBenchmark(form, savedBenchmarks[form.which.value] || {});
+        benchmarkDirty = false;
     }
 
     function renderBenchmarks(data) {
@@ -293,21 +346,29 @@
             renderGrid(grid);
             renderProgram(program);
             renderBenchmarks(benchmarks);
+            savedBenchmarks = { day1: benchmarks.day1, day29: benchmarks.day29 };
             renderTrends(trends);
             renderFlags(flags);
-            if (!keepForms || !profileDirty) {
+            if (!FitnessPage.skipFill(keepForms, profileDirty)) {
                 fillProfile(profile.profile || {});
                 profileDirty = false;
             }
             const logForm = document.getElementById('fitness-log-form');
             if (!logForm.date.value) logForm.date.value = today.date;
-            if (!keepForms || !logDirty) {
+            if (!FitnessPage.skipFill(keepForms, logDirty)) {
                 logDirty = false;
                 await loadDay(today.date);
             }
             const flagForm = document.getElementById('fitness-flag-form');
-            if (!flagForm.date.value) flagForm.date.value = today.date;
-            if (programDays[0]) fillProgramDay(Number(document.getElementById('fitness-program-form').day.value || 1));
+            if (!FitnessPage.skipFill(keepForms, flagDirty) && !flagForm.date.value) {
+                flagForm.date.value = today.date;
+            }
+            if (programDays[0] && !FitnessPage.skipFill(keepForms, programDirty)) {
+                fillProgramDay(Number(document.getElementById('fitness-program-form').day.value || 1));
+            }
+            if (!FitnessPage.skipFill(keepForms, benchmarkDirty)) {
+                fillBenchmarkForm();
+            }
         } catch (err) {
             showError(err.message);
         }
@@ -315,6 +376,13 @@
 
     document.getElementById('fitness-log-form').addEventListener('input', () => { logDirty = true; });
     document.getElementById('fitness-profile-form').addEventListener('input', () => { profileDirty = true; });
+    document.getElementById('fitness-program-form').addEventListener('input', () => { programDirty = true; });
+    document.getElementById('fitness-benchmark-form').addEventListener('input', () => { benchmarkDirty = true; });
+    document.getElementById('fitness-flag-form').addEventListener('input', () => { flagDirty = true; });
+    document.getElementById('fitness-cycle-form').addEventListener('input', () => { cycleDirty = true; });
+    document.getElementById('fitness-benchmark-form').which.addEventListener('change', () => {
+        fillBenchmarkForm();
+    });
     document.getElementById('fitness-log-form').date.addEventListener('change', async () => {
         logDirty = false;
         try {
@@ -389,6 +457,7 @@
                 }],
             });
             toastOk('Program updated.');
+            programDirty = false;
             await load();
         } catch (err) {
             showError(err.message);
@@ -401,6 +470,7 @@
         try {
             await LD.api.post('/fitness/program/cycle', { start_date: form.start_date.value });
             toastOk('Cycle started.');
+            cycleDirty = false;
             await load();
         } catch (err) {
             showError(err.message);
@@ -411,20 +481,9 @@
         event.preventDefault();
         const form = event.target;
         try {
-            await LD.api.post('/fitness/benchmarks', {
-                which: form.which.value,
-                date: form.date.value || null,
-                pushups: numOrNull(form.pushups.value),
-                pushup_version: form.pushup_version.value || null,
-                sit_to_stand: numOrNull(form.sit_to_stand.value),
-                plank_sec: numOrNull(form.plank_sec.value),
-                mile_time: form.mile_time.value || null,
-                mile_avg_hr: numOrNull(form.mile_avg_hr.value),
-                lift_name: form.lift_name.value || null,
-                lift_load: numOrNull(form.lift_load.value),
-                lift_reps: numOrNull(form.lift_reps.value),
-            });
+            await LD.api.post('/fitness/benchmarks', FitnessPage.benchmarkPayload(form, savedBenchmarks[form.which.value] || {}));
             toastOk('Benchmark saved.');
+            benchmarkDirty = false;
             await load();
         } catch (err) {
             showError(err.message);
@@ -443,6 +502,9 @@
                 gist: form.gist.value,
             });
             toastOk('Flag saved.');
+            flagDirty = false;
+            form.topic.value = '';
+            form.gist.value = '';
             await load();
         } catch (err) {
             showError(err.message);

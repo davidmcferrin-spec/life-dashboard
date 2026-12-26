@@ -62,6 +62,15 @@ final class FitnessCycleTest extends PgsqlTestCase
         self::assertSame(8.0, $again['day']['sleep_hours']);
         self::assertSame('health_daily.sleep_minutes', $again['day']['provenance']['sleep_hours']);
 
+        $same = $this->fitness->logDay($this->user, [
+            'date' => '2026-12-08',
+            'sleep_hours' => 8,
+            'hrv_ms' => 40,
+            'move' => 'yes',
+        ]);
+        self::assertSame('health_daily.sleep_minutes', $same['day']['provenance']['sleep_hours']);
+        self::assertSame('health_daily.hrv_ms', $same['day']['provenance']['hrv_ms']);
+
         $today = $this->fitness->today($this->user);
         self::assertSame(1, $today['challenge_day']);
         self::assertTrue($today['milestone']);
@@ -186,5 +195,27 @@ final class FitnessCycleTest extends PgsqlTestCase
         $trends = $this->fitness->trends($this->user);
         self::assertSame(157.15, $trends['weight']['avg_7']);
         self::assertSame(70.0, $trends['readiness']['avg_7']);
+    }
+
+    public function testBenchmarkSaveMergesUnspecifiedFields(): void
+    {
+        $this->fitness->saveProfile($this->user, ['start_date' => '2026-12-08', 'safety_screen' => 'clear']);
+        $this->fitness->saveBenchmark($this->user, [
+            'which' => 'day1',
+            'date' => '2026-12-08',
+            'pushups' => 12,
+            'pushup_version' => 'floor',
+            'sit_to_stand' => 18,
+            'plank_sec' => 45,
+        ]);
+        $saved = $this->fitness->saveBenchmark($this->user, [
+            'which' => 'day1',
+            'pushups' => 20,
+        ]);
+        self::assertSame(20, $saved['day1']['pushups']);
+        self::assertSame('floor', $saved['day1']['pushup_version']);
+        self::assertSame(18, $saved['day1']['sit_to_stand']);
+        self::assertSame(45, $saved['day1']['plank_sec']);
+        self::assertSame('2026-12-08', $saved['day1']['date']);
     }
 }
