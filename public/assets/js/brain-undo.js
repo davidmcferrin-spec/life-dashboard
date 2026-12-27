@@ -45,14 +45,6 @@
             lastTypeAt = 0;
         }
 
-        function touch(entry) {
-            if (!present) {
-                present = clone(entry);
-                return;
-            }
-            present = clone(entry);
-        }
-
         function record(entry, kind) {
             const next = clone(entry);
             if (!present) {
@@ -106,7 +98,6 @@
 
         return {
             reset: reset,
-            touch: touch,
             record: record,
             undo: undoOnce,
             redo: redoOnce,

@@ -440,7 +440,12 @@ function boot() {
                     const found = /^\/pages\/(\d+)\/update$/.exec(url);
                     if (found) {
                         const id = Number(found[1]);
-                        store[id] = { ...store[id], title: payload.title, body: payload.body, kind: payload.kind };
+                        const previousTitle = store[id].title;
+                        let body = payload.body;
+                        if (payload.title !== previousTitle) {
+                            body = String(body).split('[[' + previousTitle + ']]').join('[[' + payload.title + ']]');
+                        }
+                        store[id] = { ...store[id], title: payload.title, body: body, kind: payload.kind };
                         return { page: store[id] };
                     }
                     const restore = /^\/pages\/(\d+)\/restore$/.exec(url);
@@ -475,6 +480,7 @@ function boot() {
     vm.runInNewContext(script, sandbox);
     return {
         posts,
+        store,
         nodes,
         editBtn,
         title: nodes['brain-title'],
@@ -626,4 +632,43 @@ test('undo autosaves the reverted page and a finished save keeps the stack', asy
     assert.equal(ui.posts.at(-1).payload.title, 'Home');
     ui.hotkey({ key: 'z', shiftKey: true });
     assert.equal(ui.title.value, 'Home note');
+});
+
+test('find-and-replace on the open page records a server step that undo can reverse', async () => {
+    const ui = boot();
+    await flush();
+    ui.editBtn.dispatch('click');
+    ui.body.value = '# Hello world';
+    await ui.body.dispatch('input');
+    await ui.drain();
+    await flush();
+    ui.store[7] = Object.assign({}, ui.store[7], { body: '# Replaced' });
+    await ui.open(7);
+    await flush();
+    assert.equal(ui.body.value, '# Replaced');
+    ui.hotkey({ key: 'z', target: ui.body });
+    assert.equal(ui.body.value, '# Hello world');
+    ui.hotkey({ key: 'z', target: ui.body });
+    assert.equal(ui.body.value, '# Hello');
+});
+
+test('a title rename that rewrites links stays in sync with the undo stack', async () => {
+    const ui = boot();
+    await flush();
+    ui.editBtn.dispatch('click');
+    ui.body.value = 'See [[Home]]';
+    await ui.body.dispatch('input');
+    await ui.drain();
+    await flush();
+    ui.title.value = 'House';
+    await ui.title.dispatch('input');
+    await ui.drain();
+    await flush();
+    assert.equal(ui.title.value, 'House');
+    assert.equal(ui.body.value, 'See [[House]]');
+    ui.body.value = 'See [[House]] now';
+    await ui.body.dispatch('input');
+    ui.hotkey({ key: 'z', target: ui.body });
+    assert.equal(ui.title.value, 'House');
+    assert.equal(ui.body.value, 'See [[House]]');
 });

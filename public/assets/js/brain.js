@@ -932,7 +932,20 @@
         else setStatus('');
         if (page) history.replaceState(null, '', '/brain?page=' + page.id);
         if (!page || previousId !== page.id) resetHistory();
-        else paintUndoButtons();
+        else syncHistoryFromShow();
+    }
+
+    function syncHistoryFromShow() {
+        if (!undoStack) {
+            paintUndoButtons();
+            return;
+        }
+        const present = undoStack.current();
+        const next = historyEntry();
+        if (!present || present.title !== next.title || present.body !== next.body) {
+            undoStack.record(next, 'struct');
+        }
+        paintUndoButtons();
     }
 
     async function loadList(q) {
@@ -1637,6 +1650,8 @@
     });
     titleEl.addEventListener('blur', () => { if (undoStack) undoStack.breakCoalesce(); });
     bodyEl.addEventListener('blur', () => { if (undoStack) undoStack.breakCoalesce(); });
+    const blocksHost = optional('brain-blocks');
+    if (blocksHost) blocksHost.addEventListener('focusout', () => { if (undoStack) undoStack.breakCoalesce(); });
     kindEl.addEventListener('change', () => scheduleAutosave());
     document.querySelectorAll('[data-brain-tab]').forEach((btn) => {
         btn.addEventListener('click', () => setView(btn.dataset.brainTab));
