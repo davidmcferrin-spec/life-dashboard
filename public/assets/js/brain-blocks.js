@@ -385,8 +385,8 @@
             return typeof opts.pages === 'function' ? opts.pages() : (opts.pages || []);
         }
 
-        function emit() {
-            if (typeof opts.onChange === 'function') opts.onChange(serialize(blocks));
+        function emit(kind) {
+            if (typeof opts.onChange === 'function') opts.onChange(serialize(blocks), { kind: kind || 'struct' });
         }
 
         function hideMenu() {
@@ -738,6 +738,8 @@
                     if (slash != null) showMenu(index, 'slash', slash);
                     else if (link && link.query.length >= 0 && value.slice(link.start).indexOf(']]') === -1) showMenu(index, 'link', link.query);
                     else hideMenu();
+                    emit('type');
+                    return;
                 } else {
                     const itemIndex = Number(target.dataset.item);
                     if (block.items && block.items[itemIndex]) {
@@ -755,11 +757,13 @@
                     const link = linkQuery(value, value.length);
                     if (link) showMenu(index, 'link', link.query, itemIndex);
                     else hideMenu();
+                    emit('type');
+                    return;
                     } else {
                         hideMenu();
                     }
                 }
-                emit();
+                emit('type');
                 return;
             }
             if (field === 'code') {
@@ -768,12 +772,12 @@
                 block.body = '```' + lang + end + target.value + (target.value.endsWith('\n') || target.value.endsWith('\r') ? '' : end) + '```' + end;
                 block.text = target.value;
                 commit(block);
-                emit();
+                emit('type');
                 return;
             }
             if (field === 'quote' || field === 'callout-title' || field === 'kind') {
                 writeCallout(index);
-                emit();
+                emit(field === 'kind' ? 'struct' : 'type');
                 return;
             }
             if (field === 'url' || field === 'alt') {
@@ -783,12 +787,12 @@
                 block.alt = alt;
                 block.body = '![' + alt.replace(/\]/g, '') + '](' + url.replace(/[)\s]/g, '') + ')' + newline(block);
                 commit(block);
-                emit();
+                emit('type');
                 return;
             }
             if (field === 'cell') {
                 writeTable(index);
-                emit();
+                emit('type');
             }
         }
 
@@ -906,12 +910,54 @@
         }
 
         function caretOffset(field) {
+            if (field && typeof field.selectionStart === 'number' && typeof field.value === 'string') {
+                return field.selectionStart;
+            }
             const selection = window.getSelection && window.getSelection();
             if (!selection || !selection.rangeCount || !field.contains(selection.anchorNode)) return 0;
             const range = selection.getRangeAt(0).cloneRange();
             range.selectNodeContents(field);
             range.setEnd(selection.anchorNode, selection.anchorOffset);
             return range.toString().length;
+        }
+
+        function caretState() {
+            const active = document.activeElement;
+            if (!active || !host.contains(active)) return null;
+            const index = blockIndex(active);
+            if (index < 0) return null;
+            const data = active.dataset || {};
+            return {
+                index: index,
+                field: data.field || '',
+                item: data.item == null || data.item === '' ? -1 : Number(data.item),
+                row: data.row == null || data.row === '' ? null : Number(data.row),
+                cell: data.cell == null || data.cell === '' ? null : Number(data.cell),
+                offset: caretOffset(active),
+            };
+        }
+
+        function restoreCaret(state) {
+            if (!state || state.index == null) return;
+            const row = host.querySelector('.vault-block[data-index="' + state.index + '"]');
+            if (!row) {
+                focusBlock(Math.max(0, Number(state.index) || 0), state.offset || 0);
+                return;
+            }
+            let field = null;
+            if (state.field === 'item' && state.item >= 0) {
+                field = row.querySelector('[data-field="item"][data-item="' + state.item + '"]');
+            } else if (state.field === 'cell' && state.cell != null) {
+                field = row.querySelector('[data-field="cell"][data-row="' + state.row + '"][data-cell="' + state.cell + '"]');
+            } else if (state.field) {
+                field = row.querySelector('[data-field="' + state.field + '"]');
+            }
+            if (!field || typeof field.focus !== 'function') {
+                focusBlock(state.index, state.offset || 0);
+                return;
+            }
+            field.focus();
+            placeCaret(field, state.offset || 0);
         }
 
         function wrapField(field, mark) {
@@ -1085,6 +1131,8 @@
             load: load,
             markdown: function () { return serialize(blocks); },
             setLocked: setLocked,
+            caret: caretState,
+            restoreCaret: restoreCaret,
         };
     }
 

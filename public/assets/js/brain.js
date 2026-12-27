@@ -45,6 +45,11 @@
     let saveTail = Promise.resolve();
     let sourceMode = false;
     let blockEditor = null;
+    let applyingHistory = false;
+    let composing = false;
+    const undoStack = window.BrainUndo && typeof window.BrainUndo.create === 'function'
+        ? window.BrainUndo.create()
+        : null;
     let favorites = [];
     let recents = [];
     let switcherIndex = 0;
@@ -80,12 +85,13 @@
                 onError(err) {
                     setStatus(err && err.message ? err.message : 'The image upload failed.');
                 },
-                onChange(markdown) {
+                onChange(markdown, meta) {
                     if (bodyEl.value === markdown) return;
                     bodyEl.value = markdown;
                     preview.innerHTML = window.BrainMarkdown.render(markdown, pages);
                     paintTags(markdown);
                     paintOutline(markdown);
+                    recordHistory(meta && meta.kind === 'type' ? 'type' : 'struct');
                     scheduleAutosave();
                 },
             });
@@ -396,6 +402,151 @@
 
     function snapshot() {
         return titleEl.value.trim() + '\n' + bodyEl.value + '\n' + kindEl.value;
+    }
+
+    function historyLocked() {
+        return !!(viewing || bodyEl.readOnly || titleEl.readOnly);
+    }
+
+    function editorBody() {
+        const host = optional('brain-blocks');
+        if (blockEditor && host && host.hidden === false && typeof blockEditor.markdown === 'function') {
+            return blockEditor.markdown();
+        }
+        return bodyEl.value;
+    }
+
+    function readCaret() {
+        const active = document.activeElement;
+        if (active === titleEl) {
+            return { where: 'title', offset: typeof titleEl.selectionStart === 'number' ? titleEl.selectionStart : titleEl.value.length };
+        }
+        if (active === bodyEl) {
+            return { where: 'body', offset: typeof bodyEl.selectionStart === 'number' ? bodyEl.selectionStart : bodyEl.value.length };
+        }
+        if (blockEditor && typeof blockEditor.caret === 'function') {
+            const caret = blockEditor.caret();
+            if (caret) return Object.assign({ where: 'block' }, caret);
+        }
+        return { where: 'none' };
+    }
+
+    function historyEntry() {
+        return { title: titleEl.value, body: editorBody(), caret: readCaret() };
+    }
+
+    function paintUndoButtons() {
+        const undoBtn = optional('brain-undo');
+        const redoBtn = optional('brain-redo');
+        const locked = historyLocked() || !undoStack;
+        const canUndo = !locked && undoStack.canUndo();
+        const canRedo = !locked && undoStack.canRedo();
+        if (undoBtn) {
+            undoBtn.disabled = !canUndo;
+            undoBtn.setAttribute('aria-disabled', canUndo ? 'false' : 'true');
+        }
+        if (redoBtn) {
+            redoBtn.disabled = !canRedo;
+            redoBtn.setAttribute('aria-disabled', canRedo ? 'false' : 'true');
+        }
+    }
+
+    function resetHistory() {
+        if (!undoStack) return;
+        undoStack.reset(historyEntry());
+        paintUndoButtons();
+    }
+
+    function recordHistory(kind) {
+        if (!undoStack || applyingHistory || composing || historyLocked() || !current) return;
+        undoStack.record(historyEntry(), kind === 'type' ? 'type' : 'struct');
+        paintUndoButtons();
+    }
+
+    function restoreCaret(caret) {
+        if (!caret) return;
+        if (caret.where === 'title' && typeof titleEl.focus === 'function') {
+            titleEl.focus();
+            if (typeof titleEl.setSelectionRange === 'function') {
+                const at = Math.min(caret.offset || 0, titleEl.value.length);
+                titleEl.setSelectionRange(at, at);
+            }
+            return;
+        }
+        if (caret.where === 'body' && typeof bodyEl.focus === 'function') {
+            bodyEl.focus();
+            if (typeof bodyEl.setSelectionRange === 'function') {
+                const at = Math.min(caret.offset || 0, bodyEl.value.length);
+                bodyEl.setSelectionRange(at, at);
+            }
+            return;
+        }
+        if (caret.where === 'block' && blockEditor && typeof blockEditor.restoreCaret === 'function') {
+            blockEditor.restoreCaret(caret);
+        }
+    }
+
+    function applyHistory(entry) {
+        if (!entry) return;
+        applyingHistory = true;
+        titleEl.value = entry.title;
+        bodyEl.value = entry.body;
+        renderMarkdown(entry.body);
+        const host = optional('brain-blocks');
+        if (blockEditor && host && host.hidden === false) {
+            blockEditor.load(entry.body);
+            if (typeof blockEditor.setLocked === 'function') blockEditor.setLocked(historyLocked());
+        }
+        restoreCaret(entry.caret);
+        applyingHistory = false;
+        scheduleAutosave();
+        paintUndoButtons();
+    }
+
+    function undoEdit() {
+        if (!undoStack || historyLocked() || !undoStack.canUndo()) return false;
+        applyHistory(undoStack.undo());
+        return true;
+    }
+
+    function redoEdit() {
+        if (!undoStack || historyLocked() || !undoStack.canRedo()) return false;
+        applyHistory(undoStack.redo());
+        return true;
+    }
+
+    function unrelatedUndoTarget(target) {
+        if (!target) return false;
+        if (typeof target.closest === 'function') {
+            if (target.closest('#brain-search, #brain-switcher, #brain-switcher-input, .vault-switcher, .app-modal, #vault-replace, .vault-replace')) {
+                return true;
+            }
+        }
+        const tag = String(target.tagName || '').toUpperCase();
+        const editable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+        if (!editable) return false;
+        if (target === titleEl || target === bodyEl) return false;
+        if (typeof target.closest === 'function' && target.closest('#brain-blocks')) return false;
+        return true;
+    }
+
+    function historyHotkey(event) {
+        if (!event || event.isComposing || composing) return false;
+        if (!(event.metaKey || event.ctrlKey) || event.altKey) return false;
+        const key = String(event.key || '').toLowerCase();
+        const redo = (key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey);
+        const undo = key === 'z' && !event.shiftKey;
+        if (!undo && !redo) return false;
+        if (unrelatedUndoTarget(event.target)) return false;
+        if (!undoStack) return false;
+        if (historyLocked()) {
+            if (typeof event.preventDefault === 'function') event.preventDefault();
+            return true;
+        }
+        if (typeof event.preventDefault === 'function') event.preventDefault();
+        if (undo) undoEdit();
+        else redoEdit();
+        return true;
     }
 
     function searchValue() {
@@ -736,6 +887,7 @@
             renderMarkdown(viewing.body);
         }
         paintRevButtons();
+        paintUndoButtons();
     }
 
     function leaveRevision() {
@@ -750,9 +902,11 @@
         dirty = wasDirty;
         renderMarkdown(bodyEl.value);
         paintRevButtons();
+        paintUndoButtons();
     }
 
     function show(page) {
+        const previousId = current ? current.id : null;
         current = page;
         dirty = false;
         clearRevisionChrome();
@@ -777,6 +931,8 @@
         if (page) paintSaved(page);
         else setStatus('');
         if (page) history.replaceState(null, '', '/brain?page=' + page.id);
+        if (!page || previousId !== page.id) resetHistory();
+        else paintUndoButtons();
     }
 
     async function loadList(q) {
@@ -1371,6 +1527,11 @@
         closeNoteMenu();
         setView(sourceMode ? 'edit' : 'source');
     });
+    const undoBtn = optional('brain-undo');
+    const redoBtn = optional('brain-redo');
+    if (undoBtn) undoBtn.addEventListener('click', () => { undoEdit(); });
+    if (redoBtn) redoBtn.addEventListener('click', () => { redoEdit(); });
+    paintUndoButtons();
     const favoriteBtn = optional('brain-favorite');
     if (favoriteBtn) favoriteBtn.addEventListener('click', () => {
         if (!current || viewing) return;
@@ -1427,6 +1588,7 @@
     if (treeScrim) treeScrim.addEventListener('click', () => setTreeOpen(false));
     window.addEventListener('keydown', (event) => {
         const key = String(event.key || '').toLowerCase();
+        if (historyHotkey(event)) return;
         if ((event.metaKey || event.ctrlKey) && !event.altKey && (key === 'k' || key === 'p') && optional('brain-switcher')) {
             event.preventDefault();
             const sw = optional('brain-switcher');
@@ -1452,11 +1614,29 @@
             if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'nearest' });
         });
     }
-    titleEl.addEventListener('input', () => scheduleAutosave());
-    bodyEl.addEventListener('input', () => {
-        renderMarkdown(bodyEl.value);
+    titleEl.addEventListener('compositionstart', () => { composing = true; });
+    titleEl.addEventListener('compositionend', () => {
+        composing = false;
+        recordHistory('type');
         scheduleAutosave();
     });
+    bodyEl.addEventListener('compositionstart', () => { composing = true; });
+    bodyEl.addEventListener('compositionend', () => {
+        composing = false;
+        recordHistory('type');
+        scheduleAutosave();
+    });
+    titleEl.addEventListener('input', () => {
+        recordHistory('type');
+        scheduleAutosave();
+    });
+    bodyEl.addEventListener('input', () => {
+        renderMarkdown(bodyEl.value);
+        recordHistory('type');
+        scheduleAutosave();
+    });
+    titleEl.addEventListener('blur', () => { if (undoStack) undoStack.breakCoalesce(); });
+    bodyEl.addEventListener('blur', () => { if (undoStack) undoStack.breakCoalesce(); });
     kindEl.addEventListener('change', () => scheduleAutosave());
     document.querySelectorAll('[data-brain-tab]').forEach((btn) => {
         btn.addEventListener('click', () => setView(btn.dataset.brainTab));
@@ -1476,6 +1656,8 @@
         };
         dirty = false;
         applyRevisionView();
+        if (undoStack) undoStack.breakCoalesce();
+        paintUndoButtons();
         setStatus('Viewing version ' + version + '.');
     }
 
@@ -1497,7 +1679,10 @@
     revRestore.addEventListener('click', () => {
         if (!viewing || !current) return;
         api.post('/pages/' + current.id + '/restore', { version: viewing.version })
-            .then((res) => show(res.page))
+            .then((res) => {
+                show(res.page);
+                resetHistory();
+            })
             .then(() => setStatus('Restored.'))
             .catch((err) => setStatus(err.message));
     });

@@ -20,6 +20,21 @@
     color: var(--text-primary);
 }
 .brain-icon-btn svg { display: block; height: 16px; width: 16px; }
+.brain-icon-btn:disabled,
+.brain-icon-btn[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.4;
+}
+.brain-icon-btn:disabled:hover,
+.brain-icon-btn[aria-disabled="true"]:hover {
+    background: transparent;
+    color: var(--text-muted);
+}
+.brain-undo-redo {
+    align-items: center;
+    display: inline-flex;
+    gap: 2px;
+}
 .brain-search-field .brain-icon-btn { margin-right: 2px; }
 .brain-row-actions {
     align-items: center;

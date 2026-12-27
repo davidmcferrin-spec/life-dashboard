@@ -202,6 +202,11 @@ body.is-drawer-dragging * { cursor: col-resize !important; user-select: none !im
     gap: var(--sp-2);
     justify-content: flex-end;
 }
+.brain-undo-redo {
+    align-items: center;
+    display: inline-flex;
+    gap: 2px;
+}
 .brain-note-actions .input,
 .brain-move-label .input {
     font-size: var(--fs-xs);
