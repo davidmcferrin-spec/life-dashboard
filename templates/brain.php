@@ -66,6 +66,10 @@ $openPage      = isset($_GET['page']) ? (int) $_GET['page'] : 0;
                 <p id="brain-status" class="brain-note-meta"></p>
             </div>
             <div class="brain-note-actions">
+                <div class="brain-undo-redo" role="group" aria-label="Undo and redo">
+                    <button type="button" id="brain-undo" class="brain-icon-btn" disabled aria-disabled="true" aria-label="Undo" title="Undo (Ctrl/Cmd+Z)"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/undo-2.svg'); ?></button>
+                    <button type="button" id="brain-redo" class="brain-icon-btn" disabled aria-disabled="true" aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y)"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/redo-2.svg'); ?></button>
+                </div>
                 <button type="button" id="brain-quick" class="brain-icon-btn" title="Quick switcher" aria-label="Quick switcher"><?php readfile(__DIR__ . '/../public/assets/vendor/lucide/search.svg'); ?></button>
                 <div class="brain-tabs" role="group" aria-label="Note view">
                     <button type="button" data-brain-tab="preview" class="is-active" aria-pressed="true">Preview</button>
@@ -174,6 +178,7 @@ $openPage      = isset($_GET['page']) ? (int) $_GET['page'] : 0;
 <script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/brain-markdown.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/brain-blocks.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/brain-undo.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/vault-replace.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/brain.js?v=<?= e($assetVer) ?>"></script>
 <div id="brain-switcher" class="vault-switcher" hidden>
