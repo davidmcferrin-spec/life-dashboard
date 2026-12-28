@@ -262,6 +262,7 @@ final class HealthService
         $note = $this->note($input['note'] ?? null);
         $dedupe = 'manual:body:' . $day;
         $this->putPoint($userId, 'body', $day, round((float) $weight, 2), 'lb', 'manual', $note, $dedupe, $this->manualProvenance(null));
+        $this->rebuildDays($userId, [$day]);
         $this->refreshBrief($userId, $day);
 
         return ['body' => $this->point($this->findPoint($userId, $dedupe))];
@@ -318,7 +319,7 @@ final class HealthService
                 );
             }
             if ($days !== []) {
-                $this->rebuild($userId, array_keys($days));
+                $this->rebuildDays($userId, array_keys($days));
             }
         });
     }
@@ -326,8 +327,11 @@ final class HealthService
     /**
      * @param list<string> $days
      */
-    private function rebuild(int $userId, array $days): void
+    public function rebuildDays(int $userId, array $days): void
     {
+        if ($days === []) {
+            return;
+        }
         sort($days);
         $start = $days[0];
         $end = $days[count($days) - 1];
@@ -397,6 +401,66 @@ final class HealthService
                 ]
             );
             $this->refreshBrief($userId, $day);
+        }
+        $this->rebuildWeightAndExtras($userId, $days);
+    }
+
+    /**
+     * @param list<string> $days
+     */
+    private function rebuildWeightAndExtras(int $userId, array $days): void
+    {
+        $metrics = array_merge(['body'], HealthKinds::extraMetrics());
+        $metricPlace = implode(',', array_fill(0, count($metrics), '?'));
+        $dayPlace = implode(',', array_fill(0, count($days), '?'));
+        $rows = $this->db->fetchAll(
+            "SELECT id, metric, day, value, unit, authority
+             FROM health_points
+             WHERE user_id = ? AND day IN ({$dayPlace}) AND value IS NOT NULL
+               AND metric IN ({$metricPlace})
+             ORDER BY day, metric, id",
+            array_merge([$userId], $days, $metrics)
+        );
+        $winners = [];
+        foreach ($rows as $row) {
+            $day = (string) $row['day'];
+            $metric = (string) $row['metric'];
+            if (!isset($winners[$day][$metric]) || Authority::beats($metric, (string) $row['authority'], (string) $winners[$day][$metric]['authority'])) {
+                $winners[$day][$metric] = $row;
+            }
+        }
+        foreach ($days as $day) {
+            $body = $winners[$day]['body'] ?? null;
+            $weightKg = null;
+            $weightAuth = null;
+            if ($body !== null) {
+                $lb = (float) $body['value'];
+                $unit = strtolower((string) $body['unit']);
+                $weightKg = $unit === 'kg' ? $lb : round($lb / HealthCanonical::LB_PER_KG, 3);
+                $weightAuth = (string) $body['authority'];
+            }
+            $extras = [];
+            foreach (HealthKinds::extraMetrics() as $metric) {
+                if (isset($winners[$day][$metric])) {
+                    $extras[$metric] = (float) $winners[$day][$metric]['value'];
+                }
+            }
+            $this->db->execute(
+                'INSERT INTO health_daily (user_id, day, weight_kg, weight_authority, extras)
+                 VALUES (?, ?, ?, ?, ?::jsonb)
+                 ON CONFLICT (user_id, day) DO UPDATE SET
+                    weight_kg = EXCLUDED.weight_kg,
+                    weight_authority = EXCLUDED.weight_authority,
+                    extras = EXCLUDED.extras,
+                    updated_at = (now() AT TIME ZONE \'UTC\')',
+                [
+                    $userId,
+                    $day,
+                    $weightKg,
+                    $weightAuth,
+                    json_encode($extras === [] ? new \stdClass() : $extras, JSON_THROW_ON_ERROR),
+                ]
+            );
         }
     }
 

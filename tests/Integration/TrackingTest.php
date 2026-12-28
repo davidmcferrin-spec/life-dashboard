@@ -58,7 +58,7 @@ final class TrackingTest extends PgsqlTestCase
 
     public function testRecordComputesLocalDateAndHonoursDedupe(): void
     {
-        $m = $this->svc->metrics->create($this->user, ['name' => 'Steps', 'kind' => 'number']);
+        $m = $this->svc->metrics->create($this->user, ['name' => 'Pages read', 'kind' => 'number']);
         // 03:30 UTC on the 25th is still the 24th in Chicago.
         $p = $this->svc->points->record($this->user, $m['id'], ['value' => 1000, 'ts' => '2026-09-25T03:30:00Z']);
         self::assertSame('2026-09-24', $p['date']);
@@ -117,7 +117,7 @@ final class TrackingTest extends PgsqlTestCase
 
     public function testSeriesBucketsByLocalDay(): void
     {
-        $m = $this->svc->metrics->create($this->user, ['name' => 'Sleep', 'kind' => 'number']);
+        $m = $this->svc->metrics->create($this->user, ['name' => 'Hours read', 'kind' => 'number']);
         $this->svc->points->record($this->user, $m['id'], ['value' => 6, 'date' => '2026-09-20']);
         $this->svc->points->record($this->user, $m['id'], ['value' => 8, 'date' => '2026-09-20']);
         $this->svc->points->record($this->user, $m['id'], ['value' => 7, 'date' => '2026-09-21']);

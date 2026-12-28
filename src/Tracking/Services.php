@@ -13,6 +13,7 @@ use Dashboard\Digest\DigestService;
 use Dashboard\Graph\GraphService;
 use Dashboard\Handoff\HandoffService;
 use Dashboard\Fitness\FitnessService;
+use Dashboard\Health\HealthCanonical;
 use Dashboard\Health\HealthLogService;
 use Dashboard\Health\HealthService;
 use Dashboard\Auth\ApiTokenService;
@@ -110,6 +111,7 @@ final class Services
         $this->meals = new MealBuilder($db, $this->shopping, $this->pantry);
         $this->digest = new DigestService($db);
         $this->health = new HealthService($db, $clock);
+        $this->points->useHealth(new HealthCanonical($db, $clock, $this->health));
         $this->healthLog = new HealthLogService($db, $clock, $this->habits);
         $this->fitness = new FitnessService($db, $clock);
         $this->graph = new GraphService($db);

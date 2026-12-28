@@ -826,8 +826,22 @@ final class HealthIngest
             $details[$day] = $built['detail'];
             $this->dropGone($userId, $day, $built['present']);
         }
+        $health = $this->health ?? new HealthService($this->db, $this->clock);
+        $rebuilt = [];
         if ($points !== []) {
-            ($this->health ?? new HealthService($this->db, $this->clock))->store($userId, $points, []);
+            $health->store($userId, $points, []);
+            foreach ($points as $point) {
+                $rebuilt[(string) $point['day']] = true;
+            }
+        }
+        $missing = [];
+        foreach ($days as $day) {
+            if (!isset($rebuilt[$day])) {
+                $missing[] = $day;
+            }
+        }
+        if ($missing !== []) {
+            $health->rebuildDays($userId, $missing);
         }
         foreach ($details as $day => $detail) {
             $this->applyDetail($userId, $day, $detail);
@@ -1070,16 +1084,13 @@ final class HealthIngest
     {
         $this->db->execute(
             'INSERT INTO health_daily (
-                user_id, day, sleep_deep_min, sleep_light_min, sleep_rem_min, sleep_awake_min, weight_kg, weight_authority, extras
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
+                user_id, day, sleep_deep_min, sleep_light_min, sleep_rem_min, sleep_awake_min
+             ) VALUES (?, ?, ?, ?, ?, ?)
              ON CONFLICT (user_id, day) DO UPDATE SET
                 sleep_deep_min = EXCLUDED.sleep_deep_min,
                 sleep_light_min = EXCLUDED.sleep_light_min,
                 sleep_rem_min = EXCLUDED.sleep_rem_min,
                 sleep_awake_min = EXCLUDED.sleep_awake_min,
-                weight_kg = EXCLUDED.weight_kg,
-                weight_authority = EXCLUDED.weight_authority,
-                extras = EXCLUDED.extras,
                 updated_at = (now() AT TIME ZONE \'UTC\')',
             [
                 $userId,
@@ -1088,9 +1099,6 @@ final class HealthIngest
                 $detail['sleep_light_min'],
                 $detail['sleep_rem_min'],
                 $detail['sleep_awake_min'],
-                $detail['weight_kg'],
-                $detail['weight_authority'],
-                json_encode($detail['extras'] ?? new \stdClass(), JSON_THROW_ON_ERROR),
             ]
         );
     }

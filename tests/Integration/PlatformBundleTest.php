@@ -60,10 +60,14 @@ final class PlatformBundleTest extends PgsqlTestCase
         $health = new HealthService($this->db, $this->svc->clock);
         $health->logBody($this->user, ['weight_lb' => 180, 'day' => '2026-11-05']);
         $ready = $health->readiness($this->user, '2026-11-05');
-        self::assertNull($ready['row']);
+        self::assertNotNull($ready['row']);
+        self::assertNull($ready['row']['readiness_score']);
+        self::assertNull($ready['row']['sleep_minutes']);
+        self::assertNull($ready['row']['steps']);
+        self::assertSame('manual', $ready['row']['weight_authority']);
         $brief = $health->brief($this->user);
         self::assertIsArray($brief['brief']);
-        self::assertStringContainsString('no vitals are stored', (string) $brief['brief']['body']);
+        self::assertStringContainsString('Readiness was not scored', (string) $brief['brief']['body']);
         self::assertStringContainsString('180', (string) $brief['brief']['body']);
         self::assertStringNotContainsString('Readiness 0', (string) $brief['brief']['body']);
     }

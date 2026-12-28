@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Fitness;
 
 use Dashboard\DB\Database;
+use Dashboard\Health\HealthCanonical;
 use Dashboard\Support\Clock;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
@@ -264,9 +265,14 @@ final class FitnessService
                 'SELECT * FROM fitness_days WHERE user_id = ? AND day = ? FOR UPDATE',
                 [$userId, $day]
             );
+            $profile = $this->profile($userId)['profile'];
+            $units = (string) $profile['units'];
             $base = $existing === null ? $this->emptyLog($day) : $this->logRow($existing);
-            $stored = $base;
+            $stored = $this->overlayHealth($userId, $base, $units);
             $storedProvenance = is_array($base['provenance'] ?? null) ? $base['provenance'] : [];
+            foreach (['steps', 'sleep_hours', 'hrv_ms', 'rhr_bpm', 'weight', 'protein_g'] as $healthKey) {
+                $base[$healthKey] = null;
+            }
             $supplied = [];
             foreach ($body as $key => $value) {
                 if (array_key_exists($key, $base) && !in_array($key, ['provenance', 'square', 'date', 'cycle_id', 'challenge_day'], true)) {
@@ -277,10 +283,11 @@ final class FitnessService
                     }
                 }
             }
-            $profile = $this->profile($userId)['profile'];
             $health = $this->healthDaily($userId, $day);
             $workouts = $this->workoutsOn($userId, $day);
-            $filled = FitnessRules::prefill($base, $health, $workouts, (string) $profile['units'], $storedProvenance, $supplied);
+            $this->writeHealthFields($userId, $day, $base, $supplied, $units);
+            $health = $this->healthDaily($userId, $day);
+            $filled = FitnessRules::prefill($base, $health, $workouts, $units, $storedProvenance, $supplied);
             $fields = $filled['fields'];
             $fields['square'] = FitnessRules::square($fields);
             $cycle = $this->currentCycle($userId);
@@ -304,7 +311,14 @@ final class FitnessService
             [$userId, $from, $to]
         );
 
-        return ['from' => $from, 'to' => $to, 'days' => array_map(fn (array $row): array => $this->logRow($row), $rows)];
+        $units = (string) $this->profile($userId)['profile']['units'];
+        $days = array_map(fn (array $row): array => $this->overlayHealth($userId, $this->logRow($row), $units), $rows);
+        // The log form asks for one date. Health for that date still shows before a coaching row exists.
+        if ($days === [] && $from === $to) {
+            $days = [$this->overlayHealth($userId, $this->emptyLog($from), $units)];
+        }
+
+        return ['from' => $from, 'to' => $to, 'days' => $days];
     }
 
     /**
@@ -485,41 +499,43 @@ final class FitnessService
         $today = $this->clock->today();
         $from = (new \DateTimeImmutable($today))->modify('-34 days')->format('Y-m-d');
         $health = $this->db->fetchAll(
-            'SELECT day, sleep_minutes, hrv_ms, resting_hr, steps, readiness_score, weight_kg
+            'SELECT day, sleep_minutes, hrv_ms, resting_hr, steps, readiness_score, weight_kg, extras
              FROM health_daily WHERE user_id = ? AND day >= ? AND day <= ? ORDER BY day',
             [$userId, $from, $today]
         );
         $logs = $this->db->fetchAll(
-            'SELECT day, sleep_hours, hrv_ms, rhr_bpm, steps, weight, protein_g, session_done, zone2_min, readiness_1to5
+            'SELECT day, session_done, zone2_min
              FROM fitness_days WHERE user_id = ? AND day >= ? AND day <= ? ORDER BY day',
             [$userId, $from, $today]
         );
         $units = (string) $this->profile($userId)['profile']['units'];
-        $sleep = $this->mergeSeries($health, $logs, 'sleep_minutes', 'sleep_hours', true);
-        $hrv = $this->mergeSeries($health, $logs, 'hrv_ms', 'hrv_ms', false);
-        $rhr = $this->mergeSeries($health, $logs, 'resting_hr', 'rhr_bpm', false);
+        $sleep = $this->healthSeries($health, 'sleep_minutes', true);
+        $hrv = $this->healthSeries($health, 'hrv_ms');
+        $rhr = $this->healthSeries($health, 'resting_hr');
         $ready = $this->healthSeries($health, 'readiness_score');
-        $steps = $this->mergeSeries($health, $logs, 'steps', 'steps', false);
-        $weightHealth = [];
+        $steps = $this->healthSeries($health, 'steps');
+        $weight = [];
         foreach ($health as $row) {
             if ($row['weight_kg'] === null) {
                 continue;
             }
             $kg = (float) $row['weight_kg'];
-            $weightHealth[] = [
+            $weight[] = [
                 'day' => (string) $row['day'],
-                'weight' => $units === 'kg' ? $kg : round($kg * 2.2046226218, 1),
+                'value' => $units === 'kg' ? $kg : round($kg * 2.2046226218, 1),
             ];
         }
-        $weight = $this->mergeSeries($weightHealth, $logs, 'weight', 'weight', false);
         $protein = [];
         $sessions = [];
         $zone2 = [];
+        foreach ($health as $row) {
+            $extras = is_string($row['extras'] ?? null) ? json_decode((string) $row['extras'], true) : ($row['extras'] ?? []);
+            if (is_array($extras) && isset($extras['protein_g']) && is_numeric($extras['protein_g'])) {
+                $protein[] = ['day' => (string) $row['day'], 'value' => (float) $extras['protein_g']];
+            }
+        }
         foreach ($logs as $row) {
             $day = (string) $row['day'];
-            if ($row['protein_g'] !== null) {
-                $protein[] = ['day' => $day, 'value' => (float) $row['protein_g']];
-            }
             $sessions[] = ['day' => $day, 'value' => ($row['session_done'] ?? '') === 'yes' ? 1 : 0];
             if ($row['zone2_min'] !== null) {
                 $zone2[] = ['day' => $day, 'value' => (float) $row['zone2_min']];
@@ -563,6 +579,7 @@ final class FitnessService
         $log = $this->db->fetchOne('SELECT * FROM fitness_days WHERE user_id = ? AND day = ?', [$userId, $today]);
         $health = $this->healthDaily($userId, $today);
         $logged = $log === null ? $this->emptyLog($today) : $this->logRow($log);
+        $logged = $this->overlayHealth($userId, $logged, (string) $profile['units']);
 
         return [
             'date' => $today,
@@ -1089,18 +1106,16 @@ final class FitnessService
         $this->db->execute(
             'INSERT INTO fitness_days (
                 user_id, day, cycle_id, challenge_day, square, move, fuel, recover, session_type, session_done,
-                floor_day, top_set, zone2_min, mobility_min, bedtime_hit, protein_g, steps, sleep_hours,
-                readiness_1to5, recovery_pct, hrv_ms, rhr_bpm, weight, notes, provenance, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)
+                floor_day, top_set, zone2_min, mobility_min, bedtime_hit,
+                readiness_1to5, recovery_pct, notes, provenance, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)
              ON CONFLICT (user_id, day) DO UPDATE SET
                 cycle_id = EXCLUDED.cycle_id, challenge_day = EXCLUDED.challenge_day, square = EXCLUDED.square,
                 move = EXCLUDED.move, fuel = EXCLUDED.fuel, recover = EXCLUDED.recover,
                 session_type = EXCLUDED.session_type, session_done = EXCLUDED.session_done, floor_day = EXCLUDED.floor_day,
                 top_set = EXCLUDED.top_set, zone2_min = EXCLUDED.zone2_min, mobility_min = EXCLUDED.mobility_min,
-                bedtime_hit = EXCLUDED.bedtime_hit, protein_g = EXCLUDED.protein_g, steps = EXCLUDED.steps,
-                sleep_hours = EXCLUDED.sleep_hours, readiness_1to5 = EXCLUDED.readiness_1to5,
-                recovery_pct = EXCLUDED.recovery_pct, hrv_ms = EXCLUDED.hrv_ms, rhr_bpm = EXCLUDED.rhr_bpm,
-                weight = EXCLUDED.weight, notes = EXCLUDED.notes, provenance = EXCLUDED.provenance,
+                bedtime_hit = EXCLUDED.bedtime_hit, readiness_1to5 = EXCLUDED.readiness_1to5,
+                recovery_pct = EXCLUDED.recovery_pct, notes = EXCLUDED.notes, provenance = EXCLUDED.provenance,
                 updated_at = EXCLUDED.updated_at',
             [
                 $userId,
@@ -1118,14 +1133,8 @@ final class FitnessService
                 $this->nonNegative($fields['zone2_min'] ?? null, 'zone2_min'),
                 $this->nonNegative($fields['mobility_min'] ?? null, 'mobility_min'),
                 $this->yesNo($fields['bedtime_hit'] ?? null),
-                $this->nonNegative($fields['protein_g'] ?? null, 'protein_g'),
-                $this->nonNegative($fields['steps'] ?? null, 'steps'),
-                $this->boundedNum($fields['sleep_hours'] ?? null, 'sleep_hours', 0, 24),
                 $this->boundedInt($fields['readiness_1to5'] ?? null, 'readiness_1to5', 1, 5),
                 $this->boundedNum($fields['recovery_pct'] ?? null, 'recovery_pct', 0, 100),
-                $this->nonNegative($fields['hrv_ms'] ?? null, 'hrv_ms'),
-                $this->boundedNum($fields['rhr_bpm'] ?? null, 'rhr_bpm', 20, 230),
-                $this->nonNegative($fields['weight'] ?? null, 'weight'),
                 $this->optionalText($fields['notes'] ?? null, 2000),
                 json_encode($provenance, JSON_THROW_ON_ERROR),
                 $this->now(),
@@ -1143,7 +1152,9 @@ final class FitnessService
             throw new NotFoundException('Day not found.');
         }
 
-        return $this->logRow($row);
+        $units = (string) $this->profile($userId)['profile']['units'];
+
+        return $this->overlayHealth($userId, $this->logRow($row), $units);
     }
 
     /**
@@ -1152,7 +1163,7 @@ final class FitnessService
     private function healthDaily(int $userId, string $day): ?array
     {
         return $this->db->fetchOne(
-            'SELECT day, sleep_minutes, hrv_ms, resting_hr, steps, readiness_score, weight_kg
+            'SELECT day, sleep_minutes, hrv_ms, resting_hr, steps, readiness_score, weight_kg, extras
              FROM health_daily WHERE user_id = ? AND day = ?',
             [$userId, $day]
         );
@@ -1229,51 +1240,128 @@ final class FitnessService
 
     /**
      * @param list<array<string, mixed>> $health
-     * @param list<array<string, mixed>> $logs
      * @return list<array{day: string, value: float}>
      */
-    private function mergeSeries(array $health, array $logs, string $healthKey, string $logKey, bool $sleepHours): array
-    {
-        $by = [];
-        foreach ($health as $row) {
-            if ($row[$healthKey] === null) {
-                continue;
-            }
-            $value = (float) $row[$healthKey];
-            if ($sleepHours) {
-                $value = round($value / 60, 2);
-            }
-            $by[(string) $row['day']] = $value;
-        }
-        foreach ($logs as $row) {
-            if ($row[$logKey] === null) {
-                continue;
-            }
-            $by[(string) $row['day']] = (float) $row[$logKey];
-        }
-        $out = [];
-        foreach ($by as $day => $value) {
-            $out[] = ['day' => $day, 'value' => $value];
-        }
-
-        return $out;
-    }
-
-    /**
-     * @param list<array<string, mixed>> $health
-     * @return list<array{day: string, value: float}>
-     */
-    private function healthSeries(array $health, string $key): array
+    private function healthSeries(array $health, string $key, bool $sleepHours = false): array
     {
         $out = [];
         foreach ($health as $row) {
             if ($row[$key] === null) {
                 continue;
             }
-            $out[] = ['day' => (string) $row['day'], 'value' => (float) $row[$key]];
+            $value = (float) $row[$key];
+            if ($sleepHours) {
+                $value = round($value / 60, 2);
+            }
+            $out[] = ['day' => (string) $row['day'], 'value' => $value];
         }
 
         return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     * @param list<string> $supplied
+     */
+    private function writeHealthFields(int $userId, string $day, array $fields, array $supplied, string $units): void
+    {
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        $map = [
+            'steps' => ['steps', 'count', 1.0],
+            'sleep_hours' => ['sleep', 'min', 60.0],
+            'hrv_ms' => ['hrv', 'ms', 1.0],
+            'rhr_bpm' => ['resting_hr', 'bpm', 1.0],
+            'protein_g' => ['protein_g', 'g', 1.0],
+            'weight' => ['body', 'lb', $units === 'kg' ? HealthCanonical::LB_PER_KG : 1.0],
+        ];
+        foreach ($map as $field => [$metric, $unit, $scale]) {
+            if (!in_array($field, $supplied, true) || $fields[$field] === null || $fields[$field] === '') {
+                continue;
+            }
+            $value = match ($field) {
+                'sleep_hours' => $this->boundedNum($fields[$field], $field, 0, 24),
+                'rhr_bpm' => $this->boundedNum($fields[$field], $field, 20, 230),
+                default => $this->nonNegative($fields[$field], $field),
+            };
+            if ($value === null) {
+                continue;
+            }
+            $canonical->put($userId, $metric, $day, $value * $scale, $unit);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $log
+     * @return array<string, mixed>
+     */
+    private function overlayHealth(int $userId, array $log, string $units): array
+    {
+        $day = (string) $log['date'];
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        $steps = $canonical->value($userId, 'steps', $day);
+        $sleep = $canonical->value($userId, 'sleep', $day);
+        $hrv = $canonical->value($userId, 'hrv', $day);
+        $rhr = $canonical->value($userId, 'resting_hr', $day);
+        $body = $canonical->winner($userId, 'body', $day);
+        $protein = $canonical->value($userId, 'protein_g', $day);
+        $health = $this->healthDaily($userId, $day);
+        if ($steps === null && $health !== null && $health['steps'] !== null) {
+            $steps = (float) $health['steps'];
+        }
+        if ($sleep === null && $health !== null && $health['sleep_minutes'] !== null) {
+            $sleep = (float) $health['sleep_minutes'];
+        }
+        if ($hrv === null && $health !== null && $health['hrv_ms'] !== null) {
+            $hrv = (float) $health['hrv_ms'];
+        }
+        if ($rhr === null && $health !== null && $health['resting_hr'] !== null) {
+            $rhr = (float) $health['resting_hr'];
+        }
+        $log['steps'] = $steps;
+        $log['sleep_hours'] = $sleep !== null ? round($sleep / 60, 2) : null;
+        $log['hrv_ms'] = $hrv;
+        $log['rhr_bpm'] = $rhr;
+        $provenance = is_array($log['provenance'] ?? null) ? $log['provenance'] : [];
+        if ($steps !== null && !isset($provenance['steps'])) {
+            $provenance['steps'] = 'health_daily.steps';
+        }
+        if ($sleep !== null && !isset($provenance['sleep_hours'])) {
+            $provenance['sleep_hours'] = 'health_daily.sleep_minutes';
+        }
+        if ($hrv !== null && !isset($provenance['hrv_ms'])) {
+            $provenance['hrv_ms'] = 'health_daily.hrv_ms';
+        }
+        if ($rhr !== null && !isset($provenance['rhr_bpm'])) {
+            $provenance['rhr_bpm'] = 'health_daily.resting_hr';
+        }
+        if ($body !== null) {
+            $lb = (float) $body['value'];
+            if (strtolower((string) $body['unit']) === 'kg') {
+                $lb *= HealthCanonical::LB_PER_KG;
+            }
+            $log['weight'] = $units === 'kg' ? round($lb / HealthCanonical::LB_PER_KG, 2) : round($lb, 1);
+        } elseif ($health !== null && $health['weight_kg'] !== null) {
+            $kg = (float) $health['weight_kg'];
+            $log['weight'] = $units === 'kg' ? round($kg, 2) : round($kg * HealthCanonical::LB_PER_KG, 1);
+        } else {
+            $log['weight'] = null;
+        }
+        if ($protein === null && $health !== null) {
+            $extras = is_string($health['extras'] ?? null) ? json_decode((string) $health['extras'], true) : ($health['extras'] ?? []);
+            $protein = is_array($extras) && isset($extras['protein_g']) && is_numeric($extras['protein_g'])
+                ? (float) $extras['protein_g']
+                : null;
+        }
+        $log['protein_g'] = $protein;
+        if ($log['weight'] !== null && !isset($provenance['weight'])) {
+            $provenance['weight'] = $units === 'kg' ? 'health_daily.weight_kg' : 'health_daily.weight_kg as lb';
+        }
+        if ($protein !== null && !isset($provenance['protein_g'])) {
+            $provenance['protein_g'] = 'health_daily.extras.protein_g';
+        }
+        $log['provenance'] = $provenance;
+
+        return $log;
     }
 
     /**

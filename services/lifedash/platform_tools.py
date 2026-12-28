@@ -399,6 +399,46 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "health_latest",
+        "description": (
+            "Latest known value for each stored health metric, with the day it was recorded. "
+            "Uses health:read."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
+        "name": "health_days",
+        "description": (
+            "Days that have stored health data, newest first. limit defaults to 30. "
+            "before is YYYY-MM-DD for the next page. Uses health:read."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer"},
+                "before": _DAY,
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "health_day",
+        "description": (
+            "Every metric recorded on one day, plus workouts and mindfulness. "
+            "as_of true also returns last-known values for metrics not recorded that day. "
+            "Uses health:read."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "date": _DAY,
+                "as_of": {"type": "boolean"},
+            },
+            "required": ["date"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "health_ingest_status",
         "description": (
             "Last Health Connect ingest time and per-type counts. Values are not included. Uses health:read."
@@ -652,6 +692,33 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         return "GET", "/api/v1/health/setup", None
     if name == "health_trends":
         return _health_range(args, "trends")
+    if name == "health_latest":
+        _empty(name, args)
+        return "GET", "/api/v1/health/latest", None
+    if name == "health_days":
+        _only(name, args, {"limit", "before"})
+        query = {}
+        if "limit" in args and args["limit"] is not None:
+            if isinstance(args["limit"], bool) or not isinstance(args["limit"], int) or not 1 <= args["limit"] <= 90:
+                raise ValueError("limit must be from 1 to 90.")
+            query["limit"] = args["limit"]
+        if args.get("before") not in (None, ""):
+            query["before"] = _day(args["before"], "before")
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", "/api/v1/health/days" + suffix, None
+    if name == "health_day":
+        _only(name, args, {"date", "as_of"})
+        if "date" not in args:
+            raise ValueError("health_day requires date.")
+        day = _day(args["date"], "date")
+        query = {}
+        if "as_of" in args and args["as_of"] is not None:
+            if not isinstance(args["as_of"], bool):
+                raise ValueError("as_of must be true or false.")
+            if args["as_of"]:
+                query["as_of"] = "1"
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", f"/api/v1/health/day/{day}" + suffix, None
     if name == "health_ingest_status":
         _empty(name, args)
         return "GET", "/api/v1/health/ingest", None

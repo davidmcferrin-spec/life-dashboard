@@ -113,6 +113,11 @@ final class HealthLogService
              RETURNING id',
             [$userId, $systolic, $diastolic, $pulse, $taken, $arm, $position, $notes]
         );
+        $day = $this->clock->localDateOf($this->clock->parse($taken . 'Z'));
+        $latest = $this->latestReadingOn($userId, $day);
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        $canonical->put($userId, 'bp_sys', $day, (float) $latest['systolic'], 'mmHg');
+        $canonical->put($userId, 'bp_dia', $day, (float) $latest['diastolic'], 'mmHg');
 
         return ['reading' => $this->reading($this->mustReading($userId, (int) $id))];
     }
@@ -740,6 +745,28 @@ final class HealthLogService
         }
 
         return [$from, $to];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function latestReadingOn(int $userId, string $day): array
+    {
+        $start = new \DateTimeImmutable($day . ' 00:00:00', $this->clock->timezone());
+        $end = $start->modify('+1 day');
+        $row = $this->db->fetchOne(
+            'SELECT id, systolic, diastolic, taken_at
+             FROM blood_pressure_readings
+             WHERE user_id = ? AND taken_at >= ? AND taken_at < ?
+             ORDER BY taken_at DESC, id DESC
+             LIMIT 1',
+            [$userId, $this->clock->utcString($start), $this->clock->utcString($end)]
+        );
+        if ($row === null) {
+            throw new NotFoundException('Blood pressure reading not found.');
+        }
+
+        return $row;
     }
 
     private function moment(mixed $value, string $field, bool $defaultNow): string

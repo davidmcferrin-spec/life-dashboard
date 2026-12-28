@@ -9,6 +9,9 @@ def test_health_and_strava_tools_are_registered_once():
         "health_summary",
         "health_setup",
         "health_trends",
+        "health_latest",
+        "health_days",
+        "health_day",
         "health_ingest_status",
         "strava_status",
         "list_strava_activities",
@@ -20,6 +23,9 @@ def test_health_and_strava_tools_are_registered_once():
         assert names.count(name) == 1
     described = {tool["name"]: tool["description"] for tool in TOOLS}
     assert "health:read" in described["health_summary"]
+    assert "health:read" in described["health_latest"]
+    assert "health:read" in described["health_days"]
+    assert "health:read" in described["health_day"]
     assert "empty_reason" in described["health_summary"]
     assert "health:read" in described["health_setup"]
     assert "strava:read" in described["strava_status"]
@@ -35,6 +41,9 @@ def test_health_and_strava_routes():
     assert resolve("health_summary", {"days": 30})[:2] == ("GET", "/api/v1/health/summary?days=30")
     assert resolve("health_setup", {})[:2] == ("GET", "/api/v1/health/setup")
     assert resolve("health_trends", {"days": 7})[:2] == ("GET", "/api/v1/health/trends?days=7")
+    assert resolve("health_latest", {})[:2] == ("GET", "/api/v1/health/latest")
+    assert resolve("health_days", {"limit": 30})[:2] == ("GET", "/api/v1/health/days?limit=30")
+    assert resolve("health_day", {"date": "2026-12-08", "as_of": True})[:2] == ("GET", "/api/v1/health/day/2026-12-08?as_of=1")
     assert resolve("health_ingest_status", {})[:2] == ("GET", "/api/v1/health/ingest")
     assert resolve("strava_status", {})[:2] == ("GET", "/api/v1/strava/status")
     assert resolve("list_strava_activities", {"days": 90, "limit": 5})[0] == "GET"
