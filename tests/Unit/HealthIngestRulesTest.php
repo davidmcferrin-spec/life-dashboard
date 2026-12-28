@@ -414,6 +414,20 @@ final class HealthIngestRulesTest extends TestCase
         self::assertSame(1, $pressure['rejected']);
     }
 
+    public function testUnknownRecordTypesStayAHardError(): void
+    {
+        try {
+            HealthIngest::parseBatch(['records' => [[
+                'type' => 'not_a_health_type',
+                'start' => '2026-12-08T07:00:00Z',
+                'value' => 1,
+            ]]]);
+            self::fail('Expected an unknown type error.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('unknown type', strtolower($e->getMessage()));
+        }
+    }
+
     public function testMicronutrientsKeepMicrogramPrecision(): void
     {
         $rows = HealthIngest::parse(['records' => [[

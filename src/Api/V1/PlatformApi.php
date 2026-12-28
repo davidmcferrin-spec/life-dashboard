@@ -113,10 +113,17 @@ final class PlatformApi
 
                 return $ingest->ingest($u, $this->runner->body());
             } catch (\Dashboard\Support\ValidationException $e) {
-                $ingest->rememberError($u, $e->getMessage());
+                try {
+                    $ingest->rememberError($u, $e->getMessage());
+                } catch (\Throwable) {
+                }
                 throw $e;
             } catch (\Throwable $e) {
-                $ingest->rememberError($u, 'Health ingest failed.');
+                // last_error lets the Health page show the setup card after a failed ingest.
+                try {
+                    $ingest->rememberError($u, 'Health ingest failed.');
+                } catch (\Throwable) {
+                }
                 throw $e;
             }
         }, 200, true));

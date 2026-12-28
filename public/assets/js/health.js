@@ -196,8 +196,57 @@
         paintMindfulness(summary);
     }
 
+    const metricLabels = {
+        body_fat: 'Body fat',
+        lean_mass: 'Lean mass',
+        bone_mass: 'Bone mass',
+        body_water: 'Body water',
+        bmr: 'BMR',
+        height: 'Height',
+        hrv: 'HRV',
+        oxygen_sat: 'Oxygen saturation',
+        resp_rate: 'Respiratory rate',
+        bp_sys: 'Blood pressure (sys)',
+        bp_dia: 'Blood pressure (dia)',
+        body_temp: 'Body temperature',
+        skin_temp: 'Skin temperature',
+        basal_temp: 'Basal body temperature',
+        vo2_max: 'VO2 max',
+        active_kcal: 'Active calories',
+        total_kcal: 'Total calories',
+        distance: 'Distance',
+        floors: 'Floors',
+        hydration: 'Hydration',
+        glucose: 'Glucose',
+        nutrition_kcal: 'Nutrition',
+        protein_g: 'Protein',
+        carb_g: 'Carbs',
+        fat_g: 'Fat',
+        fiber_g: 'Fiber',
+        sugar_g: 'Sugar',
+        sodium_g: 'Sodium',
+        elevation: 'Elevation',
+        speed: 'Speed',
+        power: 'Power',
+        cycle_rpm: 'Cycling cadence',
+        steps_cadence: 'Steps cadence',
+        wheelchair: 'Wheelchair pushes',
+        mindful_min: 'Mindful minutes',
+        exercise_min: 'Exercise minutes',
+    };
+    const metricUnits = { hrv: 'ms' };
+
     function metricLabel(name) {
-        return String(name || '').replace(/_/g, ' ');
+        return metricLabels[name] || String(name || '').replace(/_/g, ' ');
+    }
+
+    function localStamp(value) {
+        if (!value) return '';
+        const text = String(value);
+        const iso = text.indexOf('T') >= 0 ? text : text.replace(' ', 'T') + 'Z';
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return text;
+        return date.toLocaleString();
     }
 
     function paintMetrics(summary) {
@@ -210,7 +259,8 @@
             if (!seriesRows || !seriesRows.length) return;
             const last = seriesRows[seriesRows.length - 1];
             if (!last || last.value === null || last.value === undefined || last.value === '') return;
-            const unit = last.unit ? ' ' + last.unit : '';
+            const unitName = last.unit || metricUnits[name] || '';
+            const unit = unitName ? ' ' + unitName : '';
             rows.push(line(metricLabel(name), String(last.value) + unit));
         });
         if (!rows.length) {
@@ -235,7 +285,7 @@
         card.innerHTML = '<p class="platform-kicker">Mindfulness</p>' + sessions.slice(0, 8).map(function (row) {
             const title = row.title || row.session_type || 'Session';
             const minutes = row.duration_min === null || row.duration_min === undefined ? '' : Math.round(row.duration_min) + ' min';
-            return '<div class="platform-row"><span>' + esc(title) + '</span><span>' + esc([minutes, row.started_at].filter(Boolean).join(' · ')) + '</span></div>';
+            return '<div class="platform-row"><span>' + esc(title) + '</span><span>' + esc([minutes, localStamp(row.started_at)].filter(Boolean).join(' · ')) + '</span></div>';
         }).join('');
     }
 

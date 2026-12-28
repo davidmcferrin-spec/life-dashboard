@@ -95,14 +95,12 @@ class BridgeSync(private val context: Context) {
         }
         val client = HealthConnectClient.getOrCreate(context)
         val granted = client.permissionController.getGrantedPermissions()
-        val wanted = permissions(context)
-        val allowed = wanted.intersect(granted)
-        if (allowed.isEmpty()) {
+        val today = LocalDate.now(zone)
+        val types = readableTypes(client, granted)
+        if (types.isEmpty()) {
             store.remember("Grant Health Connect read permission first.", "")
             return
         }
-        val today = LocalDate.now(zone)
-        val types = readableTypes(client, granted)
         val typeKey = types.map { it.simpleName ?: it.toString() }.sorted().joinToString(",")
         val saved = if (store.changesTypes == typeKey) store.changesToken else null
         val days: Set<LocalDate>
@@ -220,7 +218,6 @@ class BridgeSync(private val context: Context) {
         grouped.forEach { bucket ->
             val count = bucket.result[StepsRecord.COUNT_TOTAL] ?: 0L
             val day = bucket.startTime.toLocalDate()
-            if (day !in days) return@forEach
             val from = day.atStartOfDay(zone).toInstant()
             val to = day.plusDays(1).atStartOfDay(zone).toInstant()
             records.put(JSONObject()
@@ -619,7 +616,6 @@ class BridgeSync(private val context: Context) {
         grouped.forEach { bucket ->
             val value = valueOf(bucket.result[metric]) ?: return@forEach
             val day = bucket.startTime.toLocalDate()
-            if (day !in days) return@forEach
             val from = day.atStartOfDay(zone).toInstant()
             val to = day.plusDays(1).atStartOfDay(zone).toInstant()
             records.put(span(type, "$kind-$day", from, to).put(field, value))
@@ -640,10 +636,7 @@ class BridgeSync(private val context: Context) {
             )
             out += response.records
             page = response.pageToken
-        } while (page != null && out.size < 4000)
-        if (page != null) {
-            throw IllegalStateException("Health Connect returned more records than this sync can send.")
-        }
+        } while (page != null)
         return out
     }
 

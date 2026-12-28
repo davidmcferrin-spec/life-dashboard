@@ -230,7 +230,7 @@ final class HealthIngest
                     $out[] = $item;
                 }
             } catch (ValidationException $e) {
-                if (self::coreType($type)) {
+                if (self::coreType($type) || HealthKinds::kindForType($type) === null) {
                     throw $e;
                 }
                 $rejected++;

@@ -118,8 +118,10 @@ test('health page paints metrics that have values and recent mindfulness', async
         empty: {},
         metrics: {
             glucose: [{ day: '2026-12-08', value: 101, unit: 'mg/dL' }],
-            hrv: [],
+            hrv: [{ day: '2026-12-08', value: 48 }],
             body_fat: [{ day: '2026-12-08', value: 18.2, unit: '%' }],
+            bp_sys: [{ day: '2026-12-08', value: 118, unit: 'mmHg' }],
+            vo2_max: [{ day: '2026-12-08', value: 44.5, unit: 'ml/kg/min' }],
         },
         mindfulness: [
             { title: 'Sit', session_type: 'meditation', duration_min: 12, started_at: '2026-12-08 21:00:00' },
@@ -128,11 +130,15 @@ test('health page paints metrics that have values and recent mindfulness', async
     const { nodes } = boot(summary);
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(nodes['health-metrics'].hidden, false);
-    assert.match(nodes['health-metrics'].innerHTML, /glucose/);
+    assert.match(nodes['health-metrics'].innerHTML, /Glucose/);
     assert.match(nodes['health-metrics'].innerHTML, /101/);
-    assert.match(nodes['health-metrics'].innerHTML, /body fat/);
-    assert.doesNotMatch(nodes['health-metrics'].innerHTML, /hrv/);
+    assert.match(nodes['health-metrics'].innerHTML, /Body fat/);
+    assert.match(nodes['health-metrics'].innerHTML, /HRV/);
+    assert.match(nodes['health-metrics'].innerHTML, /48 ms/);
+    assert.match(nodes['health-metrics'].innerHTML, /Blood pressure \(sys\)/);
+    assert.match(nodes['health-metrics'].innerHTML, /VO2 max/);
     assert.equal(nodes['health-mindfulness'].hidden, false);
     assert.match(nodes['health-mindfulness'].innerHTML, /Sit/);
     assert.match(nodes['health-mindfulness'].innerHTML, /12 min/);
+    assert.doesNotMatch(nodes['health-mindfulness'].innerHTML, /2026-12-08 21:00:00/);
 });
