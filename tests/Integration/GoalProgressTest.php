@@ -142,10 +142,9 @@ final class GoalProgressTest extends PgsqlTestCase
         self::assertSame(3050.0, $first['value']);
         self::assertTrue($this->doneOn('2026-10-15', $habit['id']));
         $rows = $this->svc->points->list($this->user, $water['id'], '2026-10-15', '2026-10-15', 10);
-        self::assertCount(2, $rows);
-        $canonical = array_values(array_filter($rows, static fn (array $r): bool => $r['dedupe_key'] === 'water:2026-10-15'));
-        self::assertCount(1, $canonical);
-        self::assertSame('widget', $canonical[0]['source']);
+        self::assertCount(1, $rows);
+        self::assertSame('water:2026-10-15', $rows[0]['dedupe_key']);
+        self::assertSame(3050.0, $rows[0]['value']);
 
         $second = $this->svc->widgetData->adjustGoal($this->user, $widget['id'], 250, 'widget');
         self::assertSame(3300.0, $second['value']);

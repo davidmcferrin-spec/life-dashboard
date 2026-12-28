@@ -28,6 +28,8 @@ final class PlatformBundleTest extends TestCase
     public function testKeyScopesAndSessionRulesStay(): void
     {
         self::assertSame('health:read', Scope::forPath('/api/v1/health/status', false));
+        self::assertSame('health:read', Scope::forPath('/api/v1/health/days', false));
+        self::assertSame('health:read', Scope::forPath('/api/v1/health/day/2026-12-08', false));
         self::assertSame('health:write', Scope::forPath('/api/v1/health/sync', true));
         self::assertSame('agents:read', Scope::forPath('/api/v1/agents/hermes/status', false));
         self::assertSame('agents:write', Scope::forPath('/api/v1/agents/hermes/runs', true));

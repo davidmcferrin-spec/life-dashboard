@@ -113,6 +113,10 @@ final class HealthLogService
              RETURNING id',
             [$userId, $systolic, $diastolic, $pulse, $taken, $arm, $position, $notes]
         );
+        $day = $this->clock->localDateOf($this->clock->parse($taken));
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        $canonical->put($userId, 'bp_sys', $day, (float) $systolic, 'mmHg');
+        $canonical->put($userId, 'bp_dia', $day, (float) $diastolic, 'mmHg');
 
         return ['reading' => $this->reading($this->mustReading($userId, (int) $id))];
     }

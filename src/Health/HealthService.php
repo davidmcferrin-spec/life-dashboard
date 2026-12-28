@@ -262,6 +262,7 @@ final class HealthService
         $note = $this->note($input['note'] ?? null);
         $dedupe = 'manual:body:' . $day;
         $this->putPoint($userId, 'body', $day, round((float) $weight, 2), 'lb', 'manual', $note, $dedupe, $this->manualProvenance(null));
+        $this->rebuildDays($userId, [$day]);
         $this->refreshBrief($userId, $day);
 
         return ['body' => $this->point($this->findPoint($userId, $dedupe))];
@@ -318,7 +319,7 @@ final class HealthService
                 );
             }
             if ($days !== []) {
-                $this->rebuild($userId, array_keys($days));
+                $this->rebuildDays($userId, array_keys($days));
             }
         });
     }
@@ -326,8 +327,11 @@ final class HealthService
     /**
      * @param list<string> $days
      */
-    private function rebuild(int $userId, array $days): void
+    public function rebuildDays(int $userId, array $days): void
     {
+        if ($days === []) {
+            return;
+        }
         sort($days);
         $start = $days[0];
         $end = $days[count($days) - 1];
@@ -397,6 +401,49 @@ final class HealthService
                 ]
             );
             $this->refreshBrief($userId, $day);
+        }
+        $this->rebuildWeightAndExtras($userId, $days);
+    }
+
+    /**
+     * @param list<string> $days
+     */
+    private function rebuildWeightAndExtras(int $userId, array $days): void
+    {
+        $canonical = new HealthCanonical($this->db, $this->clock, $this);
+        foreach ($days as $day) {
+            $body = $canonical->winner($userId, 'body', $day);
+            $weightKg = null;
+            $weightAuth = null;
+            if ($body !== null) {
+                $lb = (float) $body['value'];
+                $unit = strtolower((string) $body['unit']);
+                $weightKg = $unit === 'kg' ? $lb : round($lb / HealthCanonical::LB_PER_KG, 3);
+                $weightAuth = (string) $body['authority'];
+            }
+            $extras = [];
+            foreach (HealthKinds::extraMetrics() as $metric) {
+                $winner = $canonical->winner($userId, $metric, $day);
+                if ($winner !== null) {
+                    $extras[$metric] = (float) $winner['value'];
+                }
+            }
+            $this->db->execute(
+                'INSERT INTO health_daily (user_id, day, weight_kg, weight_authority, extras)
+                 VALUES (?, ?, ?, ?, ?::jsonb)
+                 ON CONFLICT (user_id, day) DO UPDATE SET
+                    weight_kg = EXCLUDED.weight_kg,
+                    weight_authority = EXCLUDED.weight_authority,
+                    extras = EXCLUDED.extras,
+                    updated_at = (now() AT TIME ZONE \'UTC\')',
+                [
+                    $userId,
+                    $day,
+                    $weightKg,
+                    $weightAuth,
+                    json_encode($extras === [] ? new \stdClass() : $extras, JSON_THROW_ON_ERROR),
+                ]
+            );
         }
     }
 

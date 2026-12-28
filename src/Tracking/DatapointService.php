@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Tracking;
 
 use Dashboard\DB\Database;
+use Dashboard\Health\HealthCanonical;
 use Dashboard\Support\Clock;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
@@ -33,6 +34,8 @@ final class DatapointService
     /** @var null|\Closure(int, int, string, string): void */
     private ?\Closure $afterRecord = null;
 
+    private ?HealthCanonical $health = null;
+
     /**
      * Called after a non-habit write. Arguments: user id, metric id, local date, source.
      *
@@ -41,6 +44,11 @@ final class DatapointService
     public function afterRecord(\Closure $callback): void
     {
         $this->afterRecord = $callback;
+    }
+
+    public function useHealth(HealthCanonical $health): void
+    {
+        $this->health = $health;
     }
 
     /**
@@ -55,6 +63,24 @@ final class DatapointService
         $metric = $this->metrics->get($userId, $metricId);
         if ($metric['archived']) {
             throw new ValidationException('Metric is archived.');
+        }
+        $map = $this->healthMap($metric);
+        if ($map !== null) {
+            $value = self::validateValue($metric, $input['value'] ?? null);
+            $source = (string) ($input['source'] ?? 'manual');
+            if (!in_array($source, self::SOURCES, true)) {
+                throw ValidationException::withFields(['source' => 'Invalid source.']);
+            }
+            $day = $this->dayFromInput($input);
+            $note = isset($input['note']) ? trim((string) $input['note']) : null;
+            $note = $note === '' ? null : $note;
+            $dedupe = isset($input['dedupe_key']) && $input['dedupe_key'] !== '' ? (string) $input['dedupe_key'] : $this->health->displayDedupe((string) $metric['key'], $day);
+            $stored = $this->health->recordMapped($userId, $metric, $map, $value, $day, $source, $note, $dedupe);
+            if ($this->afterRecord !== null) {
+                ($this->afterRecord)($userId, $metricId, $day, $source);
+            }
+
+            return $stored;
         }
 
         $value  = self::validateValue($metric, $input['value'] ?? null);
@@ -160,6 +186,26 @@ final class DatapointService
         if ($metric['archived']) {
             throw new ValidationException('Metric is archived.');
         }
+        $map = $this->healthMap($metric);
+        if ($map !== null) {
+            if (!is_finite($amount) || $amount == 0.0 || abs($amount) > 1e9) {
+                throw ValidationException::withFields(['amount' => 'Amount must be a non-zero number.']);
+            }
+            if (!in_array($source, self::SOURCES, true)) {
+                throw ValidationException::withFields(['source' => 'Invalid source.']);
+            }
+            try {
+                $localDate = Clock::normalizeDate($localDate);
+            } catch (\InvalidArgumentException $e) {
+                throw ValidationException::withFields(['date' => $e->getMessage()]);
+            }
+            $stored = $this->health->addMapped($userId, $metric, $map, $amount, $localDate, $source, $dedupeKey);
+            if ($this->afterRecord !== null) {
+                ($this->afterRecord)($userId, $metricId, $localDate, $source);
+            }
+
+            return $stored;
+        }
         if (!is_finite($amount) || $amount == 0.0 || abs($amount) > 1e9) {
             throw ValidationException::withFields(['amount' => 'Amount must be a non-zero number.']);
         }
@@ -230,6 +276,18 @@ final class DatapointService
         $metric = $this->metrics->get($userId, $metricId);
         if ($metric['archived']) {
             throw new ValidationException('Metric is archived.');
+        }
+        $map = $this->healthMap($metric);
+        if ($map !== null) {
+            if (!is_finite($value) || $value < 0.0 || $value > 1e9) {
+                throw ValidationException::withFields(['value' => 'Value out of range.']);
+            }
+            $stored = $this->health->recordMapped($userId, $metric, $map, $value, $localDate, $source, null, $dedupeKey);
+            if ($this->afterRecord !== null) {
+                ($this->afterRecord)($userId, $metricId, $localDate, $source);
+            }
+
+            return $stored;
         }
         if (!is_finite($value) || $value < 0.0 || $value > 1e9) {
             throw ValidationException::withFields(['value' => 'Value out of range.']);
@@ -302,7 +360,11 @@ final class DatapointService
      */
     public function list(int $userId, int $metricId, ?string $fromDate = null, ?string $toDate = null, int $limit = 100): array
     {
-        $this->metrics->get($userId, $metricId);
+        $metric = $this->metrics->get($userId, $metricId);
+        $map = $this->healthMap($metric);
+        if ($map !== null) {
+            return $this->health->listMapped($userId, $metric, $map, $fromDate, $toDate, max(1, min(self::MAX_LIST, $limit)));
+        }
         [$where, $params] = $this->rangeClause($userId, $metricId, $fromDate, $toDate);
         $limit = max(1, min(self::MAX_LIST, $limit));
 
@@ -326,7 +388,17 @@ final class DatapointService
         if (!in_array($agg, self::AGGREGATES, true)) {
             throw ValidationException::withFields(['agg' => 'agg must be one of ' . implode(', ', self::AGGREGATES) . '.']);
         }
-        $this->metrics->get($userId, $metricId);
+        $metric = $this->metrics->get($userId, $metricId);
+        $map = $this->healthMap($metric);
+        if ($map !== null) {
+            $values = $this->health->valuesByDate($userId, $map['metric'], $fromDate, $toDate);
+            $out = [];
+            foreach ($values as $day => $raw) {
+                $out[] = ['bucket' => $day, 'value' => round($raw / $map['scale'], 6), 'count' => 1];
+            }
+
+            return $out;
+        }
         [$where, $params] = $this->rangeClause($userId, $metricId, $fromDate, $toDate);
 
         // $bucket and $agg are whitelisted above.
@@ -361,7 +433,25 @@ final class DatapointService
         if (!in_array($agg, self::AGGREGATES, true)) {
             throw ValidationException::withFields(['agg' => 'Invalid aggregate.']);
         }
-        $this->metrics->get($userId, $metricId);
+        $metric = $this->metrics->get($userId, $metricId);
+        $map = $this->healthMap($metric);
+        if ($map !== null) {
+            $from = $fromDate ?: '1970-01-01';
+            $to = $toDate ?: '9999-12-31';
+            $values = array_values($this->health->valuesByDate($userId, $map['metric'], $from, $to));
+            if ($values === []) {
+                return $agg === 'count' ? 0.0 : null;
+            }
+            $display = array_map(fn (float $raw): float => $raw / $map['scale'], $values);
+            return match ($agg) {
+                'avg' => array_sum($display) / count($display),
+                'sum' => array_sum($display),
+                'min' => min($display),
+                'max' => max($display),
+                'count' => (float) count($display),
+                'last' => $display[count($display) - 1],
+            };
+        }
         [$where, $params] = $this->rangeClause($userId, $metricId, $fromDate, $toDate);
         $valueExpr = match ($agg) {
             'avg'   => 'AVG(value)',
@@ -385,6 +475,16 @@ final class DatapointService
      */
     public function valueForDedupe(int $userId, int $metricId, string $dedupeKey): ?float
     {
+        $metric = $this->metrics->get($userId, $metricId);
+        $map = $this->healthMap($metric);
+        if ($map !== null) {
+            $day = substr($dedupeKey, -10);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) === 1) {
+                return $this->health->displayValue($userId, $map, $day);
+            }
+
+            return $this->health->displayValue($userId, $map, $this->clock->today());
+        }
         $v = $this->db->fetchScalar(
             'SELECT value FROM datapoints WHERE user_id = ? AND metric_id = ? AND dedupe_key = ?',
             [$userId, $metricId, $dedupeKey]
@@ -416,6 +516,17 @@ final class DatapointService
      */
     public function valuesByDate(int $userId, int $metricId, string $fromDate, string $toDate): array
     {
+        $metric = $this->metrics->get($userId, $metricId);
+        $map = $this->healthMap($metric);
+        if ($map !== null) {
+            $values = $this->health->valuesByDate($userId, $map['metric'], Clock::normalizeDate($fromDate), Clock::normalizeDate($toDate));
+            $out = [];
+            foreach ($values as $day => $raw) {
+                $out[$day] = $raw / $map['scale'];
+            }
+
+            return $out;
+        }
         $rows = $this->db->fetchAll(
             'SELECT to_char(local_date, \'YYYY-MM-DD\') AS day,
                     (ARRAY_AGG(value ORDER BY ts DESC, id DESC))[1] AS value
@@ -491,6 +602,34 @@ final class DatapointService
             'dedupe_key' => $row['dedupe_key'] !== null ? (string) $row['dedupe_key'] : null,
             'meta'       => is_array($meta) ? $meta : [],
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $metric
+     * @return array{metric: string, unit: string, scale: float}|null
+     */
+    private function healthMap(array $metric): ?array
+    {
+        if ($this->health === null) {
+            return null;
+        }
+
+        return HealthCanonical::forMetric($metric);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    private function dayFromInput(array $input): string
+    {
+        if (!empty($input['ts'])) {
+            return $this->clock->localDateOf($this->clock->parse((string) $input['ts']));
+        }
+        if (!empty($input['date'])) {
+            return Clock::normalizeDate((string) $input['date']);
+        }
+
+        return $this->clock->today();
     }
 
     /**

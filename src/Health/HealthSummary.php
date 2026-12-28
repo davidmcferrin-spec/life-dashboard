@@ -106,6 +106,7 @@ final class HealthSummary
             'resting_hr'  => $resting,
             'weight'      => $weight,
             'metrics'     => $metrics,
+            'units'       => (new HealthDays($this->db, $this->clock))->units($userId),
             'exercise'    => $exercise,
             'mindfulness' => $mindfulness,
             'activities'  => $activities['activities'],

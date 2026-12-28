@@ -167,7 +167,10 @@ final class HealthKinds
             'cycle_rpm' => 'rpm',
             'steps_cadence' => 'spm',
             'wheelchair' => 'count',
-            'mindful_min', 'exercise_min' => 'min',
+            'mindful_min', 'exercise_min', 'sleep' => 'min',
+            'steps' => 'count',
+            'body' => 'lb',
+            'resting_hr' => 'bpm',
             default => '',
         };
     }

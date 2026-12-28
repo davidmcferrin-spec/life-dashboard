@@ -10,19 +10,20 @@ $pageTitle = 'Health';
     <p class="platform-lead">Readiness comes from stored sleep, HRV, and steps. The phone bridge writes Health Connect samples here. Strava rides, runs, walks, and hikes land on the same page.</p>
     <section class="platform-card" id="health-setup" hidden></section>
     <p id="health-error" class="ld-error hidden"></p>
+    <section class="platform-card" id="health-metrics" hidden></section>
+    <section class="platform-card" id="health-days" hidden></section>
+    <section class="platform-card" id="health-mindfulness" hidden></section>
     <div class="health-range" id="health-range">
         <button type="button" class="btn" data-days="7">7 days</button>
         <button type="button" class="btn" data-days="30">30 days</button>
         <button type="button" class="btn" data-days="90">90 days</button>
     </div>
-    <div class="platform-grid">
+    <div class="platform-grid" hidden>
         <section class="platform-card" id="health-steps"></section>
         <section class="platform-card" id="health-sleep"></section>
         <section class="platform-card" id="health-hr"></section>
         <section class="platform-card" id="health-weight"></section>
     </div>
-    <section class="platform-card" id="health-metrics" hidden></section>
-    <section class="platform-card" id="health-mindfulness" hidden></section>
     <section class="platform-card" id="health-strava"></section>
     <div class="platform-grid">
         <section class="platform-card" id="health-hero"></section>
@@ -92,6 +93,17 @@ $pageTitle = 'Health';
         </form>
     </div>
 </main>
+<div class="app-modal hidden" id="health-day-modal" role="dialog" aria-modal="true" aria-labelledby="health-day-title">
+    <div class="app-modal-backdrop" data-close></div>
+    <div class="app-modal-panel">
+        <div class="health-modal-head">
+            <h2 class="section-title" id="health-day-title">Day</h2>
+            <button type="button" class="app-modal-close" data-close aria-label="Close"></button>
+        </div>
+        <label class="health-asof"><input type="checkbox" id="health-day-asof"> Show last known values</label>
+        <div id="health-day-body"></div>
+    </div>
+</div>
 <?php require __DIR__ . '/partials/app-shell-close.php'; ?>
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
 <script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>

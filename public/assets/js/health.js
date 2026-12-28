@@ -92,27 +92,10 @@
     }
 
     let rangeDays = 30;
-
-    function lastOf(rows) {
-        return rows && rows.length ? rows[rows.length - 1] : null;
-    }
-
-    function series(rows, pick) {
-        if (!rows || !rows.length) return '';
-        return rows.slice(-14).map(function (row) {
-            return '<div class="platform-row"><span>' + esc(row.day) + '</span><span>' + esc(pick(row)) + '</span></div>';
-        }).join('');
-    }
-
-    function stageBar(night) {
-        if (!night) return '';
-        const parts = [['deep', night.deep], ['light', night.light], ['rem', night.rem], ['awake', night.awake]];
-        const total = parts.reduce(function (sum, part) { return sum + (Number(part[1]) || 0); }, 0);
-        if (!total) return '';
-        return '<div class="health-stage" role="img" aria-label="Sleep stages">' + parts.map(function (part) {
-            return part[1] ? '<i class="' + part[0] + '" style="width:' + ((Number(part[1]) / total) * 100).toFixed(1) + '%"></i>' : '';
-        }).join('') + '</div>';
-    }
+    let displayUnits = { weight: 'lb', distance: 'mi' };
+    let dayCursor = null;
+    let openDay = null;
+    let lastFocus = null;
 
     function bridgeError(summary) {
         const ingest = summary && summary.ingest;
@@ -154,45 +137,36 @@
         }).join('');
     }
 
-    window.HealthPage = { setupCardVisible: setupCardVisible, bridgeError: bridgeError, paintMetrics: paintMetrics, paintMindfulness: paintMindfulness };
+    window.HealthPage = {
+        setupCardVisible: setupCardVisible,
+        bridgeError: bridgeError,
+        paintMetrics: paintMetrics,
+        paintMindfulness: paintMindfulness,
+        formatMetric: formatMetric,
+        dayLabel: dayLabel,
+        groupMetrics: groupMetrics,
+        openDayModal: openDayModal,
+        closeDayModal: closeDayModal,
+    };
 
     function paintSummary(summary) {
         const empty = (summary && summary.empty) || {};
-        const steps = (summary && summary.steps) || [];
-        const sleep = (summary && summary.sleep) || [];
-        const hr = (summary && summary.resting_hr) || [];
-        const weight = (summary && summary.weight) || [];
-        const step = lastOf(steps);
-        const night = lastOf(sleep);
-        const beat = lastOf(hr);
-        const mass = lastOf(weight);
-        document.getElementById('health-steps').innerHTML = '<p class="platform-kicker">Steps</p>'
-            + (step ? '<p class="platform-score">' + esc(String(Math.round(step.value))) + '</p>' + series(steps, function (row) { return String(Math.round(row.value)); })
-                : '<p class="platform-meta">' + esc(empty.steps || '') + '</p>');
-        document.getElementById('health-sleep').innerHTML = '<p class="platform-kicker">Sleep</p>'
-            + (night ? '<p class="platform-score">' + esc(String(Math.round(night.minutes))) + '</p><p class="platform-meta">minutes</p>' + stageBar(night) + series(sleep, function (row) { return Math.round(row.minutes) + ' min'; })
-                : '<p class="platform-meta">' + esc(empty.sleep || '') + '</p>');
-        document.getElementById('health-hr').innerHTML = '<p class="platform-kicker">Resting heart rate</p>'
-            + (beat ? '<p class="platform-score">' + esc(String(Math.round(beat.value))) + '</p>' + series(hr, function (row) { return String(Math.round(row.value)); })
-                : '<p class="platform-meta">' + esc(empty.resting_hr || '') + '</p>');
-        document.getElementById('health-weight').innerHTML = '<p class="platform-kicker">Weight</p>'
-            + (mass ? '<p class="platform-score">' + esc(String(mass.lb)) + '</p><p class="platform-meta">pounds</p>' + series(weight, function (row) { return row.lb + ' lb'; })
-                : '<p class="platform-meta">' + esc(empty.weight || '') + '</p>');
         const week = (summary && summary.week) || {};
         const activities = (summary && summary.activities) || [];
+        const units = (summary && summary.units) || displayUnits;
+        displayUnits = units;
         const anyWeek = week.rides || week.runs || week.walks || week.hikes || week.other || week.distance_m;
-        const miles = week.distance_m ? (week.distance_m / 1609.344).toFixed(1) + ' mi' : '';
-        const counts = anyWeek ? [week.rides + ' rides', week.runs + ' runs', week.walks + ' walks', week.hikes + ' hikes', miles].filter(Boolean).join(' · ') : '';
+        const dist = week.distance_m ? formatDistance(week.distance_m, units) : '';
+        const counts = anyWeek ? [week.rides + ' rides', week.runs + ' runs', week.walks + ' walks', week.hikes + ' hikes', dist].filter(Boolean).join(' · ') : '';
         const list = activities.length
             ? activities.map(function (row) {
-                const dist = row.distance_m ? (row.distance_m / 1609.344).toFixed(1) + ' mi' : '';
+                const rowDist = row.distance_m ? formatDistance(row.distance_m, units) : '';
                 const hrText = row.avg_hr ? Math.round(row.avg_hr) + ' bpm' : '';
-                return '<div class="platform-row"><span>' + esc(row.title) + '</span><span>' + esc([row.sport, dist, hrText].filter(Boolean).join(' · ')) + '</span></div>';
+                return '<div class="platform-row"><span>' + esc(row.title) + '</span><span>' + esc([row.sport, rowDist, hrText].filter(Boolean).join(' · ')) + '</span></div>';
             }).join('')
             : '<p class="platform-meta">' + esc(empty.activities || '') + '</p>';
         document.getElementById('health-strava').innerHTML = '<p class="platform-kicker">Strava this week</p>'
             + (counts ? '<p class="platform-meta">' + esc(counts) + '</p>' : '') + list;
-        paintMetrics(summary);
         paintMindfulness(summary);
     }
 
@@ -237,7 +211,235 @@
     const metricUnits = { hrv: 'ms' };
 
     function metricLabel(name) {
+        if (name === 'steps') return 'Steps';
+        if (name === 'sleep') return 'Sleep';
+        if (name === 'body') return 'Weight';
+        if (name === 'resting_hr') return 'Resting heart rate';
+        if (name === 'hrv') return 'HRV';
         return metricLabels[name] || String(name || '').replace(/_/g, ' ');
+    }
+
+    const metricGroups = [
+        ['Body', ['body', 'body_fat', 'lean_mass', 'bone_mass', 'body_water', 'bmr', 'height']],
+        ['Heart and vitals', ['resting_hr', 'hrv', 'oxygen_sat', 'resp_rate', 'bp_sys', 'bp_dia', 'body_temp', 'skin_temp', 'basal_temp', 'vo2_max']],
+        ['Activity', ['steps', 'exercise_min', 'distance', 'floors', 'active_kcal', 'total_kcal', 'elevation', 'speed', 'power', 'cycle_rpm', 'steps_cadence', 'wheelchair']],
+        ['Sleep', ['sleep']],
+        ['Nutrition and hydration', ['hydration', 'glucose', 'nutrition_kcal', 'protein_g', 'carb_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_g', 'mindful_min']],
+    ];
+
+    function formatDistance(meters, units) {
+        const n = Number(meters);
+        if (!Number.isFinite(n)) return '';
+        if ((units && units.distance) === 'km') return (n / 1000).toFixed(2) + ' km';
+        return (n / 1609.344).toFixed(2) + ' mi';
+    }
+
+    function formatMetric(metric, value, unit, units) {
+        if (value === null || value === undefined || value === '') return '';
+        const n = Number(value);
+        if (!Number.isFinite(n)) return String(value);
+        const prefs = units || displayUnits;
+        if (metric === 'steps' || metric === 'floors' || metric === 'wheelchair') {
+            return Math.round(n).toLocaleString('en-US');
+        }
+        if (metric === 'sleep' || metric === 'exercise_min' || metric === 'mindful_min') {
+            const minutes = Math.round(n);
+            const hours = Math.floor(minutes / 60);
+            const rest = minutes % 60;
+            if (hours && rest) return hours + ' h ' + rest + ' min';
+            if (hours) return hours + ' h';
+            return rest + ' min';
+        }
+        if (metric === 'body' || metric === 'lean_mass' || metric === 'bone_mass' || metric === 'body_water') {
+            const storedKg = unit === 'kg' || (metric !== 'body' && unit !== 'lb');
+            const lb = storedKg ? n * 2.2046226218 : n;
+            if ((prefs.weight || 'lb') === 'kg') return (lb / 2.2046226218).toFixed(1) + ' kg';
+            return lb.toFixed(1) + ' lb';
+        }
+        if (metric === 'distance' || metric === 'elevation') return formatDistance(n, prefs);
+        if (metric === 'hydration') {
+            if (n >= 1000) return (n / 1000).toFixed(2) + ' L';
+            return Math.round(n).toLocaleString('en-US') + ' ml';
+        }
+        if (metric === 'resting_hr') return Math.round(n) + ' bpm';
+        if (metric === 'hrv') return n.toFixed(1).replace(/\.0$/, '') + ' ms';
+        if (metric === 'body_fat' || metric === 'oxygen_sat') return n.toFixed(1).replace(/\.0$/, '') + '%';
+        if (metric === 'bp_sys' || metric === 'bp_dia') return Math.round(n) + ' mmHg';
+        const digits = Math.abs(n) >= 100 || Number.isInteger(n) ? 0 : 1;
+        const shown = digits ? n.toFixed(digits) : String(Math.round(n));
+        const suffix = unit || metricUnits[metric] || '';
+        return suffix ? shown + ' ' + suffix : shown;
+    }
+
+    function dayLabel(day, today) {
+        if (!day) return '';
+        if (today && day === today) return 'Today';
+        const date = new Date(day + 'T12:00:00');
+        if (Number.isNaN(date.getTime())) return day;
+        return date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    }
+
+    function groupMetrics(rows) {
+        const by = {};
+        (rows || []).forEach(function (row) {
+            if (!row || row.value === null || row.value === undefined || row.value === '') return;
+            by[row.metric] = row;
+        });
+        return metricGroups.map(function (group) {
+            const items = [];
+            if (group[0] === 'Heart and vitals' && by.bp_sys && by.bp_dia) {
+                items.push({
+                    metric: 'bp',
+                    label: 'Blood pressure',
+                    text: Math.round(by.bp_sys.value) + '/' + Math.round(by.bp_dia.value) + ' mmHg',
+                    day: by.bp_sys.day,
+                    as_of: by.bp_sys.as_of || by.bp_dia.as_of,
+                });
+            }
+            group[1].forEach(function (metric) {
+                if (metric === 'bp_sys' || metric === 'bp_dia') {
+                    if (by.bp_sys && by.bp_dia) return;
+                }
+                const row = by[metric];
+                if (!row) return;
+                items.push({
+                    metric: metric,
+                    label: metricLabel(metric),
+                    text: formatMetric(metric, row.value, row.unit, displayUnits),
+                    day: row.day,
+                    as_of: !!row.as_of,
+                });
+            });
+            return { name: group[0], items: items };
+        }).filter(function (group) { return group.items.length; });
+    }
+
+    function paintLatest(payload) {
+        const card = document.getElementById('health-metrics');
+        if (!card) return;
+        displayUnits = (payload && payload.units) || displayUnits;
+        const groups = groupMetrics((payload && payload.metrics) || []);
+        if (!groups.length) {
+            card.hidden = true;
+            card.innerHTML = '';
+            return;
+        }
+        card.hidden = false;
+        card.innerHTML = '<p class="platform-kicker">Latest</p>' + groups.map(function (group) {
+            return '<div class="health-group"><p class="platform-meta">' + esc(group.name) + '</p><div class="health-latest">'
+                + group.items.map(function (item) {
+                    return '<div class="health-stat"><span>' + esc(item.label) + '</span><strong>' + esc(item.text) + '</strong><span>'
+                        + esc(dayLabel(item.day, payload.today)) + '</span></div>';
+                }).join('') + '</div></div>';
+        }).join('');
+    }
+
+    function daySummary(row, units) {
+        const summary = (row && row.summary) || {};
+        const bits = [];
+        if (summary.steps) bits.push(formatMetric('steps', summary.steps.value, summary.steps.unit, units) + ' steps');
+        if (summary.sleep) bits.push(formatMetric('sleep', summary.sleep.value, summary.sleep.unit, units));
+        if (summary.body) bits.push(formatMetric('body', summary.body.value, summary.body.unit, units));
+        if (!bits.length) bits.push((row.metric_count || 0) + ' metrics');
+        return bits.join(' · ');
+    }
+
+    function paintDays(payload, append) {
+        const card = document.getElementById('health-days');
+        if (!card) return;
+        displayUnits = (payload && payload.units) || displayUnits;
+        const days = (payload && payload.days) || [];
+        dayCursor = payload && payload.has_more ? payload.next_before : null;
+        if (!days.length && !append) {
+            card.hidden = true;
+            card.innerHTML = '';
+            return;
+        }
+        card.hidden = false;
+        const rows = days.map(function (row) {
+            return '<button type="button" class="platform-row health-day" data-day="' + esc(row.day) + '"><span>'
+                + esc(dayLabel(row.day, payload.today)) + '</span><span>' + esc(daySummary(row, displayUnits)) + '</span></button>';
+        }).join('');
+        const more = dayCursor ? '<button type="button" class="btn health-more" id="health-days-more">Load more</button>' : '';
+        if (append) {
+            const list = card.querySelector('.health-day-list');
+            const oldMore = document.getElementById('health-days-more');
+            if (oldMore) oldMore.remove();
+            if (list) list.insertAdjacentHTML('beforeend', rows);
+            if (more) card.insertAdjacentHTML('beforeend', more);
+            return;
+        }
+        card.innerHTML = '<p class="platform-kicker">Days</p><div class="health-day-list">' + rows + '</div>' + more;
+    }
+
+    function paintDayBody(payload) {
+        const body = document.getElementById('health-day-body');
+        if (!body) return;
+        displayUnits = (payload && payload.units) || displayUnits;
+        const recorded = groupMetrics(payload.recorded || []);
+        const asOf = groupMetrics(payload.as_of || []);
+        let html = recorded.length ? recorded.map(function (group) {
+            return '<div class="health-group"><p class="platform-meta">' + esc(group.name) + '</p>'
+                + group.items.map(function (item) { return line(item.label, item.text); }).join('') + '</div>';
+        }).join('') : '<p class="platform-meta">No metrics recorded on this day.</p>';
+        if (asOf.length) {
+            html += '<div class="health-group"><p class="platform-kicker">Last known</p>' + asOf.map(function (group) {
+                return '<p class="platform-meta">' + esc(group.name) + '</p>'
+                    + group.items.map(function (item) {
+                        return line(item.label, item.text + ' · ' + dayLabel(item.day, payload.today));
+                    }).join('');
+            }).join('') + '</div>';
+        }
+        const workouts = (payload && payload.workouts) || [];
+        if (workouts.length) {
+            html += '<div class="health-group"><p class="platform-kicker">Workouts</p>' + workouts.map(function (row) {
+                const dist = row.distance_m ? formatDistance(row.distance_m, displayUnits) : '';
+                return line(row.title || row.sport || 'Workout', [row.minutes ? Math.round(row.minutes) + ' min' : '', dist].filter(Boolean).join(' · '));
+            }).join('') + '</div>';
+        }
+        const sessions = [].concat(payload.exercise || [], payload.mindfulness || []);
+        if (sessions.length) {
+            html += '<div class="health-group"><p class="platform-kicker">Sessions</p>' + sessions.map(function (row) {
+                const title = row.title || row.exercise_type || row.session_type || 'Session';
+                const minutes = row.duration_min == null ? '' : Math.round(row.duration_min) + ' min';
+                return line(title, [minutes, localStamp(row.started_at)].filter(Boolean).join(' · '));
+            }).join('') + '</div>';
+        }
+        body.innerHTML = html;
+    }
+
+    function modalFocusable(modal) {
+        return Array.prototype.slice.call(modal.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+            .filter(function (node) { return !node.disabled && node.offsetParent !== null; });
+    }
+
+    function openDayModal(day) {
+        const modal = document.getElementById('health-day-modal');
+        if (!modal || !day) return Promise.resolve();
+        openDay = day;
+        lastFocus = document.activeElement;
+        const title = document.getElementById('health-day-title');
+        if (title) title.textContent = dayLabel(day);
+        const asOf = document.getElementById('health-day-asof');
+        const query = asOf && asOf.checked ? '?as_of=1' : '';
+        modal.classList.remove('hidden');
+        document.body.classList.add('app-modal-open');
+        return window.LD.api.get('/health/day/' + day + query).then(function (payload) {
+            paintDayBody(payload);
+            const close = modal.querySelector('[data-close].app-modal-close') || modal.querySelector('button');
+            if (close) close.focus();
+        }).catch(showError);
+    }
+
+    function closeDayModal() {
+        const modal = document.getElementById('health-day-modal');
+        if (!modal) return;
+        modal.classList.add('hidden');
+        openDay = null;
+        if (!document.querySelector('.app-modal:not(.hidden)')) {
+            document.body.classList.remove('app-modal-open');
+        }
+        if (lastFocus && lastFocus.focus) lastFocus.focus();
     }
 
     function localStamp(value) {
@@ -250,26 +452,24 @@
     }
 
     function paintMetrics(summary) {
-        const card = document.getElementById('health-metrics');
-        if (!card) return;
-        const metrics = (summary && summary.metrics) || {};
         const rows = [];
+        const metrics = (summary && summary.metrics) || {};
         Object.keys(metrics).forEach(function (name) {
             const seriesRows = metrics[name];
             if (!seriesRows || !seriesRows.length) return;
             const last = seriesRows[seriesRows.length - 1];
             if (!last || last.value === null || last.value === undefined || last.value === '') return;
-            const unitName = last.unit || metricUnits[name] || '';
-            const unit = unitName ? ' ' + unitName : '';
-            rows.push(line(metricLabel(name), String(last.value) + unit));
+            rows.push({ metric: name, value: last.value, unit: last.unit || metricUnits[name] || '', day: last.day });
         });
-        if (!rows.length) {
-            card.hidden = true;
-            card.innerHTML = '';
-            return;
-        }
-        card.hidden = false;
-        card.innerHTML = '<p class="platform-kicker">Other metrics</p>' + rows.join('');
+        ['steps', 'sleep', 'resting_hr', 'weight'].forEach(function (name) {
+            const seriesRows = (summary && summary[name === 'weight' ? 'weight' : name]) || [];
+            const last = seriesRows.length ? seriesRows[seriesRows.length - 1] : null;
+            if (!last) return;
+            if (name === 'sleep') rows.push({ metric: 'sleep', value: last.minutes, unit: 'min', day: last.day });
+            else if (name === 'weight') rows.push({ metric: 'body', value: last.lb, unit: 'lb', day: last.day });
+            else rows.push({ metric: name, value: last.value, unit: '', day: last.day });
+        });
+        paintLatest({ today: summary && summary.to, units: (summary && summary.units) || displayUnits, metrics: rows });
     }
 
     function paintMindfulness(summary) {
@@ -299,6 +499,8 @@
             window.LD.api.get('/health/medications?active=1'),
             window.LD.api.get('/health/appointments?upcoming=1'),
             window.LD.api.get('/health/summary?days=' + rangeDays),
+            window.LD.api.get('/health/latest'),
+            window.LD.api.get('/health/days?limit=30'),
         ]).then(function (parts) {
             error.classList.add('hidden');
             paint(parts[0], parts[1], parts[2]);
@@ -308,7 +510,56 @@
             paintAppointments(parts[6]);
             paintSummary(parts[7]);
             paintSetup(parts[7]);
+            if (parts[8] && parts[8].metrics) paintLatest(parts[8]);
+            else paintMetrics(parts[7]);
+            paintDays(parts[9] || { days: [] });
         }).catch(showError);
+    }
+
+    const daysCard = document.getElementById('health-days');
+    if (daysCard) {
+        daysCard.addEventListener('click', function (event) {
+            const more = event.target.closest('#health-days-more');
+            if (more && dayCursor) {
+                window.LD.api.get('/health/days?limit=30&before=' + encodeURIComponent(dayCursor)).then(function (payload) {
+                    paintDays(payload, true);
+                }).catch(showError);
+                return;
+            }
+            const button = event.target.closest('[data-day]');
+            if (button) openDayModal(button.getAttribute('data-day'));
+        });
+    }
+    const dayModal = document.getElementById('health-day-modal');
+    if (dayModal) {
+        dayModal.addEventListener('click', function (event) {
+            if (event.target.closest('[data-close]')) closeDayModal();
+        });
+        const asOf = document.getElementById('health-day-asof');
+        if (asOf) {
+            asOf.addEventListener('change', function () {
+                if (openDay) openDayModal(openDay);
+            });
+        }
+        dayModal.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                closeDayModal();
+                return;
+            }
+            if (event.key !== 'Tab') return;
+            const nodes = modalFocusable(dayModal);
+            if (!nodes.length) return;
+            const first = nodes[0];
+            const last = nodes[nodes.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        });
     }
 
     document.getElementById('health-range').addEventListener('click', function (event) {

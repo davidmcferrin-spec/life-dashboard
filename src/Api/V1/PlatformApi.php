@@ -97,6 +97,21 @@ final class PlatformApi
 
             return (new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock))->summary($u, $days);
         }));
+        $r->get('/api/v1/health/latest', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthDays($this->svc->db, $this->svc->clock))->latest($u)));
+        $r->get('/api/v1/health/days', fn () => $this->run(function (int $u): array {
+            $limit = (int) (self::str('limit') ?? '30');
+
+            return (new \Dashboard\Health\HealthDays($this->svc->db, $this->svc->clock))->listDays($u, $limit, self::str('before'));
+        }));
+        $r->get('/api/v1/health/day/{date}', fn (array $p) => $this->run(function (int $u) use ($p): array {
+            $asOf = self::str('as_of');
+
+            return (new \Dashboard\Health\HealthDays($this->svc->db, $this->svc->clock))->oneDay(
+                $u,
+                (string) ($p['date'] ?? ''),
+                $asOf === '1' || $asOf === 'true'
+            );
+        }));
         $r->get('/api/v1/health/trends', fn () => $this->run(function (int $u): array {
             $days = (int) (self::str('days') ?? '30');
 
