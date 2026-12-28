@@ -312,8 +312,13 @@ final class FitnessService
         );
 
         $units = (string) $this->profile($userId)['profile']['units'];
+        $days = array_map(fn (array $row): array => $this->overlayHealth($userId, $this->logRow($row), $units), $rows);
+        // The log form asks for one date. Health for that date still shows before a coaching row exists.
+        if ($days === [] && $from === $to) {
+            $days = [$this->overlayHealth($userId, $this->emptyLog($from), $units)];
+        }
 
-        return ['from' => $from, 'to' => $to, 'days' => array_map(fn (array $row): array => $this->overlayHealth($userId, $this->logRow($row), $units), $rows)];
+        return ['from' => $from, 'to' => $to, 'days' => $days];
     }
 
     /**
@@ -1308,6 +1313,19 @@ final class FitnessService
         $log['sleep_hours'] = $sleep !== null ? round($sleep / 60, 2) : null;
         $log['hrv_ms'] = $hrv;
         $log['rhr_bpm'] = $rhr;
+        $provenance = is_array($log['provenance'] ?? null) ? $log['provenance'] : [];
+        if ($steps !== null && !isset($provenance['steps'])) {
+            $provenance['steps'] = 'health_daily.steps';
+        }
+        if ($sleep !== null && !isset($provenance['sleep_hours'])) {
+            $provenance['sleep_hours'] = 'health_daily.sleep_minutes';
+        }
+        if ($hrv !== null && !isset($provenance['hrv_ms'])) {
+            $provenance['hrv_ms'] = 'health_daily.hrv_ms';
+        }
+        if ($rhr !== null && !isset($provenance['rhr_bpm'])) {
+            $provenance['rhr_bpm'] = 'health_daily.resting_hr';
+        }
         if ($body !== null) {
             $lb = (float) $body['value'];
             if (strtolower((string) $body['unit']) === 'kg') {
@@ -1327,6 +1345,13 @@ final class FitnessService
                 : null;
         }
         $log['protein_g'] = $protein;
+        if ($log['weight'] !== null && !isset($provenance['weight'])) {
+            $provenance['weight'] = $units === 'kg' ? 'health_daily.weight_kg' : 'health_daily.weight_kg as lb';
+        }
+        if ($protein !== null && !isset($provenance['protein_g'])) {
+            $provenance['protein_g'] = 'health_daily.extras.protein_g';
+        }
+        $log['provenance'] = $provenance;
 
         return $log;
     }

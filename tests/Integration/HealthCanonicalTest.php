@@ -143,4 +143,22 @@ final class HealthCanonicalTest extends PgsqlTestCase
         $trends = $fitness->trends($this->user);
         self::assertSame(8000.0, $trends['steps']['avg_7']);
     }
+
+    public function testFitnessDayWithoutACoachingRowStillReadsHealth(): void
+    {
+        $fitness = new FitnessService($this->db, $this->clock);
+        $fitness->saveProfile($this->user, ['start_date' => '2026-12-08', 'safety_screen' => 'clear', 'units' => 'lb']);
+        (new HealthCanonical($this->db, $this->clock))->put($this->user, 'steps', '2026-12-07', 5100, 'count');
+        (new HealthCanonical($this->db, $this->clock))->put($this->user, 'sleep', '2026-12-07', 420, 'min');
+
+        $days = $fitness->days($this->user, '2026-12-07', '2026-12-07');
+        self::assertCount(1, $days['days']);
+        self::assertSame(5100.0, $days['days'][0]['steps']);
+        self::assertSame(7.0, $days['days'][0]['sleep_hours']);
+        self::assertSame('health_daily.steps', $days['days'][0]['provenance']['steps']);
+        self::assertSame('health_daily.sleep_minutes', $days['days'][0]['provenance']['sleep_hours']);
+        self::assertNull($days['days'][0]['notes']);
+        $stored = $this->db->fetchOne('SELECT day FROM fitness_days WHERE user_id = ? AND day = ?', [$this->user, '2026-12-07']);
+        self::assertNull($stored);
+    }
 }
