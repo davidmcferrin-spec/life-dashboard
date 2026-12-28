@@ -11,6 +11,7 @@ use Dashboard\Health\StravaClient;
 use Dashboard\Health\StravaService;
 use Dashboard\Health\StravaWebhook;
 use Dashboard\Support\ValidationException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class HealthIngestRulesTest extends TestCase
@@ -30,6 +31,178 @@ final class HealthIngestRulesTest extends TestCase
         self::assertSame('2026-12-08 06:00:00', $parsed['utc']);
         self::assertSame(-360, $parsed['offset']);
         self::assertSame('2026-12-08', HealthIngest::localDay($parsed['utc'], $parsed['offset']));
+    }
+
+    public static function fractionalInstants(): array
+    {
+        return [
+            ['2026-12-28T05:54:12.1Z', -360, '2026-12-28 05:54:12', -360],
+            ['2026-12-28T05:54:12.123Z', -360, '2026-12-28 05:54:12', -360],
+            ['2026-12-28T05:54:12.123456Z', 0, '2026-12-28 05:54:12', 0],
+            ['2026-12-28T05:54:12.123456789Z', -360, '2026-12-28 05:54:12', -360],
+            ['2026-12-28T05:54:12.1z', -360, '2026-12-28 05:54:12', -360],
+            ['2026-12-28T05:54:12.123z', 0, '2026-12-28 05:54:12', 0],
+            ['2026-12-28T05:54:12.123456z', -360, '2026-12-28 05:54:12', -360],
+            ['2026-12-28T05:54:12.123456789z', -360, '2026-12-28 05:54:12', -360],
+            ['2026-12-28T05:54:12.1-06:00', 0, '2026-12-28 11:54:12', -360],
+            ['2026-12-28T05:54:12.123-06:00', -360, '2026-12-28 11:54:12', -360],
+            ['2026-12-28T05:54:12.123456+00:00', -360, '2026-12-28 05:54:12', 0],
+            ['2026-12-28T05:54:12.123456789-06:00', 0, '2026-12-28 11:54:12', -360],
+            ['2026-12-28T05:54:12.1', -360, '2026-12-28 11:54:12', -360],
+            ['2026-12-28T05:54:12.123', -360, '2026-12-28 11:54:12', -360],
+            ['2026-12-28 05:54:12.123456', -360, '2026-12-28 11:54:12', -360],
+            ['2026-12-28T05:54:12.123456789', 0, '2026-12-28 05:54:12', 0],
+        ];
+    }
+
+    #[DataProvider('fractionalInstants')]
+    public function testInstantAcceptsFractionalSeconds(string $text, int $fallback, string $utc, int $offset): void
+    {
+        $parsed = HealthIngest::instant($text, $fallback);
+        self::assertNotNull($parsed);
+        self::assertSame($utc, $parsed['utc']);
+        self::assertSame($offset, $parsed['offset']);
+    }
+
+    public function testInstantZKeepsUtcClockAndFallbackOffset(): void
+    {
+        $parsed = HealthIngest::instant('2026-12-28T05:54:12Z', -360);
+        self::assertNotNull($parsed);
+        self::assertSame('2026-12-28 05:54:12', $parsed['utc']);
+        self::assertSame(-360, $parsed['offset']);
+        self::assertSame('2026-12-27', HealthIngest::localDay($parsed['utc'], $parsed['offset']));
+
+        $beforeMidnight = HealthIngest::instant('2026-12-28T04:00:00.123Z', -360);
+        self::assertNotNull($beforeMidnight);
+        self::assertSame('2026-12-28 04:00:00', $beforeMidnight['utc']);
+        self::assertSame(-360, $beforeMidnight['offset']);
+        self::assertSame('2026-12-27', HealthIngest::localDay($beforeMidnight['utc'], $beforeMidnight['offset']));
+
+        $afterMidnight = HealthIngest::instant('2026-12-28T06:00:00z', -360);
+        self::assertNotNull($afterMidnight);
+        self::assertSame('2026-12-28 06:00:00', $afterMidnight['utc']);
+        self::assertSame(-360, $afterMidnight['offset']);
+        self::assertSame('2026-12-28', HealthIngest::localDay($afterMidnight['utc'], $afterMidnight['offset']));
+    }
+
+    public function testInstantExplicitOffsetOverridesFallback(): void
+    {
+        $parsed = HealthIngest::instant('2026-12-28T05:54:12-05:00', -360);
+        self::assertNotNull($parsed);
+        self::assertSame('2026-12-28 10:54:12', $parsed['utc']);
+        self::assertSame(-300, $parsed['offset']);
+        self::assertSame('2026-12-28', HealthIngest::localDay($parsed['utc'], $parsed['offset']));
+
+        $ahead = HealthIngest::instant('2026-12-28T05:54:12.123456789+05:30', -360);
+        self::assertNotNull($ahead);
+        self::assertSame('2026-12-28 00:24:12', $ahead['utc']);
+        self::assertSame(330, $ahead['offset']);
+    }
+
+    public function testInstantRejectsBadFractionsOffsetsAndDates(): void
+    {
+        self::assertNull(HealthIngest::instant('2026-12-28T05:54:12.1234567890Z', -360));
+        self::assertNull(HealthIngest::instant('2026-12-28T05:54:12.Z', 0));
+        self::assertNull(HealthIngest::instant('2026-12-28T05:54:12+01:60', 0));
+        self::assertNull(HealthIngest::instant('2026-12-28T05:54:12-00:60', 0));
+        self::assertNull(HealthIngest::instant('2026-12-28T05:54:12+14:01', 0));
+        self::assertNull(HealthIngest::instant('2026-12-28T05:54:12-14:01', 0));
+        self::assertNull(HealthIngest::instant('2026-12-28T05:54:12+15:00', 0));
+        self::assertNull(HealthIngest::instant('2026-12-28T05:54:12UTC', 0));
+        self::assertNull(HealthIngest::instant('2026-12-28T05:54:12Zulu', 0));
+        self::assertNull(HealthIngest::instant('2026-12-28T05:54:12+0600', 0));
+        self::assertNull(HealthIngest::instant('not-a-timestamp', 0));
+        self::assertNull(HealthIngest::instant('2026-02-31T00:00:00Z', 0));
+        self::assertNull(HealthIngest::instant('2026-13-01T00:00:00-06:00', 0));
+        self::assertNull(HealthIngest::instant('2026-12-28T24:00:00Z', 0));
+        self::assertNotNull(HealthIngest::instant('2026-12-28T05:54:12.123456789-14:00', 0));
+        self::assertNotNull(HealthIngest::instant('2026-12-28T05:54:12+14:00', 0));
+    }
+
+    public function testParseAndWindowsAcceptAndroidIsoInstantPayloads(): void
+    {
+        $rows = HealthIngest::parse([
+            'source' => 'health_connect',
+            'zone_offset_minutes' => -360,
+            'records' => [
+                [
+                    'type' => 'steps',
+                    'id' => 'steps-2026-12-28',
+                    'start' => '2026-12-28T06:00:00.123Z',
+                    'end' => '2026-12-29T06:00:00.123456789Z',
+                    'zone_offset_minutes' => -360,
+                    'count' => 8421,
+                    'buckets' => [
+                        [
+                            'start' => '2026-12-28T14:00:00.1Z',
+                            'end' => '2026-12-28T15:00:00.12Z',
+                            'count' => 400,
+                        ],
+                    ],
+                ],
+                [
+                    'type' => 'sleep',
+                    'id' => 'sleep-iso',
+                    'start' => '2026-12-28T04:30:00.123456Z',
+                    'end' => '2026-12-28T12:00:00.123456789Z',
+                    'zone_offset_minutes' => -360,
+                    'stages' => [
+                        [
+                            'stage' => 'deep',
+                            'start' => '2026-12-28T07:00:00.5Z',
+                            'end' => '2026-12-28T08:00:00.50Z',
+                        ],
+                    ],
+                ],
+                [
+                    'type' => 'heart_rate',
+                    'start' => '2026-12-28T18:00:00.123Z',
+                    'end' => '2026-12-28T18:05:00.123Z',
+                    'zone_offset_minutes' => -360,
+                    'mean' => 72,
+                    'min' => 60,
+                    'max' => 90,
+                    'samples' => 4,
+                ],
+                [
+                    'type' => 'resting_heart_rate',
+                    'id' => 'rhr-iso',
+                    'start' => '2026-12-28T14:00:00.123456789Z',
+                    'zone_offset_minutes' => -360,
+                    'bpm' => 58,
+                ],
+                [
+                    'type' => 'weight',
+                    'id' => 'w-iso',
+                    'start' => '2026-12-28T13:00:00Z',
+                    'zone_offset_minutes' => -360,
+                    'kg' => 82.4,
+                ],
+            ],
+        ]);
+        self::assertSame(['steps_day', 'steps_bucket', 'sleep', 'heart_rate', 'resting_hr', 'weight'], array_column($rows, 'kind'));
+        self::assertSame('2026-12-28 06:00:00', $rows[0]['started_at']);
+        self::assertSame(-360, $rows[0]['zone_offset_minutes']);
+        self::assertSame('2026-12-28', $rows[0]['local_day']);
+        self::assertSame('2026-12-28 04:30:00', $rows[2]['started_at']);
+        self::assertSame('2026-12-28 12:00:00', $rows[2]['ended_at']);
+        self::assertSame(-360, $rows[2]['zone_offset_minutes']);
+        self::assertSame('2026-12-28', $rows[2]['local_day']);
+        self::assertSame(60.0, $rows[2]['detail']['deep_min']);
+        self::assertSame('2026-12-28 14:00:00', $rows[4]['started_at']);
+        self::assertSame('2026-12-28', $rows[4]['local_day']);
+
+        $windows = HealthIngest::windows([
+            'source' => 'health_connect',
+            'replace' => [[
+                'kind' => 'sleep',
+                'start' => '2026-12-21T06:00:00.123456789Z',
+                'end' => '2026-12-28T06:00:00.123Z',
+            ]],
+        ]);
+        self::assertSame('sleep', $windows[0]['kind']);
+        self::assertSame('2026-12-21 06:00:00', $windows[0]['start']);
+        self::assertSame('2026-12-28 06:00:00', $windows[0]['end']);
     }
 
     public function testBatchParsesStepsSleepHeartAndWeight(): void
