@@ -113,10 +113,11 @@ final class HealthLogService
              RETURNING id',
             [$userId, $systolic, $diastolic, $pulse, $taken, $arm, $position, $notes]
         );
-        $day = $this->clock->localDateOf($this->clock->parse($taken));
+        $day = $this->clock->localDateOf($this->clock->parse($taken . 'Z'));
+        $latest = $this->latestReadingOn($userId, $day);
         $canonical = new HealthCanonical($this->db, $this->clock);
-        $canonical->put($userId, 'bp_sys', $day, (float) $systolic, 'mmHg');
-        $canonical->put($userId, 'bp_dia', $day, (float) $diastolic, 'mmHg');
+        $canonical->put($userId, 'bp_sys', $day, (float) $latest['systolic'], 'mmHg');
+        $canonical->put($userId, 'bp_dia', $day, (float) $latest['diastolic'], 'mmHg');
 
         return ['reading' => $this->reading($this->mustReading($userId, (int) $id))];
     }
@@ -744,6 +745,27 @@ final class HealthLogService
         }
 
         return [$from, $to];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function latestReadingOn(int $userId, string $day): array
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT id, systolic, diastolic, taken_at
+             FROM blood_pressure_readings
+             WHERE user_id = ?
+             ORDER BY taken_at DESC, id DESC',
+            [$userId]
+        );
+        foreach ($rows as $row) {
+            if ($this->clock->localDateOf($this->clock->parse((string) $row['taken_at'] . 'Z')) === $day) {
+                return $row;
+            }
+        }
+
+        throw new NotFoundException('Blood pressure reading not found.');
     }
 
     private function moment(mixed $value, string $field, bool $defaultNow): string

@@ -330,23 +330,38 @@ final class DatapointService
     public function get(int $userId, int $datapointId): array
     {
         $row = $this->db->fetchOne('SELECT * FROM datapoints WHERE id = ? AND user_id = ?', [$datapointId, $userId]);
-        if ($row === null) {
+        if ($row !== null) {
+            return self::format($row);
+        }
+        $mapped = $this->healthPoint($userId, $datapointId);
+        if ($mapped === null) {
             throw new NotFoundException('Datapoint not found.');
         }
-        return self::format($row);
+
+        return $mapped;
     }
 
     public function delete(int $userId, int $datapointId): void
     {
         $n = $this->db->execute('DELETE FROM datapoints WHERE id = ? AND user_id = ?', [$datapointId, $userId]);
-        if ($n === 0) {
-            throw new NotFoundException('Datapoint not found.');
+        if ($n > 0) {
+            return;
         }
+        if ($this->health !== null && $this->health->deleteManual($userId, $datapointId)) {
+            return;
+        }
+        throw new NotFoundException('Datapoint not found.');
     }
 
     /** Delete a habit's entry for one local day (used by toggle). Returns rows removed. */
     public function deleteForDay(int $userId, int $metricId, string $date): int
     {
+        $metric = $this->metrics->get($userId, $metricId);
+        $map = $this->healthMap($metric);
+        if ($map !== null) {
+            return $this->health->deleteManualDay($userId, $map['metric'], Clock::normalizeDate($date));
+        }
+
         return $this->db->execute(
             'DELETE FROM datapoints WHERE user_id = ? AND metric_id = ? AND local_date = ?',
             [$userId, $metricId, Clock::normalizeDate($date)]
@@ -391,10 +406,20 @@ final class DatapointService
         $metric = $this->metrics->get($userId, $metricId);
         $map = $this->healthMap($metric);
         if ($map !== null) {
-            $values = $this->health->valuesByDate($userId, $map['metric'], $fromDate, $toDate);
-            $out = [];
+            $values = $this->health->valuesByDate($userId, $map['metric'], Clock::normalizeDate($fromDate), Clock::normalizeDate($toDate));
+            $buckets = [];
             foreach ($values as $day => $raw) {
-                $out[] = ['bucket' => $day, 'value' => round($raw / $map['scale'], 6), 'count' => 1];
+                $start = $this->bucketStart($day, $bucket);
+                $buckets[$start][] = $raw / $map['scale'];
+            }
+            ksort($buckets);
+            $out = [];
+            foreach ($buckets as $start => $display) {
+                $out[] = [
+                    'bucket' => $start,
+                    'value' => round($this->aggregateValues($display, $agg), 6),
+                    'count' => count($display),
+                ];
             }
 
             return $out;
@@ -499,6 +524,19 @@ final class DatapointService
      */
     public function datesWithValue(int $userId, int $metricId, string $fromDate, string $toDate): array
     {
+        $metric = $this->metrics->get($userId, $metricId);
+        $map = $this->healthMap($metric);
+        if ($map !== null) {
+            $values = $this->health->valuesByDate($userId, $map['metric'], Clock::normalizeDate($fromDate), Clock::normalizeDate($toDate));
+            $out = [];
+            foreach ($values as $day => $raw) {
+                if (($raw / $map['scale']) > 0) {
+                    $out[] = $day;
+                }
+            }
+
+            return $out;
+        }
         $rows = $this->db->fetchAll(
             'SELECT DISTINCT local_date FROM datapoints
              WHERE user_id = ? AND metric_id = ? AND local_date BETWEEN ? AND ? AND value > 0
@@ -602,6 +640,79 @@ final class DatapointService
             'dedupe_key' => $row['dedupe_key'] !== null ? (string) $row['dedupe_key'] : null,
             'meta'       => is_array($meta) ? $meta : [],
         ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function healthPoint(int $userId, int $id): ?array
+    {
+        if ($this->health === null) {
+            return null;
+        }
+        $point = $this->health->point($userId, $id);
+        if ($point === null) {
+            return null;
+        }
+        $metric = null;
+        $map = null;
+        foreach (HealthCanonical::KEYS as $key => $candidate) {
+            if ($candidate['metric'] !== (string) $point['metric']) {
+                continue;
+            }
+            $found = $this->metrics->findByKey($userId, $key);
+            if ($found !== null) {
+                $metric = $found;
+                $map = HealthCanonical::forMetric($found) ?? $candidate;
+                break;
+            }
+            $map = $candidate;
+        }
+        if ($map === null) {
+            return null;
+        }
+        $scale = $map['scale'] == 0.0 ? 1.0 : $map['scale'];
+
+        return [
+            'id' => (int) $point['id'],
+            'metric_id' => (int) ($metric['id'] ?? 0),
+            'ts' => (string) $point['day'] . ' 12:00:00',
+            'date' => (string) $point['day'],
+            'value' => (float) $point['value'] / $scale,
+            'note' => $point['note'] !== null ? (string) $point['note'] : null,
+            'source' => 'manual',
+            'dedupe_key' => $point['dedupe_key'] !== null ? (string) $point['dedupe_key'] : null,
+            'meta' => [],
+        ];
+    }
+
+    /**
+     * @param list<float> $values
+     */
+    private function aggregateValues(array $values, string $agg): float
+    {
+        return match ($agg) {
+            'avg' => array_sum($values) / count($values),
+            'sum' => array_sum($values),
+            'min' => min($values),
+            'max' => max($values),
+            'count' => (float) count($values),
+            'last' => $values[count($values) - 1],
+        };
+    }
+
+    private function bucketStart(string $day, string $bucket): string
+    {
+        if ($bucket === 'day') {
+            return $day;
+        }
+        $date = new \DateTimeImmutable($day . ' 12:00:00');
+        if ($bucket === 'month') {
+            return $date->format('Y-m-01');
+        }
+        $weekday = (int) $date->format('N');
+
+        return $date->modify('-' . ($weekday - 1) . ' days')->format('Y-m-d');
     }
 
     /**

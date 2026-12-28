@@ -826,13 +826,26 @@ final class HealthIngest
             $details[$day] = $built['detail'];
             $this->dropGone($userId, $day, $built['present']);
         }
+        $health = $this->health ?? new HealthService($this->db, $this->clock);
+        $rebuilt = [];
         if ($points !== []) {
-            ($this->health ?? new HealthService($this->db, $this->clock))->store($userId, $points, []);
+            $health->store($userId, $points, []);
+            foreach ($points as $point) {
+                $rebuilt[(string) $point['day']] = true;
+            }
+        }
+        $missing = [];
+        foreach ($days as $day) {
+            if (!isset($rebuilt[$day])) {
+                $missing[] = $day;
+            }
+        }
+        if ($missing !== []) {
+            $health->rebuildDays($userId, $missing);
         }
         foreach ($details as $day => $detail) {
             $this->applyDetail($userId, $day, $detail);
         }
-        ($this->health ?? new HealthService($this->db, $this->clock))->rebuildDays($userId, $days);
     }
 
     /**

@@ -26,5 +26,11 @@ final class HealthCanonicalTest extends TestCase
 
         $kg = HealthCanonical::forMetric(['key' => 'weight', 'unit' => 'kg']);
         self::assertSame(HealthCanonical::LB_PER_KG, $kg['scale']);
+
+        $bodyKg = HealthCanonical::forMetric(['key' => 'body', 'unit' => 'kg']);
+        self::assertSame(HealthCanonical::LB_PER_KG, $bodyKg['scale']);
+
+        $sleepHours = HealthCanonical::forMetric(['key' => 'sleep', 'unit' => 'hours']);
+        self::assertSame(60.0, $sleepHours['scale']);
     }
 }

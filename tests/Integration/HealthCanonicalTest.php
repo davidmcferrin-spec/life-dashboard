@@ -100,6 +100,96 @@ final class HealthCanonicalTest extends PgsqlTestCase
             [$this->user, 'steps', 'manual', '2026-12-08']
         );
         self::assertSame(1, $manualSteps);
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        self::assertSame(750.0, $canonical->value($this->user, 'hydration', '2026-12-08'));
+        self::assertSame(6400.0, $canonical->value($this->user, 'steps', '2026-12-08'));
+    }
+
+    public function testWaterTapAndFitnessEditsWinOnHealthConnectDays(): void
+    {
+        $water = $this->svc->metrics->create($this->user, [
+            'name' => 'Water', 'key' => 'water_ml', 'kind' => 'number', 'unit' => 'ml', 'config' => ['goal' => 3000],
+        ]);
+        $widget = $this->svc->widgets->create($this->user, 'goal', 'Water', ['metric_id' => $water['id']]);
+        (new HealthIngest($this->db, $this->clock))->ingest($this->user, [
+            'source' => 'health_connect',
+            'records' => [
+                ['type' => 'hydration', 'id' => 'hy-hc', 'start' => '2026-12-08T09:00:00-06:00', 'end' => '2026-12-08T09:05:00-06:00', 'ml' => 400],
+                ['type' => 'steps', 'id' => 'st-hc', 'start' => '2026-12-08T00:00:00-06:00', 'end' => '2026-12-09T00:00:00-06:00', 'count' => 9000],
+            ],
+        ]);
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        self::assertSame(400.0, $canonical->value($this->user, 'hydration', '2026-12-08'));
+
+        $this->svc->widgetData->adjustGoal($this->user, $widget['id'], 250, 'widget');
+        self::assertSame(650.0, $canonical->value($this->user, 'hydration', '2026-12-08'));
+        $shown = $this->svc->widgetData->forWidget($this->user, $widget['id']);
+        self::assertSame(650.0, (float) $shown['value']);
+
+        $fitness = new FitnessService($this->db, $this->clock);
+        $fitness->saveProfile($this->user, ['start_date' => '2026-12-08', 'safety_screen' => 'clear', 'units' => 'lb']);
+        $logged = $fitness->logDay($this->user, [
+            'date' => '2026-12-08',
+            'steps' => 9100,
+            'sleep_hours' => 7.5,
+            'hrv_ms' => 48,
+            'rhr_bpm' => 54,
+            'protein_g' => 130,
+        ]);
+        self::assertSame(9100.0, $logged['day']['steps']);
+        self::assertSame(7.5, $logged['day']['sleep_hours']);
+        self::assertSame(48.0, $logged['day']['hrv_ms']);
+        self::assertSame(54.0, $logged['day']['rhr_bpm']);
+        self::assertSame(130.0, $logged['day']['protein_g']);
+        self::assertSame(9100.0, $canonical->value($this->user, 'steps', '2026-12-08'));
+    }
+
+    public function testHealthDatapointReadsDeletesAndSeriesUseCanonicalRows(): void
+    {
+        $steps = $this->svc->metrics->create($this->user, [
+            'name' => 'Steps', 'key' => 'steps', 'kind' => 'number',
+        ]);
+        $stored = $this->svc->points->record($this->user, $steps['id'], ['value' => 6400, 'date' => '2026-12-08', 'source' => 'manual']);
+        $got = $this->svc->points->get($this->user, (int) $stored['id']);
+        self::assertSame(6400.0, (float) $got['value']);
+        self::assertSame('2026-12-08', $got['date']);
+
+        $this->svc->points->record($this->user, $steps['id'], ['value' => 7000, 'date' => '2026-12-07', 'source' => 'manual']);
+        $week = $this->svc->points->series($this->user, $steps['id'], 'week', 'sum', '2026-12-07', '2026-12-08');
+        self::assertSame('2026-12-07', $week[0]['bucket']);
+        self::assertSame(13400.0, $week[0]['value']);
+        $dates = $this->svc->points->datesWithValue($this->user, $steps['id'], '2026-12-07', '2026-12-08');
+        self::assertSame(['2026-12-07', '2026-12-08'], $dates);
+
+        $this->svc->points->delete($this->user, (int) $stored['id']);
+        self::assertNull((new HealthCanonical($this->db, $this->clock))->value($this->user, 'steps', '2026-12-08'));
+        $removed = $this->svc->points->deleteForDay($this->user, $steps['id'], '2026-12-07');
+        self::assertSame(1, $removed);
+    }
+
+    public function testBackdatedBloodPressureKeepsTheLaterReading(): void
+    {
+        $this->svc->healthLog->logBloodPressure($this->user, [
+            'systolic' => 122,
+            'diastolic' => 80,
+            'taken_at' => '2026-12-08T11:00:00-06:00',
+        ]);
+        $this->svc->healthLog->logBloodPressure($this->user, [
+            'systolic' => 118,
+            'diastolic' => 76,
+            'taken_at' => '2026-12-08T08:00:00-06:00',
+        ]);
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        self::assertSame(122.0, $canonical->value($this->user, 'bp_sys', '2026-12-08'));
+        self::assertSame(80.0, $canonical->value($this->user, 'bp_dia', '2026-12-08'));
+    }
+
+    public function testFitnessHealthFieldsKeepTheirBounds(): void
+    {
+        $fitness = new FitnessService($this->db, $this->clock);
+        $fitness->saveProfile($this->user, ['start_date' => '2026-12-08', 'safety_screen' => 'clear', 'units' => 'lb']);
+        $this->expectException(\Dashboard\Support\ValidationException::class);
+        $fitness->logDay($this->user, ['date' => '2026-12-08', 'sleep_hours' => 25]);
     }
 
     public function testFitnessReadsHealthByDateAndDoesNotKeepASecondCopy(): void

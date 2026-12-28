@@ -399,6 +399,14 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "health_latest",
+        "description": (
+            "Latest known value for each stored health metric, with the day it was recorded. "
+            "Uses health:read."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
         "name": "health_days",
         "description": (
             "Days that have stored health data, newest first. limit defaults to 30. "
@@ -684,6 +692,9 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         return "GET", "/api/v1/health/setup", None
     if name == "health_trends":
         return _health_range(args, "trends")
+    if name == "health_latest":
+        _empty(name, args)
+        return "GET", "/api/v1/health/latest", None
     if name == "health_days":
         _only(name, args, {"limit", "before"})
         query = {}

@@ -6,7 +6,7 @@ namespace Dashboard\Health;
 
 /**
  * Samsung Health and Health Connect outrank later device clouds.
- * A manual meal or body log outranks a device sample. Sleep, HRV, and steps do not.
+ * A value the user logs outranks a device sample for that day.
  */
 final class Authority
 {
@@ -21,6 +21,12 @@ final class Authority
         'apple'           => 7,
         'other'           => 8,
         'manual'          => 9,
+    ];
+
+    /** @var list<string> */
+    public const MANUAL_WINS = [
+        'meal', 'body', 'hydration', 'protein_g', 'bp_sys', 'bp_dia',
+        'steps', 'sleep', 'hrv', 'resting_hr',
     ];
 
     public static function fromProvider(string $provider): string
@@ -50,7 +56,7 @@ final class Authority
 
     public static function beats(string $metric, string $candidate, string $current): bool
     {
-        if (in_array($metric, ['meal', 'body'], true)) {
+        if (in_array($metric, self::MANUAL_WINS, true)) {
             if ($candidate === 'manual') {
                 return true;
             }

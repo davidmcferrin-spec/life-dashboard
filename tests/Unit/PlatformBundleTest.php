@@ -29,6 +29,7 @@ final class PlatformBundleTest extends TestCase
     {
         self::assertSame('health:read', Scope::forPath('/api/v1/health/status', false));
         self::assertSame('health:read', Scope::forPath('/api/v1/health/days', false));
+        self::assertSame('health:read', Scope::forPath('/api/v1/health/latest', false));
         self::assertSame('health:read', Scope::forPath('/api/v1/health/day/2026-12-08', false));
         self::assertSame('health:write', Scope::forPath('/api/v1/health/sync', true));
         self::assertSame('agents:read', Scope::forPath('/api/v1/agents/hermes/status', false));
@@ -54,8 +55,11 @@ final class PlatformBundleTest extends TestCase
         self::assertSame('samsung', Authority::fromProvider('Samsung Health'));
         self::assertSame('health_connect', Authority::fromProvider('health_connect'));
         self::assertTrue(Authority::beats('steps', 'samsung', 'garmin'));
-        self::assertFalse(Authority::beats('steps', 'manual', 'samsung'));
+        self::assertTrue(Authority::beats('steps', 'manual', 'samsung'));
+        self::assertFalse(Authority::beats('steps', 'samsung', 'manual'));
+        self::assertTrue(Authority::beats('hydration', 'manual', 'health_connect'));
         self::assertTrue(Authority::beats('meal', 'manual', 'samsung'));
+        self::assertFalse(Authority::beats('glucose', 'manual', 'samsung'));
     }
 
     public function testReadinessSkipsMissingInputs(): void

@@ -23,27 +23,25 @@ final class HealthDays
      */
     public function latest(int $userId): array
     {
-        $canonical = new HealthCanonical($this->db, $this->clock);
+        $today = $this->clock->today();
+        $winners = $this->latestWinners($userId, $today);
         $metrics = [];
         $have = [];
         foreach (HealthKinds::METRICS as $metric) {
-            if ($metric === 'meal') {
+            if ($metric === 'meal' || !isset($winners[$metric])) {
                 continue;
             }
-            $row = $canonical->latest($userId, $metric);
-            if ($row === null) {
-                continue;
-            }
+            $row = $winners[$metric];
             $have[$metric] = true;
             $metrics[] = [
                 'metric' => $metric,
-                'value' => $row['value'],
-                'unit' => $row['unit'] !== '' ? $row['unit'] : HealthKinds::unitForMetric($metric),
-                'day' => $row['day'],
-                'authority' => $row['authority'],
+                'value' => (float) $row['value'],
+                'unit' => (string) $row['unit'] !== '' ? (string) $row['unit'] : HealthKinds::unitForMetric($metric),
+                'day' => (string) $row['day'],
+                'authority' => (string) $row['authority'],
             ];
         }
-        foreach ($this->dailyLatest($userId, $this->clock->today()) as $row) {
+        foreach ($this->dailyLatest($userId, $today) as $row) {
             if (isset($have[$row['metric']])) {
                 continue;
             }
@@ -51,7 +49,7 @@ final class HealthDays
         }
 
         return [
-            'today' => $this->clock->today(),
+            'today' => $today,
             'units' => $this->units($userId),
             'metrics' => $metrics,
         ];
@@ -64,14 +62,16 @@ final class HealthDays
     {
         $limit = max(1, min(90, $limit));
         $before = $before === null || $before === '' ? null : $this->parseDay($before, 'before');
+        $workoutDay = $this->localDaySql('started_at', 'zone_offset_minutes');
+        $sampleDay = $this->localDaySql('started_at', 'zone_offset_minutes');
         $sql = 'SELECT day FROM (
                     SELECT day FROM health_daily WHERE user_id = ?
                     UNION
                     SELECT day FROM health_points WHERE user_id = ? AND value IS NOT NULL
                     UNION
-                    SELECT (started_at + (COALESCE(zone_offset_minutes, 0) * INTERVAL \'1 minute\'))::date AS day FROM health_workouts WHERE user_id = ?
+                    SELECT ' . $workoutDay . ' AS day FROM health_workouts WHERE user_id = ?
                     UNION
-                    SELECT (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date AS day
+                    SELECT ' . $sampleDay . ' AS day
                     FROM health_samples WHERE user_id = ? AND kind IN (\'exercise\', \'mindfulness\')
                 ) days';
         $params = [$userId, $userId, $userId, $userId];
@@ -83,11 +83,14 @@ final class HealthDays
         $rows = $this->db->fetchAll($sql, $params);
         $more = count($rows) > $limit;
         $rows = array_slice($rows, 0, $limit);
-        $out = [];
+        $days = [];
         foreach ($rows as $row) {
-            $day = (string) $row['day'];
-            $detail = $this->oneDay($userId, $day, false);
-            $recorded = $detail['recorded'];
+            $days[] = (string) $row['day'];
+        }
+        $recordedByDay = $this->recordedForDays($userId, $days);
+        $out = [];
+        foreach ($days as $day) {
+            $recorded = $recordedByDay[$day] ?? [];
             $summary = [];
             foreach (['steps', 'sleep', 'body'] as $key) {
                 foreach ($recorded as $item) {
@@ -119,51 +122,32 @@ final class HealthDays
     public function oneDay(int $userId, string $day, bool $asOf = false): array
     {
         $day = $this->parseDay($day, 'date');
-        $canonical = new HealthCanonical($this->db, $this->clock);
-        $recorded = [];
-        foreach (HealthKinds::METRICS as $metric) {
-            if ($metric === 'meal') {
-                continue;
-            }
-            $winner = $canonical->winner($userId, $metric, $day);
-            if ($winner === null) {
-                $winner = $this->dailyWinner($userId, $metric, $day);
-            }
-            if ($winner === null) {
-                continue;
-            }
-            $recorded[] = [
-                'metric' => $metric,
-                'value' => (float) $winner['value'],
-                'unit' => (string) $winner['unit'] !== '' ? (string) $winner['unit'] : HealthKinds::unitForMetric($metric),
-                'day' => $day,
-                'authority' => (string) $winner['authority'],
-                'as_of' => false,
-            ];
-        }
+        $recorded = $this->recordedForDays($userId, [$day])[$day] ?? [];
         $asOfRows = [];
         if ($asOf) {
             $have = [];
             foreach ($recorded as $item) {
                 $have[$item['metric']] = true;
             }
+            $winners = $this->latestWinners($userId, $day);
+            $dailyLatest = [];
+            foreach ($this->dailyLatest($userId, $day) as $row) {
+                $dailyLatest[$row['metric']] = $row;
+            }
             foreach (HealthKinds::METRICS as $metric) {
                 if ($metric === 'meal' || isset($have[$metric])) {
                     continue;
                 }
-                $latest = $canonical->latest($userId, $metric, $day);
-                if ($latest === null) {
-                    $latest = $this->dailyLatestMetric($userId, $metric, $day);
-                }
+                $latest = $winners[$metric] ?? ($dailyLatest[$metric] ?? null);
                 if ($latest === null) {
                     continue;
                 }
                 $asOfRows[] = [
                     'metric' => $metric,
-                    'value' => $latest['value'],
-                    'unit' => $latest['unit'] !== '' ? $latest['unit'] : HealthKinds::unitForMetric($metric),
-                    'day' => $latest['day'],
-                    'authority' => $latest['authority'],
+                    'value' => (float) $latest['value'],
+                    'unit' => (string) ($latest['unit'] ?? '') !== '' ? (string) $latest['unit'] : HealthKinds::unitForMetric($metric),
+                    'day' => (string) $latest['day'],
+                    'authority' => (string) $latest['authority'],
                     'as_of' => true,
                 ];
             }
@@ -203,11 +187,12 @@ final class HealthDays
      */
     private function workouts(int $userId, string $day): array
     {
+        $localDay = $this->localDaySql('started_at', 'zone_offset_minutes');
         $rows = $this->db->fetchAll(
             'SELECT id, title, started_at, ended_at, minutes, authority, sport, distance_m, elevation_m, avg_hr
              FROM health_workouts
              WHERE user_id = ?
-               AND (started_at + (COALESCE(zone_offset_minutes, 0) * INTERVAL \'1 minute\'))::date = ?::date
+               AND ' . $localDay . ' = ?::date
              ORDER BY started_at',
             [$userId, $day]
         );
@@ -261,15 +246,143 @@ final class HealthDays
     }
 
     /**
+     * @param list<string> $days
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function recordedForDays(int $userId, array $days): array
+    {
+        if ($days === []) {
+            return [];
+        }
+        $place = implode(',', array_fill(0, count($days), '?'));
+        $points = $this->db->fetchAll(
+            "SELECT id, metric, day, value, unit, authority
+             FROM health_points
+             WHERE user_id = ? AND day IN ({$place}) AND value IS NOT NULL
+             ORDER BY day, metric, id",
+            array_merge([$userId], $days)
+        );
+        $daily = $this->db->fetchAll(
+            "SELECT day, steps, steps_authority, sleep_minutes, sleep_authority,
+                    hrv_ms, hrv_authority, resting_hr, resting_authority, weight_kg, weight_authority
+             FROM health_daily
+             WHERE user_id = ? AND day IN ({$place})",
+            array_merge([$userId], $days)
+        );
+        $winners = [];
+        foreach ($points as $row) {
+            $day = (string) $row['day'];
+            $metric = (string) $row['metric'];
+            if ($metric === 'meal') {
+                continue;
+            }
+            if (!isset($winners[$day][$metric]) || Authority::beats($metric, (string) $row['authority'], (string) $winners[$day][$metric]['authority'])) {
+                $winners[$day][$metric] = $row;
+            }
+        }
+        $dailyByDay = [];
+        foreach ($daily as $row) {
+            $dailyByDay[(string) $row['day']] = $row;
+        }
+        $out = [];
+        foreach ($days as $day) {
+            $recorded = [];
+            foreach (HealthKinds::METRICS as $metric) {
+                if ($metric === 'meal') {
+                    continue;
+                }
+                $winner = $winners[$day][$metric] ?? $this->dailyWinnerFromRow($dailyByDay[$day] ?? null, $metric, $day);
+                if ($winner === null) {
+                    continue;
+                }
+                $recorded[] = [
+                    'metric' => $metric,
+                    'value' => (float) $winner['value'],
+                    'unit' => (string) ($winner['unit'] ?? '') !== '' ? (string) $winner['unit'] : HealthKinds::unitForMetric($metric),
+                    'day' => $day,
+                    'authority' => (string) $winner['authority'],
+                    'as_of' => false,
+                ];
+            }
+            $out[$day] = $recorded;
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function latestWinners(int $userId, string $asOf): array
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT id, metric, day, value, unit, authority
+             FROM health_points
+             WHERE user_id = ? AND day <= ? AND value IS NOT NULL
+             ORDER BY metric, day, id',
+            [$userId, $asOf]
+        );
+        $latestDay = [];
+        foreach ($rows as $row) {
+            $metric = (string) $row['metric'];
+            if ($metric === 'meal') {
+                continue;
+            }
+            $day = (string) $row['day'];
+            if (!isset($latestDay[$metric]) || $day > $latestDay[$metric]) {
+                $latestDay[$metric] = $day;
+            }
+        }
+        $winners = [];
+        foreach ($rows as $row) {
+            $metric = (string) $row['metric'];
+            $day = (string) $row['day'];
+            if (($latestDay[$metric] ?? '') !== $day) {
+                continue;
+            }
+            if (!isset($winners[$metric]) || Authority::beats($metric, (string) $row['authority'], (string) $winners[$metric]['authority'])) {
+                $winners[$metric] = $row;
+            }
+        }
+
+        return $winners;
+    }
+
+    /**
      * @return list<array{metric: string, value: float, unit: string, day: string, authority: string}>
      */
     private function dailyLatest(int $userId, string $asOf): array
     {
+        $rows = $this->db->fetchAll(
+            'SELECT day, steps, steps_authority, sleep_minutes, sleep_authority,
+                    hrv_ms, hrv_authority, resting_hr, resting_authority, weight_kg, weight_authority
+             FROM health_daily
+             WHERE user_id = ? AND day <= ?
+             ORDER BY day DESC',
+            [$userId, $asOf]
+        );
         $out = [];
-        foreach (['steps', 'sleep', 'hrv', 'resting_hr', 'body'] as $metric) {
-            $row = $this->dailyLatestMetric($userId, $metric, $asOf);
-            if ($row !== null) {
-                $out[] = $row;
+        $have = [];
+        foreach ($rows as $row) {
+            foreach (['steps', 'sleep', 'hrv', 'resting_hr', 'body'] as $metric) {
+                if (isset($have[$metric])) {
+                    continue;
+                }
+                $found = $this->dailyValue($row, $metric);
+                if ($found === null) {
+                    continue;
+                }
+                $have[$metric] = true;
+                $out[] = [
+                    'metric' => $metric,
+                    'value' => $found['value'],
+                    'unit' => $found['unit'],
+                    'day' => (string) $row['day'],
+                    'authority' => $found['authority'],
+                ];
+            }
+            if (count($have) === 5) {
+                break;
             }
         }
 
@@ -277,9 +390,28 @@ final class HealthDays
     }
 
     /**
-     * @return array{metric: string, value: float, unit: string, day: string, authority: string}|null
+     * @param array<string, mixed>|null $row
+     * @return array{value: float, unit: string, authority: string, day: string}|null
      */
-    private function dailyLatestMetric(int $userId, string $metric, string $asOf): ?array
+    private function dailyWinnerFromRow(?array $row, string $metric, string $day): ?array
+    {
+        if ($row === null) {
+            return null;
+        }
+        $found = $this->dailyValue($row, $metric);
+        if ($found === null) {
+            return null;
+        }
+        $found['day'] = $day;
+
+        return $found;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array{value: float, unit: string, authority: string}|null
+     */
+    private function dailyValue(array $row, string $metric): ?array
     {
         $column = match ($metric) {
             'steps' => 'steps',
@@ -289,7 +421,7 @@ final class HealthDays
             'body' => 'weight_kg',
             default => null,
         };
-        if ($column === null) {
+        if ($column === null || $row[$column] === null) {
             return null;
         }
         $auth = match ($metric) {
@@ -299,17 +431,7 @@ final class HealthDays
             'resting_hr' => 'resting_authority',
             default => 'weight_authority',
         };
-        $row = $this->db->fetchOne(
-            "SELECT day, {$column} AS value, {$auth} AS authority
-             FROM health_daily
-             WHERE user_id = ? AND day <= ? AND {$column} IS NOT NULL
-             ORDER BY day DESC LIMIT 1",
-            [$userId, $asOf]
-        );
-        if ($row === null) {
-            return null;
-        }
-        $value = (float) $row['value'];
+        $value = (float) $row[$column];
         $unit = HealthKinds::unitForMetric($metric);
         if ($metric === 'body') {
             $value = round($value * HealthCanonical::LB_PER_KG, 2);
@@ -317,29 +439,20 @@ final class HealthDays
         }
 
         return [
-            'metric' => $metric,
             'value' => $value,
             'unit' => $unit,
-            'day' => (string) $row['day'],
-            'authority' => (string) ($row['authority'] ?? ''),
+            'authority' => (string) ($row[$auth] ?? ''),
         ];
     }
 
-    /**
-     * @return array{value: float, unit: string, authority: string}|null
-     */
-    private function dailyWinner(int $userId, string $metric, string $day): ?array
+    private function localDaySql(string $started, string $offset): string
     {
-        $row = $this->dailyLatestMetric($userId, $metric, $day);
-        if ($row === null || $row['day'] !== $day) {
-            return null;
-        }
+        $tz = str_replace("'", "''", $this->clock->timezone()->getName());
 
-        return [
-            'value' => $row['value'],
-            'unit' => $row['unit'],
-            'authority' => $row['authority'],
-        ];
+        return "CASE WHEN {$offset} IS NOT NULL
+                    THEN ({$started} + ({$offset} * INTERVAL '1 minute'))::date
+                    ELSE (({$started} AT TIME ZONE 'UTC') AT TIME ZONE '{$tz}')::date
+               END";
     }
 
     private function parseDay(string $value, string $field): string

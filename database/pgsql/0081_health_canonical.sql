@@ -1,5 +1,8 @@
 -- Copy health-shaped values that still live in datapoints, fitness logs, or
 -- manual blood-pressure rows into health_points. Old columns stay in place.
+-- Fitness fields whose provenance is health_daily are device copies and stay out.
+-- Blood pressure uses America/Chicago, the dashboard timezone. Core columns and
+-- extras follow the same ranking as Authority::beats.
 
 INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, dedupe_key)
 SELECT d.user_id,
@@ -69,28 +72,36 @@ INSERT INTO health_points (user_id, metric, day, value, unit, authority, provena
 SELECT user_id, 'steps', day, steps, 'count', 'manual',
        '{"provider":"manual","source":"fitness_days"}'::jsonb,
        'manual:steps:' || day::text
-FROM fitness_days WHERE steps IS NOT NULL
+FROM fitness_days
+WHERE steps IS NOT NULL
+  AND COALESCE(provenance->>'steps', '') NOT LIKE 'health_daily%'
 ON CONFLICT (user_id, dedupe_key) DO NOTHING;
 
 INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, dedupe_key)
 SELECT user_id, 'sleep', day, sleep_hours * 60, 'min', 'manual',
        '{"provider":"manual","source":"fitness_days"}'::jsonb,
        'manual:sleep:' || day::text
-FROM fitness_days WHERE sleep_hours IS NOT NULL
+FROM fitness_days
+WHERE sleep_hours IS NOT NULL
+  AND COALESCE(provenance->>'sleep_hours', '') NOT LIKE 'health_daily%'
 ON CONFLICT (user_id, dedupe_key) DO NOTHING;
 
 INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, dedupe_key)
 SELECT user_id, 'hrv', day, hrv_ms, 'ms', 'manual',
        '{"provider":"manual","source":"fitness_days"}'::jsonb,
        'manual:hrv:' || day::text
-FROM fitness_days WHERE hrv_ms IS NOT NULL
+FROM fitness_days
+WHERE hrv_ms IS NOT NULL
+  AND COALESCE(provenance->>'hrv_ms', '') NOT LIKE 'health_daily%'
 ON CONFLICT (user_id, dedupe_key) DO NOTHING;
 
 INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, dedupe_key)
 SELECT user_id, 'resting_hr', day, rhr_bpm, 'bpm', 'manual',
        '{"provider":"manual","source":"fitness_days"}'::jsonb,
        'manual:resting_hr:' || day::text
-FROM fitness_days WHERE rhr_bpm IS NOT NULL
+FROM fitness_days
+WHERE rhr_bpm IS NOT NULL
+  AND COALESCE(provenance->>'rhr_bpm', '') NOT LIKE 'health_daily%'
 ON CONFLICT (user_id, dedupe_key) DO NOTHING;
 
 INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, dedupe_key)
@@ -102,111 +113,155 @@ SELECT f.user_id, 'body', f.day,
 FROM fitness_days f
 LEFT JOIN fitness_profiles p ON p.user_id = f.user_id
 WHERE f.weight IS NOT NULL
+  AND COALESCE(f.provenance->>'weight', '') NOT LIKE 'health_daily%'
 ON CONFLICT (user_id, dedupe_key) DO NOTHING;
 
 INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, dedupe_key)
 SELECT user_id, 'protein_g', day, protein_g, 'g', 'manual',
        '{"provider":"manual","source":"fitness_days"}'::jsonb,
        'manual:protein_g:' || day::text
-FROM fitness_days WHERE protein_g IS NOT NULL
+FROM fitness_days
+WHERE protein_g IS NOT NULL
+  AND COALESCE(provenance->>'protein_g', '') NOT LIKE 'health_daily%'
 ON CONFLICT (user_id, dedupe_key) DO NOTHING;
 
 INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, dedupe_key)
-SELECT user_id, 'bp_sys', taken_at::date, systolic, 'mmHg', 'manual',
+SELECT user_id, 'bp_sys', local_day, systolic, 'mmHg', 'manual',
        '{"provider":"manual","source":"blood_pressure_readings"}'::jsonb,
-       'manual:bp_sys:' || taken_at::date::text
+       'manual:bp_sys:' || local_day::text
 FROM (
-    SELECT DISTINCT ON (user_id, taken_at::date) user_id, taken_at, systolic
+    SELECT DISTINCT ON (user_id, ((taken_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Chicago')::date)
+           user_id,
+           ((taken_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Chicago')::date AS local_day,
+           systolic
     FROM blood_pressure_readings
-    ORDER BY user_id, taken_at::date, taken_at DESC, id DESC
+    ORDER BY user_id,
+             ((taken_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Chicago')::date,
+             taken_at DESC,
+             id DESC
 ) latest
 ON CONFLICT (user_id, dedupe_key) DO NOTHING;
 
 INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, dedupe_key)
-SELECT user_id, 'bp_dia', taken_at::date, diastolic, 'mmHg', 'manual',
+SELECT user_id, 'bp_dia', local_day, diastolic, 'mmHg', 'manual',
        '{"provider":"manual","source":"blood_pressure_readings"}'::jsonb,
-       'manual:bp_dia:' || taken_at::date::text
+       'manual:bp_dia:' || local_day::text
 FROM (
-    SELECT DISTINCT ON (user_id, taken_at::date) user_id, taken_at, diastolic
+    SELECT DISTINCT ON (user_id, ((taken_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Chicago')::date)
+           user_id,
+           ((taken_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Chicago')::date AS local_day,
+           diastolic
     FROM blood_pressure_readings
-    ORDER BY user_id, taken_at::date, taken_at DESC, id DESC
+    ORDER BY user_id,
+             ((taken_at AT TIME ZONE 'UTC') AT TIME ZONE 'America/Chicago')::date,
+             taken_at DESC,
+             id DESC
 ) latest
 ON CONFLICT (user_id, dedupe_key) DO NOTHING;
 
-INSERT INTO health_daily (user_id, day, steps, steps_authority)
-SELECT p.user_id, p.day, p.value, p.authority
-FROM health_points p
-JOIN (
-    SELECT user_id, day, MAX(id) AS id
-    FROM health_points
-    WHERE metric = 'steps' AND value IS NOT NULL
-    GROUP BY user_id, day
-) last ON last.id = p.id
+WITH ranked AS (
+    SELECT p.user_id,
+           p.metric,
+           p.day,
+           p.value,
+           p.unit,
+           p.authority,
+           p.id,
+           CASE
+               WHEN p.metric IN (
+                   'meal', 'body', 'hydration', 'protein_g', 'bp_sys', 'bp_dia',
+                   'steps', 'sleep', 'hrv', 'resting_hr'
+               ) AND p.authority = 'manual' THEN 0
+               ELSE 1
+           END AS manual_rank,
+           CASE p.authority
+               WHEN 'samsung' THEN 0
+               WHEN 'health_connect' THEN 1
+               WHEN 'garmin' THEN 2
+               WHEN 'whoop' THEN 3
+               WHEN 'oura' THEN 4
+               WHEN 'polar' THEN 5
+               WHEN 'suunto' THEN 6
+               WHEN 'apple' THEN 7
+               WHEN 'other' THEN 8
+               WHEN 'manual' THEN 9
+               ELSE 8
+           END AS auth_rank
+    FROM health_points p
+    WHERE p.value IS NOT NULL
+),
+winners AS (
+    SELECT DISTINCT ON (user_id, metric, day)
+           user_id, metric, day, value, unit, authority
+    FROM ranked
+    ORDER BY user_id, metric, day, manual_rank, auth_rank, id
+)
+INSERT INTO health_daily (
+    user_id, day, steps, steps_authority, sleep_minutes, sleep_authority,
+    hrv_ms, hrv_authority, resting_hr, resting_authority, weight_kg, weight_authority
+)
+SELECT user_id,
+       day,
+       MAX(value) FILTER (WHERE metric = 'steps'),
+       MAX(authority) FILTER (WHERE metric = 'steps'),
+       MAX(value) FILTER (WHERE metric = 'sleep'),
+       MAX(authority) FILTER (WHERE metric = 'sleep'),
+       MAX(value) FILTER (WHERE metric = 'hrv'),
+       MAX(authority) FILTER (WHERE metric = 'hrv'),
+       MAX(value) FILTER (WHERE metric = 'resting_hr'),
+       MAX(authority) FILTER (WHERE metric = 'resting_hr'),
+       MAX(
+           CASE
+               WHEN metric = 'body' AND LOWER(COALESCE(unit, 'lb')) = 'kg' THEN value
+               WHEN metric = 'body' THEN ROUND((value / 2.2046226218)::numeric, 3)
+           END
+       ),
+       MAX(authority) FILTER (WHERE metric = 'body')
+FROM winners
+WHERE metric IN ('steps', 'sleep', 'hrv', 'resting_hr', 'body')
+GROUP BY user_id, day
 ON CONFLICT (user_id, day) DO UPDATE SET
-    steps = COALESCE(health_daily.steps, EXCLUDED.steps),
-    steps_authority = COALESCE(health_daily.steps_authority, EXCLUDED.steps_authority);
+    steps = COALESCE(EXCLUDED.steps, health_daily.steps),
+    steps_authority = COALESCE(EXCLUDED.steps_authority, health_daily.steps_authority),
+    sleep_minutes = COALESCE(EXCLUDED.sleep_minutes, health_daily.sleep_minutes),
+    sleep_authority = COALESCE(EXCLUDED.sleep_authority, health_daily.sleep_authority),
+    hrv_ms = COALESCE(EXCLUDED.hrv_ms, health_daily.hrv_ms),
+    hrv_authority = COALESCE(EXCLUDED.hrv_authority, health_daily.hrv_authority),
+    resting_hr = COALESCE(EXCLUDED.resting_hr, health_daily.resting_hr),
+    resting_authority = COALESCE(EXCLUDED.resting_authority, health_daily.resting_authority),
+    weight_kg = COALESCE(EXCLUDED.weight_kg, health_daily.weight_kg),
+    weight_authority = COALESCE(EXCLUDED.weight_authority, health_daily.weight_authority);
 
-INSERT INTO health_daily (user_id, day, sleep_minutes, sleep_authority)
-SELECT p.user_id, p.day, p.value, p.authority
-FROM health_points p
-JOIN (
-    SELECT user_id, day, MAX(id) AS id
-    FROM health_points
-    WHERE metric = 'sleep' AND value IS NOT NULL
-    GROUP BY user_id, day
-) last ON last.id = p.id
-ON CONFLICT (user_id, day) DO UPDATE SET
-    sleep_minutes = COALESCE(health_daily.sleep_minutes, EXCLUDED.sleep_minutes),
-    sleep_authority = COALESCE(health_daily.sleep_authority, EXCLUDED.sleep_authority);
-
-INSERT INTO health_daily (user_id, day, hrv_ms, hrv_authority)
-SELECT p.user_id, p.day, p.value, p.authority
-FROM health_points p
-JOIN (
-    SELECT user_id, day, MAX(id) AS id
-    FROM health_points
-    WHERE metric = 'hrv' AND value IS NOT NULL
-    GROUP BY user_id, day
-) last ON last.id = p.id
-ON CONFLICT (user_id, day) DO UPDATE SET
-    hrv_ms = COALESCE(health_daily.hrv_ms, EXCLUDED.hrv_ms),
-    hrv_authority = COALESCE(health_daily.hrv_authority, EXCLUDED.hrv_authority);
-
-INSERT INTO health_daily (user_id, day, resting_hr, resting_authority)
-SELECT p.user_id, p.day, p.value, p.authority
-FROM health_points p
-JOIN (
-    SELECT user_id, day, MAX(id) AS id
-    FROM health_points
-    WHERE metric = 'resting_hr' AND value IS NOT NULL
-    GROUP BY user_id, day
-) last ON last.id = p.id
-ON CONFLICT (user_id, day) DO UPDATE SET
-    resting_hr = COALESCE(health_daily.resting_hr, EXCLUDED.resting_hr),
-    resting_authority = COALESCE(health_daily.resting_authority, EXCLUDED.resting_authority);
-
-INSERT INTO health_daily (user_id, day, weight_kg, weight_authority)
-SELECT p.user_id, p.day, ROUND((p.value / 2.2046226218)::numeric, 3), p.authority
-FROM health_points p
-JOIN (
-    SELECT user_id, day, MAX(id) AS id
-    FROM health_points
-    WHERE metric = 'body' AND value IS NOT NULL
-    GROUP BY user_id, day
-) last ON last.id = p.id
-ON CONFLICT (user_id, day) DO UPDATE SET
-    weight_kg = COALESCE(health_daily.weight_kg, EXCLUDED.weight_kg),
-    weight_authority = COALESCE(health_daily.weight_authority, EXCLUDED.weight_authority);
-
-UPDATE health_daily d
-SET extras = COALESCE(d.extras, '{}'::jsonb) || sub.extra
-FROM (
-    SELECT user_id, day, jsonb_object_agg(metric, value) AS extra
-    FROM (
-        SELECT DISTINCT ON (user_id, metric, day) user_id, metric, day, value
-        FROM health_points
-        WHERE value IS NOT NULL
-          AND metric IN (
+WITH ranked AS (
+    SELECT p.user_id,
+           p.metric,
+           p.day,
+           p.value,
+           p.authority,
+           p.id,
+           CASE
+               WHEN p.metric IN (
+                   'meal', 'body', 'hydration', 'protein_g', 'bp_sys', 'bp_dia',
+                   'steps', 'sleep', 'hrv', 'resting_hr'
+               ) AND p.authority = 'manual' THEN 0
+               ELSE 1
+           END AS manual_rank,
+           CASE p.authority
+               WHEN 'samsung' THEN 0
+               WHEN 'health_connect' THEN 1
+               WHEN 'garmin' THEN 2
+               WHEN 'whoop' THEN 3
+               WHEN 'oura' THEN 4
+               WHEN 'polar' THEN 5
+               WHEN 'suunto' THEN 6
+               WHEN 'apple' THEN 7
+               WHEN 'other' THEN 8
+               WHEN 'manual' THEN 9
+               ELSE 8
+           END AS auth_rank
+    FROM health_points p
+    WHERE p.value IS NOT NULL
+      AND p.metric IN (
             'body_fat', 'lean_mass', 'bone_mass', 'body_water', 'bmr', 'height',
             'oxygen_sat', 'resp_rate', 'bp_sys', 'bp_dia', 'body_temp', 'skin_temp',
             'basal_temp', 'vo2_max', 'active_kcal', 'total_kcal', 'distance', 'floors',
@@ -214,8 +269,16 @@ FROM (
             'fiber_g', 'sugar_g', 'sodium_g', 'elevation', 'speed', 'power', 'cycle_rpm',
             'steps_cadence', 'wheelchair', 'mindful_min', 'exercise_min'
           )
-        ORDER BY user_id, metric, day, id DESC
-    ) picked
-    GROUP BY user_id, day
-) sub
-WHERE d.user_id = sub.user_id AND d.day = sub.day;
+),
+winners AS (
+    SELECT DISTINCT ON (user_id, metric, day)
+           user_id, metric, day, value
+    FROM ranked
+    ORDER BY user_id, metric, day, manual_rank, auth_rank, id
+)
+INSERT INTO health_daily (user_id, day, extras)
+SELECT user_id, day, jsonb_object_agg(metric, value)
+FROM winners
+GROUP BY user_id, day
+ON CONFLICT (user_id, day) DO UPDATE SET
+    extras = COALESCE(health_daily.extras, '{}'::jsonb) || EXCLUDED.extras;

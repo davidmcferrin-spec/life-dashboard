@@ -1278,7 +1278,15 @@ final class FitnessService
             if (!in_array($field, $supplied, true) || $fields[$field] === null || $fields[$field] === '') {
                 continue;
             }
-            $canonical->put($userId, $metric, $day, (float) $fields[$field] * $scale, $unit);
+            $value = match ($field) {
+                'sleep_hours' => $this->boundedNum($fields[$field], $field, 0, 24),
+                'rhr_bpm' => $this->boundedNum($fields[$field], $field, 20, 230),
+                default => $this->nonNegative($fields[$field], $field),
+            };
+            if ($value === null) {
+                continue;
+            }
+            $canonical->put($userId, $metric, $day, $value * $scale, $unit);
         }
     }
 

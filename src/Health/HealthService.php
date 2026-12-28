@@ -410,9 +410,27 @@ final class HealthService
      */
     private function rebuildWeightAndExtras(int $userId, array $days): void
     {
-        $canonical = new HealthCanonical($this->db, $this->clock, $this);
+        $metrics = array_merge(['body'], HealthKinds::extraMetrics());
+        $metricPlace = implode(',', array_fill(0, count($metrics), '?'));
+        $dayPlace = implode(',', array_fill(0, count($days), '?'));
+        $rows = $this->db->fetchAll(
+            "SELECT id, metric, day, value, unit, authority
+             FROM health_points
+             WHERE user_id = ? AND day IN ({$dayPlace}) AND value IS NOT NULL
+               AND metric IN ({$metricPlace})
+             ORDER BY day, metric, id",
+            array_merge([$userId], $days, $metrics)
+        );
+        $winners = [];
+        foreach ($rows as $row) {
+            $day = (string) $row['day'];
+            $metric = (string) $row['metric'];
+            if (!isset($winners[$day][$metric]) || Authority::beats($metric, (string) $row['authority'], (string) $winners[$day][$metric]['authority'])) {
+                $winners[$day][$metric] = $row;
+            }
+        }
         foreach ($days as $day) {
-            $body = $canonical->winner($userId, 'body', $day);
+            $body = $winners[$day]['body'] ?? null;
             $weightKg = null;
             $weightAuth = null;
             if ($body !== null) {
@@ -423,9 +441,8 @@ final class HealthService
             }
             $extras = [];
             foreach (HealthKinds::extraMetrics() as $metric) {
-                $winner = $canonical->winner($userId, $metric, $day);
-                if ($winner !== null) {
-                    $extras[$metric] = (float) $winner['value'];
+                if (isset($winners[$day][$metric])) {
+                    $extras[$metric] = (float) $winners[$day][$metric]['value'];
                 }
             }
             $this->db->execute(

@@ -96,6 +96,7 @@
     let dayCursor = null;
     let openDay = null;
     let lastFocus = null;
+    let dayLoadSeq = 0;
 
     function bridgeError(summary) {
         const ingest = summary && summary.ingest;
@@ -143,10 +144,12 @@
         paintMetrics: paintMetrics,
         paintMindfulness: paintMindfulness,
         formatMetric: formatMetric,
+        formatElevation: formatElevation,
         dayLabel: dayLabel,
         groupMetrics: groupMetrics,
         openDayModal: openDayModal,
         closeDayModal: closeDayModal,
+        refreshDayBody: refreshDayBody,
     };
 
     function paintSummary(summary) {
@@ -234,6 +237,13 @@
         return (n / 1609.344).toFixed(2) + ' mi';
     }
 
+    function formatElevation(meters, units) {
+        const n = Number(meters);
+        if (!Number.isFinite(n)) return '';
+        if ((units && units.distance) === 'km') return Math.round(n) + ' m';
+        return Math.round(n * 3.280839895) + ' ft';
+    }
+
     function formatMetric(metric, value, unit, units) {
         if (value === null || value === undefined || value === '') return '';
         const n = Number(value);
@@ -256,7 +266,8 @@
             if ((prefs.weight || 'lb') === 'kg') return (lb / 2.2046226218).toFixed(1) + ' kg';
             return lb.toFixed(1) + ' lb';
         }
-        if (metric === 'distance' || metric === 'elevation') return formatDistance(n, prefs);
+        if (metric === 'distance') return formatDistance(n, prefs);
+        if (metric === 'elevation') return formatElevation(n, prefs);
         if (metric === 'hydration') {
             if (n >= 1000) return (n / 1000).toFixed(2) + ' L';
             return Math.round(n).toLocaleString('en-US') + ' ml';
@@ -413,6 +424,21 @@
             .filter(function (node) { return !node.disabled && node.offsetParent !== null; });
     }
 
+    function refreshDayBody() {
+        const day = openDay;
+        if (!day) return Promise.resolve();
+        const asOf = document.getElementById('health-day-asof');
+        const query = asOf && asOf.checked ? '?as_of=1' : '';
+        const seq = ++dayLoadSeq;
+        return window.LD.api.get('/health/day/' + day + query).then(function (payload) {
+            if (seq !== dayLoadSeq || openDay !== day) return;
+            paintDayBody(payload);
+        }).catch(function (err) {
+            if (seq !== dayLoadSeq || openDay !== day) return;
+            showError(err);
+        });
+    }
+
     function openDayModal(day) {
         const modal = document.getElementById('health-day-modal');
         if (!modal || !day) return Promise.resolve();
@@ -420,20 +446,18 @@
         lastFocus = document.activeElement;
         const title = document.getElementById('health-day-title');
         if (title) title.textContent = dayLabel(day);
-        const asOf = document.getElementById('health-day-asof');
-        const query = asOf && asOf.checked ? '?as_of=1' : '';
         modal.classList.remove('hidden');
         document.body.classList.add('app-modal-open');
-        return window.LD.api.get('/health/day/' + day + query).then(function (payload) {
-            paintDayBody(payload);
+        return refreshDayBody().then(function () {
             const close = modal.querySelector('[data-close].app-modal-close') || modal.querySelector('button');
             if (close) close.focus();
-        }).catch(showError);
+        });
     }
 
     function closeDayModal() {
         const modal = document.getElementById('health-day-modal');
         if (!modal) return;
+        dayLoadSeq += 1;
         modal.classList.add('hidden');
         openDay = null;
         if (!document.querySelector('.app-modal:not(.hidden)')) {
@@ -538,7 +562,7 @@
         const asOf = document.getElementById('health-day-asof');
         if (asOf) {
             asOf.addEventListener('change', function () {
-                if (openDay) openDayModal(openDay);
+                if (openDay) refreshDayBody();
             });
         }
         dayModal.addEventListener('keydown', function (event) {

@@ -53,8 +53,11 @@ final class HealthCanonical
         if ($key === 'exercise_min' && ($metric['kind'] ?? '') === 'duration') {
             $map['scale'] = 1 / 60;
         }
-        if ($key === 'weight' && strtolower((string) ($metric['unit'] ?? 'lb')) === 'kg') {
+        if (in_array($key, ['weight', 'body'], true) && strtolower((string) ($metric['unit'] ?? 'lb')) === 'kg') {
             $map['scale'] = self::LB_PER_KG;
+        }
+        if ($key === 'sleep' && in_array(strtolower((string) ($metric['unit'] ?? '')), ['h', 'hr', 'hours'], true)) {
+            $map['scale'] = 60.0;
         }
 
         return $map;
@@ -94,7 +97,6 @@ final class HealthCanonical
                 'observed_at' => gmdate('Y-m-d H:i:s'),
             ],
         ]], []);
-        $this->health()->rebuildDays($userId, [$day]);
     }
 
     public function add(int $userId, string $metric, string $day, float $amount, string $unit): float
@@ -309,6 +311,46 @@ final class HealthCanonical
             'replaced' => $previous !== null,
             'previous' => $previous === null ? null : ['value' => $previous],
         ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function point(int $userId, int $id): ?array
+    {
+        return $this->db->fetchOne(
+            'SELECT id, metric, day, value, unit, authority, provenance, note, dedupe_key
+             FROM health_points
+             WHERE id = ? AND user_id = ?',
+            [$id, $userId]
+        );
+    }
+
+    public function deleteManual(int $userId, int $id): bool
+    {
+        $row = $this->point($userId, $id);
+        if ($row === null || !str_starts_with((string) $row['dedupe_key'], 'manual:')) {
+            return false;
+        }
+        $this->db->execute('DELETE FROM health_points WHERE id = ? AND user_id = ?', [$id, $userId]);
+        $this->health()->rebuildDays($userId, [(string) $row['day']]);
+
+        return true;
+    }
+
+    public function deleteManualDay(int $userId, string $metric, string $day): int
+    {
+        $day = $this->day($day);
+        $n = $this->db->execute(
+            'DELETE FROM health_points
+             WHERE user_id = ? AND metric = ? AND day = ? AND dedupe_key LIKE ?',
+            [$userId, $metric, $day, 'manual:%']
+        );
+        if ($n > 0) {
+            $this->health()->rebuildDays($userId, [$day]);
+        }
+
+        return $n;
     }
 
     private function health(): HealthService
