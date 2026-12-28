@@ -20,8 +20,9 @@ class MainActivity : AppCompatActivity() {
     private val permissionRequest = registerForActivityResult(
         PermissionController.createRequestPermissionResultContract()
     ) { granted ->
-        val missing = BridgeSync.permissions() - granted
-        show(if (missing.isEmpty()) "Health Connect permission granted." else "Some Health Connect permissions are still off.")
+        val wanted = BridgeSync.permissions()
+        val grantedCount = wanted.count { granted.contains(it) }
+        show("Health Connect permissions granted: $grantedCount/${wanted.size}.")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

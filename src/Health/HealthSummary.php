@@ -27,7 +27,8 @@ final class HealthSummary
         $from = (new \DateTimeImmutable($today))->modify('-' . ($days - 1) . ' days')->format('Y-m-d');
         $rows = $this->db->fetchAll(
             'SELECT day, steps, sleep_minutes, sleep_deep_min, sleep_light_min, sleep_rem_min, sleep_awake_min,
-                    resting_hr, weight_kg, steps_authority, sleep_authority, resting_authority, weight_authority
+                    resting_hr, weight_kg, hrv_ms, steps_authority, sleep_authority, resting_authority, weight_authority,
+                    hrv_authority, extras
              FROM health_daily
              WHERE user_id = ? AND day >= ? AND day <= ?
              ORDER BY day',
@@ -37,6 +38,11 @@ final class HealthSummary
         $sleep = [];
         $resting = [];
         $weight = [];
+        $metrics = [];
+        foreach (HealthKinds::extraMetrics() as $metric) {
+            $metrics[$metric] = [];
+        }
+        $metrics['hrv'] = [];
         foreach ($rows as $row) {
             $day = (string) $row['day'];
             if ($row['steps'] !== null) {
@@ -64,11 +70,25 @@ final class HealthSummary
                     'authority' => $row['weight_authority'],
                 ];
             }
+            if ($row['hrv_ms'] !== null) {
+                $metrics['hrv'][] = ['day' => $day, 'value' => (float) $row['hrv_ms'], 'authority' => $row['hrv_authority']];
+            }
+            $extras = is_string($row['extras'] ?? null) ? json_decode((string) $row['extras'], true) : ($row['extras'] ?? []);
+            if (is_array($extras)) {
+                foreach ($extras as $metric => $value) {
+                    if ($metric === 'hrv' || !is_string($metric) || !is_numeric($value) || !isset($metrics[$metric])) {
+                        continue;
+                    }
+                    $metrics[$metric][] = ['day' => $day, 'value' => (float) $value, 'unit' => HealthKinds::unitForMetric($metric)];
+                }
+            }
         }
         if ($weight === []) {
             $weight = $this->bodyWeight($userId, $from, $today);
         }
         $activities = $this->activities($userId, $from);
+        $exercise = $this->sessions($userId, $from, $today, 'exercise');
+        $mindfulness = $this->sessions($userId, $from, $today, 'mindfulness');
         $strava = (new StravaSettings($this->db))->view();
         $report = $this->bridgeReport($userId);
         $bridgeEmpty = $report['empty_reason'];
@@ -85,6 +105,9 @@ final class HealthSummary
             'sleep'       => $sleep,
             'resting_hr'  => $resting,
             'weight'      => $weight,
+            'metrics'     => $metrics,
+            'exercise'    => $exercise,
+            'mindfulness' => $mindfulness,
             'activities'  => $activities['activities'],
             'week'        => $this->week($userId, $today),
             'ingest'      => $report['ingest'],
@@ -106,8 +129,42 @@ final class HealthSummary
                 'activities' => $activities['activities'] === []
                     ? ($strava['connected'] ? 'No Strava activities in this range.' : 'Connect Strava in Settings, Health, to see rides, runs, walks, and hikes.')
                     : '',
+                'exercise' => $exercise === [] ? 'No Health Connect exercise sessions in this range.' : '',
+                'mindfulness' => $mindfulness === [] ? 'No mindfulness sessions in this range.' : '',
             ],
         ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function sessions(int $userId, string $from, string $to, string $kind): array
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT started_at, ended_at, value, detail, zone_offset_minutes
+             FROM health_samples
+             WHERE user_id = ? AND kind = ?
+               AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date >= ?::date
+               AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date <= ?::date
+             ORDER BY started_at DESC
+             LIMIT 50',
+            [$userId, $kind, $from, $to]
+        );
+        $out = [];
+        foreach ($rows as $row) {
+            $detail = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
+            $detail = is_array($detail) ? $detail : [];
+            $out[] = [
+                'title' => (string) ($detail['title'] ?? ''),
+                'exercise_type' => isset($detail['exercise_type']) ? (string) $detail['exercise_type'] : null,
+                'session_type' => isset($detail['session_type']) ? (string) $detail['session_type'] : null,
+                'started_at' => (string) $row['started_at'],
+                'ended_at' => $row['ended_at'] !== null ? (string) $row['ended_at'] : null,
+                'duration_min' => $row['value'] !== null ? (float) $row['value'] : null,
+            ];
+        }
+
+        return $out;
     }
 
     /**

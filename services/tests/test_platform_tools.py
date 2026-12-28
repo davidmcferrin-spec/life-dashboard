@@ -36,6 +36,8 @@ def test_platform_tools_are_in_the_one_list():
 def test_platform_routes():
     assert resolve("brief_me", {}) == ("POST", "/api/v1/brief", {})
     assert resolve("health_status", {})[1] == "/api/v1/health/status"
+    assert resolve("health_metrics", {"metric": "glucose"})[1] == "/api/v1/health/metrics?metric=glucose"
+    assert resolve("health_metrics", {"metric": "bp_sys"})[1] == "/api/v1/health/metrics?metric=bp_sys"
     assert resolve("health_sync", {}) == ("POST", "/api/v1/health/sync", {})
     assert resolve("mail_status", {})[1] == "/api/v1/mail/status"
     method, path, body = resolve("health_log_workout", {"title": "Walk", "minutes": 30, "day": "2026-11-05"})

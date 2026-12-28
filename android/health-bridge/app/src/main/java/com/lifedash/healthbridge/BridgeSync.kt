@@ -2,15 +2,48 @@ package com.lifedash.healthbridge
 
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.changes.DeletionChange
 import androidx.health.connect.client.changes.UpsertionChange
+import androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.BasalBodyTemperatureRecord
+import androidx.health.connect.client.records.BasalMetabolicRateRecord
+import androidx.health.connect.client.records.BloodGlucoseRecord
+import androidx.health.connect.client.records.BloodPressureRecord
+import androidx.health.connect.client.records.BodyFatRecord
+import androidx.health.connect.client.records.BodyTemperatureRecord
+import androidx.health.connect.client.records.BodyWaterMassRecord
+import androidx.health.connect.client.records.BoneMassRecord
+import androidx.health.connect.client.records.CyclingPedalingCadenceRecord
+import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ElevationGainedRecord
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.FloorsClimbedRecord
 import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
+import androidx.health.connect.client.records.HeightRecord
+import androidx.health.connect.client.records.HydrationRecord
+import androidx.health.connect.client.records.LeanBodyMassRecord
+import androidx.health.connect.client.records.MindfulnessSessionRecord
+import androidx.health.connect.client.records.NutritionRecord
+import androidx.health.connect.client.records.OxygenSaturationRecord
+import androidx.health.connect.client.records.PlannedExerciseSessionRecord
+import androidx.health.connect.client.records.PowerRecord
 import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.RespiratoryRateRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
+import androidx.health.connect.client.records.SkinTemperatureRecord
 import androidx.health.connect.client.records.SleepSessionRecord
+import androidx.health.connect.client.records.SpeedRecord
+import androidx.health.connect.client.records.StepsCadenceRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.WheelchairPushesRecord
+import androidx.health.connect.client.units.Mass
 import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.ChangesTokenRequest
@@ -34,6 +67,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.reflect.KClass
 
+@OptIn(ExperimentalMindfulnessSessionApi::class)
 class BridgeSync(private val context: Context) {
     private val store = SettingsStore(context)
     private val zone = ZoneId.systemDefault()
@@ -56,21 +90,25 @@ class BridgeSync(private val context: Context) {
         }
         val client = HealthConnectClient.getOrCreate(context)
         val granted = client.permissionController.getGrantedPermissions()
-        if (!granted.containsAll(permissions())) {
+        val wanted = permissions()
+        val allowed = wanted.intersect(granted)
+        if (allowed.isEmpty()) {
             store.remember("Grant Health Connect read permission first.", "")
             return
         }
         val today = LocalDate.now(zone)
-        val saved = store.changesToken
+        val types = readableTypes(client, granted)
+        val typeKey = types.map { it.simpleName ?: it.toString() }.sorted().joinToString(",")
+        val saved = if (store.changesTypes == typeKey) store.changesToken else null
         val days: Set<LocalDate>
         val nextToken: String
         if (saved == null) {
-            nextToken = client.getChangesToken(ChangesTokenRequest(recordTypes()))
+            nextToken = changesToken(client, types)
             days = (0L..29L).map { today.minusDays(it) }.toSet()
         } else {
             val changed = dirtyDays(client, saved)
             if (changed == null) {
-                nextToken = client.getChangesToken(ChangesTokenRequest(recordTypes()))
+                nextToken = changesToken(client, types)
                 days = setOf(today, today.minusDays(1))
             } else {
                 nextToken = changed.token
@@ -83,19 +121,33 @@ class BridgeSync(private val context: Context) {
         }
         val records = JSONArray()
         val windows = JSONArray()
+        val skipped = mutableListOf<String>()
         val start = days.min().atStartOfDay(zone).toInstant()
         val end = days.max().plusDays(1).atStartOfDay(zone).toInstant()
-        readSteps(client, days, records, windows)
-        readSleep(client, start, end, records, windows)
-        readResting(client, start, end, records, windows)
-        readWeight(client, start, end, records, windows)
-        val hrStart = maxOf(start, Instant.now().minus(Duration.ofDays(2)))
-        if (hrStart.isBefore(end)) {
-            readHeart(client, hrStart, end, records, windows)
+        if (canRead(granted, StepsRecord::class)) {
+            guarded("steps", skipped) { readSteps(client, days, records, windows) }
         }
+        if (canRead(granted, SleepSessionRecord::class)) {
+            guarded("sleep", skipped) { readSleep(client, start, end, records, windows) }
+        }
+        if (canRead(granted, RestingHeartRateRecord::class)) {
+            guarded("resting_hr", skipped) { readResting(client, start, end, records, windows) }
+        }
+        if (canRead(granted, WeightRecord::class)) {
+            guarded("weight", skipped) { readWeight(client, start, end, records, windows) }
+        }
+        val hrStart = maxOf(start, Instant.now().minus(Duration.ofDays(2)))
+        if (hrStart.isBefore(end) && canRead(granted, HeartRateRecord::class)) {
+            guarded("heart_rate", skipped) { readHeart(client, hrStart, end, records, windows) }
+        }
+        readExtras(client, granted, start, end, records, windows, skipped)
         val counts = postAll(base, token, records, windows)
         store.changesToken = nextToken
-        store.remember("Synced.", counts)
+        store.changesTypes = typeKey
+        val grantedTypes = types.size
+        val totalTypes = recordTypes().size
+        val skipText = if (skipped.isEmpty()) "" else " Skipped: ${skipped.joinToString()}."
+        store.remember("Synced ${records.length()} records. Permissions $grantedTypes/$totalTypes.$skipText", counts)
     }
 
     private data class ChangePage(val days: Set<LocalDate>, val token: String)
@@ -246,6 +298,282 @@ class BridgeSync(private val context: Context) {
         }
     }
 
+    private suspend fun readExtras(
+        client: HealthConnectClient,
+        granted: Set<String>,
+        start: Instant,
+        end: Instant,
+        records: JSONArray,
+        windows: JSONArray,
+        skipped: MutableList<String>,
+    ) {
+        val filter = TimeRangeFilter.between(start, end)
+        if (canRead(granted, BodyFatRecord::class)) guarded("body_fat", skipped) {
+            windows.put(window("body_fat", start, end))
+            readAll(client, BodyFatRecord::class, filter).forEach { row ->
+                records.put(point("body_fat", row.metadata.id, row.time).put("percent", row.percentage.value))
+            }
+        }
+        if (canRead(granted, LeanBodyMassRecord::class)) guarded("lean_body_mass", skipped) {
+            windows.put(window("lean_body_mass", start, end))
+            readAll(client, LeanBodyMassRecord::class, filter).forEach { row ->
+                records.put(point("lean_body_mass", row.metadata.id, row.time).put("kg", row.mass.inKilograms))
+            }
+        }
+        if (canRead(granted, BoneMassRecord::class)) guarded("bone_mass", skipped) {
+            windows.put(window("bone_mass", start, end))
+            readAll(client, BoneMassRecord::class, filter).forEach { row ->
+                records.put(point("bone_mass", row.metadata.id, row.time).put("kg", row.mass.inKilograms))
+            }
+        }
+        if (canRead(granted, BodyWaterMassRecord::class)) guarded("body_water", skipped) {
+            windows.put(window("body_water", start, end))
+            readAll(client, BodyWaterMassRecord::class, filter).forEach { row ->
+                records.put(point("body_water", row.metadata.id, row.time).put("kg", row.mass.inKilograms))
+            }
+        }
+        if (canRead(granted, BasalMetabolicRateRecord::class)) guarded("bmr", skipped) {
+            windows.put(window("bmr", start, end))
+            readAll(client, BasalMetabolicRateRecord::class, filter).forEach { row ->
+                records.put(point("bmr", row.metadata.id, row.time).put("kcal", row.basalMetabolicRate.inKilocaloriesPerDay))
+            }
+        }
+        if (canRead(granted, HeightRecord::class)) guarded("height", skipped) {
+            windows.put(window("height", start, end))
+            readAll(client, HeightRecord::class, filter).forEach { row ->
+                records.put(point("height", row.metadata.id, row.time).put("cm", row.height.inMeters * 100.0))
+            }
+        }
+        if (canRead(granted, HeartRateVariabilityRmssdRecord::class)) guarded("hrv", skipped) {
+            windows.put(window("hrv", start, end))
+            readAll(client, HeartRateVariabilityRmssdRecord::class, filter).forEach { row ->
+                records.put(point("hrv", row.metadata.id, row.time).put("ms", row.heartRateVariabilityMillis))
+            }
+        }
+        if (canRead(granted, OxygenSaturationRecord::class)) guarded("oxygen_sat", skipped) {
+            windows.put(window("oxygen_sat", start, end))
+            readAll(client, OxygenSaturationRecord::class, filter).forEach { row ->
+                records.put(point("oxygen_saturation", row.metadata.id, row.time).put("percent", row.percentage.value))
+            }
+        }
+        if (canRead(granted, RespiratoryRateRecord::class)) guarded("resp_rate", skipped) {
+            windows.put(window("resp_rate", start, end))
+            readAll(client, RespiratoryRateRecord::class, filter).forEach { row ->
+                records.put(point("respiratory_rate", row.metadata.id, row.time).put("rate", row.rate))
+            }
+        }
+        if (canRead(granted, BloodPressureRecord::class)) guarded("blood_pressure", skipped) {
+            windows.put(window("blood_pressure", start, end))
+            readAll(client, BloodPressureRecord::class, filter).forEach { row ->
+                records.put(point("blood_pressure", row.metadata.id, row.time)
+                    .put("systolic", row.systolic.inMillimetersOfMercury)
+                    .put("diastolic", row.diastolic.inMillimetersOfMercury))
+            }
+        }
+        if (canRead(granted, BodyTemperatureRecord::class)) guarded("body_temp", skipped) {
+            windows.put(window("body_temp", start, end))
+            readAll(client, BodyTemperatureRecord::class, filter).forEach { row ->
+                records.put(point("body_temperature", row.metadata.id, row.time).put("celsius", row.temperature.inCelsius))
+            }
+        }
+        if (canRead(granted, BasalBodyTemperatureRecord::class)) guarded("basal_temp", skipped) {
+            windows.put(window("basal_temp", start, end))
+            readAll(client, BasalBodyTemperatureRecord::class, filter).forEach { row ->
+                records.put(point("basal_body_temperature", row.metadata.id, row.time).put("celsius", row.temperature.inCelsius))
+            }
+        }
+        if (canRead(granted, Vo2MaxRecord::class)) guarded("vo2_max", skipped) {
+            windows.put(window("vo2_max", start, end))
+            readAll(client, Vo2MaxRecord::class, filter).forEach { row ->
+                records.put(point("vo2_max", row.metadata.id, row.time).put("vo2", row.vo2MillilitersPerMinuteKilogram))
+            }
+        }
+        if (canRead(granted, BloodGlucoseRecord::class)) guarded("glucose", skipped) {
+            windows.put(window("glucose", start, end))
+            readAll(client, BloodGlucoseRecord::class, filter).forEach { row ->
+                records.put(point("blood_glucose", row.metadata.id, row.time).put("mg_dl", row.level.inMilligramsPerDeciliter))
+            }
+        }
+        if (featureOn(client, HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE) && canRead(granted, SkinTemperatureRecord::class)) {
+            guarded("skin_temp", skipped) {
+                windows.put(window("skin_temp", start, end))
+                readAll(client, SkinTemperatureRecord::class, filter).forEach { row ->
+                    val body = span("skin_temperature", row.metadata.id, row.startTime, row.endTime)
+                    row.baseline?.let { body.put("baseline_c", it.inCelsius) }
+                    if (row.deltas.isNotEmpty()) {
+                        body.put("delta_c", row.deltas.map { it.delta.inCelsius }.average())
+                    }
+                    records.put(body)
+                }
+            }
+        } else if (canRead(granted, SkinTemperatureRecord::class)) {
+            skipped.add("skin_temp")
+        }
+        if (canRead(granted, ActiveCaloriesBurnedRecord::class)) guarded("active_kcal", skipped) {
+            windows.put(window("active_kcal", start, end))
+            readAll(client, ActiveCaloriesBurnedRecord::class, filter).forEach { row ->
+                records.put(span("active_calories", row.metadata.id, row.startTime, row.endTime).put("kcal", row.energy.inKilocalories))
+            }
+        }
+        if (canRead(granted, TotalCaloriesBurnedRecord::class)) guarded("total_kcal", skipped) {
+            windows.put(window("total_kcal", start, end))
+            readAll(client, TotalCaloriesBurnedRecord::class, filter).forEach { row ->
+                records.put(span("total_calories", row.metadata.id, row.startTime, row.endTime).put("kcal", row.energy.inKilocalories))
+            }
+        }
+        if (canRead(granted, DistanceRecord::class)) guarded("distance", skipped) {
+            windows.put(window("distance", start, end))
+            readAll(client, DistanceRecord::class, filter).forEach { row ->
+                records.put(span("distance", row.metadata.id, row.startTime, row.endTime).put("meters", row.distance.inMeters))
+            }
+        }
+        if (canRead(granted, FloorsClimbedRecord::class)) guarded("floors", skipped) {
+            windows.put(window("floors", start, end))
+            readAll(client, FloorsClimbedRecord::class, filter).forEach { row ->
+                records.put(span("floors_climbed", row.metadata.id, row.startTime, row.endTime).put("floors", row.floors))
+            }
+        }
+        if (canRead(granted, ElevationGainedRecord::class)) guarded("elevation", skipped) {
+            windows.put(window("elevation", start, end))
+            readAll(client, ElevationGainedRecord::class, filter).forEach { row ->
+                records.put(span("elevation", row.metadata.id, row.startTime, row.endTime).put("meters", row.elevation.inMeters))
+            }
+        }
+        if (canRead(granted, HydrationRecord::class)) guarded("hydration", skipped) {
+            windows.put(window("hydration", start, end))
+            readAll(client, HydrationRecord::class, filter).forEach { row ->
+                records.put(span("hydration", row.metadata.id, row.startTime, row.endTime).put("ml", row.volume.inMilliliters))
+            }
+        }
+        if (canRead(granted, WheelchairPushesRecord::class)) guarded("wheelchair", skipped) {
+            windows.put(window("wheelchair", start, end))
+            readAll(client, WheelchairPushesRecord::class, filter).forEach { row ->
+                records.put(span("wheelchair_pushes", row.metadata.id, row.startTime, row.endTime).put("count", row.count))
+            }
+        }
+        if (canRead(granted, SpeedRecord::class)) guarded("speed", skipped) {
+            windows.put(window("speed", start, end))
+            readAll(client, SpeedRecord::class, filter).forEach { row ->
+                val values = row.samples.map { it.speed.inMetersPerSecond }
+                if (values.isEmpty()) return@forEach
+                records.put(span("speed", row.metadata.id, row.startTime, row.endTime)
+                    .put("mean", values.average()).put("min", values.min()).put("max", values.max()).put("samples", values.size))
+            }
+        }
+        if (canRead(granted, PowerRecord::class)) guarded("power", skipped) {
+            windows.put(window("power", start, end))
+            readAll(client, PowerRecord::class, filter).forEach { row ->
+                val values = row.samples.map { it.power.inWatts }
+                if (values.isEmpty()) return@forEach
+                records.put(span("power", row.metadata.id, row.startTime, row.endTime)
+                    .put("mean", values.average()).put("min", values.min()).put("max", values.max()).put("samples", values.size))
+            }
+        }
+        if (canRead(granted, CyclingPedalingCadenceRecord::class)) guarded("cycle_rpm", skipped) {
+            windows.put(window("cycle_rpm", start, end))
+            readAll(client, CyclingPedalingCadenceRecord::class, filter).forEach { row ->
+                val values = row.samples.map { it.revolutionsPerMinute }
+                if (values.isEmpty()) return@forEach
+                records.put(span("cycling_cadence", row.metadata.id, row.startTime, row.endTime)
+                    .put("mean", values.average()).put("min", values.min()).put("max", values.max()).put("samples", values.size))
+            }
+        }
+        if (canRead(granted, StepsCadenceRecord::class)) guarded("steps_cadence", skipped) {
+            windows.put(window("steps_cadence", start, end))
+            readAll(client, StepsCadenceRecord::class, filter).forEach { row ->
+                val values = row.samples.map { it.rate }
+                if (values.isEmpty()) return@forEach
+                records.put(span("steps_cadence", row.metadata.id, row.startTime, row.endTime)
+                    .put("mean", values.average()).put("min", values.min()).put("max", values.max()).put("samples", values.size))
+            }
+        }
+        if (canRead(granted, NutritionRecord::class)) guarded("nutrition", skipped) {
+            windows.put(window("nutrition", start, end))
+            readAll(client, NutritionRecord::class, filter).forEach { row ->
+                val body = span("nutrition", row.metadata.id, row.startTime, row.endTime)
+                    .put("name", row.name ?: "")
+                    .put("meal_type", mealName(row.mealType))
+                row.energy?.let { body.put("kcal", it.inKilocalories) }
+                row.energyFromFat?.let { body.put("energy_from_fat_kcal", it.inKilocalories) }
+                putMass(body, "protein_g", row.protein)
+                putMass(body, "carb_g", row.totalCarbohydrate)
+                putMass(body, "fat_g", row.totalFat)
+                putMass(body, "fiber_g", row.dietaryFiber)
+                putMass(body, "sugar_g", row.sugar)
+                putMass(body, "sodium_g", row.sodium)
+                putMass(body, "saturated_fat_g", row.saturatedFat)
+                putMass(body, "unsaturated_fat_g", row.unsaturatedFat)
+                putMass(body, "monounsaturated_fat_g", row.monounsaturatedFat)
+                putMass(body, "polyunsaturated_fat_g", row.polyunsaturatedFat)
+                putMass(body, "trans_fat_g", row.transFat)
+                putMass(body, "cholesterol_g", row.cholesterol)
+                putMass(body, "caffeine_g", row.caffeine)
+                putMass(body, "biotin_g", row.biotin)
+                putMass(body, "calcium_g", row.calcium)
+                putMass(body, "chloride_g", row.chloride)
+                putMass(body, "chromium_g", row.chromium)
+                putMass(body, "copper_g", row.copper)
+                putMass(body, "folate_g", row.folate)
+                putMass(body, "folic_acid_g", row.folicAcid)
+                putMass(body, "iodine_g", row.iodine)
+                putMass(body, "iron_g", row.iron)
+                putMass(body, "magnesium_g", row.magnesium)
+                putMass(body, "manganese_g", row.manganese)
+                putMass(body, "molybdenum_g", row.molybdenum)
+                putMass(body, "niacin_g", row.niacin)
+                putMass(body, "pantothenic_acid_g", row.pantothenicAcid)
+                putMass(body, "phosphorus_g", row.phosphorus)
+                putMass(body, "potassium_g", row.potassium)
+                putMass(body, "riboflavin_g", row.riboflavin)
+                putMass(body, "selenium_g", row.selenium)
+                putMass(body, "thiamin_g", row.thiamin)
+                putMass(body, "vitamin_a_g", row.vitaminA)
+                putMass(body, "vitamin_b12_g", row.vitaminB12)
+                putMass(body, "vitamin_b6_g", row.vitaminB6)
+                putMass(body, "vitamin_c_g", row.vitaminC)
+                putMass(body, "vitamin_d_g", row.vitaminD)
+                putMass(body, "vitamin_e_g", row.vitaminE)
+                putMass(body, "vitamin_k_g", row.vitaminK)
+                putMass(body, "zinc_g", row.zinc)
+                records.put(body)
+            }
+        }
+        if (canRead(granted, ExerciseSessionRecord::class)) guarded("exercise", skipped) {
+            windows.put(window("exercise", start, end))
+            readAll(client, ExerciseSessionRecord::class, filter).forEach { row ->
+                records.put(span("exercise", row.metadata.id, row.startTime, row.endTime)
+                    .put("exercise_type", exerciseName(row.exerciseType))
+                    .put("title", row.title ?: "")
+                    .put("notes", row.notes ?: ""))
+            }
+        }
+        if (featureOn(client, HealthConnectFeatures.FEATURE_PLANNED_EXERCISE) && canRead(granted, PlannedExerciseSessionRecord::class)) {
+            guarded("planned_exercise", skipped) {
+                windows.put(window("planned_exercise", start, end))
+                readAll(client, PlannedExerciseSessionRecord::class, filter).forEach { row ->
+                    records.put(span("planned_exercise", row.metadata.id, row.startTime, row.endTime)
+                        .put("exercise_type", exerciseName(row.exerciseType))
+                        .put("title", row.title ?: ""))
+                }
+            }
+        } else if (canRead(granted, PlannedExerciseSessionRecord::class)) {
+            skipped.add("planned_exercise")
+        }
+        if (featureOn(client, HealthConnectFeatures.FEATURE_MINDFULNESS_SESSION) && canRead(granted, MindfulnessSessionRecord::class)) {
+            guarded("mindfulness", skipped) {
+                windows.put(window("mindfulness", start, end))
+                readAll(client, MindfulnessSessionRecord::class, filter).forEach { row ->
+                    records.put(span("mindfulness", row.metadata.id, row.startTime, row.endTime)
+                        .put("session_type", mindfulnessName(row.mindfulnessSessionType))
+                        .put("title", row.title ?: "")
+                        .put("notes", row.notes ?: ""))
+                }
+            }
+        } else if (canRead(granted, MindfulnessSessionRecord::class)) {
+            skipped.add("mindfulness")
+        }
+    }
+
     private suspend fun <T : Record> readAll(
         client: HealthConnectClient,
         type: KClass<T>,
@@ -264,22 +592,47 @@ class BridgeSync(private val context: Context) {
     }
 
     private suspend fun postAll(base: String, token: String, records: JSONArray, windows: JSONArray): String {
+        val pending = mutableListOf<JSONObject>()
+        for (index in 0 until windows.length()) pending.add(windows.getJSONObject(index))
         if (records.length() == 0) {
-            if (windows.length() == 0) return "0 records"
-            val body = JSONObject().put("source", "health_connect").put("records", JSONArray()).put("replace", windows)
+            if (pending.isEmpty()) return "0 records"
+            val body = JSONObject().put("source", "health_connect").put("records", JSONArray()).put("replace", JSONArray(pending))
             post(base.trimEnd('/') + "/api/v1/health/ingest", token, body.toString())
             return "0 records"
         }
         val totals = JSONObject()
         var sent = 0
-        var first = true
         while (sent < records.length()) {
             val slice = JSONArray()
-            val end = minOf(sent + 350, records.length())
-            for (index in sent until end) slice.put(records.getJSONObject(index))
+            var end = sent
+            var bytes = 64
+            while (end < records.length() && end - sent < 400) {
+                val row = records.getJSONObject(end)
+                val size = row.toString().toByteArray(Charsets.UTF_8).size + 1
+                if (end > sent && bytes + size > 900000) break
+                slice.put(row)
+                bytes += size
+                end++
+            }
+            val kinds = mutableSetOf<String>()
+            for (index in 0 until slice.length()) {
+                val type = slice.getJSONObject(index).optString("type")
+                if (type == "steps") {
+                    kinds.add("steps_day")
+                    kinds.add("steps_bucket")
+                } else {
+                    kinds.add(kindOf(type))
+                }
+            }
+            val replace = JSONArray()
+            val keep = mutableListOf<JSONObject>()
+            pending.forEach { window ->
+                if (kinds.contains(window.optString("kind"))) replace.put(window) else keep.add(window)
+            }
+            pending.clear()
+            pending.addAll(keep)
             val body = JSONObject().put("source", "health_connect").put("records", slice)
-            if (first) body.put("replace", windows)
-            first = false
+            if (replace.length() > 0) body.put("replace", replace)
             val text = post(base.trimEnd('/') + "/api/v1/health/ingest", token, body.toString())
             val parsed = parseJsonObject(text)
             val counts = parsed.optJSONObject("counts")
@@ -289,6 +642,10 @@ class BridgeSync(private val context: Context) {
                 }
             }
             sent = end
+        }
+        if (pending.isNotEmpty()) {
+            val body = JSONObject().put("source", "health_connect").put("records", JSONArray()).put("replace", JSONArray(pending))
+            post(base.trimEnd('/') + "/api/v1/health/ingest", token, body.toString())
         }
         return totals.toString()
     }
@@ -371,12 +728,63 @@ class BridgeSync(private val context: Context) {
 
     private fun offset(instant: Instant): Int = zone.rules.getOffset(instant).totalSeconds / 60
 
+    private fun point(type: String, id: String, time: Instant): JSONObject {
+        return JSONObject()
+            .put("type", type)
+            .put("id", id)
+            .put("start", iso(time))
+            .put("zone_offset_minutes", offset(time))
+    }
+
+    private fun putMass(body: JSONObject, key: String, mass: Mass?) {
+        mass?.let { body.put(key, it.inGrams) }
+    }
+
+    private fun span(type: String, id: String, start: Instant, end: Instant): JSONObject {
+        return JSONObject()
+            .put("type", type)
+            .put("id", id)
+            .put("start", iso(start))
+            .put("end", iso(end))
+            .put("zone_offset_minutes", offset(start))
+    }
+
     private fun instantOf(record: Record): Instant? = when (record) {
         is StepsRecord -> record.startTime
         is SleepSessionRecord -> record.endTime
         is HeartRateRecord -> record.startTime
         is RestingHeartRateRecord -> record.time
         is WeightRecord -> record.time
+        is BodyFatRecord -> record.time
+        is LeanBodyMassRecord -> record.time
+        is BoneMassRecord -> record.time
+        is BodyWaterMassRecord -> record.time
+        is BasalMetabolicRateRecord -> record.time
+        is HeightRecord -> record.time
+        is HeartRateVariabilityRmssdRecord -> record.time
+        is OxygenSaturationRecord -> record.time
+        is RespiratoryRateRecord -> record.time
+        is BloodPressureRecord -> record.time
+        is BodyTemperatureRecord -> record.time
+        is BasalBodyTemperatureRecord -> record.time
+        is Vo2MaxRecord -> record.time
+        is BloodGlucoseRecord -> record.time
+        is SkinTemperatureRecord -> record.startTime
+        is ActiveCaloriesBurnedRecord -> record.startTime
+        is TotalCaloriesBurnedRecord -> record.startTime
+        is DistanceRecord -> record.startTime
+        is FloorsClimbedRecord -> record.startTime
+        is ElevationGainedRecord -> record.startTime
+        is HydrationRecord -> record.startTime
+        is WheelchairPushesRecord -> record.startTime
+        is SpeedRecord -> record.startTime
+        is PowerRecord -> record.startTime
+        is CyclingPedalingCadenceRecord -> record.startTime
+        is StepsCadenceRecord -> record.startTime
+        is NutritionRecord -> record.startTime
+        is ExerciseSessionRecord -> record.startTime
+        is PlannedExerciseSessionRecord -> record.startTime
+        is MindfulnessSessionRecord -> record.startTime
         else -> null
     }
 
@@ -388,16 +796,171 @@ class BridgeSync(private val context: Context) {
         else -> "unknown"
     }
 
+    private fun mealName(type: Int): String = when (type) {
+        1 -> "breakfast"
+        2 -> "lunch"
+        3 -> "dinner"
+        4 -> "snack"
+        else -> "unknown"
+    }
+
+    private fun mindfulnessName(type: Int): String = when (type) {
+        MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_MEDITATION -> "meditation"
+        MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_BREATHING -> "breathing"
+        MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_MUSIC -> "music"
+        MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_MOVEMENT -> "movement"
+        MindfulnessSessionRecord.MINDFULNESS_SESSION_TYPE_UNGUIDED -> "unguided"
+        else -> "unknown"
+    }
+
+    private fun exerciseName(type: Int): String = when (type) {
+        ExerciseSessionRecord.EXERCISE_TYPE_BIKING -> "biking"
+        ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY -> "biking_stationary"
+        ExerciseSessionRecord.EXERCISE_TYPE_HIKING -> "hiking"
+        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING -> "running"
+        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL -> "running_treadmill"
+        ExerciseSessionRecord.EXERCISE_TYPE_WALKING -> "walking"
+        ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL -> "swimming_pool"
+        ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_OPEN_WATER -> "swimming_open_water"
+        ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING -> "strength_training"
+        ExerciseSessionRecord.EXERCISE_TYPE_WEIGHTLIFTING -> "weightlifting"
+        ExerciseSessionRecord.EXERCISE_TYPE_YOGA -> "yoga"
+        ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING -> "hiit"
+        ExerciseSessionRecord.EXERCISE_TYPE_ELLIPTICAL -> "elliptical"
+        ExerciseSessionRecord.EXERCISE_TYPE_ROWING -> "rowing"
+        ExerciseSessionRecord.EXERCISE_TYPE_ROWING_MACHINE -> "rowing_machine"
+        else -> "other_workout"
+    }
+
+    private fun kindOf(type: String): String = when (type) {
+        "steps" -> "steps_day"
+        "sleep" -> "sleep"
+        "heart_rate" -> "heart_rate"
+        "resting_heart_rate" -> "resting_hr"
+        "weight" -> "weight"
+        "body_fat" -> "body_fat"
+        "lean_body_mass" -> "lean_body_mass"
+        "bone_mass" -> "bone_mass"
+        "body_water" -> "body_water"
+        "bmr" -> "bmr"
+        "height" -> "height"
+        "hrv" -> "hrv"
+        "oxygen_saturation" -> "oxygen_sat"
+        "respiratory_rate" -> "resp_rate"
+        "blood_pressure" -> "blood_pressure"
+        "body_temperature" -> "body_temp"
+        "skin_temperature" -> "skin_temp"
+        "basal_body_temperature" -> "basal_temp"
+        "vo2_max" -> "vo2_max"
+        "exercise" -> "exercise"
+        "planned_exercise" -> "planned_exercise"
+        "active_calories" -> "active_kcal"
+        "total_calories" -> "total_kcal"
+        "distance" -> "distance"
+        "floors_climbed" -> "floors"
+        "hydration" -> "hydration"
+        "blood_glucose" -> "glucose"
+        "nutrition" -> "nutrition"
+        "elevation" -> "elevation"
+        "speed" -> "speed"
+        "power" -> "power"
+        "cycling_cadence" -> "cycle_rpm"
+        "steps_cadence" -> "steps_cadence"
+        "wheelchair_pushes" -> "wheelchair"
+        "mindfulness" -> "mindfulness"
+        else -> type
+    }
+
+    private fun canRead(granted: Set<String>, type: KClass<out Record>): Boolean {
+        return granted.contains(HealthPermission.getReadPermission(type))
+    }
+
+    private fun featureOn(client: HealthConnectClient, feature: Int): Boolean {
+        return try {
+            client.features.getFeatureStatus(feature) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun guarded(name: String, skipped: MutableList<String>, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (_: SecurityException) {
+            skipped.add(name)
+        } catch (_: UnsupportedOperationException) {
+            skipped.add(name)
+        } catch (_: IllegalStateException) {
+            skipped.add(name)
+        } catch (_: IllegalArgumentException) {
+            skipped.add(name)
+        }
+    }
+
+    private suspend fun changesToken(client: HealthConnectClient, types: Set<KClass<out Record>>): String {
+        return try {
+            client.getChangesToken(ChangesTokenRequest(types.ifEmpty { recordTypes() }))
+        } catch (_: Exception) {
+            client.getChangesToken(ChangesTokenRequest(coreTypes()))
+        }
+    }
+
+    private fun readableTypes(client: HealthConnectClient, granted: Set<String>): Set<KClass<out Record>> {
+        return recordTypes().filter { type ->
+            if (!granted.contains(HealthPermission.getReadPermission(type))) return@filter false
+            when (type) {
+                SkinTemperatureRecord::class -> featureOn(client, HealthConnectFeatures.FEATURE_SKIN_TEMPERATURE)
+                MindfulnessSessionRecord::class -> featureOn(client, HealthConnectFeatures.FEATURE_MINDFULNESS_SESSION)
+                PlannedExerciseSessionRecord::class -> featureOn(client, HealthConnectFeatures.FEATURE_PLANNED_EXERCISE)
+                else -> true
+            }
+        }.toSet()
+    }
+
     companion object {
-        fun permissions(): Set<String> = setOf(
-            HealthPermission.getReadPermission(StepsRecord::class),
-            HealthPermission.getReadPermission(SleepSessionRecord::class),
-            HealthPermission.getReadPermission(HeartRateRecord::class),
-            HealthPermission.getReadPermission(RestingHeartRateRecord::class),
-            HealthPermission.getReadPermission(WeightRecord::class),
+        @OptIn(ExperimentalMindfulnessSessionApi::class)
+        fun permissions(): Set<String> = recordTypes().map { HealthPermission.getReadPermission(it) }.toSet()
+
+        @OptIn(ExperimentalMindfulnessSessionApi::class)
+        private fun recordTypes(): Set<KClass<out Record>> = setOf(
+            StepsRecord::class,
+            StepsCadenceRecord::class,
+            SleepSessionRecord::class,
+            HeartRateRecord::class,
+            RestingHeartRateRecord::class,
+            WeightRecord::class,
+            BodyFatRecord::class,
+            LeanBodyMassRecord::class,
+            BoneMassRecord::class,
+            BodyWaterMassRecord::class,
+            BasalMetabolicRateRecord::class,
+            HeightRecord::class,
+            HeartRateVariabilityRmssdRecord::class,
+            OxygenSaturationRecord::class,
+            RespiratoryRateRecord::class,
+            BloodPressureRecord::class,
+            BodyTemperatureRecord::class,
+            SkinTemperatureRecord::class,
+            BasalBodyTemperatureRecord::class,
+            Vo2MaxRecord::class,
+            ExerciseSessionRecord::class,
+            PlannedExerciseSessionRecord::class,
+            ActiveCaloriesBurnedRecord::class,
+            TotalCaloriesBurnedRecord::class,
+            DistanceRecord::class,
+            FloorsClimbedRecord::class,
+            ElevationGainedRecord::class,
+            HydrationRecord::class,
+            BloodGlucoseRecord::class,
+            NutritionRecord::class,
+            SpeedRecord::class,
+            PowerRecord::class,
+            CyclingPedalingCadenceRecord::class,
+            WheelchairPushesRecord::class,
+            MindfulnessSessionRecord::class,
         )
 
-        private fun recordTypes() = setOf(
+        private fun coreTypes() = setOf(
             StepsRecord::class,
             SleepSessionRecord::class,
             HeartRateRecord::class,

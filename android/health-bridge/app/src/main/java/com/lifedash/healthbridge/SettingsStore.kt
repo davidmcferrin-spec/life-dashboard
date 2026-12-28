@@ -42,6 +42,10 @@ class SettingsStore(context: Context) {
             else prefs.edit().putString(KEY_CHANGES, value).apply()
         }
 
+    var changesTypes: String
+        get() = prefs.getString(KEY_CHANGES_TYPES, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_CHANGES_TYPES, value).apply()
+
     fun remember(result: String, counts: String) {
         prefs.edit()
             .putString(KEY_RESULT, result)
@@ -81,6 +85,7 @@ class SettingsStore(context: Context) {
         private const val KEY_ACCESS_SECRET = "access_client_secret"
         private const val KEY_INTERVAL = "interval_minutes"
         private const val KEY_CHANGES = "changes_token"
+        private const val KEY_CHANGES_TYPES = "changes_types"
         private const val KEY_RESULT = "last_result"
         private const val KEY_COUNTS = "last_counts"
         private const val KEY_AT = "last_at"
