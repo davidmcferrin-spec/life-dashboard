@@ -114,16 +114,38 @@
         }).join('') + '</div>';
     }
 
+    function bridgeError(summary) {
+        const ingest = summary && summary.ingest;
+        const last = ingest && ingest.last_error ? String(ingest.last_error) : '';
+        if (last) return last;
+        const reason = summary && summary.empty_reason ? String(summary.empty_reason) : '';
+        return /permission|denied|not granted/i.test(reason) ? reason : '';
+    }
+
+    function setupComplete(steps) {
+        return !!(steps && steps.length === 4 && steps.every(function (step) { return step.done === true; }));
+    }
+
+    function setupCardVisible(summary) {
+        const steps = summary && summary.checklist && summary.checklist.steps;
+        if (!steps || !steps.length) return false;
+        return !setupComplete(steps) || bridgeError(summary) !== '';
+    }
+
     function paintSetup(summary) {
         const card = document.getElementById('health-setup');
         const checklist = summary && summary.checklist;
         const steps = checklist && checklist.steps;
-        if (!card || !steps || !steps.length) {
-            if (card) card.hidden = true;
+        if (!card || !setupCardVisible(summary)) {
+            if (card) {
+                card.hidden = true;
+                card.innerHTML = '';
+            }
             return;
         }
         card.hidden = false;
-        const reason = summary.empty_reason ? '<p class="platform-meta">' + esc(summary.empty_reason) + '</p>' : '';
+        const alert = bridgeError(summary) || summary.empty_reason || '';
+        const reason = alert ? '<p class="platform-meta">' + esc(alert) + '</p>' : '';
         card.innerHTML = '<p class="platform-kicker">Bridge setup</p>' + reason + steps.map(function (step) {
             const mark = step.done ? 'done' : 'wait';
             const word = step.done ? 'Done' : 'Not yet';
@@ -131,6 +153,8 @@
                 + '<p class="platform-meta">' + esc(step.detail || '') + '</p>';
         }).join('');
     }
+
+    window.HealthPage = { setupCardVisible: setupCardVisible, bridgeError: bridgeError };
 
     function paintSummary(summary) {
         const empty = (summary && summary.empty) || {};
