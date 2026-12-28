@@ -328,6 +328,138 @@ final class HealthIngestRulesTest extends TestCase
         self::assertTrue($windows[0]['start'] < $windows[0]['end']);
     }
 
+    public function testNewRecordTypesParseNormalizeAndKeepDedupeKeys(): void
+    {
+        $rows = HealthIngest::parse([
+            'source' => 'health_connect',
+            'records' => [
+                ['type' => 'body_fat', 'id' => 'bf-1', 'start' => '2026-12-08T07:00:00Z', 'percent' => 18.5],
+                ['type' => 'lean_body_mass', 'id' => 'lm-1', 'start' => '2026-12-08T07:00:00Z', 'kg' => 64.2],
+                ['type' => 'bone_mass', 'id' => 'bn-1', 'start' => '2026-12-08T07:00:00Z', 'kg' => 3.1],
+                ['type' => 'body_water', 'id' => 'bw-1', 'start' => '2026-12-08T07:00:00Z', 'kg' => 42.0],
+                ['type' => 'bmr', 'id' => 'bmr-1', 'start' => '2026-12-08T07:00:00Z', 'kcal' => 1680],
+                ['type' => 'height', 'id' => 'ht-1', 'start' => '2026-12-08T07:00:00Z', 'meters' => 1.78],
+                ['type' => 'hrv', 'id' => 'hrv-1', 'start' => '2026-12-08T07:00:00Z', 'ms' => 42],
+                ['type' => 'oxygen_saturation', 'id' => 'o2-1', 'start' => '2026-12-08T07:00:00Z', 'percent' => 97],
+                ['type' => 'respiratory_rate', 'id' => 'rr-1', 'start' => '2026-12-08T07:00:00Z', 'rate' => 14],
+                ['type' => 'blood_pressure', 'id' => 'bp-1', 'start' => '2026-12-08T07:00:00Z', 'systolic' => 118, 'diastolic' => 76],
+                ['type' => 'body_temperature', 'id' => 'bt-1', 'start' => '2026-12-08T07:00:00Z', 'celsius' => 36.6],
+                ['type' => 'skin_temperature', 'id' => 'st-1', 'start' => '2026-12-08T01:00:00Z', 'end' => '2026-12-08T06:00:00Z', 'baseline_c' => 33.4, 'delta_c' => -0.2],
+                ['type' => 'basal_body_temperature', 'id' => 'bbt-1', 'start' => '2026-12-08T07:00:00Z', 'celsius' => 36.4],
+                ['type' => 'vo2_max', 'id' => 'vo-1', 'start' => '2026-12-08T07:00:00Z', 'vo2' => 44.5],
+                ['type' => 'blood_glucose', 'id' => 'gl-1', 'start' => '2026-12-08T07:00:00Z', 'mmol' => 5.5],
+                ['type' => 'active_calories', 'id' => 'ac-1', 'start' => '2026-12-08T08:00:00Z', 'end' => '2026-12-08T09:00:00Z', 'kcal' => 220],
+                ['type' => 'total_calories', 'id' => 'tc-1', 'start' => '2026-12-08T08:00:00Z', 'end' => '2026-12-08T09:00:00Z', 'kcal' => 310],
+                ['type' => 'distance', 'id' => 'ds-1', 'start' => '2026-12-08T08:00:00Z', 'end' => '2026-12-08T09:00:00Z', 'meters' => 1500],
+                ['type' => 'floors_climbed', 'id' => 'fl-1', 'start' => '2026-12-08T08:00:00Z', 'end' => '2026-12-08T09:00:00Z', 'floors' => 8],
+                ['type' => 'hydration', 'id' => 'hy-1', 'start' => '2026-12-08T08:00:00Z', 'end' => '2026-12-08T08:05:00Z', 'liters' => 0.5],
+                ['type' => 'elevation', 'id' => 'el-1', 'start' => '2026-12-08T08:00:00Z', 'end' => '2026-12-08T09:00:00Z', 'meters' => 42],
+                ['type' => 'wheelchair_pushes', 'id' => 'wh-1', 'start' => '2026-12-08T08:00:00Z', 'end' => '2026-12-08T09:00:00Z', 'count' => 120],
+                ['type' => 'speed', 'id' => 'sp-1', 'start' => '2026-12-08T08:00:00Z', 'end' => '2026-12-08T09:00:00Z', 'mean' => 2.4, 'min' => 1.1, 'max' => 3.2],
+                ['type' => 'power', 'id' => 'pw-1', 'start' => '2026-12-08T08:00:00Z', 'end' => '2026-12-08T09:00:00Z', 'mean' => 180, 'min' => 90, 'max' => 240],
+                ['type' => 'cycling_cadence', 'id' => 'cd-1', 'start' => '2026-12-08T08:00:00Z', 'end' => '2026-12-08T09:00:00Z', 'mean' => 82],
+                ['type' => 'steps_cadence', 'id' => 'sc-1', 'start' => '2026-12-08T08:00:00Z', 'end' => '2026-12-08T09:00:00Z', 'mean' => 110],
+                ['type' => 'nutrition', 'id' => 'nu-1', 'start' => '2026-12-08T12:00:00Z', 'end' => '2026-12-08T12:20:00Z', 'kcal' => 640, 'protein_g' => 32, 'carb_g' => 70, 'fat_g' => 18, 'fiber_g' => 8, 'sugar_g' => 12, 'sodium_g' => 1.2, 'vitamin_c_g' => 0.04, 'name' => 'Lunch', 'meal_type' => 'lunch'],
+                ['type' => 'exercise', 'id' => 'ex-1', 'start' => '2026-12-08T17:00:00Z', 'end' => '2026-12-08T17:40:00Z', 'exercise_type' => 'running', 'title' => 'Evening run'],
+                ['type' => 'mindfulness', 'id' => 'mf-1', 'start' => '2026-12-08T21:00:00Z', 'end' => '2026-12-08T21:12:00Z', 'session_type' => 'meditation', 'title' => 'Sit'],
+                ['type' => 'planned_exercise', 'id' => 'pe-1', 'start' => '2026-12-09T07:00:00Z', 'end' => '2026-12-09T07:45:00Z', 'exercise_type' => 'walking', 'title' => 'Walk'],
+            ],
+        ]);
+        $byKind = [];
+        foreach ($rows as $row) {
+            $byKind[$row['kind']] = $row;
+        }
+        self::assertSame(178.0, $byKind['height']['value']);
+        self::assertSame(500.0, $byKind['hydration']['value']);
+        self::assertEqualsWithDelta(99.1, $byKind['glucose']['value'], 0.05);
+        self::assertSame(118.0, $byKind['blood_pressure']['value']);
+        self::assertSame(76.0, $byKind['blood_pressure']['value_min']);
+        self::assertSame(-0.2, $byKind['skin_temp']['value']);
+        self::assertSame(-0.2, $byKind['skin_temp']['detail']['delta_c']);
+        self::assertSame(33.4, $byKind['skin_temp']['detail']['baseline_c']);
+        self::assertSame('running', $byKind['exercise']['detail']['exercise_type']);
+        self::assertSame(40.0, $byKind['exercise']['detail']['duration_min']);
+        self::assertSame('Lunch', $byKind['nutrition']['detail']['name']);
+        self::assertSame(32.0, $byKind['nutrition']['detail']['protein_g']);
+        self::assertSame(0.04, $byKind['nutrition']['detail']['vitamin_c_g']);
+        self::assertSame('health_connect:body_fat:bf-1', $byKind['body_fat']['dedupe_key']);
+        self::assertSame('health_connect:exercise:ex-1', $byKind['exercise']['dedupe_key']);
+        $windows = HealthIngest::windows([
+            'source' => 'health_connect',
+            'replace' => [
+                ['kind' => 'glucose', 'start' => '2026-12-01T00:00:00Z', 'end' => '2026-12-08T00:00:00Z'],
+                ['kind' => 'exercise', 'start' => '2026-12-01T00:00:00Z', 'end' => '2026-12-08T00:00:00Z'],
+                ['kind' => 'nutrition', 'start' => '2026-12-01T00:00:00Z', 'end' => '2026-12-08T00:00:00Z'],
+            ],
+        ]);
+        self::assertSame(['glucose', 'exercise', 'nutrition'], array_column($windows, 'kind'));
+    }
+
+    public function testNewRecordRangesAreRejected(): void
+    {
+        $oxygen = HealthIngest::parseBatch(['records' => [[
+            'type' => 'oxygen_saturation',
+            'start' => '2026-12-08T07:00:00Z',
+            'percent' => 20,
+        ]]]);
+        self::assertSame([], $oxygen['records']);
+        self::assertSame(1, $oxygen['rejected']);
+        $pressure = HealthIngest::parseBatch(['records' => [[
+            'type' => 'blood_pressure',
+            'start' => '2026-12-08T07:00:00Z',
+            'systolic' => 110,
+            'diastolic' => 120,
+        ]]]);
+        self::assertSame([], $pressure['records']);
+        self::assertSame(1, $pressure['rejected']);
+    }
+
+    public function testUnknownRecordTypesStayAHardError(): void
+    {
+        try {
+            HealthIngest::parseBatch(['records' => [[
+                'type' => 'not_a_health_type',
+                'start' => '2026-12-08T07:00:00Z',
+                'value' => 1,
+            ]]]);
+            self::fail('Expected an unknown type error.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('unknown type', strtolower($e->getMessage()));
+        }
+    }
+
+    public function testMicronutrientsKeepMicrogramPrecision(): void
+    {
+        $rows = HealthIngest::parse(['records' => [[
+            'type' => 'nutrition',
+            'id' => 'nu-micro',
+            'start' => '2026-12-08T12:00:00Z',
+            'end' => '2026-12-08T12:20:00Z',
+            'kcal' => 10,
+            'vitamin_d_g' => 0.0000004,
+            'vitamin_b12_g' => 0.0000024,
+        ]]]);
+        self::assertSame(0.0000004, $rows[0]['detail']['vitamin_d_g']);
+        self::assertSame(0.0000024, $rows[0]['detail']['vitamin_b12_g']);
+    }
+
+    public function testUserStringsStayValidUtf8WhenClipped(): void
+    {
+        $title = str_repeat('é', 90);
+        $rows = HealthIngest::parse(['records' => [[
+            'type' => 'exercise',
+            'id' => 'ex-utf',
+            'start' => '2026-12-08T17:00:00Z',
+            'end' => '2026-12-08T17:40:00Z',
+            'exercise_type' => 'running',
+            'title' => $title,
+            'notes' => str_repeat('ñ', 210),
+        ]]]);
+        self::assertSame(80, mb_strlen($rows[0]['detail']['title'], 'UTF-8'));
+        self::assertSame(200, mb_strlen($rows[0]['detail']['notes'], 'UTF-8'));
+        self::assertNotFalse(json_encode($rows[0]['detail']));
+    }
+
     public function testHealthReadStaysOnExistingTokensAndIngestDoesNot(): void
     {
         $read = Scope::normalize(['read']);

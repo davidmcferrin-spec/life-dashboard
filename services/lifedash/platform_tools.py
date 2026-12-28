@@ -112,8 +112,9 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     {
         "name": "health_metrics",
         "description": (
-            "Stored points for sleep, hrv, resting_hr, steps, body, or meal. "
-            "Each point has authority and provenance."
+            "Stored points for sleep, hrv, resting_hr, steps, body, meal, and Health Connect "
+            "metrics such as body_fat, glucose, bp_sys, bp_dia, oxygen_sat, hydration, "
+            "nutrition_kcal, distance, and exercise_min. Each point has authority and provenance."
         ),
         "inputSchema": {
             "type": "object",
@@ -364,7 +365,8 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     {
         "name": "health_summary",
         "description": (
-            "Steps, sleep with stages, resting heart rate, weight, recent Strava activities, "
+            "Steps, sleep with stages, resting heart rate, weight, Health Connect metrics, "
+            "exercise and mindfulness sessions, recent Strava activities, "
             "and weekly totals. days is 7, 30, or 90. Uses health:read. "
             "When a series is empty, empty_reason says why: no bridge token, no bridge data received yet, "
             "the last sync time, or a missing Health Connect permission. checklist is the same setup steps. "
@@ -524,8 +526,18 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
     if name == "health_metrics":
         _only(name, args, {"metric", "from", "to"})
         metric = args.get("metric") or ""
-        if metric not in ("", "sleep", "hrv", "resting_hr", "steps", "body", "meal"):
-            raise ValueError("metric must be sleep, hrv, resting_hr, steps, body, or meal.")
+        allowed = (
+            "", "sleep", "hrv", "resting_hr", "steps", "body", "meal",
+            "body_fat", "lean_mass", "bone_mass", "body_water", "bmr", "height",
+            "oxygen_sat", "resp_rate", "bp_sys", "bp_dia", "body_temp", "skin_temp",
+            "basal_temp", "vo2_max", "active_kcal", "total_kcal", "distance", "floors",
+            "hydration", "glucose", "nutrition_kcal", "protein_g", "carb_g", "fat_g",
+            "fiber_g", "sugar_g", "sodium_g", "elevation", "speed", "power", "cycle_rpm",
+            "steps_cadence", "wheelchair", "mindful_min", "exercise_min",
+        )
+        if metric not in allowed:
+            names = ", ".join(name for name in allowed if name)
+            raise ValueError("metric must be a stored health metric: " + names + ".")
         query = {}
         if metric:
             query["metric"] = metric

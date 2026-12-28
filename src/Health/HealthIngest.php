@@ -34,11 +34,22 @@ final class HealthIngest
         if ($length > self::MAX_BYTES) {
             throw ValidationException::withFields(['body' => 'The batch is larger than 1 MB.']);
         }
-        $parsed = self::parse($body);
+        $batch = self::parseBatch($body);
+        $parsed = $batch['records'];
+        $rejected = $batch['rejected'];
         $windows = self::windows($body);
-        $counts = ['steps_day' => 0, 'steps_bucket' => 0, 'sleep' => 0, 'heart_rate' => 0, 'resting_hr' => 0, 'weight' => 0, 'deleted' => 0];
+        $counts = ['deleted' => 0];
+        foreach (HealthKinds::KINDS as $kind) {
+            $counts[$kind] = 0;
+        }
         $days = [];
-        $this->db->transaction(function () use ($userId, $parsed, $windows, &$counts, &$days): void {
+        $warning = self::bridgeWarning($body);
+        if ($parsed === [] && $windows === [] && $warning !== null) {
+            $this->rememberError($userId, $warning);
+
+            return ['ok' => true, 'counts' => $counts, 'rejected' => $rejected];
+        }
+        $this->db->transaction(function () use ($userId, $parsed, $windows, $warning, &$counts, &$days): void {
             foreach ($windows as $window) {
                 $rows = $this->db->fetchAll(
                     'SELECT started_at, ended_at, zone_offset_minutes, kind FROM health_samples
@@ -112,10 +123,34 @@ final class HealthIngest
                 $counts[$record['kind']]++;
             }
             $this->rollDays($userId, array_keys($days));
-            $this->remember($userId, $counts);
+            $this->syncSessions($userId, $windows, $parsed);
+            $this->remember($userId, $counts, $warning);
         });
 
-        return ['ok' => true, 'counts' => $counts, 'rejected' => 0];
+        return ['ok' => true, 'counts' => $counts, 'rejected' => $rejected];
+    }
+
+    public function rememberError(int $userId, string $error): void
+    {
+        $text = mb_substr(trim($error), 0, 500, 'UTF-8');
+        if ($text === '') {
+            $text = 'Health ingest failed.';
+        }
+        $existing = $this->db->fetchOne('SELECT user_id FROM health_ingest WHERE user_id = ?', [$userId]);
+        if ($existing === null) {
+            $this->db->execute(
+                'INSERT INTO health_ingest (user_id, last_ok_at, last_error, last_at, counts)
+                 VALUES (?, NULL, ?, (now() AT TIME ZONE \'UTC\'), \'{}\'::jsonb)',
+                [$userId, $text]
+            );
+            return;
+        }
+        $this->db->execute(
+            'UPDATE health_ingest
+             SET last_error = ?, last_at = (now() AT TIME ZONE \'UTC\')
+             WHERE user_id = ?',
+            [$text, $userId]
+        );
     }
 
     /**
@@ -153,6 +188,15 @@ final class HealthIngest
      */
     public static function parse(array $body): array
     {
+        return self::parseBatch($body)['records'];
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @return array{records: list<array<string, mixed>>, rejected: int}
+     */
+    public static function parseBatch(array $body): array
+    {
         $source = strtolower(trim((string) ($body['source'] ?? 'health_connect')));
         $source = preg_replace('/[^a-z0-9_]/', '', $source) ?? '';
         if ($source === '' || strlen($source) > 32) {
@@ -160,30 +204,72 @@ final class HealthIngest
         }
         $records = $body['records'] ?? null;
         $hasReplace = is_array($body['replace'] ?? null) && $body['replace'] !== [];
-        if (!is_array($records) || ($records === [] && !$hasReplace)) {
+        $hasWarning = self::bridgeWarning($body) !== null;
+        if ($records === null && ($hasReplace || $hasWarning)) {
+            $records = [];
+        }
+        if (!is_array($records) || ($records === [] && !$hasReplace && !$hasWarning)) {
             throw ValidationException::withFields(['records' => 'Provide at least one record.']);
         }
         if ($records === []) {
-            return [];
+            return ['records' => [], 'rejected' => 0];
         }
         if (count($records) > self::MAX_RECORDS) {
             throw ValidationException::withFields(['records' => 'Send at most ' . self::MAX_RECORDS . ' records.']);
         }
         $defaultOffset = self::offset($body['zone_offset_minutes'] ?? 0, 'zone_offset_minutes');
         $out = [];
+        $rejected = 0;
         foreach ($records as $index => $record) {
             if (!is_array($record)) {
                 throw ValidationException::withFields(['records' => 'Record ' . $index . ' must be an object.']);
             }
-            foreach (self::expand($record, $source, $defaultOffset, (int) $index) as $item) {
-                $out[] = $item;
+            $type = strtolower(str_replace([' ', '-'], '_', trim((string) ($record['type'] ?? ''))));
+            try {
+                foreach (self::expand($record, $source, $defaultOffset, (int) $index) as $item) {
+                    $out[] = $item;
+                }
+            } catch (ValidationException $e) {
+                if (self::coreType($type) || HealthKinds::kindForType($type) === null) {
+                    throw $e;
+                }
+                $rejected++;
+                continue;
             }
             if (count($out) > self::MAX_RECORDS) {
                 throw ValidationException::withFields(['records' => 'Send at most ' . self::MAX_RECORDS . ' records.']);
             }
         }
 
-        return $out;
+        return ['records' => $out, 'rejected' => $rejected];
+    }
+
+    private static function coreType(string $type): bool
+    {
+        return in_array($type, ['steps', 'sleep', 'heart_rate', 'resting_heart_rate', 'resting_hr', 'weight'], true);
+    }
+
+    /** @param array<string, mixed> $body */
+    private static function bridgeWarning(array $body): ?string
+    {
+        $warning = trim((string) ($body['bridge_warning'] ?? ''));
+        $skipped = $body['skipped_types'] ?? null;
+        $names = [];
+        if (is_array($skipped)) {
+            foreach ($skipped as $name) {
+                if (is_string($name) && $name !== '') {
+                    $names[] = mb_substr($name, 0, 40, 'UTF-8');
+                }
+            }
+        }
+        if ($names !== []) {
+            $warning = trim($warning . ' Skipped: ' . implode(', ', $names) . '.');
+        }
+        if ($warning === '') {
+            return null;
+        }
+
+        return mb_substr($warning, 0, 500, 'UTF-8');
     }
 
     /**
@@ -198,12 +284,12 @@ final class HealthIngest
         if ($raw === null) {
             return [];
         }
-        if (!is_array($raw) || count($raw) > 20) {
+        if (!is_array($raw) || count($raw) > 64) {
             throw ValidationException::withFields(['replace' => 'Replace windows must be a short list.']);
         }
         $source = strtolower(trim((string) ($body['source'] ?? 'health_connect')));
         $source = preg_replace('/[^a-z0-9_]/', '', $source) ?? '';
-        $allowed = ['steps_day', 'steps_bucket', 'sleep', 'heart_rate', 'resting_hr', 'weight'];
+        $allowed = HealthKinds::KINDS;
         $out = [];
         foreach ($raw as $window) {
             if (!is_array($window)) {
@@ -270,7 +356,13 @@ final class HealthIngest
             'heart_rate' => [self::heart($record, $source, $externalId, $when, $endAt, $offset, $index)],
             'resting_heart_rate', 'resting_hr' => [self::resting($record, $source, $externalId, $when, $offset, $index)],
             'weight' => [self::weight($record, $source, $externalId, $when, $offset, $index)],
-            default => throw ValidationException::withFields(['records' => 'Record ' . $index . ' has an unknown type.']),
+            'blood_pressure' => [self::bloodPressure($record, $source, $externalId, $when, $offset, $index)],
+            'skin_temperature', 'skin_temp' => [self::skinTemp($record, $source, $externalId, $when, $endAt, $offset, $index)],
+            'exercise' => [self::session($record, $source, $externalId, $when, $endAt, $offset, $index, 'exercise')],
+            'planned_exercise' => [self::session($record, $source, $externalId, $when, $endAt, $offset, $index, 'planned_exercise')],
+            'mindfulness' => [self::session($record, $source, $externalId, $when, $endAt, $offset, $index, 'mindfulness')],
+            'nutrition' => [self::nutrition($record, $source, $externalId, $when, $endAt, $offset, $index)],
+            default => [self::extra($record, $type, $source, $externalId, $when, $endAt, $offset, $index)],
         };
     }
 
@@ -425,6 +517,253 @@ final class HealthIngest
     }
 
     /**
+     * @param array<string, mixed> $record
+     * @param array{utc: string, offset: int} $when
+     * @return array<string, mixed>
+     */
+    private static function extra(
+        array $record,
+        string $type,
+        string $source,
+        ?string $externalId,
+        array $when,
+        ?string $endAt,
+        int $offset,
+        int $index,
+    ): array {
+        $spec = HealthKinds::EXTRA[$type] ?? null;
+        if ($spec === null) {
+            throw ValidationException::withFields(['records' => 'Record ' . $index . ' has an unknown type.']);
+        }
+        $raw = null;
+        foreach ($spec['fields'] as $field) {
+            if (array_key_exists($field, $record) && $record[$field] !== null && $record[$field] !== '') {
+                $raw = $record[$field];
+                break;
+            }
+        }
+        if ($spec['kind'] === 'height') {
+            $raw = self::heightCm($record, $raw);
+        } elseif ($spec['kind'] === 'hydration') {
+            $raw = self::hydrationMl($record, $raw);
+        } elseif ($spec['kind'] === 'glucose') {
+            $raw = self::glucoseMgDl($record, $raw);
+        }
+        $value = self::number($raw, $spec['min'], $spec['max'], $index, $spec['kind']);
+        $min = isset($record['min']) ? self::number($record['min'], $spec['min'], $spec['max'], $index, $spec['kind'] . ' min') : null;
+        $max = isset($record['max']) ? self::number($record['max'], $spec['min'], $spec['max'], $index, $spec['kind'] . ' max') : null;
+        $detail = [];
+        if (isset($record['samples']) && is_numeric($record['samples'])) {
+            $detail['samples'] = (int) $record['samples'];
+        }
+        foreach (['meal_type', 'relation', 'specimen', 'method', 'location'] as $key) {
+            if (isset($record[$key]) && is_string($record[$key]) && $record[$key] !== '') {
+                $detail[$key] = mb_substr($record[$key], 0, 40, 'UTF-8');
+            }
+        }
+
+        return self::row($source, $spec['kind'], $externalId, $when, $endAt, $offset, round($value, 3), $min, $max, $detail, 'upsert');
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     * @param array{utc: string, offset: int} $when
+     * @return array<string, mixed>
+     */
+    private static function bloodPressure(array $record, string $source, ?string $externalId, array $when, int $offset, int $index): array
+    {
+        $sys = self::number($record['systolic'] ?? $record['sys'] ?? null, 50, 260, $index, 'systolic');
+        $dia = self::number($record['diastolic'] ?? $record['dia'] ?? null, 30, 180, $index, 'diastolic');
+        if ($dia >= $sys) {
+            throw ValidationException::withFields(['records' => 'Record ' . $index . ' diastolic must be below systolic.']);
+        }
+
+        return self::row($source, 'blood_pressure', $externalId, $when, null, $offset, $sys, $dia, $sys, [
+            'systolic' => $sys,
+            'diastolic' => $dia,
+        ], 'upsert');
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     * @param array{utc: string, offset: int} $when
+     * @return array<string, mixed>
+     */
+    private static function skinTemp(
+        array $record,
+        string $source,
+        ?string $externalId,
+        array $when,
+        ?string $endAt,
+        int $offset,
+        int $index,
+    ): array {
+        $baseline = $record['baseline_c'] ?? $record['baseline'] ?? null;
+        $delta = $record['delta_c'] ?? $record['delta'] ?? $record['value'] ?? null;
+        if (!is_numeric($delta)) {
+            throw ValidationException::withFields(['records' => 'Record ' . $index . ' needs a skin temperature delta.']);
+        }
+        $detail = ['delta_c' => self::number($delta, -30, 30, $index, 'skin temperature delta')];
+        if (is_numeric($baseline)) {
+            $detail['baseline_c'] = self::number($baseline, 0, 100, $index, 'skin temperature baseline');
+        }
+
+        return self::row($source, 'skin_temp', $externalId, $when, $endAt, $offset, $detail['delta_c'], null, null, $detail, 'upsert');
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     * @param array{utc: string, offset: int} $when
+     * @return array<string, mixed>
+     */
+    private static function session(
+        array $record,
+        string $source,
+        ?string $externalId,
+        array $when,
+        ?string $endAt,
+        int $offset,
+        int $index,
+        string $kind,
+    ): array {
+        if ($endAt === null) {
+            throw ValidationException::withFields(['records' => 'Record ' . $index . ' needs an end time.']);
+        }
+        $minutes = (strtotime($endAt . ' UTC') - strtotime($when['utc'] . ' UTC')) / 60;
+        if ($minutes <= 0 || $minutes > 1440) {
+            throw ValidationException::withFields(['records' => 'Record ' . $index . ' session length is out of range.']);
+        }
+        $typeKey = $kind === 'mindfulness' ? 'session_type' : 'exercise_type';
+        $typeName = strtolower(trim((string) ($record[$typeKey] ?? $record['type_name'] ?? 'other')));
+        $typeName = preg_replace('/[^a-z0-9_]/', '_', $typeName) ?? 'other';
+        $title = trim((string) ($record['title'] ?? ''));
+        if ($title === '') {
+            $title = str_replace('_', ' ', $typeName);
+        }
+        $detail = [
+            $typeKey => mb_substr($typeName, 0, 40, 'UTF-8'),
+            'title' => mb_substr($title, 0, 80, 'UTF-8'),
+            'duration_min' => round($minutes, 2),
+        ];
+        if (isset($record['notes']) && is_string($record['notes']) && $record['notes'] !== '') {
+            $detail['notes'] = mb_substr($record['notes'], 0, 200, 'UTF-8');
+        }
+
+        return self::row($source, $kind, $externalId, $when, $endAt, $offset, round($minutes, 2), null, null, $detail, 'upsert');
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     * @param array{utc: string, offset: int} $when
+     * @return array<string, mixed>
+     */
+    private static function nutrition(
+        array $record,
+        string $source,
+        ?string $externalId,
+        array $when,
+        ?string $endAt,
+        int $offset,
+        int $index,
+    ): array {
+        $kcal = $record['kcal'] ?? $record['energy'] ?? $record['calories'] ?? null;
+        $value = $kcal === null || $kcal === '' ? 0.0 : self::number($kcal, 0, 100000, $index, 'nutrition energy');
+        $detail = [
+            'name' => mb_substr(trim((string) ($record['name'] ?? '')), 0, 80, 'UTF-8'),
+            'meal_type' => mb_substr(strtolower(trim((string) ($record['meal_type'] ?? 'unknown'))), 0, 20, 'UTF-8'),
+        ];
+        if (isset($record['energy_from_fat_kcal']) && $record['energy_from_fat_kcal'] !== '') {
+            $detail['energy_from_fat_kcal'] = round(self::number($record['energy_from_fat_kcal'], 0, 100000, $index, 'energy from fat'), 3);
+        }
+        foreach (self::NUTRIENTS as $store => $alias) {
+            $raw = $record[$store] ?? $record[$alias] ?? null;
+            if ($raw === null || $raw === '') {
+                continue;
+            }
+            $detail[$store] = round(self::number($raw, 0, 100000, $index, $store), 9);
+        }
+
+        return self::row($source, 'nutrition', $externalId, $when, $endAt, $offset, round($value, 3), null, null, $detail, 'upsert');
+    }
+
+    /** @var array<string, string> */
+    private const NUTRIENTS = [
+        'protein_g' => 'protein',
+        'carb_g' => 'carbs',
+        'fat_g' => 'fat',
+        'fiber_g' => 'fiber',
+        'sugar_g' => 'sugar',
+        'sodium_g' => 'sodium',
+        'saturated_fat_g' => 'saturated_fat',
+        'unsaturated_fat_g' => 'unsaturated_fat',
+        'monounsaturated_fat_g' => 'monounsaturated_fat',
+        'polyunsaturated_fat_g' => 'polyunsaturated_fat',
+        'trans_fat_g' => 'trans_fat',
+        'cholesterol_g' => 'cholesterol',
+        'caffeine_g' => 'caffeine',
+        'biotin_g' => 'biotin',
+        'calcium_g' => 'calcium',
+        'chloride_g' => 'chloride',
+        'chromium_g' => 'chromium',
+        'copper_g' => 'copper',
+        'folate_g' => 'folate',
+        'folic_acid_g' => 'folic_acid',
+        'iodine_g' => 'iodine',
+        'iron_g' => 'iron',
+        'magnesium_g' => 'magnesium',
+        'manganese_g' => 'manganese',
+        'molybdenum_g' => 'molybdenum',
+        'niacin_g' => 'niacin',
+        'pantothenic_acid_g' => 'pantothenic_acid',
+        'phosphorus_g' => 'phosphorus',
+        'potassium_g' => 'potassium',
+        'riboflavin_g' => 'riboflavin',
+        'selenium_g' => 'selenium',
+        'thiamin_g' => 'thiamin',
+        'vitamin_a_g' => 'vitamin_a',
+        'vitamin_b12_g' => 'vitamin_b12',
+        'vitamin_b6_g' => 'vitamin_b6',
+        'vitamin_c_g' => 'vitamin_c',
+        'vitamin_d_g' => 'vitamin_d',
+        'vitamin_e_g' => 'vitamin_e',
+        'vitamin_k_g' => 'vitamin_k',
+        'zinc_g' => 'zinc',
+    ];
+
+    /** @param array<string, mixed> $record */
+    private static function heightCm(array $record, mixed $raw): mixed
+    {
+        if (is_numeric($record['meters'] ?? null)) {
+            return ((float) $record['meters']) * 100;
+        }
+        if (is_numeric($raw) && (float) $raw > 0 && (float) $raw <= 3) {
+            return ((float) $raw) * 100;
+        }
+
+        return $raw;
+    }
+
+    /** @param array<string, mixed> $record */
+    private static function hydrationMl(array $record, mixed $raw): mixed
+    {
+        if (is_numeric($record['liters'] ?? null)) {
+            return ((float) $record['liters']) * 1000;
+        }
+
+        return $raw;
+    }
+
+    /** @param array<string, mixed> $record */
+    private static function glucoseMgDl(array $record, mixed $raw): mixed
+    {
+        if (is_numeric($record['mmol'] ?? $record['mmol_l'] ?? null)) {
+            return ((float) ($record['mmol'] ?? $record['mmol_l'])) * 18.0182;
+        }
+
+        return $raw;
+    }
+
+    /**
      * @param array{utc: string, offset: int} $when
      * @param array<string, mixed> $detail
      * @return array<string, mixed>
@@ -470,7 +809,7 @@ final class HealthIngest
             'heart_rate' => 'heart_rate',
             'resting_heart_rate', 'resting_hr' => 'resting_hr',
             'weight' => 'weight',
-            default => throw ValidationException::withFields(['records' => 'Unknown record type.']),
+            default => HealthKinds::kindForType($type) ?? throw ValidationException::withFields(['records' => 'Unknown record type.']),
         };
     }
 
@@ -501,14 +840,13 @@ final class HealthIngest
     private function dayPoints(int $userId, string $day): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT kind, value, detail, started_at, ended_at, zone_offset_minutes
+            'SELECT kind, value, value_min, value_max, detail, started_at, ended_at, zone_offset_minutes
              FROM health_samples
              WHERE user_id = ?
                AND (
                     (kind = \'sleep\' AND (COALESCE(ended_at, started_at) + (zone_offset_minutes * INTERVAL \'1 minute\'))::date = ?::date)
                     OR (kind <> \'sleep\' AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date = ?::date)
                )
-               AND kind IN (\'steps_day\', \'steps_bucket\', \'sleep\', \'resting_hr\', \'weight\')
              ORDER BY started_at',
             [$userId, $day, $day]
         );
@@ -518,6 +856,14 @@ final class HealthIngest
         $stages = ['deep_min' => 0.0, 'light_min' => 0.0, 'rem_min' => 0.0, 'awake_min' => 0.0];
         $resting = null;
         $weight = null;
+        $latest = [];
+        $sums = [];
+        $avgs = [];
+        $avgN = [];
+        $bpSys = null;
+        $bpDia = null;
+        $nutrition = ['nutrition_kcal' => 0.0, 'protein_g' => 0.0, 'carb_g' => 0.0, 'fat_g' => 0.0, 'fiber_g' => 0.0, 'sugar_g' => 0.0, 'sodium_g' => 0.0];
+        $nutritionSeen = false;
         foreach ($rows as $row) {
             $kind = (string) $row['kind'];
             $value = $row['value'] !== null ? (float) $row['value'] : null;
@@ -539,6 +885,34 @@ final class HealthIngest
                 $resting = $value;
             } elseif ($kind === 'weight' && $value !== null) {
                 $weight = $value;
+            } elseif ($kind === 'blood_pressure' && $value !== null) {
+                $bpSys = $value;
+                $bpDia = $row['value_min'] !== null ? (float) $row['value_min'] : $bpDia;
+            } elseif ($kind === 'nutrition') {
+                $nutritionSeen = true;
+                $nutrition['nutrition_kcal'] += $value ?? 0.0;
+                $detail = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
+                if (is_array($detail)) {
+                    foreach (['protein_g', 'carb_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_g'] as $key) {
+                        if (isset($detail[$key]) && is_numeric($detail[$key])) {
+                            $nutrition[$key] += (float) $detail[$key];
+                        }
+                    }
+                }
+            } else {
+                $roll = HealthKinds::rollForKind($kind);
+                $metric = HealthKinds::metricForKind($kind);
+                if ($roll === null || $metric === null || $value === null) {
+                    continue;
+                }
+                if ($roll === 'latest') {
+                    $latest[$metric] = $value;
+                } elseif ($roll === 'sum') {
+                    $sums[$metric] = ($sums[$metric] ?? 0.0) + $value;
+                } elseif ($roll === 'avg') {
+                    $avgs[$metric] = ($avgs[$metric] ?? 0.0) + $value;
+                    $avgN[$metric] = ($avgN[$metric] ?? 0) + 1;
+                }
             }
         }
         $steps = $stepsDay ?? ($stepsBuckets > 0 ? $stepsBuckets : null);
@@ -561,6 +935,40 @@ final class HealthIngest
             $points[] = $this->point('body', $day, round($weight * 2.2046226218, 2), 'lb', $now);
             $present['weight'] = true;
         }
+        $extras = [];
+        foreach ($latest as $metric => $value) {
+            $points[] = $this->point($metric, $day, round($value, 3), HealthKinds::unitForMetric($metric), $now);
+            $present[$metric] = true;
+            $extras[$metric] = round($value, 3);
+        }
+        foreach ($sums as $metric => $value) {
+            $points[] = $this->point($metric, $day, round($value, 3), HealthKinds::unitForMetric($metric), $now);
+            $present[$metric] = true;
+            $extras[$metric] = round($value, 3);
+        }
+        foreach ($avgs as $metric => $value) {
+            $mean = $value / max(1, $avgN[$metric] ?? 1);
+            $points[] = $this->point($metric, $day, round($mean, 3), HealthKinds::unitForMetric($metric), $now);
+            $present[$metric] = true;
+            $extras[$metric] = round($mean, 3);
+        }
+        if ($bpSys !== null) {
+            $points[] = $this->point('bp_sys', $day, round($bpSys, 1), 'mmHg', $now);
+            $present['bp_sys'] = true;
+            $extras['bp_sys'] = round($bpSys, 1);
+            if ($bpDia !== null) {
+                $points[] = $this->point('bp_dia', $day, round($bpDia, 1), 'mmHg', $now);
+                $present['bp_dia'] = true;
+                $extras['bp_dia'] = round($bpDia, 1);
+            }
+        }
+        if ($nutritionSeen) {
+            foreach ($nutrition as $metric => $value) {
+                $points[] = $this->point($metric, $day, round($value, 3), HealthKinds::unitForMetric($metric), $now);
+                $present[$metric] = true;
+                $extras[$metric] = round($value, 3);
+            }
+        }
 
         return [
             'points'  => $points,
@@ -572,6 +980,7 @@ final class HealthIngest
                 'sleep_awake_min'  => $present['sleep'] ?? false ? round($stages['awake_min'], 2) : null,
                 'weight_kg'        => $weight,
                 'weight_authority' => $weight !== null ? 'health_connect' : null,
+                'extras'           => $extras,
             ],
         ];
     }
@@ -602,8 +1011,12 @@ final class HealthIngest
      */
     private function dropGone(int $userId, string $day, array $present): void
     {
-        foreach (['steps', 'sleep', 'resting_hr', 'body'] as $metric) {
-            $flag = $metric === 'body' ? 'weight' : $metric;
+        $drop = ['steps' => 'steps', 'sleep' => 'sleep', 'resting_hr' => 'resting_hr', 'body' => 'weight'];
+        foreach (HealthKinds::extraMetrics() as $metric) {
+            $drop[$metric] = $metric;
+        }
+        $drop['hrv'] = 'hrv';
+        foreach ($drop as $metric => $flag) {
             if ($present[$flag] ?? false) {
                 continue;
             }
@@ -641,6 +1054,13 @@ final class HealthIngest
                 [$userId, $day]
             );
         }
+        if (!($present['hrv'] ?? false)) {
+            $this->db->execute(
+                'UPDATE health_daily SET hrv_ms = NULL, hrv_authority = NULL
+                 WHERE user_id = ? AND day = ? AND hrv_authority = \'health_connect\'',
+                [$userId, $day]
+            );
+        }
     }
 
     /**
@@ -650,8 +1070,8 @@ final class HealthIngest
     {
         $this->db->execute(
             'INSERT INTO health_daily (
-                user_id, day, sleep_deep_min, sleep_light_min, sleep_rem_min, sleep_awake_min, weight_kg, weight_authority
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                user_id, day, sleep_deep_min, sleep_light_min, sleep_rem_min, sleep_awake_min, weight_kg, weight_authority, extras
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
              ON CONFLICT (user_id, day) DO UPDATE SET
                 sleep_deep_min = EXCLUDED.sleep_deep_min,
                 sleep_light_min = EXCLUDED.sleep_light_min,
@@ -659,6 +1079,7 @@ final class HealthIngest
                 sleep_awake_min = EXCLUDED.sleep_awake_min,
                 weight_kg = EXCLUDED.weight_kg,
                 weight_authority = EXCLUDED.weight_authority,
+                extras = EXCLUDED.extras,
                 updated_at = (now() AT TIME ZONE \'UTC\')',
             [
                 $userId,
@@ -669,14 +1090,102 @@ final class HealthIngest
                 $detail['sleep_awake_min'],
                 $detail['weight_kg'],
                 $detail['weight_authority'],
+                json_encode($detail['extras'] ?? new \stdClass(), JSON_THROW_ON_ERROR),
             ]
         );
     }
 
     /**
+     * @param list<array{source: string, kind: string, start: string, end: string}> $windows
+     * @param list<array<string, mixed>> $parsed
+     */
+    private function syncSessions(int $userId, array $windows, array $parsed): void
+    {
+        $exerciseTouched = false;
+        foreach ($windows as $window) {
+            if ($window['kind'] === 'exercise') {
+                $exerciseTouched = true;
+                break;
+            }
+        }
+        if (!$exerciseTouched) {
+            foreach ($parsed as $record) {
+                if (($record['kind'] ?? '') === 'exercise') {
+                    $exerciseTouched = true;
+                    break;
+                }
+            }
+        }
+        if (!$exerciseTouched) {
+            return;
+        }
+        foreach ($windows as $window) {
+            if ($window['kind'] !== 'exercise') {
+                continue;
+            }
+            $this->db->execute(
+                'DELETE FROM health_workouts
+                 WHERE user_id = ? AND dedupe_key LIKE \'hc:health_connect:exercise:%\'
+                   AND started_at >= ? AND started_at < ?',
+                [$userId, $window['start'], $window['end']]
+            );
+        }
+        $rows = $this->db->fetchAll(
+            'SELECT external_id, started_at, ended_at, value, detail, zone_offset_minutes, dedupe_key
+             FROM health_samples
+             WHERE user_id = ? AND kind = \'exercise\' AND source = \'health_connect\'
+             ORDER BY started_at',
+            [$userId]
+        );
+        $keep = [];
+        foreach ($rows as $row) {
+            $detail = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
+            $detail = is_array($detail) ? $detail : [];
+            $title = mb_substr((string) ($detail['title'] ?? 'Exercise'), 0, 80, 'UTF-8');
+            $sport = isset($detail['exercise_type']) ? mb_substr((string) $detail['exercise_type'], 0, 32, 'UTF-8') : null;
+            $minutes = $row['value'] !== null ? (float) $row['value'] : ($detail['duration_min'] ?? null);
+            $dedupe = 'hc:health_connect:exercise:' . ($row['external_id'] ?: $row['dedupe_key']);
+            $keep[$dedupe] = true;
+            $this->db->execute(
+                'INSERT INTO health_workouts (
+                    user_id, title, started_at, ended_at, minutes, authority, provenance, dedupe_key,
+                    sport, zone_offset_minutes
+                 ) VALUES (?, ?, ?, ?, ?, \'health_connect\', ?::jsonb, ?, ?, ?)
+                 ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
+                    title = EXCLUDED.title, started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at,
+                    minutes = EXCLUDED.minutes, sport = EXCLUDED.sport, zone_offset_minutes = EXCLUDED.zone_offset_minutes',
+                [
+                    $userId,
+                    $title === '' ? 'Exercise' : $title,
+                    (string) $row['started_at'],
+                    $row['ended_at'],
+                    $minutes,
+                    json_encode(['provider' => 'Health Connect', 'source' => 'health_connect'], JSON_THROW_ON_ERROR),
+                    substr($dedupe, 0, 160),
+                    $sport,
+                    (int) $row['zone_offset_minutes'],
+                ]
+            );
+        }
+        $existing = $this->db->fetchAll(
+            'SELECT dedupe_key FROM health_workouts WHERE user_id = ? AND dedupe_key LIKE \'hc:health_connect:exercise:%\'',
+            [$userId]
+        );
+        foreach ($existing as $row) {
+            if (!isset($keep[(string) $row['dedupe_key']])) {
+                $this->db->execute(
+                    'DELETE FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+                    [$userId, $row['dedupe_key']]
+                );
+            }
+        }
+        unset($parsed);
+    }
+
+    /**
      * @param array<string, int> $counts
      */
-    private function remember(int $userId, array $counts): void
+    private function remember(int $userId, array $counts, ?string $warning = null): void
     {
         $existing = $this->db->fetchOne('SELECT counts FROM health_ingest WHERE user_id = ?', [$userId]);
         $prior = [];
@@ -697,17 +1206,17 @@ final class HealthIngest
         if ($existing === null) {
             $this->db->execute(
                 'INSERT INTO health_ingest (user_id, last_ok_at, last_error, last_at, counts)
-                 VALUES (?, (now() AT TIME ZONE \'UTC\'), NULL, (now() AT TIME ZONE \'UTC\'), ?::jsonb)',
-                [$userId, $json]
+                 VALUES (?, (now() AT TIME ZONE \'UTC\'), ?, (now() AT TIME ZONE \'UTC\'), ?::jsonb)',
+                [$userId, $warning, $json]
             );
             return;
         }
         $this->db->execute(
             'UPDATE health_ingest
-             SET last_ok_at = (now() AT TIME ZONE \'UTC\'), last_error = NULL,
+             SET last_ok_at = (now() AT TIME ZONE \'UTC\'), last_error = ?,
                  last_at = (now() AT TIME ZONE \'UTC\'), counts = ?::jsonb
              WHERE user_id = ?',
-            [$json, $userId]
+            [$warning, $json, $userId]
         );
     }
 

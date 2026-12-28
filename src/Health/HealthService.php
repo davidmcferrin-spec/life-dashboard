@@ -99,7 +99,7 @@ final class HealthService
      */
     public function metrics(int $userId, string $metric, string $from, string $to): array
     {
-        if ($metric !== '' && !in_array($metric, ['sleep', 'hrv', 'resting_hr', 'steps', 'body', 'meal'], true)) {
+        if ($metric !== '' && !in_array($metric, HealthKinds::METRICS, true)) {
             throw ValidationException::withFields(['metric' => 'Unknown metric.']);
         }
         [$from, $to] = $this->range($from, $to);
@@ -108,7 +108,7 @@ final class HealthService
              FROM health_points
              WHERE user_id = ? AND day >= ? AND day <= ? AND (? = \'\' OR metric = ?)
              ORDER BY day DESC, metric
-             LIMIT 200',
+             LIMIT 2000',
             [$userId, $from, $to, $metric, $metric]
         );
 
@@ -476,7 +476,7 @@ final class HealthService
         $row = $this->db->fetchOne(
             'SELECT day, sleep_minutes, hrv_ms, resting_hr, steps, readiness_score, readiness_confidence,
                     sleep_authority, hrv_authority, resting_authority, steps_authority,
-                    sleep_deep_min, sleep_light_min, sleep_rem_min, sleep_awake_min, weight_kg, weight_authority
+                    sleep_deep_min, sleep_light_min, sleep_rem_min, sleep_awake_min, weight_kg, weight_authority, extras
              FROM health_daily WHERE user_id = ? ORDER BY day DESC LIMIT 1',
             [$userId]
         );
@@ -492,7 +492,7 @@ final class HealthService
         $row = $this->db->fetchOne(
             'SELECT day, sleep_minutes, hrv_ms, resting_hr, steps, readiness_score, readiness_confidence,
                     sleep_authority, hrv_authority, resting_authority, steps_authority,
-                    sleep_deep_min, sleep_light_min, sleep_rem_min, sleep_awake_min, weight_kg, weight_authority
+                    sleep_deep_min, sleep_light_min, sleep_rem_min, sleep_awake_min, weight_kg, weight_authority, extras
              FROM health_daily WHERE user_id = ? AND day = ?',
             [$userId, $day]
         );
@@ -524,7 +524,27 @@ final class HealthService
             'sleep_awake_min'       => isset($row['sleep_awake_min']) && $row['sleep_awake_min'] !== null ? (float) $row['sleep_awake_min'] : null,
             'weight_kg'             => isset($row['weight_kg']) && $row['weight_kg'] !== null ? (float) $row['weight_kg'] : null,
             'weight_authority'      => isset($row['weight_authority']) && $row['weight_authority'] !== null ? (string) $row['weight_authority'] : null,
+            'extras'                => self::extras($row['extras'] ?? null),
         ];
+    }
+
+    /**
+     * @return array<string, float>
+     */
+    private static function extras(mixed $raw): array
+    {
+        $decoded = is_string($raw) ? json_decode($raw, true) : $raw;
+        if (!is_array($decoded)) {
+            return [];
+        }
+        $out = [];
+        foreach ($decoded as $key => $value) {
+            if (is_string($key) && is_numeric($value)) {
+                $out[$key] = (float) $value;
+            }
+        }
+
+        return $out;
     }
 
     /**

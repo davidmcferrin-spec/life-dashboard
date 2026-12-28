@@ -114,16 +114,38 @@
         }).join('') + '</div>';
     }
 
+    function bridgeError(summary) {
+        const ingest = summary && summary.ingest;
+        const last = ingest && ingest.last_error ? String(ingest.last_error) : '';
+        if (last) return last;
+        const reason = summary && summary.empty_reason ? String(summary.empty_reason) : '';
+        return /permission|denied|not granted/i.test(reason) ? reason : '';
+    }
+
+    function setupComplete(steps) {
+        return !!(steps && steps.length === 4 && steps.every(function (step) { return step.done === true; }));
+    }
+
+    function setupCardVisible(summary) {
+        const steps = summary && summary.checklist && summary.checklist.steps;
+        if (!steps || !steps.length) return false;
+        return !setupComplete(steps) || bridgeError(summary) !== '';
+    }
+
     function paintSetup(summary) {
         const card = document.getElementById('health-setup');
         const checklist = summary && summary.checklist;
         const steps = checklist && checklist.steps;
-        if (!card || !steps || !steps.length) {
-            if (card) card.hidden = true;
+        if (!card || !setupCardVisible(summary)) {
+            if (card) {
+                card.hidden = true;
+                card.innerHTML = '';
+            }
             return;
         }
         card.hidden = false;
-        const reason = summary.empty_reason ? '<p class="platform-meta">' + esc(summary.empty_reason) + '</p>' : '';
+        const alert = bridgeError(summary) || summary.empty_reason || '';
+        const reason = alert ? '<p class="platform-meta">' + esc(alert) + '</p>' : '';
         card.innerHTML = '<p class="platform-kicker">Bridge setup</p>' + reason + steps.map(function (step) {
             const mark = step.done ? 'done' : 'wait';
             const word = step.done ? 'Done' : 'Not yet';
@@ -131,6 +153,8 @@
                 + '<p class="platform-meta">' + esc(step.detail || '') + '</p>';
         }).join('');
     }
+
+    window.HealthPage = { setupCardVisible: setupCardVisible, bridgeError: bridgeError, paintMetrics: paintMetrics, paintMindfulness: paintMindfulness };
 
     function paintSummary(summary) {
         const empty = (summary && summary.empty) || {};
@@ -168,6 +192,101 @@
             : '<p class="platform-meta">' + esc(empty.activities || '') + '</p>';
         document.getElementById('health-strava').innerHTML = '<p class="platform-kicker">Strava this week</p>'
             + (counts ? '<p class="platform-meta">' + esc(counts) + '</p>' : '') + list;
+        paintMetrics(summary);
+        paintMindfulness(summary);
+    }
+
+    const metricLabels = {
+        body_fat: 'Body fat',
+        lean_mass: 'Lean mass',
+        bone_mass: 'Bone mass',
+        body_water: 'Body water',
+        bmr: 'BMR',
+        height: 'Height',
+        hrv: 'HRV',
+        oxygen_sat: 'Oxygen saturation',
+        resp_rate: 'Respiratory rate',
+        bp_sys: 'Blood pressure (sys)',
+        bp_dia: 'Blood pressure (dia)',
+        body_temp: 'Body temperature',
+        skin_temp: 'Skin temperature',
+        basal_temp: 'Basal body temperature',
+        vo2_max: 'VO2 max',
+        active_kcal: 'Active calories',
+        total_kcal: 'Total calories',
+        distance: 'Distance',
+        floors: 'Floors',
+        hydration: 'Hydration',
+        glucose: 'Glucose',
+        nutrition_kcal: 'Nutrition',
+        protein_g: 'Protein',
+        carb_g: 'Carbs',
+        fat_g: 'Fat',
+        fiber_g: 'Fiber',
+        sugar_g: 'Sugar',
+        sodium_g: 'Sodium',
+        elevation: 'Elevation',
+        speed: 'Speed',
+        power: 'Power',
+        cycle_rpm: 'Cycling cadence',
+        steps_cadence: 'Steps cadence',
+        wheelchair: 'Wheelchair pushes',
+        mindful_min: 'Mindful minutes',
+        exercise_min: 'Exercise minutes',
+    };
+    const metricUnits = { hrv: 'ms' };
+
+    function metricLabel(name) {
+        return metricLabels[name] || String(name || '').replace(/_/g, ' ');
+    }
+
+    function localStamp(value) {
+        if (!value) return '';
+        const text = String(value);
+        const iso = text.indexOf('T') >= 0 ? text : text.replace(' ', 'T') + 'Z';
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return text;
+        return date.toLocaleString();
+    }
+
+    function paintMetrics(summary) {
+        const card = document.getElementById('health-metrics');
+        if (!card) return;
+        const metrics = (summary && summary.metrics) || {};
+        const rows = [];
+        Object.keys(metrics).forEach(function (name) {
+            const seriesRows = metrics[name];
+            if (!seriesRows || !seriesRows.length) return;
+            const last = seriesRows[seriesRows.length - 1];
+            if (!last || last.value === null || last.value === undefined || last.value === '') return;
+            const unitName = last.unit || metricUnits[name] || '';
+            const unit = unitName ? ' ' + unitName : '';
+            rows.push(line(metricLabel(name), String(last.value) + unit));
+        });
+        if (!rows.length) {
+            card.hidden = true;
+            card.innerHTML = '';
+            return;
+        }
+        card.hidden = false;
+        card.innerHTML = '<p class="platform-kicker">Other metrics</p>' + rows.join('');
+    }
+
+    function paintMindfulness(summary) {
+        const card = document.getElementById('health-mindfulness');
+        if (!card) return;
+        const sessions = (summary && summary.mindfulness) || [];
+        if (!sessions.length) {
+            card.hidden = true;
+            card.innerHTML = '';
+            return;
+        }
+        card.hidden = false;
+        card.innerHTML = '<p class="platform-kicker">Mindfulness</p>' + sessions.slice(0, 8).map(function (row) {
+            const title = row.title || row.session_type || 'Session';
+            const minutes = row.duration_min === null || row.duration_min === undefined ? '' : Math.round(row.duration_min) + ' min';
+            return '<div class="platform-row"><span>' + esc(title) + '</span><span>' + esc([minutes, localStamp(row.started_at)].filter(Boolean).join(' · ')) + '</span></div>';
+        }).join('');
     }
 
     function load() {

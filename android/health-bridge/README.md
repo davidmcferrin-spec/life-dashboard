@@ -9,10 +9,12 @@ The dashboard address and the ingest token are typed into the app. Neither is in
 1. Install Health Connect from the Play Store when the phone is on Android 13 or older. Android 14 and newer include it.
 2. Download `health-bridge-apk` from the Health bridge workflow, or from the GitHub Release created by running that workflow by hand. The release tag is `health-bridge-<commit>`.
 3. Allow install from unknown sources and open the APK.
-4. Grant the Health Connect reads the app asks for: steps, sleep, heart rate, resting heart rate, and weight.
+4. Grant the Health Connect reads the app asks for. The app syncs every granted type and skips a type that is denied or missing on that phone.
 5. Enter the dashboard base URL (https only) and the bridge token from Settings → Health.
 
-Sync runs about once an hour. Sync now posts immediately. The first run reads 30 days. Later runs use the Health Connect change token and re-read the days that changed.
+Supported reads: steps, steps cadence, sleep, heart rate, resting heart rate, HRV, weight, body fat, lean mass, bone mass, body water, BMR, height, SpO2, respiratory rate, blood pressure, body temperature, skin temperature, basal body temperature, VO2 max, exercise, planned exercise, speed, power, cycling cadence, active and total calories, distance, floors, elevation, wheelchair pushes, hydration, nutrition, blood glucose, and mindfulness. Cycle records are not requested.
+
+Sync runs about once an hour. Sync now posts immediately. The first run reads 30 days. Later runs use the Health Connect change token and re-read the days that changed. Large batches are posted in chunks of at most 400 records. A replace window for a kind is sent only with the first chunk of that kind.
 
 ## Cloudflare Access
 
