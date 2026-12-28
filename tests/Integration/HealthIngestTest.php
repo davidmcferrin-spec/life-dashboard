@@ -135,4 +135,84 @@ final class HealthIngestTest extends PgsqlTestCase
         );
         self::assertSame(1, $left);
     }
+
+    public function testOpenWearablesWorkoutsSurviveAnExerciseReplace(): void
+    {
+        $clock = new Clock('America/Chicago', new \DateTimeImmutable('2026-12-08 18:00:00', new \DateTimeZone('UTC')));
+        $ingest = new HealthIngest($this->db, $clock);
+        $this->db->execute(
+            'INSERT INTO health_workouts (user_id, title, started_at, ended_at, minutes, authority, provenance, dedupe_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?)',
+            [
+                $this->user,
+                'Wearable ride',
+                '2026-12-08 15:00:00',
+                '2026-12-08 16:00:00',
+                60,
+                'health_connect',
+                json_encode(['provider' => 'Open Wearables'], JSON_THROW_ON_ERROR),
+                'ow:workout:abc',
+            ]
+        );
+        $ingest->ingest($this->user, [
+            'source' => 'health_connect',
+            'replace' => [
+                ['kind' => 'exercise', 'start' => '2026-12-08T00:00:00-06:00', 'end' => '2026-12-09T00:00:00-06:00'],
+            ],
+            'records' => [
+                ['type' => 'exercise', 'id' => 'ex-keep', 'start' => '2026-12-08T17:00:00-06:00', 'end' => '2026-12-08T17:30:00-06:00', 'exercise_type' => 'walking', 'title' => 'Walk'],
+            ],
+        ]);
+        $keys = $this->db->fetchAll('SELECT dedupe_key FROM health_workouts WHERE user_id = ? ORDER BY dedupe_key', [$this->user]);
+        self::assertSame(['hc:health_connect:exercise:ex-keep', 'ow:workout:abc'], array_column($keys, 'dedupe_key'));
+        $ingest->ingest($this->user, [
+            'source' => 'health_connect',
+            'records' => [
+                ['type' => 'blood_glucose', 'id' => 'gl-keep', 'start' => '2026-12-08T18:00:00-06:00', 'mg_dl' => 99],
+            ],
+        ]);
+        $again = $this->db->fetchAll('SELECT dedupe_key FROM health_workouts WHERE user_id = ? ORDER BY dedupe_key', [$this->user]);
+        self::assertSame(['hc:health_connect:exercise:ex-keep', 'ow:workout:abc'], array_column($again, 'dedupe_key'));
+    }
+
+    public function testRejectedExtrasAndBridgeWarningsAreRecorded(): void
+    {
+        $clock = new Clock('America/Chicago', new \DateTimeImmutable('2026-12-08 18:00:00', new \DateTimeZone('UTC')));
+        $ingest = new HealthIngest($this->db, $clock);
+        $result = $ingest->ingest($this->user, [
+            'source' => 'health_connect',
+            'records' => [
+                ['type' => 'oxygen_saturation', 'id' => 'o2-bad', 'start' => '2026-12-08T07:00:00-06:00', 'percent' => 20],
+                ['type' => 'oxygen_saturation', 'id' => 'o2-ok', 'start' => '2026-12-08T08:00:00-06:00', 'percent' => 97],
+            ],
+        ]);
+        self::assertSame(1, $result['rejected']);
+        self::assertSame(1, $result['counts']['oxygen_sat']);
+        $ingest->ingest($this->user, [
+            'source' => 'health_connect',
+            'records' => [],
+            'skipped_types' => ['sleep', 'weight'],
+            'bridge_warning' => 'Health Connect skipped some types.',
+        ]);
+        $status = $ingest->status($this->user);
+        self::assertNotNull($status['last_error']);
+        self::assertStringContainsString('sleep', (string) $status['last_error']);
+        try {
+            $ingest->ingest($this->user, [
+                'source' => 'health_connect',
+                'records' => [[
+                    'type' => 'heart_rate',
+                    'start' => '2026-12-08T12:00:00-06:00',
+                    'mean' => 10,
+                    'min' => 10,
+                    'max' => 10,
+                ]],
+            ]);
+            self::fail('Expected a core range error.');
+        } catch (\Dashboard\Support\ValidationException $e) {
+            $ingest->rememberError($this->user, $e->getMessage());
+        }
+        $failed = $ingest->status($this->user);
+        self::assertStringContainsString('out of range', (string) $failed['last_error']);
+    }
 }

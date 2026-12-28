@@ -20,7 +20,7 @@ class MainActivity : AppCompatActivity() {
     private val permissionRequest = registerForActivityResult(
         PermissionController.createRequestPermissionResultContract()
     ) { granted ->
-        val wanted = BridgeSync.permissions()
+        val wanted = BridgeSync.permissions(this)
         val grantedCount = wanted.count { granted.contains(it) }
         show("Health Connect permissions granted: $grantedCount/${wanted.size}.")
     }
@@ -57,7 +57,7 @@ class MainActivity : AppCompatActivity() {
             show("Saved.\n" + store.statusText())
         }
         findViewById<Button>(R.id.permissions).setOnClickListener {
-            permissionRequest.launch(BridgeSync.permissions())
+            permissionRequest.launch(BridgeSync.permissions(this))
         }
         findViewById<Button>(R.id.sync).setOnClickListener { button ->
             button.isEnabled = false

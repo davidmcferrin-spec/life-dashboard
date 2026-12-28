@@ -21,6 +21,8 @@ $pageTitle = 'Health';
         <section class="platform-card" id="health-hr"></section>
         <section class="platform-card" id="health-weight"></section>
     </div>
+    <section class="platform-card" id="health-metrics" hidden></section>
+    <section class="platform-card" id="health-mindfulness" hidden></section>
     <section class="platform-card" id="health-strava"></section>
     <div class="platform-grid">
         <section class="platform-card" id="health-hero"></section>

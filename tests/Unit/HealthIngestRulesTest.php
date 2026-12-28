@@ -374,6 +374,8 @@ final class HealthIngestRulesTest extends TestCase
         self::assertEqualsWithDelta(99.1, $byKind['glucose']['value'], 0.05);
         self::assertSame(118.0, $byKind['blood_pressure']['value']);
         self::assertSame(76.0, $byKind['blood_pressure']['value_min']);
+        self::assertSame(-0.2, $byKind['skin_temp']['value']);
+        self::assertSame(-0.2, $byKind['skin_temp']['detail']['delta_c']);
         self::assertSame(33.4, $byKind['skin_temp']['detail']['baseline_c']);
         self::assertSame('running', $byKind['exercise']['detail']['exercise_type']);
         self::assertSame(40.0, $byKind['exercise']['detail']['duration_min']);
@@ -395,27 +397,53 @@ final class HealthIngestRulesTest extends TestCase
 
     public function testNewRecordRangesAreRejected(): void
     {
-        try {
-            HealthIngest::parse(['records' => [[
-                'type' => 'oxygen_saturation',
-                'start' => '2026-12-08T07:00:00Z',
-                'percent' => 20,
-            ]]]);
-            self::fail('Expected a range error.');
-        } catch (ValidationException $e) {
-            self::assertStringContainsString('out of range', $e->getMessage());
-        }
-        try {
-            HealthIngest::parse(['records' => [[
-                'type' => 'blood_pressure',
-                'start' => '2026-12-08T07:00:00Z',
-                'systolic' => 110,
-                'diastolic' => 120,
-            ]]]);
-            self::fail('Expected a blood pressure order error.');
-        } catch (ValidationException $e) {
-            self::assertStringContainsString('diastolic', $e->getMessage());
-        }
+        $oxygen = HealthIngest::parseBatch(['records' => [[
+            'type' => 'oxygen_saturation',
+            'start' => '2026-12-08T07:00:00Z',
+            'percent' => 20,
+        ]]]);
+        self::assertSame([], $oxygen['records']);
+        self::assertSame(1, $oxygen['rejected']);
+        $pressure = HealthIngest::parseBatch(['records' => [[
+            'type' => 'blood_pressure',
+            'start' => '2026-12-08T07:00:00Z',
+            'systolic' => 110,
+            'diastolic' => 120,
+        ]]]);
+        self::assertSame([], $pressure['records']);
+        self::assertSame(1, $pressure['rejected']);
+    }
+
+    public function testMicronutrientsKeepMicrogramPrecision(): void
+    {
+        $rows = HealthIngest::parse(['records' => [[
+            'type' => 'nutrition',
+            'id' => 'nu-micro',
+            'start' => '2026-12-08T12:00:00Z',
+            'end' => '2026-12-08T12:20:00Z',
+            'kcal' => 10,
+            'vitamin_d_g' => 0.0000004,
+            'vitamin_b12_g' => 0.0000024,
+        ]]]);
+        self::assertSame(0.0000004, $rows[0]['detail']['vitamin_d_g']);
+        self::assertSame(0.0000024, $rows[0]['detail']['vitamin_b12_g']);
+    }
+
+    public function testUserStringsStayValidUtf8WhenClipped(): void
+    {
+        $title = str_repeat('é', 90);
+        $rows = HealthIngest::parse(['records' => [[
+            'type' => 'exercise',
+            'id' => 'ex-utf',
+            'start' => '2026-12-08T17:00:00Z',
+            'end' => '2026-12-08T17:40:00Z',
+            'exercise_type' => 'running',
+            'title' => $title,
+            'notes' => str_repeat('ñ', 210),
+        ]]]);
+        self::assertSame(80, mb_strlen($rows[0]['detail']['title'], 'UTF-8'));
+        self::assertSame(200, mb_strlen($rows[0]['detail']['notes'], 'UTF-8'));
+        self::assertNotFalse(json_encode($rows[0]['detail']));
     }
 
     public function testHealthReadStaysOnExistingTokensAndIngestDoesNot(): void

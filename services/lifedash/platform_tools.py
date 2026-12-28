@@ -536,7 +536,8 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
             "steps_cadence", "wheelchair", "mindful_min", "exercise_min",
         )
         if metric not in allowed:
-            raise ValueError("metric must be a stored health metric.")
+            names = ", ".join(name for name in allowed if name)
+            raise ValueError("metric must be a stored health metric: " + names + ".")
         query = {}
         if metric:
             query["metric"] = metric

@@ -154,7 +154,7 @@
         }).join('');
     }
 
-    window.HealthPage = { setupCardVisible: setupCardVisible, bridgeError: bridgeError };
+    window.HealthPage = { setupCardVisible: setupCardVisible, bridgeError: bridgeError, paintMetrics: paintMetrics, paintMindfulness: paintMindfulness };
 
     function paintSummary(summary) {
         const empty = (summary && summary.empty) || {};
@@ -192,6 +192,51 @@
             : '<p class="platform-meta">' + esc(empty.activities || '') + '</p>';
         document.getElementById('health-strava').innerHTML = '<p class="platform-kicker">Strava this week</p>'
             + (counts ? '<p class="platform-meta">' + esc(counts) + '</p>' : '') + list;
+        paintMetrics(summary);
+        paintMindfulness(summary);
+    }
+
+    function metricLabel(name) {
+        return String(name || '').replace(/_/g, ' ');
+    }
+
+    function paintMetrics(summary) {
+        const card = document.getElementById('health-metrics');
+        if (!card) return;
+        const metrics = (summary && summary.metrics) || {};
+        const rows = [];
+        Object.keys(metrics).forEach(function (name) {
+            const seriesRows = metrics[name];
+            if (!seriesRows || !seriesRows.length) return;
+            const last = seriesRows[seriesRows.length - 1];
+            if (!last || last.value === null || last.value === undefined || last.value === '') return;
+            const unit = last.unit ? ' ' + last.unit : '';
+            rows.push(line(metricLabel(name), String(last.value) + unit));
+        });
+        if (!rows.length) {
+            card.hidden = true;
+            card.innerHTML = '';
+            return;
+        }
+        card.hidden = false;
+        card.innerHTML = '<p class="platform-kicker">Other metrics</p>' + rows.join('');
+    }
+
+    function paintMindfulness(summary) {
+        const card = document.getElementById('health-mindfulness');
+        if (!card) return;
+        const sessions = (summary && summary.mindfulness) || [];
+        if (!sessions.length) {
+            card.hidden = true;
+            card.innerHTML = '';
+            return;
+        }
+        card.hidden = false;
+        card.innerHTML = '<p class="platform-kicker">Mindfulness</p>' + sessions.slice(0, 8).map(function (row) {
+            const title = row.title || row.session_type || 'Session';
+            const minutes = row.duration_min === null || row.duration_min === undefined ? '' : Math.round(row.duration_min) + ' min';
+            return '<div class="platform-row"><span>' + esc(title) + '</span><span>' + esc([minutes, row.started_at].filter(Boolean).join(' · ')) + '</span></div>';
+        }).join('');
     }
 
     function load() {

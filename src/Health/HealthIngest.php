@@ -34,14 +34,22 @@ final class HealthIngest
         if ($length > self::MAX_BYTES) {
             throw ValidationException::withFields(['body' => 'The batch is larger than 1 MB.']);
         }
-        $parsed = self::parse($body);
+        $batch = self::parseBatch($body);
+        $parsed = $batch['records'];
+        $rejected = $batch['rejected'];
         $windows = self::windows($body);
         $counts = ['deleted' => 0];
         foreach (HealthKinds::KINDS as $kind) {
             $counts[$kind] = 0;
         }
         $days = [];
-        $this->db->transaction(function () use ($userId, $parsed, $windows, &$counts, &$days): void {
+        $warning = self::bridgeWarning($body);
+        if ($parsed === [] && $windows === [] && $warning !== null) {
+            $this->rememberError($userId, $warning);
+
+            return ['ok' => true, 'counts' => $counts, 'rejected' => $rejected];
+        }
+        $this->db->transaction(function () use ($userId, $parsed, $windows, $warning, &$counts, &$days): void {
             foreach ($windows as $window) {
                 $rows = $this->db->fetchAll(
                     'SELECT started_at, ended_at, zone_offset_minutes, kind FROM health_samples
@@ -116,10 +124,33 @@ final class HealthIngest
             }
             $this->rollDays($userId, array_keys($days));
             $this->syncSessions($userId, $windows, $parsed);
-            $this->remember($userId, $counts);
+            $this->remember($userId, $counts, $warning);
         });
 
-        return ['ok' => true, 'counts' => $counts, 'rejected' => 0];
+        return ['ok' => true, 'counts' => $counts, 'rejected' => $rejected];
+    }
+
+    public function rememberError(int $userId, string $error): void
+    {
+        $text = mb_substr(trim($error), 0, 500, 'UTF-8');
+        if ($text === '') {
+            $text = 'Health ingest failed.';
+        }
+        $existing = $this->db->fetchOne('SELECT user_id FROM health_ingest WHERE user_id = ?', [$userId]);
+        if ($existing === null) {
+            $this->db->execute(
+                'INSERT INTO health_ingest (user_id, last_ok_at, last_error, last_at, counts)
+                 VALUES (?, NULL, ?, (now() AT TIME ZONE \'UTC\'), \'{}\'::jsonb)',
+                [$userId, $text]
+            );
+            return;
+        }
+        $this->db->execute(
+            'UPDATE health_ingest
+             SET last_error = ?, last_at = (now() AT TIME ZONE \'UTC\')
+             WHERE user_id = ?',
+            [$text, $userId]
+        );
     }
 
     /**
@@ -157,6 +188,15 @@ final class HealthIngest
      */
     public static function parse(array $body): array
     {
+        return self::parseBatch($body)['records'];
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @return array{records: list<array<string, mixed>>, rejected: int}
+     */
+    public static function parseBatch(array $body): array
+    {
         $source = strtolower(trim((string) ($body['source'] ?? 'health_connect')));
         $source = preg_replace('/[^a-z0-9_]/', '', $source) ?? '';
         if ($source === '' || strlen($source) > 32) {
@@ -164,30 +204,72 @@ final class HealthIngest
         }
         $records = $body['records'] ?? null;
         $hasReplace = is_array($body['replace'] ?? null) && $body['replace'] !== [];
-        if (!is_array($records) || ($records === [] && !$hasReplace)) {
+        $hasWarning = self::bridgeWarning($body) !== null;
+        if ($records === null && ($hasReplace || $hasWarning)) {
+            $records = [];
+        }
+        if (!is_array($records) || ($records === [] && !$hasReplace && !$hasWarning)) {
             throw ValidationException::withFields(['records' => 'Provide at least one record.']);
         }
         if ($records === []) {
-            return [];
+            return ['records' => [], 'rejected' => 0];
         }
         if (count($records) > self::MAX_RECORDS) {
             throw ValidationException::withFields(['records' => 'Send at most ' . self::MAX_RECORDS . ' records.']);
         }
         $defaultOffset = self::offset($body['zone_offset_minutes'] ?? 0, 'zone_offset_minutes');
         $out = [];
+        $rejected = 0;
         foreach ($records as $index => $record) {
             if (!is_array($record)) {
                 throw ValidationException::withFields(['records' => 'Record ' . $index . ' must be an object.']);
             }
-            foreach (self::expand($record, $source, $defaultOffset, (int) $index) as $item) {
-                $out[] = $item;
+            $type = strtolower(str_replace([' ', '-'], '_', trim((string) ($record['type'] ?? ''))));
+            try {
+                foreach (self::expand($record, $source, $defaultOffset, (int) $index) as $item) {
+                    $out[] = $item;
+                }
+            } catch (ValidationException $e) {
+                if (self::coreType($type)) {
+                    throw $e;
+                }
+                $rejected++;
+                continue;
             }
             if (count($out) > self::MAX_RECORDS) {
                 throw ValidationException::withFields(['records' => 'Send at most ' . self::MAX_RECORDS . ' records.']);
             }
         }
 
-        return $out;
+        return ['records' => $out, 'rejected' => $rejected];
+    }
+
+    private static function coreType(string $type): bool
+    {
+        return in_array($type, ['steps', 'sleep', 'heart_rate', 'resting_heart_rate', 'resting_hr', 'weight'], true);
+    }
+
+    /** @param array<string, mixed> $body */
+    private static function bridgeWarning(array $body): ?string
+    {
+        $warning = trim((string) ($body['bridge_warning'] ?? ''));
+        $skipped = $body['skipped_types'] ?? null;
+        $names = [];
+        if (is_array($skipped)) {
+            foreach ($skipped as $name) {
+                if (is_string($name) && $name !== '') {
+                    $names[] = mb_substr($name, 0, 40, 'UTF-8');
+                }
+            }
+        }
+        if ($names !== []) {
+            $warning = trim($warning . ' Skipped: ' . implode(', ', $names) . '.');
+        }
+        if ($warning === '') {
+            return null;
+        }
+
+        return mb_substr($warning, 0, 500, 'UTF-8');
     }
 
     /**
@@ -476,7 +558,7 @@ final class HealthIngest
         }
         foreach (['meal_type', 'relation', 'specimen', 'method', 'location'] as $key) {
             if (isset($record[$key]) && is_string($record[$key]) && $record[$key] !== '') {
-                $detail[$key] = substr($record[$key], 0, 40);
+                $detail[$key] = mb_substr($record[$key], 0, 40, 'UTF-8');
             }
         }
 
@@ -518,19 +600,15 @@ final class HealthIngest
     ): array {
         $baseline = $record['baseline_c'] ?? $record['baseline'] ?? null;
         $delta = $record['delta_c'] ?? $record['delta'] ?? $record['value'] ?? null;
-        $detail = [];
+        if (!is_numeric($delta)) {
+            throw ValidationException::withFields(['records' => 'Record ' . $index . ' needs a skin temperature delta.']);
+        }
+        $detail = ['delta_c' => self::number($delta, -30, 30, $index, 'skin temperature delta')];
         if (is_numeric($baseline)) {
             $detail['baseline_c'] = self::number($baseline, 0, 100, $index, 'skin temperature baseline');
         }
-        if (is_numeric($delta)) {
-            $detail['delta_c'] = self::number($delta, -30, 30, $index, 'skin temperature delta');
-        }
-        if ($detail === []) {
-            throw ValidationException::withFields(['records' => 'Record ' . $index . ' needs a skin temperature.']);
-        }
-        $value = $detail['baseline_c'] ?? $detail['delta_c'];
 
-        return self::row($source, 'skin_temp', $externalId, $when, $endAt, $offset, $value, null, null, $detail, 'upsert');
+        return self::row($source, 'skin_temp', $externalId, $when, $endAt, $offset, $detail['delta_c'], null, null, $detail, 'upsert');
     }
 
     /**
@@ -563,12 +641,12 @@ final class HealthIngest
             $title = str_replace('_', ' ', $typeName);
         }
         $detail = [
-            $typeKey => substr($typeName, 0, 40),
-            'title' => substr($title, 0, 80),
+            $typeKey => mb_substr($typeName, 0, 40, 'UTF-8'),
+            'title' => mb_substr($title, 0, 80, 'UTF-8'),
             'duration_min' => round($minutes, 2),
         ];
         if (isset($record['notes']) && is_string($record['notes']) && $record['notes'] !== '') {
-            $detail['notes'] = substr($record['notes'], 0, 200);
+            $detail['notes'] = mb_substr($record['notes'], 0, 200, 'UTF-8');
         }
 
         return self::row($source, $kind, $externalId, $when, $endAt, $offset, round($minutes, 2), null, null, $detail, 'upsert');
@@ -591,8 +669,8 @@ final class HealthIngest
         $kcal = $record['kcal'] ?? $record['energy'] ?? $record['calories'] ?? null;
         $value = $kcal === null || $kcal === '' ? 0.0 : self::number($kcal, 0, 100000, $index, 'nutrition energy');
         $detail = [
-            'name' => substr(trim((string) ($record['name'] ?? '')), 0, 80),
-            'meal_type' => substr(strtolower(trim((string) ($record['meal_type'] ?? 'unknown'))), 0, 20),
+            'name' => mb_substr(trim((string) ($record['name'] ?? '')), 0, 80, 'UTF-8'),
+            'meal_type' => mb_substr(strtolower(trim((string) ($record['meal_type'] ?? 'unknown'))), 0, 20, 'UTF-8'),
         ];
         if (isset($record['energy_from_fat_kcal']) && $record['energy_from_fat_kcal'] !== '') {
             $detail['energy_from_fat_kcal'] = round(self::number($record['energy_from_fat_kcal'], 0, 100000, $index, 'energy from fat'), 3);
@@ -602,7 +680,7 @@ final class HealthIngest
             if ($raw === null || $raw === '') {
                 continue;
             }
-            $detail[$store] = round(self::number($raw, 0, 100000, $index, $store), 3);
+            $detail[$store] = round(self::number($raw, 0, 100000, $index, $store), 9);
         }
 
         return self::row($source, 'nutrition', $externalId, $when, $endAt, $offset, round($value, 3), null, null, $detail, 'upsert');
@@ -1023,13 +1101,31 @@ final class HealthIngest
      */
     private function syncSessions(int $userId, array $windows, array $parsed): void
     {
+        $exerciseTouched = false;
+        foreach ($windows as $window) {
+            if ($window['kind'] === 'exercise') {
+                $exerciseTouched = true;
+                break;
+            }
+        }
+        if (!$exerciseTouched) {
+            foreach ($parsed as $record) {
+                if (($record['kind'] ?? '') === 'exercise') {
+                    $exerciseTouched = true;
+                    break;
+                }
+            }
+        }
+        if (!$exerciseTouched) {
+            return;
+        }
         foreach ($windows as $window) {
             if ($window['kind'] !== 'exercise') {
                 continue;
             }
             $this->db->execute(
                 'DELETE FROM health_workouts
-                 WHERE user_id = ? AND authority = \'health_connect\'
+                 WHERE user_id = ? AND dedupe_key LIKE \'hc:health_connect:exercise:%\'
                    AND started_at >= ? AND started_at < ?',
                 [$userId, $window['start'], $window['end']]
             );
@@ -1045,8 +1141,8 @@ final class HealthIngest
         foreach ($rows as $row) {
             $detail = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
             $detail = is_array($detail) ? $detail : [];
-            $title = substr((string) ($detail['title'] ?? 'Exercise'), 0, 80);
-            $sport = isset($detail['exercise_type']) ? substr((string) $detail['exercise_type'], 0, 32) : null;
+            $title = mb_substr((string) ($detail['title'] ?? 'Exercise'), 0, 80, 'UTF-8');
+            $sport = isset($detail['exercise_type']) ? mb_substr((string) $detail['exercise_type'], 0, 32, 'UTF-8') : null;
             $minutes = $row['value'] !== null ? (float) $row['value'] : ($detail['duration_min'] ?? null);
             $dedupe = 'hc:health_connect:exercise:' . ($row['external_id'] ?: $row['dedupe_key']);
             $keep[$dedupe] = true;
@@ -1072,7 +1168,7 @@ final class HealthIngest
             );
         }
         $existing = $this->db->fetchAll(
-            'SELECT dedupe_key FROM health_workouts WHERE user_id = ? AND authority = \'health_connect\'',
+            'SELECT dedupe_key FROM health_workouts WHERE user_id = ? AND dedupe_key LIKE \'hc:health_connect:exercise:%\'',
             [$userId]
         );
         foreach ($existing as $row) {
@@ -1089,7 +1185,7 @@ final class HealthIngest
     /**
      * @param array<string, int> $counts
      */
-    private function remember(int $userId, array $counts): void
+    private function remember(int $userId, array $counts, ?string $warning = null): void
     {
         $existing = $this->db->fetchOne('SELECT counts FROM health_ingest WHERE user_id = ?', [$userId]);
         $prior = [];
@@ -1110,17 +1206,17 @@ final class HealthIngest
         if ($existing === null) {
             $this->db->execute(
                 'INSERT INTO health_ingest (user_id, last_ok_at, last_error, last_at, counts)
-                 VALUES (?, (now() AT TIME ZONE \'UTC\'), NULL, (now() AT TIME ZONE \'UTC\'), ?::jsonb)',
-                [$userId, $json]
+                 VALUES (?, (now() AT TIME ZONE \'UTC\'), ?, (now() AT TIME ZONE \'UTC\'), ?::jsonb)',
+                [$userId, $warning, $json]
             );
             return;
         }
         $this->db->execute(
             'UPDATE health_ingest
-             SET last_ok_at = (now() AT TIME ZONE \'UTC\'), last_error = NULL,
+             SET last_ok_at = (now() AT TIME ZONE \'UTC\'), last_error = ?,
                  last_at = (now() AT TIME ZONE \'UTC\'), counts = ?::jsonb
              WHERE user_id = ?',
-            [$json, $userId]
+            [$warning, $json, $userId]
         );
     }
 

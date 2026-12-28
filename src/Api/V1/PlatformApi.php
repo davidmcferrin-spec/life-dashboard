@@ -104,12 +104,21 @@ final class PlatformApi
         }));
         $r->get('/api/v1/health/ingest', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock))->status($u)));
         $r->post('/api/v1/health/ingest', fn () => $this->run(function (int $u): array {
-            $length = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
-            if ($length > \Dashboard\Health\HealthIngest::MAX_BYTES) {
-                throw \Dashboard\Support\ValidationException::withFields(['body' => 'The batch is larger than 1 MB.']);
-            }
+            $ingest = new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock);
+            try {
+                $length = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
+                if ($length > \Dashboard\Health\HealthIngest::MAX_BYTES) {
+                    throw \Dashboard\Support\ValidationException::withFields(['body' => 'The batch is larger than 1 MB.']);
+                }
 
-            return (new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock))->ingest($u, $this->runner->body());
+                return $ingest->ingest($u, $this->runner->body());
+            } catch (\Dashboard\Support\ValidationException $e) {
+                $ingest->rememberError($u, $e->getMessage());
+                throw $e;
+            } catch (\Throwable $e) {
+                $ingest->rememberError($u, 'Health ingest failed.');
+                throw $e;
+            }
         }, 200, true));
         $r->get('/api/v1/strava/status', fn () => $this->run(fn () => (new \Dashboard\Health\StravaSettings($this->svc->db))->view()));
         $r->get('/api/v1/strava/activities', fn () => $this->run(function (int $u): array {

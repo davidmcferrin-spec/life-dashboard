@@ -36,6 +36,7 @@ function boot(summary) {
         'health-app', 'health-error', 'health-hero', 'health-source', 'health-workouts',
         'health-meals', 'health-bp', 'health-meds', 'health-appts', 'health-setup',
         'health-steps', 'health-sleep', 'health-hr', 'health-weight', 'health-strava',
+        'health-metrics', 'health-mindfulness',
         'health-range', 'health-sync', 'health-workout-form', 'health-meal-form',
         'health-bp-form', 'health-med-form', 'health-appt-form', 'health-body-form',
     ];
@@ -107,4 +108,31 @@ test('bridge setup card stays when a bridge error is active', async () => {
     assert.equal(page.setupCardVisible(summary), true);
     assert.equal(nodes['health-setup'].hidden, false);
     assert.match(nodes['health-setup'].innerHTML, /permission denied/);
+});
+
+test('health page paints metrics that have values and recent mindfulness', async () => {
+    const summary = {
+        checklist: { ready: true, steps: steps([true, true, true, true]) },
+        ingest: { last_error: null },
+        empty_reason: null,
+        empty: {},
+        metrics: {
+            glucose: [{ day: '2026-12-08', value: 101, unit: 'mg/dL' }],
+            hrv: [],
+            body_fat: [{ day: '2026-12-08', value: 18.2, unit: '%' }],
+        },
+        mindfulness: [
+            { title: 'Sit', session_type: 'meditation', duration_min: 12, started_at: '2026-12-08 21:00:00' },
+        ],
+    };
+    const { nodes } = boot(summary);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(nodes['health-metrics'].hidden, false);
+    assert.match(nodes['health-metrics'].innerHTML, /glucose/);
+    assert.match(nodes['health-metrics'].innerHTML, /101/);
+    assert.match(nodes['health-metrics'].innerHTML, /body fat/);
+    assert.doesNotMatch(nodes['health-metrics'].innerHTML, /hrv/);
+    assert.equal(nodes['health-mindfulness'].hidden, false);
+    assert.match(nodes['health-mindfulness'].innerHTML, /Sit/);
+    assert.match(nodes['health-mindfulness'].innerHTML, /12 min/);
 });

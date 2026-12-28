@@ -29,9 +29,6 @@ final class HealthKinds
         'steps_cadence', 'wheelchair', 'mindful_min', 'exercise_min',
     ];
 
-    /** Daily series kept on the existing health_daily columns. */
-    public const CORE_POINTS = ['steps', 'sleep', 'resting_hr', 'body', 'hrv'];
-
     /**
      * Extra ingest types. roll is latest, sum, or session.
      *
