@@ -23,6 +23,14 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_TOKEN, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_TOKEN, value.trim()).apply()
 
+    var accessClientId: String
+        get() = prefs.getString(KEY_ACCESS_ID, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_ACCESS_ID, value.trim()).apply()
+
+    var accessClientSecret: String
+        get() = prefs.getString(KEY_ACCESS_SECRET, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_ACCESS_SECRET, value.trim()).apply()
+
     var intervalMinutes: Int
         get() = prefs.getInt(KEY_INTERVAL, 60)
         set(value) = prefs.edit().putInt(KEY_INTERVAL, value.coerceIn(15, 720)).apply()
@@ -69,6 +77,8 @@ class SettingsStore(context: Context) {
 
         private const val KEY_URL = "base_url"
         private const val KEY_TOKEN = "token"
+        private const val KEY_ACCESS_ID = "access_client_id"
+        private const val KEY_ACCESS_SECRET = "access_client_secret"
         private const val KEY_INTERVAL = "interval_minutes"
         private const val KEY_CHANGES = "changes_token"
         private const val KEY_RESULT = "last_result"

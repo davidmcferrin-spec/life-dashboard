@@ -16,9 +16,15 @@ import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
 import androidx.health.connect.client.request.ChangesTokenRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URL
 import java.time.Duration
 import java.time.Instant
@@ -257,7 +263,7 @@ class BridgeSync(private val context: Context) {
         return out
     }
 
-    private fun postAll(base: String, token: String, records: JSONArray, windows: JSONArray): String {
+    private suspend fun postAll(base: String, token: String, records: JSONArray, windows: JSONArray): String {
         if (records.length() == 0) {
             if (windows.length() == 0) return "0 records"
             val body = JSONObject().put("source", "health_connect").put("records", JSONArray()).put("replace", windows)
@@ -275,7 +281,7 @@ class BridgeSync(private val context: Context) {
             if (first) body.put("replace", windows)
             first = false
             val text = post(base.trimEnd('/') + "/api/v1/health/ingest", token, body.toString())
-            val parsed = JSONObject(text)
+            val parsed = parseJsonObject(text)
             val counts = parsed.optJSONObject("counts")
             if (counts != null) {
                 counts.keys().forEach { key ->
@@ -287,27 +293,74 @@ class BridgeSync(private val context: Context) {
         return totals.toString()
     }
 
-    private fun post(url: String, token: String, body: String): String {
+    private suspend fun post(url: String, token: String, body: String): String = withContext(Dispatchers.IO) {
         val connection = (URL(url).openConnection() as HttpURLConnection)
         try {
             connection.requestMethod = "POST"
             connection.connectTimeout = 20000
             connection.readTimeout = 30000
             connection.doOutput = true
+            connection.instanceFollowRedirects = false
             connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.setRequestProperty("Accept", "application/json")
+            val accessId = store.accessClientId
+            val accessSecret = store.accessClientSecret
+            if (accessId.isNotBlank() && accessSecret.isNotBlank()) {
+                connection.setRequestProperty("CF-Access-Client-Id", accessId)
+                connection.setRequestProperty("CF-Access-Client-Secret", accessSecret)
+            }
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code in 300..399) {
+                throw IllegalStateException(redirectMessage(code, url, connection.getHeaderField("Location")))
+            }
             if (code !in 200..299) {
                 throw IllegalStateException("Dashboard returned $code")
             }
-            return text
+            parseJsonObject(text)
+            text
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun parseJsonObject(text: String): JSONObject {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed[0] != '{') {
+            throw IllegalStateException("Dashboard returned a non-JSON response")
+        }
+        return try {
+            JSONObject(trimmed)
+        } catch (_: JSONException) {
+            throw IllegalStateException("Dashboard returned a non-JSON response")
+        }
+    }
+
+    private fun redirectMessage(code: Int, requestUrl: String, location: String?): String {
+        val host = redirectHost(requestUrl, location)
+        if (host.contains("cloudflareaccess.com", ignoreCase = true)) {
+            return "Dashboard returned $code redirecting to $host. Cloudflare Access intercepted the request. Add a Bypass policy for /api/v1/health/ingest, or configure Cloudflare Access service token headers."
+        }
+        return "Dashboard returned $code redirecting to $host"
+    }
+
+    private fun redirectHost(requestUrl: String, location: String?): String {
+        if (location.isNullOrBlank()) return "unknown"
+        val resolvedHost = try {
+            URL(URL(requestUrl), location).host
+        } catch (_: MalformedURLException) {
+            null
+        }
+        if (!resolvedHost.isNullOrBlank()) return resolvedHost
+        val rawHost = try {
+            URI(location).host
+        } catch (_: URISyntaxException) {
+            null
+        }
+        return rawHost?.takeIf { it.isNotBlank() } ?: location
     }
 
     private fun window(kind: String, start: Instant, end: Instant): JSONObject {
