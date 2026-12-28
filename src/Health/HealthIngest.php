@@ -739,22 +739,34 @@ final class HealthIngest
         if ($text === '' || strlen($text) > 40) {
             return null;
         }
-        if (preg_match('/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(Z|[+-]\d{2}:\d{2})?$/', $text, $m) !== 1) {
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d{1,9})?([Zz]|[+-]\d{2}:\d{2})?$/', $text, $m) !== 1) {
             return null;
         }
         $offset = $fallbackOffset;
-        if (($m[3] ?? '') !== '' && $m[3] !== 'Z') {
-            $sign = $m[3][0] === '-' ? -1 : 1;
-            $hours = (int) substr($m[3], 1, 2);
-            $mins = (int) substr($m[3], 4, 2);
+        $suffix = $m[3] ?? '';
+        $zone = self::zone($offset);
+        if ($suffix === 'Z' || $suffix === 'z') {
+            $zone = new \DateTimeZone('UTC');
+        } elseif ($suffix !== '') {
+            $sign = $suffix[0] === '-' ? -1 : 1;
+            $hours = (int) substr($suffix, 1, 2);
+            $mins = (int) substr($suffix, 4, 2);
+            if ($mins >= 60) {
+                return null;
+            }
             $offset = $sign * ($hours * 60 + $mins);
             if ($offset < -840 || $offset > 840) {
                 return null;
             }
+            $zone = self::zone($offset);
         }
         $local = $m[1] . ' ' . $m[2];
-        $dt = \DateTimeImmutable::createFromFormat('Y-m-d H:i:s', $local, self::zone($offset));
-        if ($dt === false) {
+        $dt = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $local, $zone);
+        $errors = \DateTimeImmutable::getLastErrors();
+        if ($dt === false || ($errors['warning_count'] ?? 0) > 0 || ($errors['error_count'] ?? 0) > 0) {
+            return null;
+        }
+        if ($dt->format('Y-m-d H:i:s') !== $local) {
             return null;
         }
 
