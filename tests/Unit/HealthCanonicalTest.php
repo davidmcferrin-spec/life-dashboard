@@ -33,4 +33,12 @@ final class HealthCanonicalTest extends TestCase
         $sleepHours = HealthCanonical::forMetric(['key' => 'sleep', 'unit' => 'hours']);
         self::assertSame(60.0, $sleepHours['scale']);
     }
+
+    public function testHealthDatapointIdsAreNegative(): void
+    {
+        self::assertSame(-4, HealthCanonical::datapointId(4));
+        self::assertSame(4, HealthCanonical::healthPointId(-4));
+        self::assertNull(HealthCanonical::healthPointId(4));
+        self::assertSame(0, HealthCanonical::datapointId(0));
+    }
 }

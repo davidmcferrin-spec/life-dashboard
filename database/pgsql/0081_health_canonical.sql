@@ -1,8 +1,11 @@
 -- Copy health-shaped values that still live in datapoints, fitness logs, or
 -- manual blood-pressure rows into health_points. Old columns stay in place.
 -- Fitness fields whose provenance is health_daily are device copies and stay out.
--- Blood pressure uses America/Chicago, the dashboard timezone. Core columns and
--- extras follow the same ranking as Authority::beats.
+-- Blood pressure uses America/Chicago. APP_TIMEZONE lives in the process
+-- environment, and system_settings values are encrypted, so SQL cannot read
+-- the configured timezone. America/Chicago is Clock's default. Core columns
+-- and extras follow the same ranking as Authority::beats. Readiness is
+-- recomputed from the backfilled sleep, HRV, and steps.
 
 INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, dedupe_key)
 SELECT d.user_id,
@@ -282,3 +285,64 @@ FROM winners
 GROUP BY user_id, day
 ON CONFLICT (user_id, day) DO UPDATE SET
     extras = COALESCE(health_daily.extras, '{}'::jsonb) || EXCLUDED.extras;
+
+WITH scored AS (
+    SELECT d.user_id,
+           d.day,
+           CASE
+               WHEN d.sleep_minutes IS NULL THEN NULL
+               WHEN d.sleep_minutes >= 420 AND d.sleep_minutes <= 540 THEN 100
+               WHEN d.sleep_minutes < 420 THEN GREATEST(0, ROUND(100 - (420 - d.sleep_minutes) * 0.5))
+               ELSE GREATEST(40, ROUND(100 - (d.sleep_minutes - 540) * 0.25))
+           END AS sleep_score,
+           CASE
+               WHEN d.steps IS NULL THEN NULL
+               WHEN d.steps >= 8000 THEN 100
+               WHEN d.steps <= 0 THEN 0
+               ELSE ROUND(100 * d.steps / 8000)
+           END AS steps_score,
+           CASE
+               WHEN d.hrv_ms IS NULL OR baseline.hrv_baseline IS NULL OR baseline.hrv_baseline <= 0 THEN NULL
+               ELSE GREATEST(0, LEAST(100, ROUND(80 + ((d.hrv_ms / baseline.hrv_baseline) - 1) * 200)))
+           END AS hrv_score
+    FROM health_daily d
+    LEFT JOIN LATERAL (
+        SELECT CASE
+                   WHEN COUNT(*) < 3 THEN NULL
+                   ELSE percentile_cont(0.5) WITHIN GROUP (ORDER BY prior.hrv_ms)
+               END AS hrv_baseline
+        FROM (
+            SELECT h.hrv_ms
+            FROM health_daily h
+            WHERE h.user_id = d.user_id
+              AND h.day < d.day
+              AND h.hrv_ms IS NOT NULL
+            ORDER BY h.day DESC
+            LIMIT 14
+        ) prior
+    ) baseline ON TRUE
+)
+UPDATE health_daily d
+SET readiness_score = CASE
+        WHEN s.sleep_score IS NULL AND s.hrv_score IS NULL AND s.steps_score IS NULL THEN NULL
+        ELSE ROUND(
+            (
+                COALESCE(s.sleep_score, 0) + COALESCE(s.hrv_score, 0) + COALESCE(s.steps_score, 0)
+            )::numeric
+            / (
+                (s.sleep_score IS NOT NULL)::int
+                + (s.hrv_score IS NOT NULL)::int
+                + (s.steps_score IS NOT NULL)::int
+            )
+        )
+    END,
+    readiness_confidence = ROUND(
+        (
+            (s.sleep_score IS NOT NULL)::int
+            + (s.hrv_score IS NOT NULL)::int
+            + (s.steps_score IS NOT NULL)::int
+        )::numeric / 3,
+        2
+    )
+FROM scored s
+WHERE d.user_id = s.user_id AND d.day = s.day;

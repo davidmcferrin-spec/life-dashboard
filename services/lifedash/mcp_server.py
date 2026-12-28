@@ -195,7 +195,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "record_datapoint",
-        "description": "Record a metric value. Pass dedupe_key so a retry updates the same row. source is set to ai. When dedupe_key replaces a point, the result includes previous, the point that was there.",
+        "description": "Record a metric value. Pass dedupe_key so a retry updates the same row. source is set to ai. When dedupe_key replaces a point, the result includes previous, the point that was there. Health metrics such as steps and water_ml return a negative datapoint id.",
         "inputSchema": {
             "type": "object",
             "properties": {

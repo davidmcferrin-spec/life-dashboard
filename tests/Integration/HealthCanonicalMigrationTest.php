@@ -113,6 +113,28 @@ final class HealthCanonicalMigrationTest extends PgsqlTestCase
             [$user, '2026-12-09']
         );
         self::assertNull($utcDay);
+
+        $ready = $this->db->fetchOne(
+            'SELECT readiness_score, readiness_confidence FROM health_daily WHERE user_id = ? AND day = ?',
+            [$user, '2026-12-08']
+        );
+        self::assertSame(100, (int) $ready['readiness_score']);
+        self::assertEqualsWithDelta(0.33, (float) $ready['readiness_confidence'], 0.001);
+
+        $pointCount = (int) $this->db->fetchScalar('SELECT COUNT(*) FROM health_points WHERE user_id = ?', [$user]);
+        $dailyCount = (int) $this->db->fetchScalar('SELECT COUNT(*) FROM health_daily WHERE user_id = ?', [$user]);
+        $this->db->pdo()->exec($sql);
+        self::assertSame($pointCount, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM health_points WHERE user_id = ?', [$user]));
+        self::assertSame($dailyCount, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM health_daily WHERE user_id = ?', [$user]));
+        $again = $this->db->fetchOne(
+            'SELECT steps, extras, readiness_score FROM health_daily WHERE user_id = ? AND day = ?',
+            [$user, '2026-12-08']
+        );
+        self::assertSame(9000.0, (float) $again['steps']);
+        self::assertSame(100, (int) $again['readiness_score']);
+        $againExtras = is_string($again['extras']) ? json_decode($again['extras'], true) : $again['extras'];
+        self::assertSame(92.0, (float) $againExtras['glucose']);
+        self::assertSame(118.0, (float) $againExtras['bp_sys']);
     }
 
     private function migrateThrough(string $last): void

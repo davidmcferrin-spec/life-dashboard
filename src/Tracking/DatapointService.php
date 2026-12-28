@@ -329,28 +329,42 @@ final class DatapointService
      */
     public function get(int $userId, int $datapointId): array
     {
-        $row = $this->db->fetchOne('SELECT * FROM datapoints WHERE id = ? AND user_id = ?', [$datapointId, $userId]);
-        if ($row !== null) {
-            return self::format($row);
+        $healthId = HealthCanonical::healthPointId($datapointId);
+        if ($healthId !== null) {
+            $mapped = $this->healthPoint($userId, $healthId);
+            if ($mapped === null) {
+                throw new NotFoundException('Datapoint not found.');
+            }
+
+            return $mapped;
         }
-        $mapped = $this->healthPoint($userId, $datapointId);
-        if ($mapped === null) {
+        if ($datapointId < 1) {
+            throw new NotFoundException('Datapoint not found.');
+        }
+        $row = $this->db->fetchOne('SELECT * FROM datapoints WHERE id = ? AND user_id = ?', [$datapointId, $userId]);
+        if ($row === null) {
             throw new NotFoundException('Datapoint not found.');
         }
 
-        return $mapped;
+        return self::format($row);
     }
 
     public function delete(int $userId, int $datapointId): void
     {
+        $healthId = HealthCanonical::healthPointId($datapointId);
+        if ($healthId !== null) {
+            if ($this->health !== null && $this->health->deleteManual($userId, $healthId)) {
+                return;
+            }
+            throw new NotFoundException('Datapoint not found.');
+        }
+        if ($datapointId < 1) {
+            throw new NotFoundException('Datapoint not found.');
+        }
         $n = $this->db->execute('DELETE FROM datapoints WHERE id = ? AND user_id = ?', [$datapointId, $userId]);
-        if ($n > 0) {
-            return;
+        if ($n < 1) {
+            throw new NotFoundException('Datapoint not found.');
         }
-        if ($this->health !== null && $this->health->deleteManual($userId, $datapointId)) {
-            return;
-        }
-        throw new NotFoundException('Datapoint not found.');
     }
 
     /** Delete a habit's entry for one local day (used by toggle). Returns rows removed. */
@@ -674,7 +688,7 @@ final class DatapointService
         $scale = $map['scale'] == 0.0 ? 1.0 : $map['scale'];
 
         return [
-            'id' => (int) $point['id'],
+            'id' => HealthCanonical::datapointId((int) $point['id']),
             'metric_id' => (int) ($metric['id'] ?? 0),
             'ts' => (string) $point['day'] . ' 12:00:00',
             'date' => (string) $point['day'],

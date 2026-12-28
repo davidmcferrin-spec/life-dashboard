@@ -105,7 +105,7 @@ final class ApiV1
             return ['datapoint' => $this->svc->points->record($u, self::id($p), $b)];
         }, 201, true));
         $r->post('/api/v1/datapoints/{id}/delete', fn (array $p) => $this->run(function (int $u) use ($p): array {
-            $this->svc->points->delete($u, self::id($p));
+            $this->svc->points->delete($u, self::signedId($p));
             return ['ok' => true];
         }, 200, true));
 
@@ -321,6 +321,16 @@ final class ApiV1
     {
         $id = filter_var($params['id'] ?? null, FILTER_VALIDATE_INT);
         if ($id === false || $id < 1) {
+            throw new NotFoundException('Not found.');
+        }
+        return $id;
+    }
+
+    /** Health-backed datapoints use a negative id. Zero is not a row. */
+    private static function signedId(array $params): int
+    {
+        $id = filter_var($params['id'] ?? null, FILTER_VALIDATE_INT);
+        if ($id === false || $id === 0) {
             throw new NotFoundException('Not found.');
         }
         return $id;

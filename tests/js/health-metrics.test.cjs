@@ -219,6 +219,24 @@ test('day modal open, as-of toggle, escape, and backdrop keep focus', async () =
     assert.equal(document.activeElement, nodes.trigger);
 });
 
+test('day modal does not focus close after it was closed during the fetch', async () => {
+    const pending = [];
+    const { nodes, document, page } = bootModal((path) => {
+        if (String(path).indexOf('/health/day/') !== 0) return Promise.resolve({});
+        return new Promise((resolve) => {
+            pending.push({ path, resolve });
+        });
+    });
+    const opened = page.openDayModal('2026-12-08');
+    nodes['health-day-modal'].dispatch('keydown', { key: 'Escape', preventDefault() {} });
+    assert.equal(nodes['health-day-modal'].classList.contains('hidden'), true);
+    assert.equal(document.activeElement, nodes.trigger);
+    pending.shift().resolve({ today: '2026-12-08', recorded: [{ metric: 'steps', value: 6400, unit: 'count', day: '2026-12-08' }], as_of: [] });
+    await opened;
+    assert.equal(document.activeElement, nodes.trigger);
+    assert.equal(nodes['health-day-modal'].classList.contains('hidden'), true);
+});
+
 test('health page template has the day modal and lucide close', () => {
     const page = fs.readFileSync(path.join(root, 'templates/health.php'), 'utf8');
     assert.match(page, /id="health-metrics"/);

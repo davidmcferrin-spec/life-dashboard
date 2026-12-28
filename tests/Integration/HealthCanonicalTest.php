@@ -150,9 +150,11 @@ final class HealthCanonicalTest extends PgsqlTestCase
             'name' => 'Steps', 'key' => 'steps', 'kind' => 'number',
         ]);
         $stored = $this->svc->points->record($this->user, $steps['id'], ['value' => 6400, 'date' => '2026-12-08', 'source' => 'manual']);
+        self::assertLessThan(0, (int) $stored['id']);
         $got = $this->svc->points->get($this->user, (int) $stored['id']);
         self::assertSame(6400.0, (float) $got['value']);
         self::assertSame('2026-12-08', $got['date']);
+        self::assertSame((int) $stored['id'], (int) $got['id']);
 
         $this->svc->points->record($this->user, $steps['id'], ['value' => 7000, 'date' => '2026-12-07', 'source' => 'manual']);
         $week = $this->svc->points->series($this->user, $steps['id'], 'week', 'sum', '2026-12-07', '2026-12-08');
@@ -165,6 +167,106 @@ final class HealthCanonicalTest extends PgsqlTestCase
         self::assertNull((new HealthCanonical($this->db, $this->clock))->value($this->user, 'steps', '2026-12-08'));
         $removed = $this->svc->points->deleteForDay($this->user, $steps['id'], '2026-12-07');
         self::assertSame(1, $removed);
+    }
+
+    public function testSharedTableIdsDoNotCrossGetOrDelete(): void
+    {
+        $mood = $this->svc->metrics->create($this->user, [
+            'name' => 'Mood', 'key' => 'mood', 'kind' => 'scale', 'config' => ['min' => 1, 'max' => 5],
+        ]);
+        $steps = $this->svc->metrics->create($this->user, [
+            'name' => 'Steps', 'key' => 'steps', 'kind' => 'number',
+        ]);
+        $moodPoint = $this->svc->points->record($this->user, $mood['id'], ['value' => 4, 'date' => '2026-12-08', 'source' => 'manual']);
+        $stepPoint = $this->svc->points->record($this->user, $steps['id'], ['value' => 6400, 'date' => '2026-12-08', 'source' => 'manual']);
+        $moodId = (int) $moodPoint['id'];
+        $healthId = (int) $this->db->fetchScalar(
+            'SELECT id FROM health_points WHERE user_id = ? AND metric = ? AND day = ?',
+            [$this->user, 'steps', '2026-12-08']
+        );
+        self::assertGreaterThan(0, $moodId);
+        self::assertGreaterThan(0, $healthId);
+        if ($moodId !== $healthId) {
+            $this->db->execute('UPDATE datapoints SET id = ? WHERE id = ? AND user_id = ?', [$healthId, $moodId, $this->user]);
+            $moodId = $healthId;
+        }
+        self::assertSame($healthId, $moodId);
+        self::assertSame(-$healthId, (int) $stepPoint['id']);
+
+        $gotMood = $this->svc->points->get($this->user, $moodId);
+        self::assertSame(4.0, (float) $gotMood['value']);
+        self::assertSame($mood['id'], (int) $gotMood['metric_id']);
+        $gotSteps = $this->svc->points->get($this->user, -$healthId);
+        self::assertSame(6400.0, (float) $gotSteps['value']);
+        self::assertSame($steps['id'], (int) $gotSteps['metric_id']);
+        $listed = $this->svc->points->list($this->user, $steps['id'], '2026-12-08', '2026-12-08', 10);
+        self::assertSame(-$healthId, (int) $listed[0]['id']);
+
+        $this->svc->points->delete($this->user, $moodId);
+        self::assertNull($this->db->fetchOne('SELECT id FROM datapoints WHERE id = ? AND user_id = ?', [$moodId, $this->user]));
+        self::assertSame(6400.0, (new HealthCanonical($this->db, $this->clock))->value($this->user, 'steps', '2026-12-08'));
+
+        $moodPoint = $this->svc->points->record($this->user, $mood['id'], ['value' => 3, 'date' => '2026-12-08', 'source' => 'manual']);
+        $moodId = (int) $moodPoint['id'];
+        if ($moodId !== $healthId) {
+            $this->db->execute('UPDATE datapoints SET id = ? WHERE id = ? AND user_id = ?', [$healthId, $moodId, $this->user]);
+            $moodId = $healthId;
+        }
+
+        $token = (string) $this->svc->tokens->create($this->user, 'metrics', ['metrics:write'])['token'];
+        $deletedMood = $this->deleteDatapoint($token, $moodId);
+        self::assertSame(200, $deletedMood->status);
+        self::assertNull($this->db->fetchOne('SELECT id FROM datapoints WHERE id = ? AND user_id = ?', [$moodId, $this->user]));
+        self::assertSame(6400.0, (new HealthCanonical($this->db, $this->clock))->value($this->user, 'steps', '2026-12-08'));
+
+        $moodPoint = $this->svc->points->record($this->user, $mood['id'], ['value' => 2, 'date' => '2026-12-08', 'source' => 'manual']);
+        $moodId = (int) $moodPoint['id'];
+        if ($moodId !== $healthId) {
+            $this->db->execute('UPDATE datapoints SET id = ? WHERE id = ? AND user_id = ?', [$healthId, $moodId, $this->user]);
+            $moodId = $healthId;
+        }
+        $deletedSteps = $this->deleteDatapoint($token, -$healthId);
+        self::assertSame(200, $deletedSteps->status);
+        self::assertNull((new HealthCanonical($this->db, $this->clock))->value($this->user, 'steps', '2026-12-08'));
+        $kept = $this->svc->points->get($this->user, $moodId);
+        self::assertSame(2.0, (float) $kept['value']);
+    }
+
+    private function deleteDatapoint(string $token, int $id): \Dashboard\Support\CapturedResponse
+    {
+        $saved = [
+            'REQUEST_METHOD' => $_SERVER['REQUEST_METHOD'] ?? null,
+            'REQUEST_URI' => $_SERVER['REQUEST_URI'] ?? null,
+            'HTTP_AUTHORIZATION' => $_SERVER['HTTP_AUTHORIZATION'] ?? null,
+            'HTTP_X_LIFEDASH_TOOL' => $_SERVER['HTTP_X_LIFEDASH_TOOL'] ?? null,
+        ];
+        $capture = getenv('LIFEDASH_TEST_CAPTURE');
+        putenv('LIFEDASH_TEST_CAPTURE=1');
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_SERVER['REQUEST_URI'] = '/api/v1/datapoints/' . $id . '/delete';
+        $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $token;
+        $_SERVER['HTTP_X_LIFEDASH_TOOL'] = 'record_datapoint';
+        try {
+            $router = new \Dashboard\Router\Router();
+            (new \Dashboard\Api\V1\ApiV1(new \Dashboard\Auth\Auth($this->db), $this->svc))->register($router);
+            $router->dispatch();
+            self::fail('The datapoint delete route did not return JSON.');
+        } catch (\Dashboard\Support\CapturedResponse $response) {
+            return $response;
+        } finally {
+            foreach ($saved as $key => $value) {
+                if ($value === null) {
+                    unset($_SERVER[$key]);
+                } else {
+                    $_SERVER[$key] = $value;
+                }
+            }
+            if ($capture === false) {
+                putenv('LIFEDASH_TEST_CAPTURE');
+            } else {
+                putenv('LIFEDASH_TEST_CAPTURE=' . $capture);
+            }
+        }
     }
 
     public function testBackdatedBloodPressureKeepsTheLaterReading(): void

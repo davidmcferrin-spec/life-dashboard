@@ -68,6 +68,20 @@ final class HealthCanonical
         return isset(self::KEYS[$key]);
     }
 
+    /**
+     * Health-backed datapoints use the negated health_points id so they never
+     * share an id with a row in datapoints.
+     */
+    public static function datapointId(int $healthPointId): int
+    {
+        return $healthPointId > 0 ? -$healthPointId : 0;
+    }
+
+    public static function healthPointId(int $datapointId): ?int
+    {
+        return $datapointId < 0 ? -$datapointId : null;
+    }
+
     public function put(
         int $userId,
         string $metric,
@@ -299,7 +313,7 @@ final class HealthCanonical
         $winner = $this->winner($userId, $map['metric'], $day);
 
         return [
-            'id' => (int) ($winner['id'] ?? 0),
+            'id' => self::datapointId((int) ($winner['id'] ?? 0)),
             'metric_id' => (int) ($metric['id'] ?? 0),
             'ts' => $day . ' 12:00:00',
             'date' => $day,

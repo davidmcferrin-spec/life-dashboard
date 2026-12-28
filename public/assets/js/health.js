@@ -449,6 +449,7 @@
         modal.classList.remove('hidden');
         document.body.classList.add('app-modal-open');
         return refreshDayBody().then(function () {
+            if (openDay !== day || modal.classList.contains('hidden')) return;
             const close = modal.querySelector('[data-close].app-modal-close') || modal.querySelector('button');
             if (close) close.focus();
         });

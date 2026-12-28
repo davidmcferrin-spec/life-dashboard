@@ -752,20 +752,21 @@ final class HealthLogService
      */
     private function latestReadingOn(int $userId, string $day): array
     {
-        $rows = $this->db->fetchAll(
+        $start = new \DateTimeImmutable($day . ' 00:00:00', $this->clock->timezone());
+        $end = $start->modify('+1 day');
+        $row = $this->db->fetchOne(
             'SELECT id, systolic, diastolic, taken_at
              FROM blood_pressure_readings
-             WHERE user_id = ?
-             ORDER BY taken_at DESC, id DESC',
-            [$userId]
+             WHERE user_id = ? AND taken_at >= ? AND taken_at < ?
+             ORDER BY taken_at DESC, id DESC
+             LIMIT 1',
+            [$userId, $this->clock->utcString($start), $this->clock->utcString($end)]
         );
-        foreach ($rows as $row) {
-            if ($this->clock->localDateOf($this->clock->parse((string) $row['taken_at'] . 'Z')) === $day) {
-                return $row;
-            }
+        if ($row === null) {
+            throw new NotFoundException('Blood pressure reading not found.');
         }
 
-        throw new NotFoundException('Blood pressure reading not found.');
+        return $row;
     }
 
     private function moment(mixed $value, string $field, bool $defaultNow): string

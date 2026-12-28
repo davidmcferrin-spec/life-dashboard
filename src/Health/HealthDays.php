@@ -220,11 +220,12 @@ final class HealthDays
      */
     private function sessions(int $userId, string $day, string $kind): array
     {
+        $daySql = $this->localDaySql('started_at', 'zone_offset_minutes');
         $rows = $this->db->fetchAll(
             'SELECT started_at, ended_at, value, detail
              FROM health_samples
              WHERE user_id = ? AND kind = ?
-               AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date = ?::date
+               AND ' . $daySql . ' = ?::date
              ORDER BY started_at',
             [$userId, $kind, $day]
         );
@@ -316,30 +317,21 @@ final class HealthDays
     private function latestWinners(int $userId, string $asOf): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT id, metric, day, value, unit, authority
-             FROM health_points
-             WHERE user_id = ? AND day <= ? AND value IS NOT NULL
-             ORDER BY metric, day, id',
-            [$userId, $asOf]
+            'SELECT p.id, p.metric, p.day, p.value, p.unit, p.authority
+             FROM health_points p
+             INNER JOIN (
+                 SELECT metric, MAX(day) AS day
+                 FROM health_points
+                 WHERE user_id = ? AND day <= ? AND value IS NOT NULL AND metric <> \'meal\'
+                 GROUP BY metric
+             ) latest ON latest.metric = p.metric AND latest.day = p.day
+             WHERE p.user_id = ? AND p.value IS NOT NULL
+             ORDER BY p.metric, p.id',
+            [$userId, $asOf, $userId]
         );
-        $latestDay = [];
-        foreach ($rows as $row) {
-            $metric = (string) $row['metric'];
-            if ($metric === 'meal') {
-                continue;
-            }
-            $day = (string) $row['day'];
-            if (!isset($latestDay[$metric]) || $day > $latestDay[$metric]) {
-                $latestDay[$metric] = $day;
-            }
-        }
         $winners = [];
         foreach ($rows as $row) {
             $metric = (string) $row['metric'];
-            $day = (string) $row['day'];
-            if (($latestDay[$metric] ?? '') !== $day) {
-                continue;
-            }
             if (!isset($winners[$metric]) || Authority::beats($metric, (string) $row['authority'], (string) $winners[$metric]['authority'])) {
                 $winners[$metric] = $row;
             }
@@ -354,36 +346,51 @@ final class HealthDays
     private function dailyLatest(int $userId, string $asOf): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT day, steps, steps_authority, sleep_minutes, sleep_authority,
-                    hrv_ms, hrv_authority, resting_hr, resting_authority, weight_kg, weight_authority
-             FROM health_daily
-             WHERE user_id = ? AND day <= ?
-             ORDER BY day DESC',
-            [$userId, $asOf]
+            '(SELECT \'steps\' AS metric, day, steps, steps_authority, sleep_minutes, sleep_authority,
+                     hrv_ms, hrv_authority, resting_hr, resting_authority, weight_kg, weight_authority
+              FROM health_daily
+              WHERE user_id = ? AND day <= ? AND steps IS NOT NULL
+              ORDER BY day DESC LIMIT 1)
+             UNION ALL
+             (SELECT \'sleep\' AS metric, day, steps, steps_authority, sleep_minutes, sleep_authority,
+                     hrv_ms, hrv_authority, resting_hr, resting_authority, weight_kg, weight_authority
+              FROM health_daily
+              WHERE user_id = ? AND day <= ? AND sleep_minutes IS NOT NULL
+              ORDER BY day DESC LIMIT 1)
+             UNION ALL
+             (SELECT \'hrv\' AS metric, day, steps, steps_authority, sleep_minutes, sleep_authority,
+                     hrv_ms, hrv_authority, resting_hr, resting_authority, weight_kg, weight_authority
+              FROM health_daily
+              WHERE user_id = ? AND day <= ? AND hrv_ms IS NOT NULL
+              ORDER BY day DESC LIMIT 1)
+             UNION ALL
+             (SELECT \'resting_hr\' AS metric, day, steps, steps_authority, sleep_minutes, sleep_authority,
+                     hrv_ms, hrv_authority, resting_hr, resting_authority, weight_kg, weight_authority
+              FROM health_daily
+              WHERE user_id = ? AND day <= ? AND resting_hr IS NOT NULL
+              ORDER BY day DESC LIMIT 1)
+             UNION ALL
+             (SELECT \'body\' AS metric, day, steps, steps_authority, sleep_minutes, sleep_authority,
+                     hrv_ms, hrv_authority, resting_hr, resting_authority, weight_kg, weight_authority
+              FROM health_daily
+              WHERE user_id = ? AND day <= ? AND weight_kg IS NOT NULL
+              ORDER BY day DESC LIMIT 1)',
+            [$userId, $asOf, $userId, $asOf, $userId, $asOf, $userId, $asOf, $userId, $asOf]
         );
         $out = [];
-        $have = [];
         foreach ($rows as $row) {
-            foreach (['steps', 'sleep', 'hrv', 'resting_hr', 'body'] as $metric) {
-                if (isset($have[$metric])) {
-                    continue;
-                }
-                $found = $this->dailyValue($row, $metric);
-                if ($found === null) {
-                    continue;
-                }
-                $have[$metric] = true;
-                $out[] = [
-                    'metric' => $metric,
-                    'value' => $found['value'],
-                    'unit' => $found['unit'],
-                    'day' => (string) $row['day'],
-                    'authority' => $found['authority'],
-                ];
+            $metric = (string) $row['metric'];
+            $found = $this->dailyValue($row, $metric);
+            if ($found === null) {
+                continue;
             }
-            if (count($have) === 5) {
-                break;
-            }
+            $out[] = [
+                'metric' => $metric,
+                'value' => $found['value'],
+                'unit' => $found['unit'],
+                'day' => (string) $row['day'],
+                'authority' => $found['authority'],
+            ];
         }
 
         return $out;
