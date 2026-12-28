@@ -32,6 +32,22 @@
             android:inputType="textPassword" />
 
         <EditText
+            android:id="@+id/access_client_id"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Cloudflare Access client id (optional)"
+            android:importantForAutofill="no"
+            android:inputType="text" />
+
+        <EditText
+            android:id="@+id/access_client_secret"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Cloudflare Access client secret (optional)"
+            android:importantForAutofill="no"
+            android:inputType="textPassword" />
+
+        <EditText
             android:id="@+id/interval"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

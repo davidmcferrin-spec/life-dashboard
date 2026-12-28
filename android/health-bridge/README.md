@@ -14,6 +14,12 @@ The dashboard address and the ingest token are typed into the app. Neither is in
 
 Sync runs about once an hour. Sync now posts immediately. The first run reads 30 days. Later runs use the Health Connect change token and re-read the days that changed.
 
+## Cloudflare Access
+
+If `POST /api/v1/health/ingest` sits behind Cloudflare Access, the phone cannot complete a browser login. The simplest fix is a Bypass policy for `/api/v1/health/ingest`. The ingest token still authenticates the request.
+
+Alternatively, create an Access service token and paste the client id and secret into the optional fields in the app. Leave those fields blank when a Bypass policy is in place.
+
 ## Signing
 
 Updates install over an older build only when both APKs use the same key.

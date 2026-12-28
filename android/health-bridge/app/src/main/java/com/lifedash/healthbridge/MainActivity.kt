@@ -29,9 +29,13 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         val url = findViewById<EditText>(R.id.base_url)
         val token = findViewById<EditText>(R.id.token)
+        val accessId = findViewById<EditText>(R.id.access_client_id)
+        val accessSecret = findViewById<EditText>(R.id.access_client_secret)
         val interval = findViewById<EditText>(R.id.interval)
         url.setText(store.baseUrl)
         token.setText(store.token)
+        accessId.setText(store.accessClientId)
+        accessSecret.setText(store.accessClientSecret)
         interval.setText(store.intervalMinutes.toString())
         show(store.statusText())
 
@@ -44,6 +48,8 @@ class MainActivity : AppCompatActivity() {
             val minutes = interval.text.toString().toIntOrNull() ?: 60
             store.baseUrl = base
             store.token = token.text.toString()
+            store.accessClientId = accessId.text.toString()
+            store.accessClientSecret = accessSecret.text.toString()
             store.intervalMinutes = minutes
             url.setText(base)
             schedule(store.intervalMinutes.toLong())
@@ -59,7 +65,8 @@ class MainActivity : AppCompatActivity() {
                     BridgeSync(this@MainActivity).run()
                     show(store.statusText())
                 } catch (error: Exception) {
-                    store.remember(error.message ?: "Sync failed.", "")
+                    val detail = error.message
+                    store.remember(if (detail.isNullOrBlank()) error.javaClass.simpleName else detail, "")
                     show(store.statusText())
                 } finally {
                     button.isEnabled = true
