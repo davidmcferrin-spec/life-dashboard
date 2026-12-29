@@ -513,6 +513,7 @@ body.glass-shell .g-timer-chip {
 }
 body.glass-shell .g-privacy { white-space: nowrap; }
 body.glass-shell .g-privacy[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--link); }
+body.glass-shell [data-emptied], html[data-hide] body.glass-shell .ld-toolbar-actions { display: none; }
 body.glass-shell .g-privacy[aria-pressed="false"] .g-ic + .g-ic, body.glass-shell .g-privacy[aria-pressed="true"] .g-ic:first-child { display: none; }
 body.glass-shell .g-timer-chip.is-done { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn); }
 
