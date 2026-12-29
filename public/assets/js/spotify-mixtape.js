@@ -1,5 +1,6 @@
 /**
  * Mixtape builder. Plans seed tracks and artists, then creates a playlist.
+ * The prompt goes to the prompt library as it is written, before any playlist exists.
  * Locks and swaps go through Mixtape::plan so a pinned row stays put.
  */
 'use strict';
@@ -51,7 +52,11 @@
         let artistHits = [];
         let plan = null;
         let busy = false;
-        let saved = false;
+        let promptId = null;
+        let promptSent = '';
+        let promptSaved = false;
+        let saving = Promise.resolve();
+        let unfinished = [];
         let locks = {};
         let lockPositions = {};
         let suggestion = null;
@@ -236,7 +241,7 @@
                         <div class="music-builder-fields">${fields}</div>
                         <footer>
                             <button type="button" class="btn" data-back ${step === 0 || busy ? 'disabled' : ''}>Back</button>
-                            <span class="music-saved">${saved ? 'Saved automatically' : ''}</span>
+                            <span class="music-saved">${promptSaved ? 'Prompt saved' : ''}</span>
                             <span class="music-footer-actions">
                                 ${regenerate}
                                 <button type="submit" class="btn-primary" ${busy ? 'disabled' : ''}>${busy ? 'Working…' : ctx.esc(primary)}</button>
@@ -260,7 +265,13 @@
         function themeFields() {
             const chips = moodChoices().map((mood) => `
                 <button type="button" class="music-mood${draft.moods.indexOf(mood) !== -1 ? ' is-on' : ''}" data-mood="${ctx.esc(mood)}">${ctx.esc(moodLabel(mood))}</button>`).join('');
-            return `
+            const waiting = unfinished.filter((row) => Number(row.id) !== promptId).map((row) => `
+                <button type="button" class="music-mood" data-resume="${ctx.esc(row.id)}">${ctx.esc(row.name)}</button>`).join('');
+            const resume = waiting ? `
+                <div class="music-field"><span>Saved prompts with no playlist yet</span>
+                    <div class="music-moods">${waiting}</div>
+                </div>` : '';
+            return `${resume}
                 <label class="music-field">Theme
                     <input name="theme" class="input" maxlength="100" required value="${ctx.esc(draft.theme)}">
                 </label>
@@ -665,10 +676,8 @@
 
         async function persistLocks() {
             try {
-                const res = await ctx.api.post('/spotify/mixtape/locks', { locks: lockPayload() });
-                saved = !!(res && res.saved);
+                await ctx.api.post('/spotify/mixtape/locks', { locks: lockPayload() });
             } catch (err) {
-                saved = false;
                 ctx.fail(err);
             }
         }
@@ -683,11 +692,86 @@
                     locks[row.uri] = true;
                     lockPositions[row.uri] = Number(row.position);
                 });
-                saved = true;
             } catch (err) {
-                saved = false;
                 ctx.fail(err);
             }
+        }
+
+        function promptText() {
+            const text = draft.prompt.trim();
+            return (draft.moods.length ? text + '\nMoods: ' + draft.moods.join(', ') : text).slice(0, 8000);
+        }
+
+        function promptBody() {
+            const theme = draft.theme.trim();
+            const body = {
+                name: theme.slice(0, 120),
+                prompt: promptText(),
+                theme: theme,
+                allow_seasons: draft.allow.join(', '),
+                active: true,
+            };
+            const arc = arcValues();
+            if (arc) body.arc = arc;
+            return body;
+        }
+
+        function showSaved(on) {
+            promptSaved = on;
+            const line = panel.querySelector('.music-saved');
+            if (line) line.textContent = on ? 'Prompt saved' : '';
+        }
+
+        // Saves run one after another, so two quick edits cannot make two prompts.
+        function savePrompt() {
+            saving = saving.then(async () => {
+                if (!draft.theme.trim() || !draft.prompt.trim()) return;
+                const body = promptBody();
+                const key = JSON.stringify(body);
+                if (promptId !== null && key === promptSent) return;
+                showSaved(false);
+                try {
+                    let res = null;
+                    if (promptId !== null) {
+                        try {
+                            res = await ctx.api.post('/spotify/prompts/' + promptId + '/update', body);
+                        } catch (err) {
+                            if (!err || err.status !== 404) throw err;
+                            promptId = null;
+                        }
+                    }
+                    if (!res) res = await ctx.api.post('/spotify/prompts', body);
+                    promptId = Number(res.prompt.id);
+                    promptSent = key;
+                    showSaved(true);
+                } catch (err) {
+                    ctx.fail(err);
+                }
+            });
+            return saving;
+        }
+
+        async function loadUnfinished() {
+            try {
+                const res = await ctx.api.get('/spotify/prompts');
+                unfinished = (res.prompts || []).filter((row) => row.active && !row.target_playlist_id);
+            } catch (err) {
+                ctx.fail(err);
+            }
+        }
+
+        function resumePrompt(row) {
+            const parts = String(row.prompt || '').match(/^([\s\S]*?)(?:\nMoods: ([^\n]*))?$/);
+            draft.theme = String(row.theme || row.name || '').slice(0, 100);
+            draft.prompt = parts[1];
+            draft.moods = parts[2] ? parts[2].split(', ').filter(Boolean) : [];
+            draft.allow = (row.allow_seasons || []).slice();
+            draft.arc = Object.assign({}, PRESETS[1][2], row.arc || {});
+            const match = PRESETS.find((item) => SECTIONS.every((section) => Number(draft.arc[section]) === item[2][section]));
+            draft.preset = match ? match[0] : 'custom';
+            promptId = Number(row.id);
+            promptSent = JSON.stringify(promptBody());
+            promptSaved = true;
         }
 
         async function generate(overrides) {
@@ -743,37 +827,31 @@
                 return;
             }
             const theme = draft.theme.trim();
-            let prompt = draft.prompt.trim();
+            const prompt = promptText();
             if (!theme || !prompt) {
                 ctx.say('A mixtape needs a theme and a prompt.');
                 step = 0;
                 return;
             }
-            if (draft.moods.length) prompt += '\nMoods: ' + draft.moods.join(', ');
             const arc = arcValues();
             if (!arc) {
                 ctx.say('Each arc section needs an energy from 1 to 10.');
                 step = 1;
                 return;
             }
-            const created = await ctx.api.post('/spotify/playlists', {
+            await savePrompt();
+            const request = {
                 name: theme.slice(0, 100),
                 description: prompt.slice(0, 300),
                 public: draft.public,
                 ai: true,
-                prompt: prompt.slice(0, 8000),
-            });
+            };
+            if (promptId !== null) request.source_prompt_id = promptId;
+            else request.prompt = prompt;
+            const created = await ctx.api.post('/spotify/playlists', request);
             const playlist = created.playlist;
             if (playlist.source_prompt_id) {
-                await ctx.api.post('/spotify/prompts/' + playlist.source_prompt_id + '/update', {
-                    name: theme.slice(0, 120),
-                    prompt: prompt.slice(0, 8000),
-                    theme: theme,
-                    arc: arc,
-                    allow_seasons: draft.allow.join(', '),
-                    target_playlist_id: playlist.id,
-                    active: true,
-                });
+                await ctx.api.post('/spotify/prompts/' + playlist.source_prompt_id + '/update', Object.assign(promptBody(), { target_playlist_id: playlist.id }));
             }
             const uris = (plan.order || []).map((row) => row.uri);
             const tracks = uris.map((uri) => {
@@ -807,7 +885,12 @@
             const target = event.target.closest('button');
             if (!target || busy) return;
             readForm();
-            if (target.dataset.step !== undefined) {
+            if (target.dataset.resume !== undefined) {
+                const row = unfinished.find((item) => String(item.id) === target.dataset.resume);
+                if (!row) return;
+                resumePrompt(row);
+                render();
+            } else if (target.dataset.step !== undefined) {
                 step = Number(target.dataset.step);
                 render();
             } else if (target.dataset.back !== undefined) {
@@ -819,12 +902,14 @@
                 draft.preset = chosen[0];
                 draft.arc = Object.assign({}, chosen[2]);
                 render();
+                savePrompt();
             } else if (target.dataset.mood) {
                 const mood = target.dataset.mood;
                 const index = draft.moods.indexOf(mood);
                 if (index === -1) draft.moods.push(mood);
                 else draft.moods.splice(index, 1);
                 render();
+                savePrompt();
             } else if (target.dataset.keyToggle !== undefined) {
                 draft.keyCompat = !draft.keyCompat;
                 render();
@@ -923,6 +1008,7 @@
                 }
                 step += 1;
                 render();
+                savePrompt();
                 return;
             }
             busy = true;
@@ -943,6 +1029,11 @@
                 draft.preset = 'custom';
                 readForm();
             }
+        });
+        panel.addEventListener('change', () => {
+            if (busy) return;
+            readForm();
+            savePrompt();
         });
         panel.addEventListener('keydown', (event) => {
             if (event.key !== 'Enter' || step !== 2) return;
@@ -966,7 +1057,7 @@
         });
 
         render();
-        loadLocks().then(() => {
+        Promise.all([loadLocks(), loadUnfinished()]).then(() => {
             readForm();
             if (!busy) render();
         });

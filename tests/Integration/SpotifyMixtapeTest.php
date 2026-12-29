@@ -22,6 +22,20 @@ final class SpotifyMixtapeTest extends PgsqlTestCase
         $this->user = (int) $this->db->lastInsertId();
     }
 
+    public function testAPromptSavedBeforeItsPlaylistIsListedAndThenLinked(): void
+    {
+        $library = $this->library('2026-07-04 18:00:00');
+        $saved = $library->savePrompt($this->user, null, ['name' => 'Road', 'theme' => 'Road', 'prompt' => 'Open road.', 'active' => true]);
+        self::assertSame([$saved['id']], array_column($library->prompts($this->user), 'id'));
+        self::assertNull($saved['target_playlist_id']);
+
+        $made = $library->createPlaylist($this->user, ['name' => 'Road', 'ai' => true, 'source_prompt_id' => $saved['id']], 'david');
+        $library->savePrompt($this->user, $saved['id'], ['target_playlist_id' => $made['playlist']['id']]);
+        $all = $library->prompts($this->user);
+        self::assertCount(1, $all);
+        self::assertSame($made['playlist']['id'], $all[0]['target_playlist_id']);
+    }
+
     public function testChristmasAddIsRefusedOutsideTheWindowUnlessThePromptAllowsIt(): void
     {
         $uri = 'spotify:track:carol01';
