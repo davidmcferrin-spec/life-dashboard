@@ -333,7 +333,8 @@ SPOTIFY_TOOLS: list[dict[str, Any]] = [
     _tool(
         "play",
         "Start playback of a context URI, track URIs, or a synced playlist id. "
-        "Omit those to resume on the active device. device_id chooses a Connect device. " + PLAYBACK,
+        "Omit those to resume on the active device. device_id chooses a Connect device. "
+        "code no_device means none is active: ask which one, then pass its id from list_spotify_devices. " + PLAYBACK,
         {
             "context_uri": {"type": "string"},
             "uris": {"type": "array", "items": {"type": "string"}},

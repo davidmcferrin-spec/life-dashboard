@@ -413,6 +413,8 @@
 .sp-queue { margin: 0.4rem 0 0; padding-left: 1rem; color: var(--text-muted); font-size: 0.85rem; max-width: 100%; }
 .sp-queue-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .sp-queue-head h2 { margin: 0; font-size: 1rem; }
+.sp-device-choices { display: grid; gap: 0.5rem; margin: 0.75rem 0; }
+.sp-device-choice { justify-content: flex-start; }
 .sp-queue-list { list-style: none; margin: 0.75rem 0 0; padding: 0; }
 .sp-queue-list li { padding: 0.45rem 0; border-bottom: 1px solid var(--surface-border); }
 .sp-queue-list .sp-title { display: block; }

@@ -56,6 +56,23 @@ final class SpotifyRetryTest extends TestCase
         self::assertSame([60], $slept);
     }
 
+    public function testNoActiveDeviceIsNamedSoThePageCanAsk(): void
+    {
+        $try = static function (string $path, string $raw): array {
+            try {
+                (new SpotifyHttp(static fn (): array => ['status' => 404, 'body' => $raw, 'headers' => []]))->api('PUT', $path, 'access-token-example');
+            } catch (SpotifyException $e) {
+                return $e->details;
+            }
+
+            return ['nothing thrown'];
+        };
+        self::assertSame(['code' => 'no_device'], $try('/me/player/play', '{"error":{"status":404,"message":"Player command failed: No active device found","reason":"NO_ACTIVE_DEVICE"}}'));
+        self::assertSame(['code' => 'no_device'], $try('/me/player/next', '{"error":{"status":404,"message":"Device not found"}}'));
+        self::assertSame([], $try('/me/player/play', '{"error":{"status":404,"message":"Context not found"}}'));
+        self::assertSame([], $try('/playlists/x', '{"error":{"status":404,"message":"No active device found"}}'));
+    }
+
     public function testHttpStopsAfterFourServerErrors(): void
     {
         $calls = 0;

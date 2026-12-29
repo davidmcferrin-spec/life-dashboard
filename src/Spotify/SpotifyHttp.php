@@ -110,6 +110,9 @@ final class SpotifyHttp
                 ($this->sleeper)($wait);
                 continue;
             }
+            if ($status === 404 && str_contains($url, '/me/player') && preg_match('/NO_ACTIVE_DEVICE|no active device|device not found/i', $raw) === 1) {
+                throw new SpotifyException('Spotify has no active device. Choose one to play on.', 404, false, ['code' => 'no_device']);
+            }
             throw new SpotifyException(
                 self::message($status, $url, $raw),
                 $status === 401 || $status === 400 ? 409 : ($status === 404 ? 404 : 502),
