@@ -345,6 +345,15 @@ final class DatapointService
         if ($row === null) {
             throw new NotFoundException('Datapoint not found.');
         }
+        $metric = $this->metrics->get($userId, (int) $row['metric_id']);
+        if ($this->healthMap($metric) !== null) {
+            $mapped = $this->legacyHealthPoint($userId, $row);
+            if ($mapped === null) {
+                throw new NotFoundException('Datapoint not found.');
+            }
+
+            return $mapped;
+        }
 
         return self::format($row);
     }
@@ -360,6 +369,17 @@ final class DatapointService
         }
         if ($datapointId < 1) {
             throw new NotFoundException('Datapoint not found.');
+        }
+        $row = $this->db->fetchOne('SELECT * FROM datapoints WHERE id = ? AND user_id = ?', [$datapointId, $userId]);
+        if ($row === null) {
+            throw new NotFoundException('Datapoint not found.');
+        }
+        $metric = $this->metrics->get($userId, (int) $row['metric_id']);
+        $map = $this->healthMap($metric);
+        if ($map !== null && $this->health !== null) {
+            $this->health->deleteManualDay($userId, $map['metric'], (string) $row['local_date']);
+
+            return;
         }
         $n = $this->db->execute('DELETE FROM datapoints WHERE id = ? AND user_id = ?', [$datapointId, $userId]);
         if ($n < 1) {
@@ -657,8 +677,24 @@ final class DatapointService
     }
 
     /**
+     * @param array<string, mixed> $row
      * @return array<string, mixed>|null
      */
+    private function legacyHealthPoint(int $userId, array $row): ?array
+    {
+        if ($this->health === null) {
+            return null;
+        }
+        $metric = $this->metrics->get($userId, (int) $row['metric_id']);
+        $map = $this->healthMap($metric);
+        if ($map === null) {
+            return null;
+        }
+        $listed = $this->health->listMapped($userId, $metric, $map, (string) $row['local_date'], (string) $row['local_date'], 1);
+
+        return $listed[0] ?? null;
+    }
+
     private function healthPoint(int $userId, int $id): ?array
     {
         if ($this->health === null) {

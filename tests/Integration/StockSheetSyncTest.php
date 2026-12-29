@@ -58,7 +58,7 @@ final class StockSheetSyncTest extends PgsqlTestCase
             'service_account_json' => $this->key('sheet-b@test.iam.gserviceaccount.com'),
         ]);
         $stored = (string) $this->db->fetchScalar(
-            'SELECT pref_value FROM user_preferences WHERE user_id = ? AND pref_key = ?',
+            'SELECT COALESCE(value_encrypted, value_text) FROM settings_registry WHERE scope = \'user\' AND user_id = ? AND setting_key = ?',
             [$this->user, StockSheetSettings::PREF_KEY]
         );
         self::assertStringNotContainsString('BEGIN PRIVATE KEY', $stored);

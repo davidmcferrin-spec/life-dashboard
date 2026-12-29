@@ -45,17 +45,19 @@ final class MorningBriefService
         ];
         $body = BriefText::render($facts);
         $this->db->execute(
-            'INSERT INTO morning_briefs (user_id, body) VALUES (?, ?)',
-            [$userId, $body]
+            'INSERT INTO digests (user_id, source, title, digest_date, items, kind, body, first_seen_at)
+             VALUES (?, \'morning\', \'Morning brief\', ?, \'[]\'::jsonb, \'morning\', ?, (now() AT TIME ZONE \'UTC\'))',
+            [$userId, $this->clock->today(), $body]
         );
         $this->db->execute(
-            'DELETE FROM morning_briefs WHERE user_id = ? AND id NOT IN (
-                SELECT id FROM morning_briefs WHERE user_id = ? ORDER BY id DESC LIMIT 14
+            'DELETE FROM digests WHERE kind = \'morning\' AND user_id = ? AND id NOT IN (
+                SELECT id FROM digests WHERE kind = \'morning\' AND user_id = ? ORDER BY id DESC LIMIT 14
              )',
             [$userId, $userId]
         );
         $row = $this->db->fetchOne(
-            'SELECT id, body, composed_at FROM morning_briefs WHERE user_id = ? ORDER BY id DESC LIMIT 1',
+            'SELECT id, body, COALESCE(first_seen_at, created_at) AS composed_at FROM digests
+             WHERE kind = \'morning\' AND user_id = ? ORDER BY id DESC LIMIT 1',
             [$userId]
         );
 
@@ -72,7 +74,8 @@ final class MorningBriefService
     public function history(int $userId): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT id, body, composed_at FROM morning_briefs WHERE user_id = ? ORDER BY id DESC LIMIT 14',
+            'SELECT id, body, COALESCE(first_seen_at, created_at) AS composed_at FROM digests
+             WHERE kind = \'morning\' AND user_id = ? ORDER BY id DESC LIMIT 14',
             [$userId]
         );
         $out = [];

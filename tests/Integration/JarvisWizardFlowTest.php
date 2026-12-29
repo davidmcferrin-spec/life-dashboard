@@ -187,17 +187,19 @@ final class JarvisWizardFlowTest extends PgsqlTestCase
         );
         $sourceId = (int) $this->db->lastInsertId();
         $this->db->execute(
-            'INSERT INTO digest_entries (user_id, source_id, entry_key, title, url, summary, content_hash, first_seen_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO digests (user_id, source, title, digest_date, items, kind, source_id, entry_key, url, summary, content_hash, first_seen_at, body)
+             VALUES (?, \'grok\', ?, CAST(? AS date), \'[]\'::jsonb, \'grok\', ?, ?, ?, ?, ?, ?, ?)',
             [
                 $this->user,
+                $title,
+                $seenAt,
                 $sourceId,
                 'brief',
-                $title,
                 'https://example.test/jarvis-entry',
                 '',
                 str_repeat('b', 64),
                 $seenAt,
+                $title,
             ]
         );
     }

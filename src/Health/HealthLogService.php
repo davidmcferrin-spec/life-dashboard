@@ -46,19 +46,37 @@ final class HealthLogService
         $eatenOut = self::flag($input['eaten_out'] ?? false, 'eaten_out');
         $place = $this->optionalText($input['place'] ?? null, 160, 'place');
         $cost = $this->cost($input['cost'] ?? null);
+        $created = $this->clock->utcString($this->clock->now());
         $id = $this->db->fetchScalar(
-            'INSERT INTO meal_logs (user_id, eaten_on, meal_type, description, items, eaten_out, place, cost)
-             VALUES (?, ?, ?, ?, ?::jsonb, ?::boolean, ?, ?)
+            'INSERT INTO health_samples (user_id, kind, source, started_at, detail, dedupe_key)
+             VALUES (?, \'meal\', \'manual\', ?, ?::jsonb, ?)
              RETURNING id',
             [
                 $userId,
+                $date . ' 12:00:00',
+                json_encode([
+                    'eaten_on' => $date,
+                    'meal_type' => $type,
+                    'description' => $description,
+                    'items' => $items,
+                    'eaten_out' => $eatenOut,
+                    'place' => $place,
+                    'cost' => $cost,
+                    'created_at' => $created,
+                ], JSON_THROW_ON_ERROR),
+                'manual:meal-log:' . $userId . ':' . $created . ':' . bin2hex(random_bytes(4)),
+            ]
+        );
+        $this->db->execute(
+            'INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, note, dedupe_key)
+             VALUES (?, \'meal\', ?, NULL, \'note\', \'manual\', ?::jsonb, ?, ?)
+             ON CONFLICT (user_id, dedupe_key) DO NOTHING',
+            [
+                $userId,
                 $date,
-                $type,
+                json_encode(['provider' => 'manual', 'source' => 'health_samples', 'sample_id' => (int) $id, 'meal_type' => $type], JSON_THROW_ON_ERROR),
                 $description,
-                json_encode($items, JSON_THROW_ON_ERROR),
-                $eatenOut ? 'true' : 'false',
-                $place,
-                $cost,
+                'manual:meal-sample:' . (int) $id,
             ]
         );
         $marked = $this->habits->markForMeal($userId, $date, $type, $eatenOut, $source);
@@ -76,10 +94,12 @@ final class HealthLogService
     {
         [$from, $to] = $this->range($from, $to, 13);
         $rows = $this->db->fetchAll(
-            'SELECT id, eaten_on, meal_type, description, items, eaten_out, place, cost, created_at
-             FROM meal_logs
-             WHERE user_id = ? AND eaten_on >= ? AND eaten_on <= ?
-             ORDER BY eaten_on DESC, id DESC
+            'SELECT id, detail, started_at
+             FROM health_samples
+             WHERE user_id = ? AND kind = \'meal\'
+               AND COALESCE(detail->>\'eaten_on\', started_at::date::text) >= ?
+               AND COALESCE(detail->>\'eaten_on\', started_at::date::text) <= ?
+             ORDER BY COALESCE(detail->>\'eaten_on\', started_at::date::text) DESC, id DESC
              LIMIT 100',
             [$userId, $from, $to]
         );
@@ -107,11 +127,28 @@ final class HealthLogService
         $arm = $this->choice($input['arm'] ?? null, self::ARMS, 'arm');
         $position = $this->choice($input['position'] ?? null, self::POSITIONS, 'position');
         $notes = $this->optionalText($input['notes'] ?? null, 500, 'notes');
+        $created = $this->clock->utcString($this->clock->now());
         $id = $this->db->fetchScalar(
-            'INSERT INTO blood_pressure_readings (user_id, systolic, diastolic, pulse, taken_at, arm, position, notes)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            'INSERT INTO health_samples (user_id, kind, source, started_at, value, value_min, value_max, detail, dedupe_key)
+             VALUES (?, \'blood_pressure\', \'manual\', ?, ?, ?, ?, ?::jsonb, ?)
              RETURNING id',
-            [$userId, $systolic, $diastolic, $pulse, $taken, $arm, $position, $notes]
+            [
+                $userId,
+                $taken,
+                $systolic,
+                $diastolic,
+                $pulse,
+                json_encode([
+                    'systolic' => $systolic,
+                    'diastolic' => $diastolic,
+                    'pulse' => $pulse,
+                    'arm' => $arm,
+                    'position' => $position,
+                    'notes' => $notes,
+                    'created_at' => $created,
+                ], JSON_THROW_ON_ERROR),
+                'manual:bp:' . $userId . ':' . $taken . ':' . bin2hex(random_bytes(4)),
+            ]
         );
         $day = $this->clock->localDateOf($this->clock->parse($taken . 'Z'));
         $latest = $this->latestReadingOn($userId, $day);
@@ -129,20 +166,22 @@ final class HealthLogService
     {
         [$from, $to] = $this->range($from, $to, 29);
         $rows = $this->db->fetchAll(
-            'SELECT id, systolic, diastolic, pulse, taken_at, arm, position, notes, created_at
-             FROM blood_pressure_readings
-             WHERE user_id = ? AND taken_at::date >= ?::date AND taken_at::date <= ?::date
-             ORDER BY taken_at DESC, id DESC
+            'SELECT id, started_at, value, value_min, value_max, detail
+             FROM health_samples
+             WHERE user_id = ? AND kind = \'blood_pressure\' AND source = \'manual\'
+               AND started_at::date >= ?::date AND started_at::date <= ?::date
+             ORDER BY started_at DESC, id DESC
              LIMIT 100',
             [$userId, $from, $to]
         );
         $avg = $this->db->fetchOne(
-            'SELECT AVG(systolic)::double precision AS systolic,
-                    AVG(diastolic)::double precision AS diastolic,
-                    AVG(pulse)::double precision AS pulse,
+            'SELECT AVG(value)::double precision AS systolic,
+                    AVG(value_min)::double precision AS diastolic,
+                    AVG(value_max)::double precision AS pulse,
                     COUNT(*) AS n
-             FROM blood_pressure_readings
-             WHERE user_id = ? AND taken_at::date >= ?::date AND taken_at::date <= ?::date',
+             FROM health_samples
+             WHERE user_id = ? AND kind = \'blood_pressure\' AND source = \'manual\'
+               AND started_at::date >= ?::date AND started_at::date <= ?::date',
             [$userId, $from, $to]
         );
         $readings = array_map(fn (array $row): array => $this->reading($row), $rows);
@@ -448,18 +487,22 @@ final class HealthLogService
      */
     private function meal(array $row): array
     {
-        $items = is_string($row['items'] ?? null) ? json_decode((string) $row['items'], true) : ($row['items'] ?? []);
+        $detail = $this->detail($row);
+        $items = $detail['items'] ?? [];
+        if (is_string($items)) {
+            $items = json_decode($items, true);
+        }
 
         return [
             'id'          => (int) $row['id'],
-            'date'        => (string) $row['eaten_on'],
-            'meal_type'   => (string) $row['meal_type'],
-            'description' => (string) $row['description'],
+            'date'        => (string) ($detail['eaten_on'] ?? substr((string) ($row['started_at'] ?? ''), 0, 10)),
+            'meal_type'   => (string) ($detail['meal_type'] ?? 'other'),
+            'description' => (string) ($detail['description'] ?? ''),
             'items'       => is_array($items) ? $items : [],
-            'eaten_out'   => self::flag($row['eaten_out'] ?? false, 'eaten_out'),
-            'place'       => $row['place'] !== null ? (string) $row['place'] : null,
-            'cost'        => $row['cost'] !== null ? round((float) $row['cost'], 2) : null,
-            'created_at'  => (string) $row['created_at'],
+            'eaten_out'   => self::flag($detail['eaten_out'] ?? false, 'eaten_out'),
+            'place'       => isset($detail['place']) && $detail['place'] !== null ? (string) $detail['place'] : null,
+            'cost'        => isset($detail['cost']) && $detail['cost'] !== null ? round((float) $detail['cost'], 2) : null,
+            'created_at'  => (string) ($detail['created_at'] ?? $row['started_at'] ?? ''),
         ];
     }
 
@@ -469,16 +512,18 @@ final class HealthLogService
      */
     private function reading(array $row): array
     {
+        $detail = $this->detail($row);
+
         return [
             'id'         => (int) $row['id'],
-            'systolic'   => (int) $row['systolic'],
-            'diastolic'  => (int) $row['diastolic'],
-            'pulse'      => $row['pulse'] !== null ? (int) $row['pulse'] : null,
-            'taken_at'   => (string) $row['taken_at'],
-            'arm'        => $row['arm'] !== null ? (string) $row['arm'] : null,
-            'position'   => $row['position'] !== null ? (string) $row['position'] : null,
-            'notes'      => $row['notes'] !== null ? (string) $row['notes'] : null,
-            'created_at' => (string) $row['created_at'],
+            'systolic'   => (int) ($detail['systolic'] ?? $row['value'] ?? 0),
+            'diastolic'  => (int) ($detail['diastolic'] ?? $row['value_min'] ?? 0),
+            'pulse'      => isset($detail['pulse']) && $detail['pulse'] !== null ? (int) $detail['pulse'] : (isset($row['value_max']) && $row['value_max'] !== null ? (int) $row['value_max'] : null),
+            'taken_at'   => (string) ($row['started_at'] ?? $row['taken_at'] ?? ''),
+            'arm'        => isset($detail['arm']) && $detail['arm'] !== null ? (string) $detail['arm'] : null,
+            'position'   => isset($detail['position']) && $detail['position'] !== null ? (string) $detail['position'] : null,
+            'notes'      => isset($detail['notes']) && $detail['notes'] !== null ? (string) $detail['notes'] : null,
+            'created_at' => (string) ($detail['created_at'] ?? $row['started_at'] ?? ''),
         ];
     }
 
@@ -543,8 +588,8 @@ final class HealthLogService
     private function mustMeal(int $userId, int $id): array
     {
         $row = $this->db->fetchOne(
-            'SELECT id, eaten_on, meal_type, description, items, eaten_out, place, cost, created_at
-             FROM meal_logs WHERE id = ? AND user_id = ?',
+            'SELECT id, detail, started_at
+             FROM health_samples WHERE id = ? AND user_id = ? AND kind = \'meal\'',
             [$id, $userId]
         );
         if ($row === null) {
@@ -560,8 +605,8 @@ final class HealthLogService
     private function mustReading(int $userId, int $id): array
     {
         $row = $this->db->fetchOne(
-            'SELECT id, systolic, diastolic, pulse, taken_at, arm, position, notes, created_at
-             FROM blood_pressure_readings WHERE id = ? AND user_id = ?',
+            'SELECT id, started_at, value, value_min, value_max, detail
+             FROM health_samples WHERE id = ? AND user_id = ? AND kind = \'blood_pressure\'',
             [$id, $userId]
         );
         if ($row === null) {
@@ -620,6 +665,20 @@ final class HealthLogService
         }
 
         return $row;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private function detail(array $row): array
+    {
+        $detail = $row['detail'] ?? [];
+        if (is_string($detail)) {
+            $detail = json_decode($detail, true);
+        }
+
+        return is_array($detail) ? $detail : [];
     }
 
     private function mealType(mixed $value): string
@@ -755,10 +814,11 @@ final class HealthLogService
         $start = new \DateTimeImmutable($day . ' 00:00:00', $this->clock->timezone());
         $end = $start->modify('+1 day');
         $row = $this->db->fetchOne(
-            'SELECT id, systolic, diastolic, taken_at
-             FROM blood_pressure_readings
-             WHERE user_id = ? AND taken_at >= ? AND taken_at < ?
-             ORDER BY taken_at DESC, id DESC
+            'SELECT id, value AS systolic, value_min AS diastolic, started_at AS taken_at
+             FROM health_samples
+             WHERE user_id = ? AND kind = \'blood_pressure\' AND source = \'manual\'
+               AND started_at >= ? AND started_at < ?
+             ORDER BY started_at DESC, id DESC
              LIMIT 1',
             [$userId, $this->clock->utcString($start), $this->clock->utcString($end)]
         );

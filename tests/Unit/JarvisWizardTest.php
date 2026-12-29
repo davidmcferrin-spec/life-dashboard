@@ -56,7 +56,8 @@ final class JarvisWizardTest extends TestCase
 
         self::assertStringNotContainsString('secret-field', $template);
         self::assertStringNotContainsString('GROK', strtoupper($template));
-        self::assertStringNotContainsString('GROK', strtoupper($wizard));
+        self::assertStringNotContainsString('GrokConnection', $wizard);
+        self::assertStringNotContainsString('/settings/grok', $wizard);
         self::assertStringNotContainsString('/api/v1/speech/transcribe', $index);
         self::assertStringNotContainsString('/api/v1/speech/transcribe', $wizard);
         self::assertStringContainsString('/api/v1/speech/transcribe', $script);

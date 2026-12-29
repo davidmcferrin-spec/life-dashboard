@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Dashboard\Clock;
 
 use Dashboard\DB\Database;
+use Dashboard\Settings\PreferenceService;
+use Dashboard\Settings\SettingsRegistry;
 
 final class AlarmSoundService
 {
@@ -210,12 +212,9 @@ final class AlarmSoundService
 
     private function resetPrefsUsingSharedSound(string $soundKey): void
     {
-        $rows = $this->db->fetchAll(
-            "SELECT user_id, pref_value FROM user_preferences WHERE pref_key = 'focus_clock'",
-        );
-
-        foreach ($rows as $row) {
-            $decoded = json_decode((string) ($row['pref_value'] ?? ''), true);
+        $prefs = new PreferenceService($this->db);
+        foreach ((new SettingsRegistry($this->db))->usersWithKey('focus_clock') as $row) {
+            $decoded = json_decode($row['value'], true);
             if (!is_array($decoded) || !isset($decoded['alarm']['sound'])) {
                 continue;
             }
@@ -223,10 +222,7 @@ final class AlarmSoundService
                 continue;
             }
             $decoded['alarm']['sound'] = 'builtin';
-            $this->db->execute(
-                'UPDATE user_preferences SET pref_value = ? WHERE user_id = ? AND pref_key = ?',
-                [json_encode($decoded, JSON_THROW_ON_ERROR), (int) $row['user_id'], 'focus_clock'],
-            );
+            $prefs->set($row['user_id'], 'focus_clock', json_encode($decoded, JSON_THROW_ON_ERROR));
         }
     }
 
@@ -261,20 +257,14 @@ final class AlarmSoundService
             }
         }
 
-        $rows = $this->db->fetchAll(
-            "SELECT user_id, pref_value FROM user_preferences WHERE pref_key = 'focus_clock'",
-        );
-
-        foreach ($rows as $row) {
-            $decoded = json_decode((string) ($row['pref_value'] ?? ''), true);
+        $prefs = new PreferenceService($this->db);
+        foreach ((new SettingsRegistry($this->db))->usersWithKey('focus_clock') as $row) {
+            $decoded = json_decode($row['value'], true);
             if (!is_array($decoded) || ($decoded['alarm']['sound'] ?? '') !== 'custom') {
                 continue;
             }
             $decoded['alarm']['sound'] = 'mine';
-            $this->db->execute(
-                'UPDATE user_preferences SET pref_value = ? WHERE user_id = ? AND pref_key = ?',
-                [json_encode($decoded, JSON_THROW_ON_ERROR), (int) $row['user_id'], 'focus_clock'],
-            );
+            $prefs->set($row['user_id'], 'focus_clock', json_encode($decoded, JSON_THROW_ON_ERROR));
         }
     }
 }

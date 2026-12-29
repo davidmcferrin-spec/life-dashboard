@@ -207,8 +207,8 @@ final class GrokSettingsDatabase extends Database
         if (!isset($this->rows[$key])) {
             return null;
         }
-        if (str_contains($sql, 'value_encrypted')) {
-            return ['value_encrypted' => $this->rows[$key]];
+        if (str_contains($sql, 'settings_registry') || str_contains($sql, 'value_encrypted')) {
+            return ['value_type' => 'secret', 'value_text' => null, 'value_encrypted' => $this->rows[$key]];
         }
 
         return ['id' => 1];
@@ -217,7 +217,12 @@ final class GrokSettingsDatabase extends Database
     public function execute(string $sql, array $params = []): int
     {
         if (str_starts_with(ltrim($sql), 'INSERT')) {
-            $this->rows[(string) $params[0]] = (string) $params[1];
+            $this->rows[(string) $params[0]] = (string) ($params[4] ?? $params[1]);
+
+            return 1;
+        }
+        if (str_starts_with(ltrim($sql), 'DELETE')) {
+            unset($this->rows[(string) ($params[0] ?? '')]);
 
             return 1;
         }

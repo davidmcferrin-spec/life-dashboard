@@ -188,11 +188,17 @@ final class OllamaMemoryDatabase extends Database
 
     public function fetchOne(string $sql, array $params = []): ?array
     {
-        return [
-            'base_url'    => 'http://127.0.0.1:11434',
-            'chat_model'  => '',
-            'embed_model' => 'nomic-embed-text',
+        $key = (string) ($params[0] ?? '');
+        $values = [
+            'ollama.base_url' => 'http://127.0.0.1:11434',
+            'ollama.chat_model' => '',
+            'ollama.embed_model' => 'nomic-embed-text',
         ];
+        if (!isset($values[$key])) {
+            return null;
+        }
+
+        return ['value_type' => 'string', 'value_text' => $values[$key], 'value_encrypted' => null];
     }
 
     public function execute(string $sql, array $params = []): int

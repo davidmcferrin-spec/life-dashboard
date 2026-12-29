@@ -31,7 +31,7 @@ final class FeatureFlagTest extends PgsqlTestCase
         self::assertFalse($prefs->getGridMaxWidth($this->user));
 
         $before = $this->db->fetchAll(
-            'SELECT pref_key, pref_value FROM user_preferences WHERE user_id = ? ORDER BY pref_key',
+            'SELECT setting_key, value_text FROM settings_registry WHERE scope = \'user\' AND user_id = ? ORDER BY setting_key',
             [$this->user]
         );
         foreach (array_keys(FeatureFlags::skipped()) as $key) {
@@ -43,7 +43,7 @@ final class FeatureFlagTest extends PgsqlTestCase
             }
         }
         $after = $this->db->fetchAll(
-            'SELECT pref_key, pref_value FROM user_preferences WHERE user_id = ? ORDER BY pref_key',
+            'SELECT setting_key, value_text FROM settings_registry WHERE scope = \'user\' AND user_id = ? ORDER BY setting_key',
             [$this->user]
         );
         self::assertSame($before, $after);

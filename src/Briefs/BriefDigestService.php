@@ -42,13 +42,13 @@ final class BriefDigestService
         $id = $this->db->transaction(function () use ($userId, $source, $title, $date, $json, $pageId, $now): int {
             $existing = $this->db->fetchOne(
                 'SELECT id FROM digests
-                 WHERE user_id = ? AND lower(source) = lower(?) AND digest_date = ? AND lower(title) = lower(?)',
+                 WHERE kind = \'agent\' AND user_id = ? AND lower(source) = lower(?) AND digest_date = ? AND lower(title) = lower(?)',
                 [$userId, $source, $date, $title]
             );
             if ($existing === null) {
                 return (int) $this->db->fetchScalar(
-                    'INSERT INTO digests (user_id, source, title, digest_date, items, page_id, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?) RETURNING id',
+                    'INSERT INTO digests (user_id, source, title, digest_date, items, page_id, created_at, updated_at, kind)
+                     VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, \'agent\') RETURNING id',
                     [$userId, $source, $title, $date, $json, $pageId, $now, $now]
                 );
             }
@@ -74,7 +74,7 @@ final class BriefDigestService
         $source = trim($source);
         $row = $this->db->fetchOne(
             "SELECT * FROM digests
-             WHERE user_id = ? AND (? = '' OR lower(source) = lower(?))
+             WHERE kind = 'agent' AND user_id = ? AND (? = '' OR lower(source) = lower(?))
              ORDER BY digest_date DESC, id DESC
              LIMIT 1",
             [$userId, $source, $source]
@@ -147,7 +147,7 @@ final class BriefDigestService
      */
     private function row(int $userId, int $id): array
     {
-        $row = $this->db->fetchOne('SELECT * FROM digests WHERE id = ? AND user_id = ?', [$id, $userId]);
+        $row = $this->db->fetchOne('SELECT * FROM digests WHERE kind = \'agent\' AND id = ? AND user_id = ?', [$id, $userId]);
         if ($row === null) {
             throw ValidationException::withFields(['digest' => 'That brief was not found.']);
         }

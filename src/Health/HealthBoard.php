@@ -256,7 +256,7 @@ final class HealthBoard
             return (new HealthDisplay($this->db))->get($userId);
         }
         $defaults = HealthDisplay::defaults();
-        $fit = $this->db->fetchOne('SELECT units FROM fitness_profiles WHERE user_id = ?', [$userId]);
+        $fit = (new \Dashboard\Settings\SettingsRegistry($this->db))->getUserJson($userId, 'fitness.profile');
         if (is_array($fit) && ($fit['units'] ?? '') === 'kg') {
             $defaults['units'] = 'metric';
         }

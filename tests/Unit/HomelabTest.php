@@ -443,10 +443,15 @@ final class HomelabMemory extends Database
 
     public function fetchOne(string $sql, array $params = []): ?array
     {
-        if (str_starts_with($sql, 'SELECT pref_value')) {
+        if (str_contains($sql, 'settings_registry')) {
             $key = $params[0] . '|' . $params[1];
+            if (!isset($this->rows[$key])) {
+                return null;
+            }
+            $value = $this->rows[$key]['value'];
+            $secret = strlen($value) > 40;
 
-            return isset($this->rows[$key]) ? ['pref_value' => $this->rows[$key]['value']] : null;
+            return ['value_type' => $secret ? 'secret' : 'string', 'value_text' => $secret ? null : $value, 'value_encrypted' => $secret ? $value : null];
         }
         if (str_starts_with($sql, 'SELECT id')) {
             $key = $params[0] . '|' . $params[1];
@@ -459,17 +464,14 @@ final class HomelabMemory extends Database
 
     public function execute(string $sql, array $params = []): int
     {
-        if (str_starts_with($sql, 'INSERT INTO user_preferences')) {
-            $this->rows[$params[0] . '|' . $params[1]] = ['id' => $this->seq++, 'value' => (string) $params[2]];
+        if (str_starts_with(ltrim($sql), 'INSERT') && str_contains($sql, 'settings_registry')) {
+            $value = (string) (($params[5] ?? null) ?: ($params[4] ?? ''));
+            $this->rows[$params[3] . '|' . $params[0]] = ['id' => $this->seq++, 'value' => $value];
 
             return 1;
         }
-        if (str_starts_with($sql, 'UPDATE user_preferences')) {
-            $key = $params[1] . '|' . $params[2];
-            if (!isset($this->rows[$key])) {
-                return 0;
-            }
-            $this->rows[$key]['value'] = (string) $params[0];
+        if (str_starts_with(ltrim($sql), 'DELETE') && str_contains($sql, 'settings_registry')) {
+            unset($this->rows[$params[0] . '|' . $params[1]]);
 
             return 1;
         }

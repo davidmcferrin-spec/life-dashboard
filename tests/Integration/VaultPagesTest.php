@@ -103,7 +103,7 @@ final class VaultPagesTest extends PgsqlTestCase
         self::assertNull($this->pages->resolveLink($this->user, '[[Missing page]]')['page_id']);
 
         $this->db->execute(
-            "DELETE FROM user_preferences WHERE user_id = ? AND pref_key = 'vault_link_index'",
+            "DELETE FROM settings_registry WHERE scope = 'user' AND user_id = ? AND setting_key = 'vault_link_index'",
             [$this->user]
         );
         $codePage = $this->pages->create($this->user, [
@@ -138,7 +138,7 @@ final class VaultPagesTest extends PgsqlTestCase
             [$this->user, (int) $codePage['id'], 'Fence Only']
         );
         $this->db->execute(
-            "DELETE FROM user_preferences WHERE user_id = ? AND pref_key = 'vault_link_index'",
+            "DELETE FROM settings_registry WHERE scope = 'user' AND user_id = ? AND setting_key = 'vault_link_index'",
             [$this->user]
         );
         $repaired = $this->pages->get($this->user, (int) $codePage['id']);

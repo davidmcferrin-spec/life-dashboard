@@ -6,6 +6,7 @@ namespace Dashboard\Fitness;
 
 use Dashboard\DB\Database;
 use Dashboard\Health\HealthCanonical;
+use Dashboard\Settings\SettingsRegistry;
 use Dashboard\Support\Clock;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
@@ -24,7 +25,7 @@ final class FitnessService
      */
     public function profile(int $userId): array
     {
-        $row = $this->db->fetchOne('SELECT * FROM fitness_profiles WHERE user_id = ?', [$userId]);
+        $row = (new SettingsRegistry($this->db))->getUserJson($userId, 'fitness.profile');
 
         return ['profile' => $row === null ? $this->emptyProfile() : $this->profileRow($row)];
     }
@@ -39,49 +40,30 @@ final class FitnessService
         $current = $this->profile($userId)['profile'];
         $next = $this->mergeProfile($current, $body);
         $this->db->transaction(function () use ($userId, $next): void {
-            $this->db->execute(
-                'INSERT INTO fitness_profiles (
-                    user_id, goals, experience, equipment, days_per_week, session_min, preferred_time, units,
-                    height, weight, food_restrictions, prep_day, protein_mode, protein_target_g, grocery_budget,
-                    grocery_period, wearable, bedtime, wake, morning_messages, start_date, limits, safety_screen, updated_at
-                 ) VALUES (?, ?::jsonb, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
-                 ON CONFLICT (user_id) DO UPDATE SET
-                    goals = EXCLUDED.goals, experience = EXCLUDED.experience, equipment = EXCLUDED.equipment,
-                    days_per_week = EXCLUDED.days_per_week, session_min = EXCLUDED.session_min,
-                    preferred_time = EXCLUDED.preferred_time, units = EXCLUDED.units, height = EXCLUDED.height,
-                    weight = EXCLUDED.weight, food_restrictions = EXCLUDED.food_restrictions, prep_day = EXCLUDED.prep_day,
-                    protein_mode = EXCLUDED.protein_mode, protein_target_g = EXCLUDED.protein_target_g,
-                    grocery_budget = EXCLUDED.grocery_budget, grocery_period = EXCLUDED.grocery_period,
-                    wearable = EXCLUDED.wearable, bedtime = EXCLUDED.bedtime, wake = EXCLUDED.wake,
-                    morning_messages = EXCLUDED.morning_messages, start_date = EXCLUDED.start_date,
-                    limits = EXCLUDED.limits, safety_screen = EXCLUDED.safety_screen, updated_at = EXCLUDED.updated_at',
-                [
-                    $userId,
-                    json_encode($next['goals'], JSON_THROW_ON_ERROR),
-                    $next['experience'],
-                    json_encode($next['equipment'], JSON_THROW_ON_ERROR),
-                    $next['days_per_week'],
-                    $next['session_min'],
-                    $next['preferred_time'],
-                    $next['units'],
-                    $next['height'],
-                    $next['weight'],
-                    json_encode($next['food']['restrictions'], JSON_THROW_ON_ERROR),
-                    $next['food']['prep_day'],
-                    $next['food']['protein_mode'],
-                    $next['food']['protein_target_g'],
-                    $next['budget']['amount'],
-                    $next['budget']['period'],
-                    $next['wearable'],
-                    $next['bedtime'],
-                    $next['wake'],
-                    $next['morning_messages'],
-                    $next['start_date'],
-                    json_encode($next['limits'], JSON_THROW_ON_ERROR),
-                    $next['safety_screen'],
-                    $this->now(),
-                ]
-            );
+            (new SettingsRegistry($this->db))->setUserJson($userId, 'fitness.profile', [
+                'goals' => $next['goals'],
+                'experience' => $next['experience'],
+                'equipment' => $next['equipment'],
+                'days_per_week' => $next['days_per_week'],
+                'session_min' => $next['session_min'],
+                'preferred_time' => $next['preferred_time'],
+                'units' => $next['units'],
+                'height' => $next['height'],
+                'weight' => $next['weight'],
+                'food_restrictions' => $next['food']['restrictions'],
+                'prep_day' => $next['food']['prep_day'],
+                'protein_mode' => $next['food']['protein_mode'],
+                'protein_target_g' => $next['food']['protein_target_g'],
+                'grocery_budget' => $next['budget']['amount'],
+                'grocery_period' => $next['budget']['period'],
+                'wearable' => $next['wearable'],
+                'bedtime' => $next['bedtime'],
+                'wake' => $next['wake'],
+                'morning_messages' => $next['morning_messages'],
+                'start_date' => $next['start_date'],
+                'limits' => $next['limits'],
+                'safety_screen' => $next['safety_screen'],
+            ], 'fitness');
             if ($next['start_date'] !== null) {
                 $cycle = $this->currentCycle($userId);
                 if ($cycle === null) {
@@ -238,10 +220,31 @@ final class FitnessService
                 $this->insertDay($id, $row);
             }
             $this->appendChange($id, 'Started a new cycle.', ['action' => 'new_cycle', 'start_date' => $start]);
-            $this->db->execute(
-                'UPDATE fitness_profiles SET start_date = ?, updated_at = ? WHERE user_id = ?',
-                [$start, $this->now(), $userId]
-            );
+            $profile = $this->profile($userId)['profile'];
+            (new SettingsRegistry($this->db))->setUserJson($userId, 'fitness.profile', [
+                'goals' => $profile['goals'],
+                'experience' => $profile['experience'],
+                'equipment' => $profile['equipment'],
+                'days_per_week' => $profile['days_per_week'],
+                'session_min' => $profile['session_min'],
+                'preferred_time' => $profile['preferred_time'],
+                'units' => $profile['units'],
+                'height' => $profile['height'],
+                'weight' => $profile['weight'],
+                'food_restrictions' => $profile['food']['restrictions'],
+                'prep_day' => $profile['food']['prep_day'],
+                'protein_mode' => $profile['food']['protein_mode'],
+                'protein_target_g' => $profile['food']['protein_target_g'],
+                'grocery_budget' => $profile['budget']['amount'],
+                'grocery_period' => $profile['budget']['period'],
+                'wearable' => $profile['wearable'],
+                'bedtime' => $profile['bedtime'],
+                'wake' => $profile['wake'],
+                'morning_messages' => $profile['morning_messages'],
+                'start_date' => $start,
+                'limits' => $profile['limits'],
+                'safety_screen' => $profile['safety_screen'],
+            ], 'fitness');
         });
 
         return $this->program($userId, $id);
@@ -1077,14 +1080,14 @@ final class FitnessService
             'zone2_min' => $row['zone2_min'] !== null ? (float) $row['zone2_min'] : null,
             'mobility_min' => $row['mobility_min'] !== null ? (float) $row['mobility_min'] : null,
             'bedtime_hit' => $row['bedtime_hit'],
-            'protein_g' => $row['protein_g'] !== null ? (float) $row['protein_g'] : null,
-            'steps' => $row['steps'] !== null ? (float) $row['steps'] : null,
-            'sleep_hours' => $row['sleep_hours'] !== null ? (float) $row['sleep_hours'] : null,
+            'protein_g' => null,
+            'steps' => null,
+            'sleep_hours' => null,
             'readiness_1to5' => $row['readiness_1to5'] !== null ? (int) $row['readiness_1to5'] : null,
             'recovery_pct' => $row['recovery_pct'] !== null ? (float) $row['recovery_pct'] : null,
-            'hrv_ms' => $row['hrv_ms'] !== null ? (float) $row['hrv_ms'] : null,
-            'rhr_bpm' => $row['rhr_bpm'] !== null ? (float) $row['rhr_bpm'] : null,
-            'weight' => $row['weight'] !== null ? (float) $row['weight'] : null,
+            'hrv_ms' => null,
+            'rhr_bpm' => null,
+            'weight' => null,
             'notes' => $row['notes'],
             'provenance' => $prov,
         ];

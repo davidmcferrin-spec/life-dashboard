@@ -182,8 +182,13 @@ def remember_chat(chat: str) -> None:
         cfg = Config.load()
         with connect(cfg, "lifedash-ollama") as conn:
             conn.execute(
-                "UPDATE ollama_settings SET chat_model = %s, "
-                "updated_at = (now() AT TIME ZONE 'UTC') WHERE id = 1 AND chat_model = ''",
+                """
+                INSERT INTO settings_registry (setting_key, value_type, scope, tool, value_text)
+                VALUES ('ollama.chat_model', 'string', 'server', 'ollama', %s)
+                ON CONFLICT (setting_key) WHERE scope = 'server' DO UPDATE
+                SET value_text = EXCLUDED.value_text, updated_at = (now() AT TIME ZONE 'UTC')
+                WHERE COALESCE(settings_registry.value_text, '') = ''
+                """,
                 (chat,),
             )
     except Exception as exc:  # noqa: BLE001

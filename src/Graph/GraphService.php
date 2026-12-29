@@ -168,7 +168,7 @@ final class GraphService
         $this->db->execute(
             'INSERT INTO graph_nodes (user_id, kind, ref_id, label)
              SELECT user_id, \'digest\', id, LEFT(title, 200) FROM (
-                SELECT id, user_id, title FROM digest_entries WHERE user_id = ? ORDER BY id DESC LIMIT 80
+                SELECT id, user_id, title FROM digests WHERE kind = \'grok\' AND user_id = ? ORDER BY id DESC LIMIT 80
              ) recent
              ON CONFLICT (user_id, kind, ref_id) DO UPDATE SET label = EXCLUDED.label',
             [$userId]
@@ -181,8 +181,8 @@ final class GraphService
         );
         $this->db->execute(
             'INSERT INTO graph_nodes (user_id, kind, ref_id, label)
-             SELECT user_id, \'brief\', id, \'Brief \' || to_char(composed_at, \'YYYY-MM-DD HH24:MI\')
-             FROM morning_briefs WHERE user_id = ?
+             SELECT user_id, \'brief\', id, \'Brief \' || to_char(COALESCE(first_seen_at, created_at), \'YYYY-MM-DD HH24:MI\')
+             FROM digests WHERE kind = \'morning\' AND user_id = ?
              ON CONFLICT (user_id, kind, ref_id) DO UPDATE SET label = EXCLUDED.label',
             [$userId]
         );
@@ -209,7 +209,7 @@ final class GraphService
             'DELETE FROM graph_nodes n WHERE n.user_id = ? AND n.kind = \'digest\'
              AND NOT EXISTS (
                 SELECT 1 FROM (
-                    SELECT id FROM digest_entries WHERE user_id = ? ORDER BY id DESC LIMIT 80
+                    SELECT id FROM digests WHERE kind = \'grok\' AND user_id = ? ORDER BY id DESC LIMIT 80
                 ) recent WHERE recent.id = n.ref_id
              )',
             [$userId, $userId]
@@ -221,7 +221,7 @@ final class GraphService
         );
         $this->db->execute(
             'DELETE FROM graph_nodes n WHERE n.user_id = ? AND n.kind = \'brief\'
-             AND NOT EXISTS (SELECT 1 FROM morning_briefs b WHERE b.id = n.ref_id AND b.user_id = n.user_id)',
+             AND NOT EXISTS (SELECT 1 FROM digests b WHERE b.kind = \'morning\' AND b.id = n.ref_id AND b.user_id = n.user_id)',
             [$userId]
         );
     }
@@ -265,9 +265,9 @@ final class GraphService
     {
         $labels = $this->labels($userId, ['page', 'bill', 'envelope']);
         $texts = array_merge(
-            $this->texts('SELECT id, body AS text FROM morning_briefs WHERE user_id = ? ORDER BY id DESC LIMIT 14', $userId, 'brief'),
+            $this->texts('SELECT id, body AS text FROM digests WHERE kind = \'morning\' AND user_id = ? ORDER BY id DESC LIMIT 14', $userId, 'brief'),
             $this->texts(
-                'SELECT id, COALESCE(brief, summary, title) AS text FROM digest_entries WHERE user_id = ? ORDER BY id DESC LIMIT 80',
+                'SELECT id, COALESCE(brief, summary, title) AS text FROM digests WHERE kind = \'grok\' AND user_id = ? ORDER BY id DESC LIMIT 80',
                 $userId,
                 'digest'
             )

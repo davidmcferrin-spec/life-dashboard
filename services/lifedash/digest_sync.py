@@ -17,6 +17,7 @@ from .digest_brief import BRIEF_BUDGET, OllamaAsk, chat_target, plan_briefs
 from .digest_http import FetchResult, UrlRejected, fetch_with_backoff, urllib_transport
 from .digest_brief import excerpt
 from .digest_parse import content_hash, date_phrases, peel_trailing_date, plan_changes, read_page, snapshot_text, _prefer_date
+from .settings_store import server_text, set_user_value, user_value
 
 SEED_FLAG = "defaults_seeded_digest"
 RETENTION_KEY = "digest_snapshot_days"
@@ -197,11 +198,7 @@ class DigestSync:
         return [int(row[0]) for row in rows]
 
     def _seed(self, user_id: int) -> None:
-        row = self.conn.execute(
-            "SELECT pref_value FROM user_preferences WHERE user_id = %s AND pref_key = %s",
-            (user_id, SEED_FLAG),
-        ).fetchone()
-        if row is not None:
+        if user_value(self.conn, user_id, SEED_FLAG) is not None:
             return
         for seed in load_seeds():
             self.conn.execute(
@@ -212,20 +209,13 @@ class DigestSync:
                 """,
                 (user_id, seed["product"], seed["label"], seed["url"]),
             )
-        self.conn.execute(
-            """
-            INSERT INTO user_preferences (user_id, pref_key, pref_value)
-            VALUES (%s, %s, '1')
-            ON CONFLICT (user_id, pref_key) DO NOTHING
-            """,
-            (user_id, SEED_FLAG),
-        )
+        set_user_value(self.conn, user_id, SEED_FLAG, "1")
 
     def _repair(self, user_id: int) -> None:
         rows = self.conn.execute(
             """
             SELECT id, title, published_on, summary, brief, brief_kind, content_hash
-            FROM digest_entries WHERE user_id = %s
+            FROM digests WHERE kind = 'grok' AND user_id = %s
             """,
             (user_id,),
         ).fetchall()
@@ -236,9 +226,9 @@ class DigestSync:
                 continue
             self.conn.execute(
                 """
-                UPDATE digest_entries
+                UPDATE digests
                 SET summary = %s, published_on = %s, brief = %s, brief_kind = %s, content_hash = %s
-                WHERE id = %s AND content_hash = %s
+                WHERE kind = 'grok' AND id = %s AND content_hash = %s
                 """,
                 (
                     fixed["summary"], fixed["published_on"], fixed["brief"], fixed["brief_kind"], fixed["content_hash"],
@@ -259,7 +249,7 @@ class DigestSync:
         entries = {
             str(item[0]): str(item[1])
             for item in self.conn.execute(
-                "SELECT entry_key, content_hash FROM digest_entries WHERE source_id = %s",
+                "SELECT entry_key, content_hash FROM digests WHERE kind = 'grok' AND source_id = %s",
                 (source_id,),
             ).fetchall()
         }
@@ -288,31 +278,35 @@ class DigestSync:
             if op["op"] == "insert":
                 self.conn.execute(
                     """
-                    INSERT INTO digest_entries
-                        (user_id, source_id, entry_key, title, published_on, url, summary, content_hash, version_text, version_sort)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (source_id, entry_key) DO NOTHING
+                    INSERT INTO digests
+                        (user_id, source, title, digest_date, items, kind, source_id, entry_key,
+                         published_on, url, summary, content_hash, version_text, version_sort, first_seen_at, body)
+                    VALUES (%s, 'grok', LEFT(%s, 200), COALESCE(%s::date, CAST((now() AT TIME ZONE 'UTC') AS date)),
+                            '[]'::jsonb, 'grok', %s, %s, %s, %s, %s, %s, %s, %s,
+                            (now() AT TIME ZONE 'UTC'), COALESCE(%s, ''))
+                    ON CONFLICT (source_id, entry_key) WHERE kind = 'grok' AND source_id IS NOT NULL AND entry_key IS NOT NULL DO NOTHING
                     """,
                     (
-                        user_id, source_id, entry["entry_key"], entry["title"], entry["published_on"],
-                        entry["url"], entry["summary"], entry["content_hash"],
-                        entry.get("version_text"), entry.get("version_sort"),
+                        user_id, entry["title"], entry["published_on"], source_id, entry["entry_key"],
+                        entry["published_on"], entry["url"], entry["summary"], entry["content_hash"],
+                        entry.get("version_text"), entry.get("version_sort"), entry["summary"],
                     ),
                 )
             else:
                 self.conn.execute(
                     """
-                    UPDATE digest_entries
-                    SET title = %s, published_on = %s, url = %s, summary = %s,
+                    UPDATE digests
+                    SET title = LEFT(%s, 200), published_on = %s, url = %s, summary = %s,
                         content_hash = %s, version_text = %s, version_sort = %s,
+                        digest_date = COALESCE(%s::date, digest_date),
                         edited_at = (now() AT TIME ZONE 'UTC'),
                         brief = '', brief_kind = ''
-                    WHERE source_id = %s AND entry_key = %s AND content_hash <> %s
+                    WHERE kind = 'grok' AND source_id = %s AND entry_key = %s AND content_hash <> %s
                     """,
                     (
                         entry["title"], entry["published_on"], entry["url"], entry["summary"],
                         entry["content_hash"], entry.get("version_text"), entry.get("version_sort"),
-                        source_id, entry["entry_key"], entry["content_hash"],
+                        entry["published_on"], source_id, entry["entry_key"], entry["content_hash"],
                     ),
                 )
         snapshot = result.get("snapshot")
@@ -338,8 +332,8 @@ class DigestSync:
     def _fill_briefs(self, source_id: int) -> None:
         rows = self.conn.execute(
             """
-            SELECT id, title, summary FROM digest_entries
-            WHERE source_id = %s AND brief_kind = ''
+            SELECT id, title, summary FROM digests
+            WHERE kind = 'grok' AND source_id = %s AND brief_kind = ''
             ORDER BY id
             """,
             (source_id,),
@@ -352,19 +346,16 @@ class DigestSync:
         for entry_id, text, kind in updates:
             self.conn.execute(
                 """
-                UPDATE digest_entries
-                SET brief = %s, brief_kind = %s
-                WHERE id = %s AND brief_kind = ''
+                UPDATE digests
+                SET brief = %s, brief_kind = %s, body = %s
+                WHERE kind = 'grok' AND id = %s AND brief_kind = ''
                 """,
-                (text, kind, entry_id),
+                (text, kind, text, entry_id),
             )
 
     def _ollama_ask(self) -> OllamaAsk:
-        row = self.conn.execute(
-            "SELECT base_url, chat_model FROM ollama_settings WHERE id = 1"
-        ).fetchone()
-        base_url = str(row[0]) if row else ""
-        chat_model = str(row[1]) if row else ""
+        base_url = server_text(self.conn, "ollama.base_url") or ""
+        chat_model = server_text(self.conn, "ollama.chat_model") or ""
         base, model = chat_target(base_url, chat_model, _plan_chat())
         return OllamaAsk(base, model)
 
@@ -399,13 +390,10 @@ class DigestSync:
         )
 
     def _retention_days(self, user_id: int) -> int:
-        row = self.conn.execute(
-            "SELECT pref_value FROM user_preferences WHERE user_id = %s AND pref_key = %s",
-            (user_id, RETENTION_KEY),
-        ).fetchone()
-        if row is None or not str(row[0]).isdigit():
+        raw = user_value(self.conn, user_id, RETENTION_KEY)
+        if raw is None or not str(raw).isdigit():
             return DEFAULT_SNAPSHOT_DAYS
-        days = int(row[0])
+        days = int(raw)
         if days < 1 or days > 3650:
             return DEFAULT_SNAPSHOT_DAYS
         return days

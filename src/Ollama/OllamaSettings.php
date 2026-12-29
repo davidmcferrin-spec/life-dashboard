@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Ollama;
 
 use Dashboard\DB\Database;
+use Dashboard\Settings\SettingsRegistry;
 
 /** The one machine-wide row. An empty chat model means the hardware default. */
 final class OllamaSettings
@@ -17,9 +18,13 @@ final class OllamaSettings
     public function get(): array
     {
         try {
-            $row = $this->db->fetchOne(
-                'SELECT base_url, chat_model, embed_model FROM ollama_settings WHERE id = 1'
-            );
+            $registry = new SettingsRegistry($this->db);
+            $base = $registry->getServer('ollama.base_url');
+            $row = $base === null ? null : [
+                'base_url' => $base,
+                'chat_model' => (string) ($registry->getServer('ollama.chat_model') ?? ''),
+                'embed_model' => (string) ($registry->getServer('ollama.embed_model') ?? ''),
+            ];
         } catch (\Throwable) {
             $row = null;
         }
@@ -46,12 +51,10 @@ final class OllamaSettings
         $base = OllamaEndpoint::baseUrl($baseUrl);
         $chat = OllamaEndpoint::model($chatModel, 'chat_model', false);
         $embed = OllamaEndpoint::model($embedModel, 'embed_model', true);
-        $this->db->execute(
-            'UPDATE ollama_settings
-             SET base_url = ?, chat_model = ?, embed_model = ?, updated_at = (now() AT TIME ZONE \'UTC\')
-             WHERE id = 1',
-            [$base, $chat, $embed]
-        );
+        $registry = new SettingsRegistry($this->db);
+        $registry->setServer('ollama.base_url', $base, 'ollama', 'string');
+        $registry->setServer('ollama.chat_model', $chat, 'ollama', 'string');
+        $registry->setServer('ollama.embed_model', $embed, 'ollama', 'string');
 
         return ['base_url' => $base, 'chat_model' => $chat, 'embed_model' => $embed];
     }

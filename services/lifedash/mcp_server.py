@@ -4548,7 +4548,7 @@ def request_transport(peer: str, forwarded_proto: str | None, cf_visitor: str | 
 
 
 def effective_plain_http(stored: int | None, config_default: bool) -> bool:
-    """A server_flags value wins. None means the config default still applies."""
+    """A saved flag wins. None means the config default still applies."""
     if stored is None:
         return config_default
     return stored == 1
@@ -4570,7 +4570,7 @@ def plain_http_error(msg_id: Any, public_url: str) -> dict[str, Any]:
 
 
 class PlainHttpGate:
-    """Live override from server_flags.
+    """Live override from the settings registry.
 
     A failed read keeps the last value, or the config default when there is none.
     The cache is short so Settings → AI connections applies without a restart.
@@ -4597,7 +4597,7 @@ class PlainHttpGate:
             try:
                 stored = self._reader()
             except Exception:
-                LOG.warning("Could not read server_flags.%s; keeping the previous plain-HTTP decision", PLAIN_HTTP_FLAG)
+                LOG.warning("Could not read settings_registry.%s; keeping the previous plain-HTTP decision", PLAIN_HTTP_FLAG)
                 self._at = now
                 if not self._have:
                     self._stored = None
@@ -4617,15 +4617,12 @@ def read_plain_http_flag(config: Config) -> int | None:
 
     conn = connect(config, "lifedash-mcp")
     try:
-        row = conn.execute(
-            "SELECT enabled FROM server_flags WHERE flag_key = %s",
-            (PLAIN_HTTP_FLAG,),
-        ).fetchone()
+        from .settings_store import flag
+
+        stored = flag(conn, PLAIN_HTTP_FLAG)
     finally:
         conn.close()
-    if row is None:
-        return None
-    return 1 if int(row[0]) == 1 else 0
+    return stored
 
 
 def listen_host(requested: str | None, bind: str | None = None, plain_http: bool = True) -> str:

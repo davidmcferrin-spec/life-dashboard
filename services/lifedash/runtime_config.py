@@ -1,6 +1,6 @@
 """Dashboard setup values, with the environment as a fallback.
 
-PHP stores the setup group in system_settings, encrypted with APP_SECRET
+PHP stores the setup group in settings_registry, encrypted with APP_SECRET
 (the same AES-256-GCM blob as CredentialCrypto). A long-running process
 re-reads it on a short cache so a saved form applies without a redeploy.
 MCP bind is the exception: the listen socket is chosen once, at start.
@@ -36,10 +36,10 @@ def read_setup(config: Config) -> dict:
 
     conn = connect(config, "lifedash-runtime")
     try:
-        row = conn.execute(
-            "SELECT value_encrypted FROM system_settings WHERE setting_key = %s",
-            ("setup",),
-        ).fetchone()
+        from .settings_store import server_secret
+
+        blob = server_secret(conn, "setup")
+        row = None if blob is None else (blob,)
     finally:
         conn.close()
     if row is None or not row[0]:

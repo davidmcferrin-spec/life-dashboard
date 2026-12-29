@@ -1297,20 +1297,12 @@ final class PageService
 
     public function ensureProseLinks(int $userId): void
     {
-        $flag = $this->db->fetchOne(
-            "SELECT pref_value FROM user_preferences WHERE user_id = ? AND pref_key = 'vault_link_index'",
-            [$userId]
-        );
-        if ($flag !== null && (string) $flag['pref_value'] === '2') {
+        $prefs = new \Dashboard\Settings\PreferenceService($this->db);
+        if ($prefs->get($userId, 'vault_link_index') === '2') {
             return;
         }
         $this->repairProseLinks($userId);
-        $this->db->execute(
-            "INSERT INTO user_preferences (user_id, pref_key, pref_value) VALUES (?, 'vault_link_index', '2')
-             ON CONFLICT (user_id, pref_key) DO UPDATE
-                SET pref_value = '2', updated_at = (now() AT TIME ZONE 'UTC')",
-            [$userId]
-        );
+        $prefs->set($userId, 'vault_link_index', '2');
     }
 
     /**

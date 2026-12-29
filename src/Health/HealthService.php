@@ -121,7 +121,7 @@ final class HealthService
     public function brief(int $userId): array
     {
         $row = $this->db->fetchOne(
-            'SELECT day, body, created_at FROM health_briefs WHERE user_id = ? ORDER BY day DESC LIMIT 1',
+            'SELECT digest_date AS day, body, created_at FROM digests WHERE kind = \'health\' AND user_id = ? ORDER BY digest_date DESC LIMIT 1',
             [$userId]
         );
         if ($row === null) {
@@ -478,8 +478,10 @@ final class HealthService
             $body .= ' Body weight ' . $weight['value'] . ' lb (' . $weight['authority'] . ').';
         }
         $this->db->execute(
-            'INSERT INTO health_briefs (user_id, day, body) VALUES (?, ?, ?)
-             ON CONFLICT (user_id, day) DO UPDATE SET body = EXCLUDED.body, created_at = (now() AT TIME ZONE \'UTC\')',
+            'INSERT INTO digests (user_id, source, title, digest_date, items, kind, body)
+             VALUES (?, \'health\', \'Health brief\', ?, \'[]\'::jsonb, \'health\', ?)
+             ON CONFLICT (user_id, digest_date) WHERE kind = \'health\' DO UPDATE
+             SET body = EXCLUDED.body, updated_at = (now() AT TIME ZONE \'UTC\')',
             [$userId, $day, $body]
         );
     }

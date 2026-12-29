@@ -1855,6 +1855,7 @@
                 refreshTypes(['calls']);
                 break;
             case 'digest_sources':
+            case 'digests':
             case 'digest_entries':
             case 'digest_cursors':
                 refreshTypes(['digest']);
@@ -1866,6 +1867,7 @@
             case 'spotify_top_items':
                 refreshTypes(['spotify']);
                 break;
+            case 'settings_registry':
             case 'fitness_profiles':
             case 'fitness_cycles':
             case 'fitness_program_days':
