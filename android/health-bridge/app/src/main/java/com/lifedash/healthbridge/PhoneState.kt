@@ -51,6 +51,30 @@ class PhoneState(context: Context) {
         get() = prefs.getLong("update_told", 0)
         set(value) = prefs.edit().putLong("update_told", value).apply()
 
+    /** Unread dashboard notifications, newest first. */
+    var notes: List<Note>
+        get() = Note.fromSaved(array("notes"))
+        set(value) = put("notes", JSONArray(value.map { it.toJson() }))
+
+    /** The token on this phone lacks the notification scopes. */
+    var notesRefused: Boolean
+        get() = prefs.getBoolean("notes_refused", false)
+        set(value) = prefs.edit().putBoolean("notes_refused", value).apply()
+
+    /** The first answer sets the mark, so a new phone does not show every old one. */
+    fun saveNotes(unread: List<Note>, newest: Long) {
+        notes = unread
+        if (!prefs.contains("notes_shown")) prefs.edit().putLong("notes_shown", newest).apply()
+    }
+
+    /** The ones not shown yet. Each is given out once. */
+    fun claimNotes(): Set<Long> {
+        val shown = prefs.getLong("notes_shown", Long.MAX_VALUE)
+        val fresh = notes.map { it.id }.filter { it > shown }.toSet()
+        if (fresh.isNotEmpty()) prefs.edit().putLong("notes_shown", fresh.max()).apply()
+        return fresh
+    }
+
     /** Set on the dashboard. Until the first answer arrives this is a guess from the phone's region. */
     val waterUnit: String
         get() = prefs.getString("water_unit", null) ?: if (java.util.Locale.getDefault().country == "US") Water.OZ else Water.ML

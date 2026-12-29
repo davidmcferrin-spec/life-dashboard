@@ -162,7 +162,7 @@ final class HostMonitor
         $notifications = new NotificationService($this->db);
         $admins = $this->db->fetchAll('SELECT id FROM users WHERE is_admin = 1');
         foreach ($admins as $admin) {
-            $notifications->create((int) $admin['id'], $title, $body, '/settings/host');
+            $notifications->create((int) $admin['id'], $title, $body, '/settings/host', 'system', $next === 'down');
         }
     }
 

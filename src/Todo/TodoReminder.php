@@ -57,7 +57,7 @@ final class TodoReminder
             }
             // Marked first, so a crash skips one reminder and never repeats it all morning.
             $prefs->set($userId, self::SENT, $today);
-            (new NotificationService($this->db))->create($userId, $title, '', '/todos');
+            (new NotificationService($this->db))->create($userId, $title, '', '/todos', 'reminder');
             $sent++;
         }
 

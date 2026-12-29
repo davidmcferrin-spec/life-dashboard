@@ -347,7 +347,7 @@ final class ApiRunner
             }
         }
         // The pod and the phone read these every few seconds. Each start, stop, and tap is still logged.
-        return $path === '/api/v1/timers' || $path === '/api/v1/health/water';
+        return $path === '/api/v1/timers' || $path === '/api/v1/notifications' || $path === '/api/v1/health/water';
     }
 
     /**
@@ -687,6 +687,8 @@ final class ApiRunner
             '/digests'              => 'news_digest',
             '/trips'                => 'trip',
             '/timers'               => 'timer',
+            '/alerts'               => 'alert',
+            '/notifications'        => 'notification',
             '/videos'               => 'video',
             '/findings'             => 'finding',
             '/brief'                => 'brief',
@@ -736,7 +738,7 @@ final class ApiRunner
         if (preg_match('#/wakehub/devices/(\d+)\b#', $path, $m) === 1) {
             return (int) $m[1];
         }
-        if (preg_match('#/(?:debts|accounts|transactions|sinking-funds|bills|envelopes|payments|inflows|benefit-pots|plaid/items|plaid/accounts|items|categories|habits|lists|calls|contacts|lots|products|recipes|components|playlists|prompts|medications|appointments|handoffs|trips|videos|findings|timers|digests|projects)/(\d+)\b#', $path, $m) === 1) {
+        if (preg_match('#/(?:debts|accounts|transactions|sinking-funds|bills|envelopes|payments|inflows|benefit-pots|plaid/items|plaid/accounts|items|categories|habits|lists|calls|contacts|lots|products|recipes|components|playlists|prompts|medications|appointments|handoffs|trips|videos|findings|timers|alerts|notifications|digests|projects)/(\d+)\b#', $path, $m) === 1) {
             return (int) $m[1];
         }
         return null;

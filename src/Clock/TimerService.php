@@ -256,7 +256,7 @@ final class TimerService
                 continue;
             }
             $at = (new \DateTimeImmutable('@' . intdiv((int) $row['finished_ms'], 1000)))->setTimezone(new \DateTimeZone((string) $row['timezone']));
-            $note = (new NotificationService($this->db))->create($userId, $row['name'] . ' finished', 'At ' . $at->format('g:i A') . '.', '/clock');
+            $note = (new NotificationService($this->db))->create($userId, $row['name'] . ' finished', 'At ' . $at->format('g:i A') . '.', '/clock', 'timer');
             $this->db->execute('UPDATE timers SET notification_id = ? WHERE id = ?', [$note['id'], (int) $row['id']]);
         }
     }

@@ -3,7 +3,8 @@
  *
  * Settings say which kinds of information to hide. This browser remembers whether they
  * are hidden now. A script at the top of the page hides them before anything is drawn.
- * Hidden items leave the page, and this file closes the gaps they leave.
+ * Hidden items leave the page, and this file closes the gaps they leave. Needs you, Coming up,
+ * and the assistant's take always stay. They lose only the rows and sentences that are hidden.
  */
 'use strict';
 
@@ -71,16 +72,37 @@ const PrivacyKeys = {
 
     function shown(node) { return getComputedStyle(node).display !== 'none'; }
 
-    /** Panels with nothing left in them go too, and the others fill the rows. */
+    function setHidden(node, hidden) { if (node && node.hidden !== hidden) node.hidden = hidden; }
+
+    /** Rows further down the list move up, and a list with nothing left says what an empty one says. */
+    function refill() {
+        const list = document.getElementById('home-coming');
+        if (list) {
+            let room = on ? Array.from(list.querySelectorAll('.g-row:not([data-spare])')).filter(function (row) { return !shown(row); }).length : 0;
+            list.querySelectorAll('[data-spare]').forEach(function (row) {
+                setHidden(row, room <= 0);
+                if (room > 0 && shown(row)) room -= 1;
+            });
+        }
+        home.querySelectorAll('[data-when-bare]').forEach(function (line) {
+            setHidden(line, !on || Array.from(line.parentNode.children).some(function (node) { return node !== line && shown(node); }));
+        });
+        const parts = Array.from(document.querySelectorAll('#home-take-text > span'));
+        setHidden(document.getElementById('home-take-bare'), !on || parts.length === 0 || parts.some(shown));
+    }
+
+    /** The panels left fill the rows. */
     function arrangePanels() {
+        refill();
         const grid = document.getElementById('home-grid');
         const panels = Array.from(grid.children);
         panels.forEach(function (panel) {
             panel.style.gridColumn = '';
             panel.removeAttribute('data-emptied');
-            if (!on || !panel.querySelector('[data-private]')) return;
-            const inside = Array.from(panel.querySelectorAll('.g-home-list > *, .g-panel-body > *'));
-            if (!inside.some(function (node) { return shown(node) && node.textContent.trim() !== ''; })) panel.setAttribute('data-emptied', '');
+            // The assistant's panel also holds recent notes. With both hidden there is nothing to show.
+            if (on && panel.id === 'home-take' && !Array.from(panel.querySelectorAll('.g-panel-body > *')).some(function (node) {
+                return shown(node) && node.textContent.trim() !== '';
+            })) panel.setAttribute('data-emptied', '');
         });
         const line = document.getElementById('home-needs-line');
         if (line && !line.hasAttribute('data-all')) line.setAttribute('data-all', line.textContent);

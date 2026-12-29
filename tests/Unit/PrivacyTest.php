@@ -32,8 +32,24 @@ final class PrivacyTest extends TestCase
     {
         self::assertSame(['money', 'money', 'homelab', ''], [Privacy::forRow('/money'), Privacy::forRow('/money?payday=1'), Privacy::forRow('/homelab#plex'), Privacy::forRow('/weather')]);
         self::assertStringContainsString('html[data-hide~="money"] [data-widget-type="networth"]', Privacy::css());
+        self::assertStringContainsString('html[data-hide~="money"] [data-private~="money"]', Privacy::css());
         self::assertStringEndsWith('{display:none !important}', Privacy::css());
         self::assertStringNotContainsString('content:', Privacy::css());
+    }
+
+    public function testTheAssistantLosesOnlyItsMoneySentences(): void
+    {
+        self::assertNotContains('assistant', Privacy::DEFAULTS);
+        $parts = Privacy::sentences('There are no urgent tasks at the moment. Your balance until payday is $1234.56.', []);
+        self::assertSame(['', 'money'], array_column($parts, 'kind'));
+        self::assertSame('There are no urgent tasks at the moment.', $parts[0]['text']);
+        // A bill by name, with no word about money in the sentence.
+        $rows = [['title' => 'City Water, $40', 'href' => '/money'], ['title' => 'Call Sam', 'href' => '/todos']];
+        self::assertSame(['money', 'todos', 'money todos', ''], array_column(
+            Privacy::sentences('City water is due Friday. Remember to call Sam. Call Sam about the bill! Pack a coat.', $rows),
+            'kind'
+        ));
+        self::assertSame([], Privacy::sentences('', $rows));
     }
 
     public function testEachMarkOnHomeIsAKnownKind(): void

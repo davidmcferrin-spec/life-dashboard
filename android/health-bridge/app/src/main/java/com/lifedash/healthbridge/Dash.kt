@@ -33,7 +33,7 @@ object Dash {
     private val lock = Any()
 
     /** Send what is waiting, then read the dashboard. Returns a problem to show, or an empty string. */
-    suspend fun refresh(context: Context): String = withContext(Dispatchers.IO) {
+    suspend fun refresh(context: Context, notes: Boolean = true): String = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         val store = SettingsStore(app)
         if (store.baseUrl.isBlank() || store.token.isBlank()) {
@@ -45,6 +45,7 @@ object Dash {
                 val api = DashboardApi(store)
                 send(api, state)
                 read(api, state)
+                if (notes) readNotes(api, state)
                 ""
             } catch (error: IOException) {
                 if (error is ApiException) error.message.orEmpty() else "The dashboard did not answer. Taps are saved and sent later."
@@ -53,6 +54,7 @@ object Dash {
             }
             state.problem = problem
             Alarms.sync(app)
+            Notes.sync(app)
             Widgets.update(app)
             problem
         }
@@ -96,6 +98,12 @@ object Dash {
                 val id = row.getLong("id")
                 if (id > 0) api.post("/timers/$id/${row.getString("action")}", JSONObject())
             }
+            Outbox.READ -> try {
+                api.post("/notifications/${row.getLong("id")}/read", JSONObject())
+            } catch (error: ApiException) {
+                // A token without this scope must not hold up the water and timers behind it.
+                if (error.code != 403) throw error
+            }
         }
     }
 
@@ -108,10 +116,36 @@ object Dash {
         synchronized(lock) {
             state.saveWater(water)
             // A tap made while this read was on its way is newer than the answer.
-            if (state.outbox.items().none { it.getString("kind") != Outbox.WATER }) {
+            if (state.outbox.items().none { it.getString("kind") in setOf(Outbox.NEW_TIMER, Outbox.ACTION) }) {
                 state.timers = DashTimer.fromAnswer(timers, DashTimer.middle(asked, answered))
             }
         }
+    }
+
+    /** An older token cannot read these. Timers and water still work, and the app says what to do. */
+    private fun readNotes(api: DashboardApi, state: PhoneState) {
+        try {
+            val answer = api.get("/notifications?phone=1")
+            synchronized(lock) {
+                val leaving = state.outbox.items().filter { it.getString("kind") == Outbox.READ }.map { it.getLong("id") }
+                state.saveNotes(Note.fromAnswer(answer).filter { it.id !in leaving }, Note.newest(answer))
+            }
+            state.notesRefused = false
+        } catch (error: ApiException) {
+            // A dashboard from before notifications answers 404.
+            if (error.code !in setOf(403, 404)) throw error
+            state.notesRefused = error.code == 403
+        }
+    }
+
+    /** Dismissed here, so it is read everywhere. */
+    fun readNote(context: Context, id: Long) {
+        if (id <= 0) return
+        val state = PhoneState(context)
+        push(context, state, JSONObject().put("kind", Outbox.READ).put("id", id)) {
+            state.notes = state.notes.filter { it.id != id }
+        }
+        Notes.quiet(context, id)
     }
 
     fun addWater(context: Context, ml: Int) {
@@ -183,6 +217,7 @@ object Dash {
     fun watch(context: Context) {
         val request = PeriodicWorkRequestBuilder<DashWorker>(15, TimeUnit.MINUTES).setConstraints(online()).build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork("dash-read", ExistingPeriodicWorkPolicy.KEEP, request)
+        Notes.arm(context)
     }
 
     private fun online() = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()

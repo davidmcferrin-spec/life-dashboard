@@ -35,6 +35,9 @@ final class HomeBriefing
 
     private bool $probe = false;
 
+    /** Rows in Coming up. */
+    private const COMING = 7;
+
     public function __construct(
         private readonly Database $db,
         private readonly Clock $clock,
@@ -92,7 +95,9 @@ final class HomeBriefing
                 'steps' => $steps,
             ],
             'needs' => $needs,
-            'coming' => $coming,
+            'coming' => array_slice($coming, 0, self::COMING),
+            // Shown only when privacy mode takes rows out of the first ones.
+            'coming_more' => array_slice($coming, self::COMING),
             'trip' => $trip,
             'habits' => $this->tokenAllows($access, 'metrics:read') ? $this->habitRows($userId) : [],
             'log' => $this->tokenAllows($access, 'metrics:read') ? $this->quickLog($userId, $today) : null,
@@ -145,6 +150,8 @@ final class HomeBriefing
 
             return [
                 'text' => $text,
+                // Home hides a sentence, not the whole text, in privacy mode.
+                'parts' => Privacy::sentences($text, array_merge($brief['needs'] ?? [], $brief['coming'] ?? [])),
                 'sources' => $sources,
                 'empty' => null,
                 'provider' => $answer['provider'] ?? ($answer['route'] ?? null),
@@ -578,7 +585,7 @@ final class HomeBriefing
             unset($row['at']);
 
             return $row;
-        }, array_slice($rows, 0, 7));
+        }, array_slice($rows, 0, self::COMING * 3));
     }
 
     /**

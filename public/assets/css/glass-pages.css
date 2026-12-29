@@ -300,7 +300,9 @@ body.glass-shell .shop-fold > summary { padding: 12px 14px; font-size: 14px; cur
 body.glass-shell .shop-fold > summary span { color: var(--text-3); }
 body.glass-shell .shop-clear { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 4px 14px 14px; }
 body.glass-shell .shop-clear small { color: var(--text-3); font-size: 12px; }
-body.glass-shell .shop-remove { margin-right: auto; }
+body.glass-shell .shop-remove, body.glass-shell #alert-delete { margin-right: auto; }
+body.glass-shell .alert-end { display: flex; align-items: center; gap: 8px; }
+body.glass-shell #alert-form [hidden] { display: none; }
 
 /* Homelab settings drawer */
 body.glass-shell .g-drawer-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-2); }

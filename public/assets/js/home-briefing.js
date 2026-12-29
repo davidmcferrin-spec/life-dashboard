@@ -119,15 +119,34 @@
     // The page came with the last known server state. This asks the servers now.
     soon(0);
 
+    /** Money goes last, so taking it out leaves no stray comma. */
+    function named(names) {
+        return names.filter(function (name) { return name !== 'money'; }).concat(names.includes('money') ? ['money'] : []).map(function (name, i) {
+            return { text: (i ? ', ' : 'From ') + name, kind: name === 'money' ? 'money' : '' };
+        });
+    }
+
+    /** One span per part, so privacy mode can take one out and leave the rest. */
+    function marked(parts, after) {
+        return parts.map(function (part) {
+            const span = document.createElement('span');
+            span.textContent = part.text + after;
+            if (part.kind) span.setAttribute('data-private', part.kind);
+            return span;
+        });
+    }
+
     /* The assistant's take is written once per visit. */
     fetch('/api/v1/home/briefing?take=1', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
             if (!data || !text) return;
             const take = data.take || {};
-            text.textContent = take.text || take.empty || 'No sources have data for a summary yet.';
+            const parts = Array.isArray(take.parts) && take.text ? take.parts : [{ text: take.text || take.empty || 'No sources have data for a summary yet.', kind: '' }];
+            text.replaceChildren.apply(text, marked(parts, ' '));
             const names = Array.isArray(take.sources) ? take.sources : (data.sources || []);
-            if (sources) sources.textContent = names.length ? 'From ' + names.join(', ') : '';
+            if (!sources) return;
+            sources.replaceChildren.apply(sources, marked(named(names), ''));
         })
         .catch(function () {
             if (text) text.textContent = 'The assistant could not write a summary from the current sources.';

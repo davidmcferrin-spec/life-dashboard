@@ -73,7 +73,7 @@ EXEMPT = {
     r"POST /api/v1/life/hook/\{token\}|POST /api/v1/health/ingest|(GET|POST) /api/v1/strava/webhook": HOOK,
     r"POST /api/setup.*|POST /api/jarvis/.*": SETUP,
     r"(GET|POST) /api/files.*|(GET|POST) /api/storage/.*": GAP,
-    r"(GET|POST) /api/notifications.*": GAP,
+    r"(GET|POST) /api/notifications.*": COVERED,
     r"(GET|POST) /api/preferences": GAP,
     r"(GET|POST) /api/settings/tunnel": GAP,
     r"GET /api/feeds": GAP,

@@ -83,6 +83,16 @@
 
         <receiver android:name=".TimerReceiver" android:exported="false" />
 
+        <receiver android:name=".NoteReceiver" android:exported="false" />
+
+        <activity
+            android:name=".NoteActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

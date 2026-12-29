@@ -53,6 +53,8 @@ class PhoneTest {
     private var total = 0
     private var unit = "oz"
     private var waterDelay = 0L
+    private var notesStatus = 200
+    private var notifications = JSONArray()
     private val started = mutableListOf<JSONObject>()
     private val server = MockWebServer()
 
@@ -74,6 +76,10 @@ class PhoneTest {
                     request.method == "POST" && path == "/timers" -> {
                         started += JSONObject(request.body.readUtf8())
                         JSONObject().put("timer", JSONObject().put("id", 31))
+                    }
+                    path.startsWith("/notifications") -> {
+                        if (notesStatus != 200) return MockResponse().setResponseCode(notesStatus).setBody("{}")
+                        JSONObject().put("notifications", notifications).put("unread", notifications.length())
                     }
                     else -> JSONObject().put("server_now", System.currentTimeMillis()).put("timers", timers)
                 }
@@ -100,6 +106,92 @@ class PhoneTest {
     private fun send(action: String, key: String, extra: String = "") = TimerReceiver().onReceive(
         app, Intent(action).putExtra(Alarms.KEY, key).putExtra(Alarms.ACTION, extra),
     )
+
+    private fun note(id: Long, urgent: Boolean = false, read: Boolean = false, href: String = "/alerts") = JSONObject()
+        .put("id", id).put("title", "Rack is warm").put("body", "Rack temperature is 31 °C, over 30 °C.").put("href", href)
+        .put("urgent", urgent).put("read", read)
+
+    @Test
+    fun aNewNotificationShowsOnceAndLeavesWhenItIsReadElsewhere() = runBlocking {
+        notifications = JSONArray().put(note(4))
+        Dash.refresh(app)
+        // The first read only sets the mark.
+        assertEquals(0, notes.size)
+        assertEquals(listOf(4L), state.notes.map { it.id })
+        notifications = JSONArray().put(note(5, urgent = true)).put(note(4))
+        Dash.refresh(app)
+        assertEquals(listOf(5), notes.map { it.id })
+        assertEquals("dash_urgent", notes.single().notification.channelId)
+        // A timer sync leaves it alone, and a second read does not repeat it.
+        Alarms.sync(app)
+        assertEquals(1, notes.size)
+        notes.single().let { app.getSystemService(NotificationManager::class.java).cancel(it.tag, it.id) }
+        Dash.refresh(app)
+        assertEquals(0, notes.size)
+        notifications = JSONArray().put(note(6)).put(note(5, read = true))
+        Dash.refresh(app)
+        assertEquals(listOf(6), notes.map { it.id })
+        notifications = JSONArray().put(note(6, read = true))
+        Dash.refresh(app)
+        assertEquals(0, notes.size)
+        assertTrue(state.notes.isEmpty())
+    }
+
+    @Test
+    fun dismissingOnThePhoneMarksItReadOnTheDashboard() = runBlocking {
+        notifications = JSONArray().put(note(4, read = true))
+        Dash.refresh(app)
+        notifications = JSONArray().put(note(7)).put(note(4, read = true))
+        Dash.refresh(app)
+        NoteReceiver().onReceive(app, Intent(Notes.DISMISS).putExtra(Notes.ID, 7L))
+        assertEquals(0, notes.size)
+        assertTrue(state.notes.isEmpty())
+        // The answer still has it as unread. It must not come back.
+        Dash.refresh(app)
+        assertTrue("POST /notifications/7/read" in calls)
+        assertEquals(0, notes.size)
+        assertEquals(0, state.outbox.size)
+    }
+
+    @Test
+    fun anOlderTokenKeepsTimersAndWaterWorking() = runBlocking {
+        notesStatus = 403
+        timers = JSONArray().put(remote(9, "idle"))
+        Dash.readNote(app, 3)
+        Dash.addWater(app, 250)
+        assertEquals("", Dash.refresh(app))
+        assertEquals(1, state.timers.size)
+        assertEquals(250, total)
+        assertEquals(0, state.outbox.size)
+        assertTrue(state.notesRefused)
+        notesStatus = 200
+        Dash.refresh(app)
+        assertEquals(false, state.notesRefused)
+    }
+
+    @Test
+    fun itLooksAgainEveryTenMinutesAndOpensOnlyDashboardPages() {
+        NoteReceiver().onReceive(app, Intent(Notes.CHECK))
+        val next = alarms.single { shadowOf(it.operation).savedIntent.action == Notes.CHECK }
+        assertTrue(next.triggerAtTime - System.currentTimeMillis() in 590_000..600_000)
+        val note = Note(1, "a", "", "/alerts", false)
+        assertEquals("https://dash.example/alerts", note.address("https://dash.example"))
+        for (bad in listOf("//evil.example", "https://evil.example", "/\\evil.example", ".evil.example", "")) {
+            assertEquals("https://dash.example", note.copy(href = bad).address("https://dash.example"))
+        }
+    }
+
+    @Test
+    fun theAppListsWhatIsUnreadAndDismissesIt() = runBlocking {
+        notifications = JSONArray().put(note(4))
+        Dash.refresh(app)
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val list = activity.findViewById<LinearLayout>(R.id.notes)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.notes_card).visibility)
+        assertEquals("Rack is warm", list.getChildAt(0).findViewById<TextView>(R.id.note_title).text)
+        list.getChildAt(0).findViewById<Button>(R.id.note_dismiss).performClick()
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.notes_card).visibility)
+    }
 
     @Test
     fun waterIsKeptWhileOfflineAndSentOnce() = runBlocking {

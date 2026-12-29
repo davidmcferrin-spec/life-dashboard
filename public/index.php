@@ -302,6 +302,11 @@ $router->get('/clock', function () use ($auth): void {
     require VIEWS_DIR . '/clock.php';
 });
 
+$router->get('/alerts', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/alerts.php';
+});
+
 $router->get('/settings', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/settings.php';
