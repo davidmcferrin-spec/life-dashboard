@@ -738,8 +738,6 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
     if name == "health_setup":
         _empty(name, args)
         return "GET", "/api/v1/health/setup", None
-    if name == "health_trends":
-        return _health_range(args, "trends")
     if name == "health_latest":
         _empty(name, args)
         return "GET", "/api/v1/health/latest", None

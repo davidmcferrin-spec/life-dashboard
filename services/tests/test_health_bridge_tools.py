@@ -46,7 +46,8 @@ def test_health_and_strava_tools_are_registered_once():
 def test_health_and_strava_routes():
     assert resolve("health_summary", {"days": 30})[:2] == ("GET", "/api/v1/health/summary?days=30")
     assert resolve("health_setup", {})[:2] == ("GET", "/api/v1/health/setup")
-    assert resolve("health_trends", {"days": 7})[:2] == ("GET", "/api/v1/health/trends?days=7")
+    assert resolve("health_trends", {"days": 7})[:2] == ("GET", "/api/v1/health/summary?days=7")
+    assert resolve("health_trends", {"days": 7}) == resolve("health_summary", {"days": 7})
     assert resolve("health_latest", {})[:2] == ("GET", "/api/v1/health/latest")
     assert resolve("health_days", {"limit": 30})[:2] == ("GET", "/api/v1/health/days?limit=30")
     assert resolve("health_day", {"date": "2026-12-08", "as_of": True})[:2] == ("GET", "/api/v1/health/day/2026-12-08?as_of=1")

@@ -74,9 +74,13 @@ def test_board_tools_resolve_onto_the_board_api():
     })
     assert (method, path) == ("POST", "/api/v1/calls/contacts/add")
     assert body["name"] == "Front desk"
-    assert resolve("update_contact", {"contact_id": 3, "org": "Resort"})[1] == "/api/v1/calls/contacts/3"
+    method, path, body = resolve("update_contact", {"contact_id": 3, "org": "Resort"})
+    assert (method, path) == ("POST", "/api/v1/calls/contacts")
+    assert body["id"] == 3 and body["org"] == "Resort"
+    assert resolve("update_contact", {"contact_id": 3, "org": None})[2]["org"] is None
     method, path, body = resolve("find_contacts", {"q": "desk"})
     assert method == "GET" and "q=desk" in path and body is None
+    assert resolve("find_contacts", {"q": "desk"}) == resolve("list_contacts", {"q": "desk"})
     method, path, body = resolve("add_video", {"channel": "Disney trivia", "title": "Hidden Mickeys", "status": "idea"})
     assert (method, path) == ("POST", "/api/v1/videos")
     assert body["channel"] == "Disney trivia"

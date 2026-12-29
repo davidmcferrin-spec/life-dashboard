@@ -465,7 +465,7 @@ def resolve_spotify(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
     if name == "get_queue":
         _empty(name, args)
         return "GET", "/api/v1/spotify/queue", None
-    if name in {"list_spotify_devices", "list_devices"}:
+    if name == "list_spotify_devices":
         _empty(name, args)
         return "GET", "/api/v1/spotify/devices", None
     if name == "list_playlist_changes":
@@ -616,9 +616,6 @@ def resolve_spotify(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
     if name == "play":
         _unknown(name, args, {"context_uri", "uris", "playlist_id", "device_id", "offset"})
         return "POST", "/api/v1/spotify/playback/play", _pick(args, ("context_uri", "uris", "playlist_id", "device_id", "offset"))
-    if name == "resume":
-        _unknown(name, args, {"device_id"})
-        return "POST", "/api/v1/spotify/playback/play", _pick(args, ("device_id",))
     if name in {"pause", "next", "previous"}:
         _unknown(name, args, {"device_id"})
         return "POST", f"/api/v1/spotify/playback/{name}", _pick(args, ("device_id",))

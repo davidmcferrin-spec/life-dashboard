@@ -48,6 +48,13 @@ from .fs_tools import FS_TOOLS, resolve_fs
 from .repo_tools import REPO_TOOLS, resolve_repo
 from .spotify_tools import SPOTIFY_TOOLS, resolve_spotify
 from .fitness_tools import FITNESS_TOOLS, resolve_fitness
+from .gap_tools import GAP_TOOLS, resolve_gap
+from .tool_aliases import (
+    ALIASES,
+    mark_alias_descriptions,
+    order_canonical_then_aliases,
+    prepare_alias,
+)
 
 LOG = logging.getLogger("lifedash.mcp")
 PROTOCOL = "2025-03-26"
@@ -2289,15 +2296,27 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "list_contacts",
-        "description": "Saved contacts: phones, relationship, VIP tier, and the handling rule for Norma.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "description": (
+            "Saved contacts: phones, relationship, VIP tier, and the handling rule for Norma. "
+            "q filters by name, phone, email, org, notes, or tag."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"q": {"type": "string"}},
+            "additionalProperties": False,
+        },
     },
     {
         "name": "upsert_contact",
-        "description": "Create or update a contact. Matches an id, then a phone, then a unique name.",
+        "description": "Create or update a contact. Matches an id, then a phone, then a unique name. contact_id is the same as id.",
         "inputSchema": {
             "type": "object",
-            "properties": _CONTACT_PROPS,
+            "properties": {
+                **_CONTACT_PROPS,
+                "contact_id": {"type": "integer"},
+                "org": {"type": ["string", "null"]},
+                "notes": {"type": ["string", "null"]},
+            },
             "additionalProperties": False,
         },
     },
@@ -2995,6 +3014,7 @@ TOOLS.extend(HOST_TOOLS)
 TOOLS.extend(WAKEHUB_TOOLS)
 TOOLS.extend(HOMELAB_TOOLS)
 TOOLS.extend(FITNESS_TOOLS)
+TOOLS.extend(GAP_TOOLS)
 TOOLS.extend([
     {
         "name": "list_digest_items",
@@ -3053,6 +3073,9 @@ TOOLS.extend([
         },
     },
 ])
+
+mark_alias_descriptions(TOOLS)
+TOOLS[:] = order_canonical_then_aliases(TOOLS)
 
 
 def _page_list_query(args: dict[str, Any], since_key: str) -> str:
@@ -3396,14 +3419,17 @@ def _api_path(path: str, query: Any = None) -> str:
 
 def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict[str, Any] | None]:
     """Map a tool call to an /api/v1 method, path, and optional JSON body."""
-    args = arguments or {}
+    args = dict(arguments or {})
+    if name in ALIASES:
+        args = prepare_alias(name, args)
+        name = ALIASES[name]
     if name == "list_metrics":
         query = ("?" + urlencode({"kind": args["kind"]})) if args.get("kind") else ""
         return "GET", "/api/v1/metrics" + query, None
     if name == "create_metric":
         body = {k: args[k] for k in ("name", "kind", "unit", "key") if k in args}
         return "POST", "/api/v1/metrics", body
-    if name in ("record_datapoint", "log_metric"):
+    if name == "log_metric":
         body = {k: args[k] for k in ("value", "date", "ts", "note", "dedupe_key") if k in args}
         return "POST", f"/api/v1/metrics/{int(args['metric_id'])}/datapoints", body
     if name == "query_series":
@@ -3501,7 +3527,7 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         listed = dict(args)
         listed["updated_since"] = since
         return "GET", "/api/v1/pages" + _page_list_query(listed, since_key="updated_since"), None
-    if name in ("get_page", "read_page"):
+    if name == "get_page":
         return _read_page(args)
     if name == "get_page_meta":
         query: dict[str, Any] = {}
@@ -3904,7 +3930,7 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         if args.get("list_id"):
             return "POST", f"/api/v1/shopping/lists/{int(args['list_id'])}/clear-bought", {}
         return "POST", "/api/v1/shopping/clear-bought", {}
-    if name in ("log_call", "create_call"):
+    if name == "log_call":
         return "POST", "/api/v1/calls", _call_body(args)
     if name == "get_call":
         return "GET", f"/api/v1/calls/{int(args['call_id'])}", None
@@ -3927,9 +3953,20 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if name == "lookup_caller":
         return "GET", "/api/v1/calls/lookup" + _query(args, ("phone",)), None
     if name == "list_contacts":
+        q = args.get("q")
+        if q not in (None, ""):
+            if not isinstance(q, str) or len(q.strip()) < 2:
+                raise ValueError("q must be text.")
+            return "GET", "/api/v1/calls/contacts/find?" + urlencode({"q": q.strip()}), None
         return "GET", "/api/v1/calls/contacts", None
     if name == "upsert_contact":
-        return "POST", "/api/v1/calls/contacts", _pick(args, tuple(_CONTACT_PROPS))
+        keys = tuple(_CONTACT_PROPS) + ("contact_id",)
+        body = {key: args[key] for key in keys if key in args}
+        if "contact_id" in body and "id" not in body:
+            body["id"] = body.pop("contact_id")
+        elif "contact_id" in body:
+            body.pop("contact_id")
+        return "POST", "/api/v1/calls/contacts", body
     if name == "list_vetted_agencies":
         return "GET", "/api/v1/calls/agencies", None
     if name == "upsert_vetted_agency":
@@ -4201,6 +4238,9 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if mapped is not None:
         return mapped
     mapped = resolve_fitness(name, args)
+    if mapped is not None:
+        return mapped
+    mapped = resolve_gap(name, args)
     if mapped is not None:
         return mapped
     if name == "list_digest_items":

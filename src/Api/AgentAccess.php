@@ -12,15 +12,15 @@ use Dashboard\DB\Database;
 
 /**
  * Lets a bearer token call the older JSON APIs that the dashboard UI already uses.
- * Files, favicons, cloud connections, public share links, and CloudPad stay on the browser session.
+ * Files, favicons, cloud connections, and public share links stay on the browser session.
  */
 final class AgentAccess
 {
     /** @var list<string> */
-    private const OPEN = ['bookmarks', 'todos', 'flights', 'packages', 'stocks', 'clipboards'];
+    private const OPEN = ['bookmarks', 'todos', 'flights', 'packages', 'stocks', 'clipboards', 'cloudpad', 'weather', 'pings', 'clock', 'time'];
 
     /** @var list<string> */
-    private const CLOSED = ['files', 'storage', 'cloudpad'];
+    private const CLOSED = ['files', 'storage'];
 
     /** @var array<string, mixed>|null */
     private static ?array $user = null;
