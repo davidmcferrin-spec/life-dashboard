@@ -152,9 +152,9 @@ final class PreferenceService
         return (new SettingsRegistry($this->db))->getUser($userId, $key, $default);
     }
 
-    public function set(int $userId, string $key, string $value): void
+    public function set(int $userId, string $key, string $value, string $type = 'string'): void
     {
-        (new SettingsRegistry($this->db))->setUser($userId, $key, $value);
+        (new SettingsRegistry($this->db))->setUser($userId, $key, $value, 'prefs', $type);
     }
 
     public function getSearchEngine(int $userId): string

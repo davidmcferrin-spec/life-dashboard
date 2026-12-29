@@ -165,7 +165,7 @@ final class UserDropboxAppService
      */
     private function writeEncrypted(int $userId, array $payload): void
     {
-        (new \Dashboard\Settings\PreferenceService($this->db))->set($userId, self::PREF_KEY, CredentialCrypto::encryptJson($payload));
+        (new \Dashboard\Settings\PreferenceService($this->db))->set($userId, self::PREF_KEY, CredentialCrypto::encryptJson($payload), 'secret');
     }
 
     /**

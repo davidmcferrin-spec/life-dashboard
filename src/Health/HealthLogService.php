@@ -76,7 +76,7 @@ final class HealthLogService
                 $date,
                 json_encode(['provider' => 'manual', 'source' => 'health_samples', 'sample_id' => (int) $id, 'meal_type' => $type], JSON_THROW_ON_ERROR),
                 $description,
-                'manual:meal-log:' . (int) $id,
+                'manual:meal-sample:' . (int) $id,
             ]
         );
         $marked = $this->habits->markForMeal($userId, $date, $type, $eatenOut, $source);

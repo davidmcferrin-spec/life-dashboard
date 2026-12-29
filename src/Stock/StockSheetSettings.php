@@ -184,6 +184,6 @@ final class StockSheetSettings implements StockSheetConfig
      */
     private function write(int $userId, array $value): void
     {
-        (new \Dashboard\Settings\PreferenceService($this->db))->set($userId, self::PREF_KEY, CredentialCrypto::encryptJson($value));
+        (new \Dashboard\Settings\PreferenceService($this->db))->set($userId, self::PREF_KEY, CredentialCrypto::encryptJson($value), 'secret');
     }
 }

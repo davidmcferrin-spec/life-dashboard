@@ -35,12 +35,12 @@ ON CONFLICT (setting_key) WHERE scope = 'server' DO NOTHING;
 
 INSERT INTO settings_registry (setting_key, value_type, scope, tool, user_id, value_text, value_encrypted, updated_at)
 SELECT pref_key,
-       CASE WHEN pref_value ~ '^[A-Za-z0-9+/=]+$' AND length(pref_value) > 40 THEN 'secret' ELSE 'string' END,
+       CASE WHEN pref_key IN ('homelab', 'plaid_app', 'stock_sheet', 'wake_hub', 'dropbox_app_credentials') THEN 'secret' ELSE 'string' END,
        'user',
        'prefs',
        user_id,
-       CASE WHEN pref_value ~ '^[A-Za-z0-9+/=]+$' AND length(pref_value) > 40 THEN NULL ELSE pref_value END,
-       CASE WHEN pref_value ~ '^[A-Za-z0-9+/=]+$' AND length(pref_value) > 40 THEN pref_value ELSE NULL END,
+       CASE WHEN pref_key IN ('homelab', 'plaid_app', 'stock_sheet', 'wake_hub', 'dropbox_app_credentials') THEN NULL ELSE pref_value END,
+       CASE WHEN pref_key IN ('homelab', 'plaid_app', 'stock_sheet', 'wake_hub', 'dropbox_app_credentials') THEN pref_value ELSE NULL END,
        updated_at
 FROM user_preferences
 ON CONFLICT (user_id, setting_key) WHERE scope = 'user' DO NOTHING;

@@ -51,7 +51,7 @@ final class SettingsRegistry
 
     public function setUser(int $userId, string $key, string $value, string $tool = 'prefs', string $type = 'string'): void
     {
-        $secret = $type === 'secret' || $this->looksEncrypted($value);
+        $secret = $type === 'secret';
         $this->db->execute(
             'INSERT INTO settings_registry (setting_key, value_type, scope, tool, user_id, value_text, value_encrypted)
              VALUES (?, ?, \'user\', ?, ?, ?, ?)
@@ -247,10 +247,5 @@ final class SettingsRegistry
         }
 
         return (string) $row['value_text'];
-    }
-
-    private function looksEncrypted(string $value): bool
-    {
-        return strlen($value) > 40 && preg_match('/^[A-Za-z0-9+\/=]+$/', $value) === 1;
     }
 }

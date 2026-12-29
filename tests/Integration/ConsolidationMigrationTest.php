@@ -42,9 +42,19 @@ final class ConsolidationMigrationTest extends PgsqlTestCase
             [$metricId, $user, '2026-12-08 12:00:00', '2026-12-08', 4321, 'walked', 'manual']
         );
         $this->db->execute(
-            'INSERT INTO fitness_days (user_id, day, steps, protein_g, provenance)
-             VALUES (?, ?, ?, ?, ?::jsonb)',
-            [$user, '2026-12-07', 5100, 130, '{"steps":"manual","protein_g":"manual"}']
+            'INSERT INTO fitness_days (user_id, day, steps, protein_g, weight, provenance)
+             VALUES (?, ?, ?, ?, ?, ?::jsonb)',
+            [$user, '2026-12-07', 5100, 130, 180, '{"steps":"manual","protein_g":"manual","weight":"manual"}']
+        );
+        $this->db->execute(
+            'INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, dedupe_key)
+             VALUES (?, \'steps\', \'2026-12-08\', 9000, \'count\', \'health_connect\', \'{}\'::jsonb, ?)',
+            [$user, 'hc:steps:2026-12-08']
+        );
+        $this->db->execute(
+            'INSERT INTO health_daily (user_id, day, steps, steps_authority)
+             VALUES (?, \'2026-12-08\', 9000, \'health_connect\')',
+            [$user]
         );
         $sourceId = (int) $this->db->fetchScalar(
             'INSERT INTO digest_sources (user_id, product, label, url) VALUES (?, ?, ?, ?) RETURNING id',
@@ -124,7 +134,7 @@ final class ConsolidationMigrationTest extends PgsqlTestCase
         self::assertSame(
             4321.0,
             (float) $this->db->fetchScalar(
-                "SELECT value FROM health_points WHERE user_id = ? AND metric = 'steps' AND day = '2026-12-08'",
+                "SELECT value FROM health_points WHERE user_id = ? AND dedupe_key = 'manual:steps:2026-12-08'",
                 [$user]
             )
         );
@@ -142,6 +152,27 @@ final class ConsolidationMigrationTest extends PgsqlTestCase
                 [$user]
             )
         );
+        $shared = $this->db->fetchOne(
+            "SELECT steps, steps_authority, extras FROM health_daily WHERE user_id = ? AND day = '2026-12-08'",
+            [$user]
+        );
+        self::assertSame(4321.0, (float) $shared['steps']);
+        self::assertSame('manual', $shared['steps_authority']);
+        $extras = is_string($shared['extras']) ? json_decode($shared['extras'], true) : $shared['extras'];
+        self::assertSame(122.0, (float) $extras['bp_sys']);
+        self::assertSame(78.0, (float) $extras['bp_dia']);
+        $fitnessOnly = $this->db->fetchOne(
+            "SELECT steps, steps_authority, weight_kg, weight_authority, readiness_score, readiness_confidence
+             FROM health_daily WHERE user_id = ? AND day = '2026-12-07'",
+            [$user]
+        );
+        self::assertNotNull($fitnessOnly);
+        self::assertSame(5100.0, (float) $fitnessOnly['steps']);
+        self::assertSame('manual', $fitnessOnly['steps_authority']);
+        self::assertSame('manual', $fitnessOnly['weight_authority']);
+        self::assertEqualsWithDelta(81.647, (float) $fitnessOnly['weight_kg'], 0.01);
+        self::assertSame(64, (int) $fitnessOnly['readiness_score']);
+        self::assertEqualsWithDelta(0.33, (float) $fitnessOnly['readiness_confidence'], 0.001);
 
         self::assertSame(
             (int) $this->db->fetchScalar('SELECT COUNT(*) FROM digest_entries WHERE user_id = ?', [$user]),
@@ -238,7 +269,7 @@ final class ConsolidationMigrationTest extends PgsqlTestCase
         self::assertSame(0, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM user_preferences WHERE user_id = ?', [$user]));
 
         $secret = str_repeat('A', 48);
-        (new SettingsRegistry($this->db))->setUser($user, 'sheet_key', $secret);
+        (new SettingsRegistry($this->db))->setUser($user, 'sheet_key', $secret, 'prefs', 'secret');
         $stored = $this->db->fetchOne(
             "SELECT value_type, value_text, value_encrypted FROM settings_registry WHERE user_id = ? AND setting_key = 'sheet_key'",
             [$user]
@@ -259,6 +290,150 @@ final class ConsolidationMigrationTest extends PgsqlTestCase
         self::assertNotSame('', $composed['brief']['body']);
         self::assertSame(0, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM morning_briefs WHERE user_id = ?', [$user]));
         self::assertGreaterThan(0, (int) $this->db->fetchScalar("SELECT COUNT(*) FROM digests WHERE user_id = ? AND kind = 'morning'", [$user]));
+    }
+
+    public function testNewMealPointDoesNotCollideWithBackfilledMealLogId(): void
+    {
+        $this->migrateThrough('0082_health_display');
+        $this->db->execute(
+            'INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)',
+            ['david', 'david@x', 'h']
+        );
+        $user = (int) $this->db->lastInsertId();
+        $this->db->execute(
+            'INSERT INTO meal_logs (id, user_id, eaten_on, meal_type, description)
+             VALUES (6, ?, ?, ?, ?)',
+            [$user, '2026-12-08', 'lunch', 'Soup']
+        );
+        $sql = file_get_contents(Schema::pgsqlMigrationsDir() . '/0083_health_sot.sql');
+        self::assertNotFalse($sql);
+        $this->db->pdo()->exec($sql);
+        $this->db->execute(
+            "SELECT setval(pg_get_serial_sequence('health_samples', 'id'), 5, true)"
+        );
+
+        $clock = new Clock('America/Chicago');
+        $meal = (new Services($this->db, $clock))->healthLog->logMeal($user, [
+            'date' => '2026-12-09',
+            'meal_type' => 'dinner',
+            'description' => 'Rice',
+        ]);
+        self::assertSame(6, $meal['meal']['id']);
+        self::assertSame(
+            1,
+            (int) $this->db->fetchScalar(
+                "SELECT COUNT(*) FROM health_points WHERE user_id = ? AND dedupe_key = 'manual:meal-log:6'",
+                [$user]
+            )
+        );
+        self::assertSame(
+            'Rice',
+            (string) $this->db->fetchScalar(
+                "SELECT note FROM health_points WHERE user_id = ? AND dedupe_key = 'manual:meal-sample:6'",
+                [$user]
+            )
+        );
+    }
+
+    public function testDatapointNoteFillsABlankCanonicalNoteOnce(): void
+    {
+        $this->migrateThrough('0080_health_connect_metrics');
+        $this->db->execute(
+            'INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)',
+            ['david', 'david@x', 'h']
+        );
+        $user = (int) $this->db->lastInsertId();
+        $metricId = (int) $this->db->fetchScalar(
+            'INSERT INTO metrics (user_id, key, name, kind, unit) VALUES (?, ?, ?, ?, ?) RETURNING id',
+            [$user, 'steps', 'Steps', 'number', 'count']
+        );
+        $this->db->execute(
+            'INSERT INTO datapoints (metric_id, user_id, ts, local_date, value, note, source)
+             VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [$metricId, $user, '2026-12-08 12:00:00', '2026-12-08', 4321, 'walked', 'manual']
+        );
+        foreach (['0081_health_canonical', '0082_health_display'] as $name) {
+            $prior = file_get_contents(Schema::pgsqlMigrationsDir() . '/' . $name . '.sql');
+            self::assertNotFalse($prior);
+            $this->db->pdo()->exec($prior);
+        }
+        self::assertNull($this->db->fetchScalar(
+            "SELECT note FROM health_points WHERE user_id = ? AND dedupe_key = 'manual:steps:2026-12-08'",
+            [$user]
+        ));
+
+        $sql = file_get_contents(Schema::pgsqlMigrationsDir() . '/0083_health_sot.sql');
+        self::assertNotFalse($sql);
+        $this->db->pdo()->exec($sql);
+        self::assertSame(
+            'walked',
+            (string) $this->db->fetchScalar(
+                "SELECT note FROM health_points WHERE user_id = ? AND dedupe_key = 'manual:steps:2026-12-08'",
+                [$user]
+            )
+        );
+        $before = $this->db->fetchOne(
+            "SELECT xmin::text AS xmin, note FROM health_points WHERE user_id = ? AND dedupe_key = 'manual:steps:2026-12-08'",
+            [$user]
+        );
+        $this->db->pdo()->exec($sql);
+        $after = $this->db->fetchOne(
+            "SELECT xmin::text AS xmin, note FROM health_points WHERE user_id = ? AND dedupe_key = 'manual:steps:2026-12-08'",
+            [$user]
+        );
+        self::assertSame('walked', $after['note']);
+        self::assertSame($before['xmin'], $after['xmin']);
+    }
+
+    public function testSecretKeysStayEncryptedAndLongPlainPrefsStayPlain(): void
+    {
+        $this->migrateThrough('0082_health_display');
+        $this->db->execute(
+            'INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)',
+            ['david', 'david@x', 'h']
+        );
+        $user = (int) $this->db->lastInsertId();
+        \Dashboard\Config::overlay('APP_SECRET', 'consolidation-secret-consolidation');
+        $empty = \Dashboard\CloudStorage\CredentialCrypto::encryptJson([]);
+        self::assertSame(40, strlen($empty));
+        $long = str_repeat('theme-token-', 6);
+        self::assertGreaterThan(40, strlen($long));
+        $this->db->execute(
+            'INSERT INTO user_preferences (user_id, pref_key, pref_value) VALUES (?, ?, ?), (?, ?, ?)',
+            [$user, 'homelab', $empty, $user, 'theme', $long]
+        );
+        foreach (['0083_health_sot', '0084_digests_unify', '0085_settings_registry'] as $name) {
+            $sql = file_get_contents(Schema::pgsqlMigrationsDir() . '/' . $name . '.sql');
+            self::assertNotFalse($sql);
+            $this->db->pdo()->exec($sql);
+        }
+        $secret = $this->db->fetchOne(
+            "SELECT value_type, value_text, value_encrypted FROM settings_registry WHERE user_id = ? AND setting_key = 'homelab'",
+            [$user]
+        );
+        self::assertSame('secret', $secret['value_type']);
+        self::assertNull($secret['value_text']);
+        self::assertSame($empty, $secret['value_encrypted']);
+        $plain = $this->db->fetchOne(
+            "SELECT value_type, value_text, value_encrypted FROM settings_registry WHERE user_id = ? AND setting_key = 'theme'",
+            [$user]
+        );
+        self::assertSame('string', $plain['value_type']);
+        self::assertSame($long, $plain['value_text']);
+        self::assertNull($plain['value_encrypted']);
+
+        (new \Dashboard\Homelab\Settings($this->db))->save($user, 'sonarr', [
+            'enabled' => false,
+            'base_url' => '',
+            'api_key' => '',
+        ]);
+        $saved = $this->db->fetchOne(
+            "SELECT value_type, value_encrypted FROM settings_registry WHERE user_id = ? AND setting_key = 'homelab'",
+            [$user]
+        );
+        self::assertSame('secret', $saved['value_type']);
+        self::assertNotSame('', (string) $saved['value_encrypted']);
+        \Dashboard\Config::overlay('APP_SECRET', null);
     }
 
     private function migrateThrough(string $last): void
