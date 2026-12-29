@@ -16,7 +16,7 @@ AREAS = (
 )
 HOMELAB = ("sonarr", "radarr", "prowlarr", "qbittorrent", "unraid", "jellyfin", "plex")
 GUARDED = ("health", "strava", "fitness", "location", "automations", "phone")
-PRIVILEGED = ("agents", "fs", "repos")
+PRIVILEGED = ("agents", "fs", "repos", "homeassistant")
 
 # Minimal arguments so resolve() can name the REST path.
 SAMPLES: dict[str, dict[str, Any]] = {
@@ -347,6 +347,8 @@ def scope_for_path(path: str, write: bool) -> str | list[str]:
         return "fs" + (":write" if write else ":read")
     if full == "/api/v1/repos" or full.startswith("/api/v1/repos/"):
         return "repos" + (":write" if write else ":read")
+    if full.startswith("/api/v1/homeassistant/"):
+        return "homeassistant" + (":write" if write else ":read")
     if full == "/api/v1/phone" or full.startswith("/api/v1/phone/"):
         return "phone" + (":write" if write else ":read")
     if full == "/api/v1/opencode" or full.startswith("/api/v1/opencode/"):

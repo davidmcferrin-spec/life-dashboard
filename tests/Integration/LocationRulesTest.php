@@ -316,7 +316,7 @@ final class LocationRulesTest extends PgsqlTestCase
         }
         $this->states = self::room('on');
         $body = ['trigger' => ['kind' => 'state', 'entity_id' => 'binary_sensor.den', 'is' => 'Empty'], 'actions' => $act];
-        foreach ([[$this->user, static fn (string $scope): bool => $scope !== 'home:read'], [$this->other, static fn (): bool => true]] as [$who, $can]) {
+        foreach ([[$this->user, static fn (string $scope): bool => $scope !== 'homeassistant:read'], [$this->other, static fn (): bool => true]] as [$who, $can]) {
             try {
                 $rules->save($who, null, $body, $can);
                 self::fail('A rule reads Home Assistant without the right to.');
@@ -360,8 +360,8 @@ final class LocationRulesTest extends PgsqlTestCase
         }
         $lock = [['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock']];
         try {
-            $this->rule(['trigger' => $time, 'actions' => $lock], static fn (string $scope): bool => $scope !== 'home:write');
-            self::fail('A key with no home:write made a rule that locks.');
+            $this->rule(['trigger' => $time, 'actions' => $lock], static fn (string $scope): bool => $scope !== 'homeassistant:write');
+            self::fail('A key with no homeassistant:write made a rule that locks.');
         } catch (ForbiddenException) {
         }
         $rules = new AutomationRules($this->db);
@@ -374,7 +374,7 @@ final class LocationRulesTest extends PgsqlTestCase
         self::assertSame([], $rules->list($this->other)['automations']);
         // A key that may not lock cannot switch on a rule that does.
         $this->expectException(ForbiddenException::class);
-        $rules->save($this->user, $mine['id'], ['enabled' => true], static fn (string $scope): bool => $scope !== 'home:write');
+        $rules->save($this->user, $mine['id'], ['enabled' => true], static fn (string $scope): bool => $scope !== 'homeassistant:write');
     }
 
     public function testPlaces(): void

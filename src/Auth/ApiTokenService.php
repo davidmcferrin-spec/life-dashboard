@@ -259,6 +259,11 @@ final class ApiTokenService
                     'scopes' => 'Only an admin can grant repos:read or repos:write.',
                 ]);
             }
+            if ($scope === 'homeassistant:read' || $scope === 'homeassistant:write') {
+                throw ValidationException::withFields([
+                    'scopes' => 'Only an admin can grant homeassistant:read or homeassistant:write.',
+                ]);
+            }
         }
     }
 

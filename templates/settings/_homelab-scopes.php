@@ -30,8 +30,8 @@
     </div>
 </fieldset>
 <fieldset class="homelab-scopes">
-    <legend class="text-sm text-primary mb-1">Local agents, MCP filesystem, and repos</legend>
-    <p class="text-muted text-xs">Not included in Read and write or Read only. <span class="mono">agents:write</span> includes <span class="mono">agents:read</span> and covers OpenCode, Hermes, and OpenClaw. <span class="mono">fs:write</span> includes <span class="mono">fs:read</span> and covers the allowlisted MCP filesystem. <span class="mono">repos:write</span> includes <span class="mono">repos:read</span> and covers GitHub repositories under /srv/dev/sandbox. Only an admin can grant repos:read or repos:write.</p>
+    <legend class="text-sm text-primary mb-1">Local agents, MCP filesystem, repos, and Home Assistant</legend>
+    <p class="text-muted text-xs">Not included in Read and write or Read only. <span class="mono">agents:write</span> includes <span class="mono">agents:read</span> and covers OpenCode, Hermes, and OpenClaw. <span class="mono">fs:write</span> includes <span class="mono">fs:read</span> and covers the allowlisted MCP filesystem. <span class="mono">repos:write</span> includes <span class="mono">repos:read</span> and covers GitHub repositories under /srv/dev/sandbox. <span class="mono">homeassistant:write</span> includes <span class="mono">homeassistant:read</span> and can do anything Home Assistant can, unlocking a door included. Only an admin can grant the repos and homeassistant scopes.</p>
     <div class="homelab-scope-grid">
         <?php foreach (\Dashboard\Api\V1\Scope::PRIVILEGED as $privilegedArea): ?>
         <label class="flex items-center gap-2 text-sm text-primary"><input type="checkbox" name="privileged_scope" value="<?= e($privilegedArea) ?>:read"> <span class="mono"><?= e($privilegedArea) ?>:read</span></label>

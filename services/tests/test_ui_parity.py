@@ -168,6 +168,25 @@ def test_bad_arguments_are_refused(name, args, text):
 
 
 def test_ids_queries_and_confirm():
-    assert resolve("delete_datapoint", {"datapoint_id": -7, "confirm": True}) == ("POST", "/api/v1/datapoints/-7/delete", {})
+    assert resolve("delete_datapoint", {"datapoint_id": -7, "confirm": True}) == ("POST", "/api/v1/datapoints/-7/delete", {"confirm": True})
+    # The dashboard refuses a delete whose body does not say so.
+    assert resolve("delete_timer", {"timer_id": 3, "confirm": True})[2] == {"confirm": True}
     assert resolve("list_datapoints", {"metric_id": 2, "from": "2026-01-01", "to": ""})[1] == "/api/v1/metrics/2/datapoints?from=2026-01-01"
     assert resolve_parity("list_trips", {}) is None
+
+
+def test_a_camera_answers_with_a_picture():
+    import json
+
+    from lifedash.mcp_server import _picture
+
+    shown = _picture(json.dumps({"entity_id": "camera.door", "image": {"type": "image/png", "data": "aGk="}}))
+    assert shown["content"][1] == {"type": "image", "data": "aGk=", "mimeType": "image/png"}
+    assert _picture('{"error": "no"}') is None
+
+
+def test_home_assistant_calls_keep_confirm():
+    call = {"domain": "lock", "service": "unlock", "data": {"entity_id": "lock.front"}}
+    # Whether a call needs a yes is decided by the dashboard, so both forms are sent on.
+    assert resolve("ha_call_service", call) == ("POST", "/api/v1/homeassistant/call", call)
+    assert resolve("ha_call_service", {**call, "confirm": True})[2]["confirm"] is True

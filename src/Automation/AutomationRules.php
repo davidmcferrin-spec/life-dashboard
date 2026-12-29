@@ -27,7 +27,7 @@ final class AutomationRules
     ];
 
     /** The scope a key needs before it can save or run a rule that does this. */
-    private const NEEDS = ['notify' => 'notifications:write', 'todo' => 'todos:write', 'salvo' => 'wakehub:write', 'home' => 'home:write'];
+    private const NEEDS = ['notify' => 'notifications:write', 'todo' => 'todos:write', 'salvo' => 'wakehub:write', 'home' => 'homeassistant:write'];
 
     private const MAX_RULES = 60;
 
@@ -76,8 +76,8 @@ final class AutomationRules
         $actions = $this->actions($input['actions'] ?? $old['actions'] ?? null);
         $this->allowed($userId, $actions, $can);
         if (self::sensors($trigger, $conditions) !== []) {
-            if (!$can('home:read')) {
-                throw new ForbiddenException('This key also needs home:read for a rule that reads Home Assistant.');
+            if (!$can('homeassistant:read')) {
+                throw new ForbiddenException('This key also needs homeassistant:read for a rule that reads Home Assistant.');
             }
             if (!$this->admin($userId)) {
                 throw new ForbiddenException('Only an admin can make a rule that reads Home Assistant.');

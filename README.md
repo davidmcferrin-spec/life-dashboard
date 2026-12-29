@@ -88,6 +88,8 @@ Money has accounts, transactions, budget, debt snowball, recurring bills, envelo
 
 ### Rules
 
+`/house` shows Home Assistant's devices by room, for an admin. A row has the one action that fits now, and Details has every other action, a camera's picture, the last 24 hours, and everything the device reports. Unlocking, opening, switches, scenes, and scripts ask first. The same is at `/api/v1/homeassistant` and in the `ha_` MCP tools, and it is all of Home Assistant's API: each REST call has its own tool, `ha_request` reaches any other REST address, and `ha_command` sends any WebSocket command and can listen for up to 20 seconds. A key needs `homeassistant:read` or `homeassistant:write`, which only an admin can grant on Settings → AI connections. Not covered: a live video stream, a file upload, and an answer over 8 MB.
+
 `/automations` does something when you or the car arrives at or leaves a place, when a Home Assistant sensor changes, such as a room becoming occupied or empty, when an alert starts or ends, or at a time of day. It can also wait first, and run only if you, the car, or a sensor is where or what you say. A rule can send a notification, add a todo, run a Wake Hub salvo, or control a short list of Home Assistant devices. It cannot unlock or open anything. Set places such as Home there. A room inside the house is too small for GPS, so use its occupancy sensor. Your position comes from the phone app about once an hour, or from a Home Assistant person or device tracker every 2 minutes, which is what makes an arrival quick. The car's comes from Home Assistant.
 
 ### Calendar and documents
@@ -116,7 +118,7 @@ Ollama, Hermes, and OpenCode run on the same machine and are reached through the
 
 ### MCP
 
-`lifedash-mcp` registers 661 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
+`lifedash-mcp` registers 683 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
 
 ### Other features
 
@@ -612,7 +614,7 @@ Samsung Health stays on the phone. The Android app in `android/health-bridge/` r
 
 ## MCP
 
-`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 661 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
+`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 683 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
 
 Scopes are `{area}:read` or `{area}:write`. `read`, `write`, and `*` cover the core areas. They do not grant `health:write`, `fitness:write`, `strava:read`, `strava:write`, homelab scopes, `agents:*`, `fs:*`, `repos:*`, `pages:bulk`, `system:read`, or `system:deploy`. Homelab scopes are `sonarr`, `radarr`, `prowlarr`, `qbittorrent`, `unraid`, `jellyfin`, and `plex`. Write includes read for that same service.
 

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Support;
 
 /**
- * One GET with a timeout. Redirects are not followed.
+ * One request with a timeout. Redirects are not followed.
  * The secret, when passed, is stripped from any error text.
  */
 final class JsonHttp
@@ -16,44 +16,11 @@ final class JsonHttp
      */
     public static function get(string $url, array $headers, int $timeout, string $secret = '', int $maxBytes = 500_000): array
     {
-        if (!self::allowed($url)) {
-            return ['status' => 0, 'json' => null, 'error' => 'URL must be http or https.'];
+        $reply = self::send('GET', $url, $headers, null, $timeout, $maxBytes);
+        if ($reply['status'] === 0) {
+            return ['status' => 0, 'json' => null, 'error' => $reply['error']];
         }
-        $header = "Accept: application/json\r\n";
-        foreach ($headers as $name => $value) {
-            if (preg_match('/[\r\n]/', $name . $value) === 1) {
-                return ['status' => 0, 'json' => null, 'error' => 'A header was rejected.'];
-            }
-            $header .= $name . ': ' . $value . "\r\n";
-        }
-        $context = stream_context_create([
-            'http' => [
-                'method'          => 'GET',
-                'header'          => $header,
-                'timeout'         => max(1, $timeout),
-                'follow_location' => 0,
-                'ignore_errors'   => true,
-            ],
-        ]);
-        // PHP reports a failed connection in several warnings, and the first ones hold the reason.
-        $warnings = '';
-        set_error_handler(static function (int $level, string $text) use (&$warnings): bool {
-            $warnings .= $text . "\n";
-
-            return true;
-        });
-        try {
-            $raw = file_get_contents($url, false, $context, 0, $maxBytes);
-        } finally {
-            restore_error_handler();
-        }
-        if ($raw === false) {
-            return ['status' => 0, 'json' => null, 'error' => self::reason($warnings)];
-        }
-        $status = 0;
-        if (isset($http_response_header[0]) && preg_match('/\d{3}/', (string) $http_response_header[0], $match) === 1) {
-            $status = (int) $match[0];
-        }
+        ['status' => $status, 'body' => $raw] = $reply;
         $decoded = json_decode($raw, true);
         $json = is_array($decoded) ? $decoded : null;
         if ($status < 200 || $status >= 300) {
@@ -69,14 +36,71 @@ final class JsonHttp
         return ['status' => $status, 'json' => $json, 'error' => ''];
     }
 
+    /**
+     * One request, with the body as it came. status is 0 when nothing came back, and error says why.
+     * cut is true when the body was longer than maxBytes.
+     *
+     * @param array<string, string> $headers
+     * @return array{status: int, body: string, type: string, cut: bool, error: string}
+     */
+    public static function send(string $method, string $url, array $headers, ?string $body, int $timeout, int $maxBytes): array
+    {
+        $none = static fn (string $error): array => ['status' => 0, 'body' => '', 'type' => '', 'cut' => false, 'error' => $error];
+        if (!self::allowed($url)) {
+            return $none('URL must be http or https.');
+        }
+        $header = "Accept: application/json\r\n";
+        foreach ($headers as $name => $value) {
+            if (preg_match('/[\r\n]/', $name . $value) === 1) {
+                return $none('A header was rejected.');
+            }
+            $header .= $name . ': ' . $value . "\r\n";
+        }
+        $context = stream_context_create(['http' => [
+            'method'          => $method,
+            'header'          => $header,
+            'timeout'         => max(1, $timeout),
+            'follow_location' => 0,
+            'ignore_errors'   => true,
+        ] + ($body === null ? [] : ['content' => $body])]);
+        // PHP reports a failed connection in several warnings, and the first ones hold the reason.
+        $warnings = '';
+        set_error_handler(static function (int $level, string $text) use (&$warnings): bool {
+            $warnings .= $text . "\n";
+
+            return true;
+        });
+        try {
+            $raw = file_get_contents($url, false, $context, 0, $maxBytes + 1);
+        } finally {
+            restore_error_handler();
+        }
+        if ($raw === false) {
+            return $none(self::reason($warnings));
+        }
+        $status = 0;
+        $type = '';
+        foreach ($http_response_header ?? [] as $line) {
+            if (preg_match('#^HTTP/\S+ (\d{3})#', $line, $match) === 1) {
+                $status = (int) $match[1];
+            } elseif (stripos($line, 'content-type:') === 0) {
+                $type = trim(substr($line, 13));
+            }
+        }
+
+        return ['status' => $status, 'body' => substr($raw, 0, $maxBytes), 'type' => $type, 'cut' => strlen($raw) > $maxBytes, 'error' => $status === 0 ? 'The service did not answer.' : ''];
+    }
+
     /** Why nothing came back, in words. The warning itself is not shown, since it holds the address. */
     public static function reason(string $warnings): string
     {
         return match (true) {
-            preg_match('/wrong version number|packet length too long|http request/i', $warnings) === 1 => 'The service did not answer over https. It may use plain http, so try http:// in the address.',
+            preg_match('/wrong version number|packet length too long|http request(?! failed)/i', $warnings) === 1 => 'The service did not answer over https. It may use plain http, so try http:// in the address.',
             preg_match('/certificate verify failed|did not match expected CN|peer certificate/i', $warnings) === 1 => 'The certificate does not match this address or is not trusted. Use the name on the certificate.',
             stripos($warnings, 'Connection refused') !== false => 'The connection was refused. Check the port, and that the service is running.',
             preg_match('/getaddrinfo|name or service not known/i', $warnings) === 1 => 'That name was not found. Check the address.',
+            // PHP says this when the service took the connection and then dropped it.
+            stripos($warnings, 'HTTP request failed') !== false => 'The service dropped the connection. It may be restarting.',
             default => 'The service did not answer.',
         };
     }

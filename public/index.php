@@ -327,6 +327,11 @@ $router->get('/automations', function () use ($auth): void {
     require VIEWS_DIR . '/automations.php';
 });
 
+$router->get('/house', function () use ($auth): void {
+    $user = $auth->requireAdmin();
+    require VIEWS_DIR . '/house.php';
+});
+
 $router->get('/alerts', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/alerts.php';
