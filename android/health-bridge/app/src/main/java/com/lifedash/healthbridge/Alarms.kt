@@ -56,7 +56,7 @@ object Alarms {
         // Dismissed or snoozed somewhere else.
         val finished = state.timers.filter { it.stateAt(now) == DashTimer.DONE }.map { it.key }.toSet()
         app.getSystemService(NotificationManager::class.java).activeNotifications
-            .filter { it.tag != null && it.tag !in finished }
+            .filter { it.tag != null && it.tag != Notes.TAG && it.tag !in finished }
             .forEach { quiet(app, it.tag) }
     }
 

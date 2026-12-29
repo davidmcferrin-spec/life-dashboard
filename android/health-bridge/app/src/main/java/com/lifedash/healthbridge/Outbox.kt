@@ -33,6 +33,7 @@ class Outbox(private val rows: JSONArray) {
         const val WATER = "water"
         const val NEW_TIMER = "new_timer"
         const val ACTION = "action"
+        const val READ = "read"
         private const val ACTION_LIFE_MS = 10 * 60_000L
 
         /** A refusal that will be the same next time. Anything else is worth another try. */

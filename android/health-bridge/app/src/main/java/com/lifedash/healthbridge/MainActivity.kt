@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
     private val store by lazy { SettingsStore(this) }
     private val state by lazy { PhoneState(this) }
     private val rows = mutableMapOf<String, View>()
+    private var drawnNotes: List<Note>? = null
     private var syncing = false
     private var updating = false
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { paintProblem() }
@@ -56,8 +57,9 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
+                    var turn = 0
                     while (true) {
-                        Dash.refresh(this@MainActivity)
+                        Dash.refresh(this@MainActivity, notes = turn++ % NOTES_EVERY == 0)
                         paint()
                         delay(READ_MS)
                     }
@@ -90,7 +92,11 @@ class MainActivity : AppCompatActivity() {
         show(R.id.timer_card, ready)
         show(R.id.health_card, ready)
         show(R.id.open_dashboard, ready)
-        if (!ready) return
+        if (!ready) {
+            show(R.id.notes_card, false)
+            return
+        }
+        paintNotes()
         paintWater()
         paintTimers()
         paintProblem()
@@ -142,8 +148,40 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun paintNotes() {
+        val notes = state.notes
+        show(R.id.notes_card, notes.isNotEmpty())
+        if (notes == drawnNotes) return
+        drawnNotes = notes
+        val list = findViewById<LinearLayout>(R.id.notes)
+        list.removeAllViews()
+        for (note in notes.take(NOTES_SHOWN)) {
+            val row = layoutInflater.inflate(R.layout.item_note, list, false)
+            row.findViewById<TextView>(R.id.note_title).text = note.title
+            row.findViewById<TextView>(R.id.note_body).apply {
+                text = note.body
+                visibility = if (note.body.isBlank()) View.GONE else View.VISIBLE
+            }
+            row.findViewById<View>(R.id.note_open).setOnClickListener { NoteActivity.open(this, note.id) }
+            row.findViewById<Button>(R.id.note_dismiss).apply {
+                contentDescription = getString(R.string.dismiss_named, note.title)
+                setOnClickListener {
+                    Dash.readNote(this@MainActivity, note.id)
+                    paintNotes()
+                }
+            }
+            list.addView(row)
+        }
+    }
+
     private fun paintProblem() {
-        val problem = state.problem.ifBlank { if (Alarms.allowed(this)) "" else getString(R.string.notifications_off) }
+        val problem = state.problem.ifBlank {
+            when {
+                !Alarms.allowed(this) -> getString(R.string.notifications_off)
+                state.notesRefused -> getString(R.string.notes_refused)
+                else -> ""
+            }
+        }
         show(R.id.problem, problem.isNotBlank())
         text(R.id.problem, problem)
     }
@@ -317,5 +355,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val READ_MS = 5_000L
+        const val NOTES_EVERY = 6
+        const val NOTES_SHOWN = 5
     }
 }

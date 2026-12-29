@@ -53,11 +53,11 @@
     <string name="tone_bell">Bell</string>
     <string name="tone_beep">Beep</string>
     <string name="tone_none">No sound</string>
-    <string name="notifications_off">Notifications are off, so a timer cannot ring on this phone. Turn them on in Settings.</string>
+    <string name="notifications_off">Notifications are off, so timers and alerts cannot reach you on this phone. Turn them on in Settings.</string>
     <string name="dashboard">Dashboard</string>
     <string name="address">Dashboard address</string>
     <string name="token">Token</string>
-    <string name="token_help">Settings, Health on the dashboard makes one. A token made before timers were added has to be made again.</string>
+    <string name="token_help">Settings, Health on the dashboard makes one. A token made before timers or notifications were added has to be made again.</string>
     <string name="cloudflare">Cloudflare Access</string>
     <string name="cloudflare_help">Only when Access is in front of the dashboard.</string>
     <string name="client_id">Client id</string>
@@ -73,7 +73,12 @@
     <string name="water_unit_note">Water shows in the unit picked on the dashboard, under Settings, Health.</string>
     <string name="send_to_pod">Send to the voice pod</string>
     <string name="allow_health">Health Connect access</string>
-    <string name="allow_notifications">Timer notifications</string>
+    <string name="allow_notifications">Allow notifications</string>
+    <string name="notifications">Notifications</string>
+    <string name="notes_urgent">Urgent from the dashboard</string>
+    <string name="notes_normal">From the dashboard</string>
+    <string name="notes_refused">This token was made before phone notifications. Make a new one on the dashboard, under Settings, Health, to get alerts here.</string>
+    <string name="dismiss_named">Dismiss %1$s</string>
     <string name="health_granted">Health Connect access: %1$d of %2$d.</string>
     <string name="water_widget">Today\'s water with two quick add buttons</string>
     <string name="timer_widget">The next timer to finish, or three quick starts</string>
