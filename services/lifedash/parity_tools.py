@@ -243,6 +243,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("wake_hub_test", "POST", "/api/v1/wakehub/test", "Ask Wake Hub for its devices to check the connection. Requires wakehub:read."),
     Entry("wake_hub_device_metrics", "GET", "/api/v1/wakehub/devices/{device_id}/metrics", "Readings Wake Hub has for one device. Requires metrics:read.",
           {"device_id": INT}, sample={"device_id": 1}),
+    Entry("tool_usage", "GET", "/api/v1/audit/usage",
+          "How many times each key called each tool, how many of those calls failed, and when it was last used. "
+          "tokens is one row per key and tools is one row per tool and key, most used first. "
+          "days is 1 to 365 and defaults to 30. tool narrows it to one tool. "
+          "A client that sends no tool name counts as api: and the part of the API it called. Requires audit:read.",
+          {"days": INT, "tool": STR}, sample={"days": 7}),
     Entry("ollama_save_settings", "POST", "/api/v1/ollama/settings", "Save the Ollama address and models. Needs an admin's key. Requires ollama:write.",
           {"base_url": STR, "chat_model": STR, "embed_model": STR}, ("base_url", "chat_model"), sample={"base_url": "http://127.0.0.1:11434", "chat_model": "x"}),
     Entry("ollama_test", "POST", "/api/v1/ollama/test", "Check that Ollama answers. Needs an admin's key. Requires ollama:read."),

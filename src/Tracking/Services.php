@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Tracking;
 
 use Dashboard\Audit\AuditLog;
+use Dashboard\Audit\ToolUsage;
 use Dashboard\Briefs\BriefDigestService;
 use Dashboard\Calls\CallService;
 use Dashboard\Brief\MorningBriefService;
@@ -52,6 +53,7 @@ final class Services
     public readonly WidgetService $widgets;
     public readonly WidgetDataService $widgetData;
     public readonly AuditLog $audit;
+    public readonly ToolUsage $usage;
     public readonly ApiTokenService $tokens;
     public readonly PageService $pages;
     public readonly LifeService $life;
@@ -92,6 +94,7 @@ final class Services
         });
         $this->widgets = new WidgetService($db, $this->metrics);
         $this->audit   = new AuditLog($db);
+        $this->usage   = new ToolUsage($db);
         $this->tokens  = new ApiTokenService($db);
         $this->pages   = new PageService($db, $this->audit);
         $this->life    = new LifeService($db, $this->metrics, $this->points, $clock, $this->audit);

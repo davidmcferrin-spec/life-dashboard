@@ -44,6 +44,7 @@ final class ApiV1
             $svc->tokens,
             $svc->audit,
             new OAuthService(new PgOAuthStore(Database::getInstance()), resource: PublicUrl::mcp()),
+            $svc->usage,
         );
     }
 

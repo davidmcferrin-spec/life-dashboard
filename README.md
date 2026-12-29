@@ -64,7 +64,8 @@ These frames use a fictional demo account. Nothing in them is from a live server
 - **CloudPad** — Excalidraw infinite canvas on clipboards **CloudPad** tab + full-screen editor; sharing, PNG export
 - **Todo Lists** — dashboard widget, full page at `/todos`, sharing and assignment
 - **Clock and timers** — `/clock` has a full-screen clock (`F` to open, `Esc` to leave) on the theme, plain black, or a slow star field. Timers count down, count up, or run until a time of day. Each one has its own sound, ring time, snooze, and places to ring. The nearest one shows in the top bar of every page. `Alt+Shift+C` opens the clock from the dashboard Dismissing one on any device silences it on the rest and closes its notification. Running timers also show on Home, and open pages pick up a timer started elsewhere without a refresh.
-- **Privacy** — the Privacy button on Home (`Alt+P`) covers money and anything else picked under Settings → Appearance and home. Each browser remembers whether it is on. It hides the screen; it does not lock the data.
+- **Privacy** — the Privacy button on Home (`Alt+P`) takes money and anything else picked under Settings → Appearance and home off the page, and the rest of the page closes up. Each browser remembers whether it is on. It hides the screen; it does not lock the data.
+- **Audit** — Settings → Audit shows how often each key called each tool, how many calls failed, and the latest actions. An agent reads the same with `tool_usage` and `get_audit_log`.
 - **Shopping** — `/shopping` groups what to buy by aisle, across one list or all of them. A checked item can be undone for 3 seconds, then moves to Bought
 - **Auth** — session login + auto-login tokens (`/auto/{64-char token}`) with per-token expiry and revoke/regenerate. The database stores SHA-256 of the token.
 - **Multi-user ready** — per-user preferences, feed toggles, bookmarks
