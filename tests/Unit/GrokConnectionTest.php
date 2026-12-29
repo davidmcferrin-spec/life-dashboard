@@ -118,11 +118,20 @@ final class GrokConnectionTest extends TestCase
 
     public function testConnectionsStepListsGrokForAnAdminOnly(): void
     {
-        require_once VIEWS_DIR . '/settings/_nav.php';
-        $admin = \settings_nav_groups(true);
-        $member = \settings_nav_groups(false);
-        self::assertSame(['Grok', '/settings/grok'], $admin['Connections']['grok']);
-        self::assertArrayNotHasKey('grok', $member['Connections']);
+        $adminKeys = [];
+        foreach (\Dashboard\Settings\SettingsHub::sections(true) as $group) {
+            foreach ($group['rows'] as $row) {
+                $adminKeys[$row['key']] = [$row['label'], $row['href']];
+            }
+        }
+        $memberKeys = [];
+        foreach (\Dashboard\Settings\SettingsHub::sections(false) as $group) {
+            foreach ($group['rows'] as $row) {
+                $memberKeys[$row['key']] = true;
+            }
+        }
+        self::assertSame(['Grok', '/settings/grok'], $adminKeys['grok']);
+        self::assertArrayNotHasKey('grok', $memberKeys);
     }
 
     private function overlay(string $key, string $value): void

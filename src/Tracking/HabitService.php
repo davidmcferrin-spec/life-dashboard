@@ -795,7 +795,7 @@ final class HabitService
                 'kind'  => 'package',
                 'title' => $label !== '' ? $label : ($status !== '' ? $status : 'Package'),
                 'at'    => (string) $package['estimated_delivery_at'],
-                'href'  => '/settings/packages',
+                'href'  => '/packages',
             ];
         }
 

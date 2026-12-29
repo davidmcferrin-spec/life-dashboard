@@ -22,7 +22,7 @@ require __DIR__ . '/_shell-top.php';
                 <p class="text-muted text-sm mb-4">
                     System-wide defaults for cloud file storage. Each user connects their own
                     <strong>Dropbox</strong> or <strong>S3</strong> account on
-                    <a href="/settings/clipboards?tab=files" class="text-accent hover:underline">Cloud clipboards → Files</a>
+                    <a href="/clipboards?tab=files" class="text-accent hover:underline">Cloud clipboards → Files</a>
                     (Dropbox app credentials are saved per user, encrypted).
                 </p>
                 <p id="cloud-admin-source" class="text-faint mono text-xs mb-4"></p>

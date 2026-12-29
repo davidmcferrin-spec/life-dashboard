@@ -180,8 +180,15 @@ $router->get('/', function () use ($auth, $db): void {
     require VIEWS_DIR . '/dashboard.php';
 });
 
-$router->get('/clipboards', function (): void {
-    redirect('/settings/clipboards');
+$router->get('/clipboards', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/settings/clipboards.php';
+});
+
+$router->get('/cloudpad', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    $_GET['tab'] = 'cloudpad';
+    require VIEWS_DIR . '/settings/clipboards.php';
 });
 
 $router->get('/flights', function () use ($auth): void {
@@ -189,8 +196,9 @@ $router->get('/flights', function () use ($auth): void {
     require VIEWS_DIR . '/flights.php';
 });
 
-$router->get('/packages', function (): void {
-    redirect('/settings/packages');
+$router->get('/packages', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/settings/packages.php';
 });
 
 $router->get('/news', function () use ($auth): void {
@@ -294,6 +302,16 @@ $router->get('/settings', function () use ($auth): void {
     require VIEWS_DIR . '/settings.php';
 });
 
+$router->get('/settings/appearance', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/settings/appearance.php';
+});
+
+$router->get('/settings/account', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/settings/account.php';
+});
+
 $router->get('/settings/jarvis', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/settings/jarvis.php';
@@ -383,25 +401,27 @@ $router->post('/settings/flight-provider', function () use ($auth, $db): void {
 });
 
 $router->get('/settings/packages', function () use ($auth): void {
-    $user = $auth->requireAuth();
-    require VIEWS_DIR . '/settings/packages.php';
+    $auth->requireAuth();
+    $query = $_SERVER['QUERY_STRING'] ?? '';
+    redirect('/packages' . ($query !== '' ? '?' . $query : ''));
 });
 
 $router->get('/settings/clipboards', function () use ($auth): void {
-    $user = $auth->requireAuth();
-    require VIEWS_DIR . '/settings/clipboards.php';
+    $auth->requireAuth();
+    $query = $_SERVER['QUERY_STRING'] ?? '';
+    redirect('/clipboards' . ($query !== '' ? '?' . $query : ''));
 });
 
 $router->get('/settings/cloudpad', function () use ($auth): void {
     $auth->requireAuth();
-    redirect('/settings/clipboards?tab=cloudpad');
+    redirect('/cloudpad');
 });
 
 $router->get('/cloudpad/canvas/{id}', function (array $params) use ($auth): void {
     $user = $auth->requireAuth();
     $canvasId = (int) ($params['id'] ?? 0);
     if ($canvasId <= 0) {
-        redirect('/settings/clipboards?tab=cloudpad');
+        redirect('/cloudpad');
     }
     require VIEWS_DIR . '/cloudpad/canvas.php';
 });
@@ -419,6 +439,19 @@ $router->get('/settings/pings', function () use ($auth): void {
 $router->get('/settings/todos', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/settings/todos.php';
+});
+
+$router->post('/settings/todos/display', function () use ($auth, $db): void {
+    validateCsrf();
+    $user = $auth->requireAuth();
+    (new \Dashboard\Settings\ToolSettings($db))->save((int) $user['id'], 'todos', [
+        'default_list' => (string) ($_POST['default_list'] ?? ''),
+        'start_view' => (string) ($_POST['start_view'] ?? 'list'),
+        'show_overdue_home' => isset($_POST['show_overdue_home']),
+        'remind_morning' => isset($_POST['remind_morning']),
+    ]);
+    \Dashboard\Support\SettingsFlash::ok('Todo display settings saved.');
+    redirect('/settings/todos');
 });
 
 $router->get('/settings/tokens', function () use ($auth, $db): void {
@@ -729,14 +762,14 @@ $router->post('/settings/preferences', function () use ($auth, $prefService): vo
         $prefService->setGridMaxWidth($userId, isset($_POST['grid_max_width']));
     } catch (\InvalidArgumentException $e) {
         \Dashboard\Support\SettingsFlash::error($e->getMessage());
-        redirect('/settings');
+        redirect('/settings/appearance');
     }
 
     // Widget visibility/order/height/columns are legacy (pre-grid) prefs: the grid
     // (dashboard_widgets) is the source of truth; they are read once to seed it.
 
     \Dashboard\Support\SettingsFlash::ok('General settings saved.');
-    redirect('/settings');
+    redirect('/settings/appearance');
 });
 
 $router->post('/settings/clock', function () use ($auth, $prefService): void {

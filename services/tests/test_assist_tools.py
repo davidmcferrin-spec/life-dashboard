@@ -18,6 +18,14 @@ def test_command_route_posts_text_and_rejects_extras():
     )
     assert resolve("assist_settings", {}) == ("GET", "/api/v1/assist/settings", None)
     assert resolve("assist_turns", {"limit": 5}) == ("GET", "/api/v1/assist/turns?limit=5", None)
+    assert resolve("palette_search", {"q": "todos"}) == ("GET", "/api/v1/search/palette?q=todos", None)
+    assert resolve("home_briefing", {"take": True}) == ("GET", "/api/v1/home/briefing?take=1", None)
+    assert resolve("tool_settings_get", {"tool": "todos"}) == ("GET", "/api/v1/settings/tool/todos", None)
+    assert resolve("palette_act", {"id": "add_todo", "title": "Pack"}) == (
+        "POST",
+        "/api/v1/search/palette",
+        {"id": "add_todo", "title": "Pack"},
+    )
 
 
 def test_configure_keeps_the_provider_order():

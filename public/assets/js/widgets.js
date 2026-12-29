@@ -103,11 +103,11 @@ if (!window.LD.catalog) {
             portfolio: { href: '/settings/investing', label: 'Open investing' },
             'legacy.stocks': { href: '/settings/stocks', label: 'Add a symbol' },
             'legacy.weather': { href: '/settings/weather', label: 'Open weather' },
-            'legacy.packages': { href: '/settings/packages', label: 'Add a watch' },
+            'legacy.packages': { href: '/packages', label: 'Add a watch' },
             'legacy.pings': { href: '/settings/pings', label: 'Add a target' },
             'legacy.todos': { href: '/settings/todos', label: 'Open todos' },
             'legacy.bookmarks': { href: '/settings/bookmarks', label: 'Open bookmarks' },
-            'legacy.clipboards': { href: '/settings/clipboards', label: 'Open clipboards' },
+            'legacy.clipboards': { href: '/clipboards', label: 'Open clipboards' },
             'legacy.news': { href: '/settings/feeds', label: 'Open feeds' },
             pages: { href: '/brain', label: 'Open the vault' },
             spotify: { href: '/settings/spotify', label: 'Connect Spotify' },
@@ -398,7 +398,7 @@ async function loadPackagesWidget() {
                 title: 'Setup required',
                 body: 'Add a tracking number to follow a delivery.',
                 label: 'Add a watch',
-                href: '/settings/packages',
+                href: '/packages',
             });
             return;
         }

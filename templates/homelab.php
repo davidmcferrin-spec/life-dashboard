@@ -9,7 +9,7 @@ $pageTitle = 'Homelab';
 $homelabJson = json_encode($homelabServices, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE);
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page min-h-screen">
+<body class="page glass-shell min-h-screen">
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main homelab-page py-6 platform-page">
     <?php $pageEyebrow = 'LAN'; $pageHeading = 'Homelab'; require __DIR__ . '/partials/page-heading.php'; ?>

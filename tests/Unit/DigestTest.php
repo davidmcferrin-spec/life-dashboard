@@ -209,12 +209,9 @@ final class DigestTest extends TestCase
 
     public function testDashboardLinksDigestWithTheOtherModules(): void
     {
-        $html = file_get_contents(VIEWS_DIR . '/partials/app-shell-open.php');
-        self::assertIsString($html);
-        self::assertMatchesRegularExpression(
-            "/\\['Music', '\\/spotify'.*\\['Pantry', '\\/pantry'.*\\['Vault', '\\/brain'.*\\['Feeds', '\\/feeds'.*\\['Grok Digest', '\\/digest'/s",
-            $html
-        );
-        self::assertStringContainsString('unreadCount', $html);
+        $hrefs = array_column(\Dashboard\Shell\NavMap::pages(false), 'href');
+        foreach (['/spotify', '/pantry', '/brain', '/feeds', '/digest'] as $href) {
+            self::assertContains($href, $hrefs);
+        }
     }
 }

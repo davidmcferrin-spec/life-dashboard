@@ -81,7 +81,7 @@ async function loadList() {
             title: 'No watches yet',
             body: 'Add a tracking number to follow a delivery.',
             actionLabel: 'Package tracking',
-            actionHref: '/settings/packages',
+            actionHref: '/packages',
         });
         return;
     }

@@ -12,7 +12,7 @@ $extraStyles   = ['/assets/css/lifedash.css'];
 $openPage      = isset($_GET['page']) ? (int) $_GET['page'] : 0;
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page brain-page min-h-screen">
+<body class="page glass-shell brain-page min-h-screen">
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 

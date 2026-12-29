@@ -10,6 +10,62 @@ _CHANNELS = ("command", "voice")
 
 ASSIST_TOOLS: list[dict[str, Any]] = [
     {
+        "name": "palette_search",
+        "description": (
+            "Command palette results: matching pages, settings sections, stored search hits, and quick actions. "
+            "ask true also returns an assistant answer. Actions reuse create_todo, write_page, update_todo, and list_todos."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "q": {"type": "string"},
+                "ask": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tool_settings_get",
+        "description": "Read the per-tool settings drawer fields for one tool. The same stored values appear on the Settings hub.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"tool": {"type": "string"}},
+            "required": ["tool"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "palette_act",
+        "description": (
+            "Run a command-palette action. id is add_todo, save_note, move_overdue_friday, or open_todos. "
+            "add_todo uses the same store as create_todo. save_note uses write_page. "
+            "move_overdue_friday uses list_todos and update_todo. Needs Allow MCP updates for writes."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "q": {"type": "string"},
+                "title": {"type": "string"},
+            },
+            "required": ["id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tool_settings_save",
+        "description": "Save per-tool settings drawer fields. Writes the same stored values as the Settings hub. Needs Allow MCP updates.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tool": {"type": "string"},
+                "values": {"type": "object"},
+            },
+            "required": ["tool", "values"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "command_route",
         "description": (
             "Answer a routine dashboard question with no model. "
@@ -91,6 +147,55 @@ ASSIST_TOOLS: list[dict[str, Any]] = [
 
 
 def resolve_assist(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, Any] | None] | None:
+    if name == "palette_search":
+        unknown = set(args) - {"q", "ask"}
+        if unknown:
+            raise ValueError("palette_search accepts only q and ask.")
+        q = args.get("q", "")
+        if not isinstance(q, str):
+            raise ValueError("q must be text.")
+        ask = args.get("ask", False)
+        if not isinstance(ask, bool):
+            raise ValueError("ask must be true or false.")
+        from urllib.parse import urlencode
+        query = {"q": q}
+        if ask:
+            query["ask"] = "1"
+        return "GET", "/api/v1/search/palette?" + urlencode(query), None
+    if name == "palette_act":
+        unknown = set(args) - {"id", "q", "title"}
+        if unknown:
+            raise ValueError("palette_act accepts only id, q, and title.")
+        action = args.get("id")
+        if action not in ("add_todo", "save_note", "move_overdue_friday", "open_todos"):
+            raise ValueError("id must be add_todo, save_note, move_overdue_friday, or open_todos.")
+        body = {"id": action}
+        if "q" in args:
+            if not isinstance(args["q"], str):
+                raise ValueError("q must be text.")
+            body["q"] = args["q"]
+        if "title" in args:
+            if not isinstance(args["title"], str):
+                raise ValueError("title must be text.")
+            body["title"] = args["title"]
+        return "POST", "/api/v1/search/palette", body
+    if name == "tool_settings_get":
+        tool = args.get("tool")
+        if not isinstance(tool, str) or tool.strip() == "":
+            raise ValueError("tool is required.")
+        if set(args) - {"tool"}:
+            raise ValueError("tool_settings_get accepts only tool.")
+        return "GET", "/api/v1/settings/tool/" + tool.strip(), None
+    if name == "tool_settings_save":
+        tool = args.get("tool")
+        values = args.get("values")
+        if not isinstance(tool, str) or tool.strip() == "":
+            raise ValueError("tool is required.")
+        if not isinstance(values, dict):
+            raise ValueError("values must be an object.")
+        if set(args) - {"tool", "values"}:
+            raise ValueError("tool_settings_save accepts only tool and values.")
+        return "POST", "/api/v1/settings/tool/" + tool.strip(), values
     if name == "command_route":
         return "POST", "/api/v1/assist/commands", _text(name, args)
     if name == "assist_ask":
@@ -109,7 +214,7 @@ def resolve_assist(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str,
         return "GET", f"/api/v1/assist/turns?limit={limit}", None
     if name == "assist_configure":
         return "POST", "/api/v1/assist/settings", _config(args)
-    if name.startswith("assist_") or name == "command_route":
+    if name.startswith(("assist_", "palette_", "tool_settings_")) or name == "command_route":
         raise ValueError(f"Unknown tool {name}")
     return None
 

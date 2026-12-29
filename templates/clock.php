@@ -23,7 +23,7 @@ $alarmOn       = !empty($fcAlarm['enabled']);
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
 <link rel="stylesheet" href="/assets/css/clock.css?v=<?= e($assetVer) ?>">
-<body class="page ld-shell-page min-h-screen" data-page="clock">
+<body class="page glass-shell ld-shell-page min-h-screen" data-page="clock">
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 

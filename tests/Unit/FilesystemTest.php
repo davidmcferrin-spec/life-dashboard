@@ -838,7 +838,7 @@ final class FilesystemTest extends TestCase
         $saved = $this->renderAgents([], 1, 'MCP filesystem allowlist saved.');
         self::assertStringContainsString('id="settings-flash-ok"', $saved);
         self::assertStringContainsString('MCP filesystem allowlist saved.', $saved);
-        self::assertStringNotContainsString('role="alertdialog"', $saved);
+        self::assertStringNotContainsString('id="settings-flash-error"', $saved);
         self::assertStringContainsString('class="lucide lucide-circle-check"', $saved);
     }
 

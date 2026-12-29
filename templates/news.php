@@ -15,7 +15,7 @@ $pageTitle     = 'News Reader';
 $extraStyles   = ['/assets/css/remaining-pages.css'];
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page ld-shell-page min-h-screen">
+<body class="page glass-shell ld-shell-page min-h-screen">
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 

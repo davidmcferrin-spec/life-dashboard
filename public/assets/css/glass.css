@@ -114,11 +114,13 @@ body.glass-shell .g-ask-panel {
   background: var(--glass-fill); border: 1px solid var(--glass-border);
 }
 body.glass-shell .g-ask-form { display: flex; flex-direction: column; gap: 8px; }
-body.glass-shell .g-ask-form input, body.glass-shell .g-drawer input, body.glass-shell .g-drawer select,
-body.glass-shell .health-log-form input, body.glass-shell .health-log-form select {
+body.glass-shell .g-ask-form input, body.glass-shell .g-drawer input:not([type="checkbox"]), body.glass-shell .g-drawer select,
+body.glass-shell .health-log-form input, body.glass-shell .health-log-form select,
+body.glass-shell .g-settings-find input {
   height: 36px; padding: 0 10px; border-radius: 8px; color: var(--text);
   background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .10);
 }
+body.glass-shell .g-drawer input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
 body.glass-shell .g-banner-slot {
   position: sticky; top: 0; z-index: 50; padding: 8px 22px;
   background: #0b1220;
@@ -127,6 +129,10 @@ body.glass-shell .g-alert {
   display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; border-radius: 12px;
   background: #3a1820;
   border: 1px solid rgba(255, 107, 125, .45); color: #ffe3e7; font-size: 13px;
+}
+body.glass-shell .g-alert.ok {
+  background: rgba(61, 220, 151, .14);
+  border-color: rgba(61, 220, 151, .40); color: #d9ffe9;
 }
 body.glass-shell .g-alert .msg { flex: 1; }
 body.glass-shell .g-content { padding: 8px 22px 28px; display: flex; flex-direction: column; gap: 16px; }
@@ -155,6 +161,7 @@ body.glass-shell .g-panel-head {
   background: rgba(6, 10, 28, .28); border-bottom: 1px solid rgba(255, 255, 255, .07);
 }
 body.glass-shell .g-panel-title { font-size: 14px; font-weight: 500; }
+body.glass-shell .g-panel-head .g-settings-open { margin-left: auto; }
 body.glass-shell .g-panel-head .sub { font-size: 12px; color: var(--text-3); }
 body.glass-shell .g-panel-actions { margin-left: auto; align-self: stretch; display: flex; }
 body.glass-shell .g-panel-actions button {
@@ -168,6 +175,7 @@ body.glass-shell .g-btn {
   background: rgba(255, 255, 255, .07); color: var(--text); cursor: pointer;
 }
 body.glass-shell .g-btn.primary { background: #2f7bf0; border-color: #2f7bf0; color: #fff; font-weight: 500; }
+body.glass-shell .g-btn[hidden] { display: none !important; }
 body.glass-shell .g-chip {
   display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px;
   border-radius: 999px; font-size: 11px; font-weight: 500; white-space: nowrap;
@@ -219,6 +227,12 @@ body.glass-shell .mc-foot {
 
 body.glass-shell .g-ring-stat { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
 body.glass-shell .g-ring { position: relative; width: 92px; height: 92px; }
+body.glass-shell .g-ring::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(#d7e4ff calc(var(--pct, 0) * 1%), rgba(255,255,255,.12) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+}
 body.glass-shell .g-ring svg { width: 92px; height: 92px; transform: rotate(-90deg); }
 body.glass-shell .g-ring .c { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 body.glass-shell .g-ring .c b { font-size: 22px; font-weight: 300; color: #fff; }
@@ -280,7 +294,7 @@ body.glass-shell .g-overlay {
 }
 body.glass-shell:has(.g-banner-slot:not([hidden])) .g-overlay { padding-top: 148px; }
 body.glass-shell .g-overlay[hidden], body.glass-shell .g-drawer[hidden], body.glass-shell .g-ask-panel[hidden],
-body.glass-shell .g-banner-slot[hidden] { display: none !important; }
+body.glass-shell .g-banner-slot[hidden], body.glass-shell .g-palette[hidden], body.glass-shell .g-more[hidden] { display: none !important; }
 body.glass-shell .g-modal {
   width: 980px; max-width: calc(100vw - 48px); max-height: calc(100vh - 88px); overflow: auto;
   border-radius: 18px; background: linear-gradient(180deg, rgba(22, 30, 58, .82), rgba(14, 18, 40, .86));
@@ -342,4 +356,87 @@ body.glass-shell .g-notify { position: absolute; right: 22px; top: 52px; }
   body.glass-shell .g-banner-slot { padding: 8px 14px; }
   body.glass-shell .g-overlay { padding: 12px 10px; }
   body.glass-shell:has(.g-banner-slot:not([hidden])) .g-overlay { padding-top: 196px; }
+}
+
+body.glass-shell .g-space { margin: 0; }
+body.glass-shell .g-space > summary { list-style: none; cursor: pointer; }
+body.glass-shell .g-space > summary::-webkit-details-marker { display: none; }
+body.glass-shell .g-space[open] > summary .chev { transform: rotate(90deg); }
+body.glass-shell .g-space-pages { display: flex; flex-direction: column; padding: 0 0 6px 8px; }
+body.glass-shell .g-nav-sub { font-size: 12.5px; padding: 5px 10px; }
+body.glass-shell .g-palette, body.glass-shell .g-more {
+  position: fixed; inset: 0; z-index: 45; background: rgba(4, 7, 20, .55);
+  display: flex; align-items: flex-start; justify-content: center; padding: 72px 16px 16px;
+}
+body.glass-shell .g-palette-card, body.glass-shell .g-more-card {
+  width: 640px; max-width: 100%; border-radius: 16px; overflow: hidden;
+  background: linear-gradient(180deg, rgba(16, 22, 48, .96), rgba(10, 14, 34, .96));
+  border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 30px 80px rgba(0, 0, 0, .45);
+}
+body.glass-shell .g-palette-form {
+  display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
+body.glass-shell .g-palette-form input {
+  flex: 1; height: 36px; border: 0; background: transparent; color: var(--text); font-size: 15px;
+}
+body.glass-shell .g-palette-results { max-height: 420px; overflow: auto; padding: 8px 0 10px; }
+body.glass-shell .g-palette-answer { padding: 12px 16px; color: var(--text); }
+body.glass-shell .g-palette-actions { display: flex; gap: 8px; margin-top: 10px; }
+body.glass-shell .g-palette-label { margin: 8px 16px 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+body.glass-shell .g-palette-row {
+  width: 100%; display: flex; justify-content: space-between; gap: 12px; padding: 9px 16px;
+  background: transparent; border: 0; color: var(--text); cursor: pointer; text-align: left;
+}
+body.glass-shell .g-palette-row.on, body.glass-shell .g-palette-row:hover { background: rgba(47, 123, 240, .28); }
+body.glass-shell .g-palette-row small { color: var(--text-3); }
+body.glass-shell .g-palette-foot {
+  display: flex; gap: 16px; padding: 8px 16px; border-top: 1px solid rgba(255, 255, 255, .08);
+  color: var(--text-3); font-size: 12px;
+}
+body.glass-shell .g-more-body { max-height: 70vh; overflow: auto; padding: 8px 10px 16px; }
+body.glass-shell .g-home-hero { display: flex; justify-content: space-between; gap: 16px; align-items: flex-end; }
+body.glass-shell .g-home-rings { display: flex; gap: 18px; }
+body.glass-shell .g-home-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
+body.glass-shell .g-home-need, body.glass-shell .g-home-coming, body.glass-shell .g-home-server {
+  display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.06);
+}
+body.glass-shell .g-home-need div, body.glass-shell .g-home-coming { flex: 1; min-width: 0; }
+body.glass-shell .g-home-need small, body.glass-shell .g-home-coming span, body.glass-shell .g-home-server small { color: var(--text-3); display: block; }
+body.glass-shell .g-home-coming { justify-content: space-between; }
+body.glass-shell .g-home-server .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+body.glass-shell .g-home-server .dot.bad { background: var(--bad); }
+body.glass-shell .g-home-server .dot.warn { background: var(--warn); }
+body.glass-shell .g-home-money-left, body.glass-shell .g-home-trip-when { font-size: 28px; font-weight: 300; margin: 0 0 8px; }
+body.glass-shell .g-home-bar { margin-top: 10px; }
+body.glass-shell .g-home-bar i { display: block; height: 6px; border-radius: 4px; background: #2f7bf0; margin-top: 4px; }
+body.glass-shell .g-home-search { display: none; }
+body.glass-shell .g-home-widgets { margin-top: 18px; }
+body.glass-shell .g-settings-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+body.glass-shell .g-settings-find { max-width: 360px; margin: 8px 0 16px; }
+body.glass-shell .g-settings-find input, body.glass-shell .g-drawer input:not([type="checkbox"]), body.glass-shell .g-drawer select {
+  width: 100%;
+}
+body.glass-shell .g-settings-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; color: var(--text); text-decoration: none; border-bottom: 1px solid rgba(255,255,255,.06);
+}
+body.glass-shell .g-settings-row[hidden], body.glass-shell .g-settings-grid .g-panel[hidden] { display: none !important; }
+body.glass-shell .g-settings-row small { display: block; color: var(--text-3); font-size: 12px; }
+body.glass-shell .g-settings-back { margin: 0 0 10px; }
+body.glass-shell .surface, body.glass-shell .platform-card, body.glass-shell .settings-panel, body.glass-shell .settings-block {
+  background: var(--glass-fill); border: 1px solid var(--glass-border); box-shadow: var(--glass-highlight), var(--glass-shadow);
+  backdrop-filter: var(--glass-blur); border-radius: var(--radius-panel);
+}
+body.glass-shell table { width: 100%; border-collapse: collapse; }
+body.glass-shell .ld-error, body.glass-shell .platform-error, body.glass-shell .settings-error,
+body.glass-shell .ld-field-error, body.glass-shell [data-add-note], body.glass-shell .flight-error { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+@media (max-width: 1100px) {
+  body.glass-shell .g-home-grid, body.glass-shell .g-settings-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 900px) {
+  body.glass-shell .g-home-hero { flex-direction: column; align-items: flex-start; }
+  body.glass-shell .g-home-rings { flex-direction: row; flex-wrap: wrap; }
+  body.glass-shell .g-home-grid, body.glass-shell .g-settings-grid { grid-template-columns: 1fr; }
+  body.glass-shell .g-home-widgets { display: none; }
 }

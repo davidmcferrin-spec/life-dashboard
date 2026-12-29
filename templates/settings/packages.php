@@ -1,18 +1,21 @@
 <?php
 /**
- * settings/packages.php — package tracking manager
+ * Package tracking manager. Served at /packages.
  *
  * @var array<string, mixed> $user
+ * @var string $assetVer
  */
 
 $pageTitle = 'Package tracking';
-$active    = 'packages';
-
-require __DIR__ . '/_shell-top.php';
+$glassCrumb = 'Packages';
+$extraStyles = ['/assets/css/lifedash.css'];
 ?>
-
+<?php require __DIR__ . '/../partials/head.php'; ?>
+<body class="page glass-shell ld-shell-page min-h-screen">
+<?php require __DIR__ . '/../partials/glass-shell-open.php'; ?>
+<main class="dash-main mx-auto px-4 py-6">
             <header class="mb-4">
-                <?php $pageEyebrow = 'Settings'; $pageHeading = 'Package tracking'; require __DIR__ . '/../partials/page-heading.php'; ?>
+                <?php $pageEyebrow = 'Travel'; $pageHeading = 'Package tracking'; require __DIR__ . '/../partials/page-heading.php'; ?>
                 <p class="text-muted text-sm mt-1">
                     Live status via UPS, FedEx, and DHL (checked every 2 hours).
                     USPS, Amazon, OnTrac, and LaserShip are link-only.
@@ -71,7 +74,10 @@ require __DIR__ . '/_shell-top.php';
             <div id="package-manage-list" class="space-y-2">
                 <p class="empty-state mono">Loading…</p>
             </div>
-
-<?php
-$settingsScripts = ['/assets/js/packages-manage.js?v=' . $assetVer];
-require __DIR__ . '/_shell-bottom.php';
+</main>
+<?php require __DIR__ . '/../partials/glass-shell-close.php'; ?>
+<?php require __DIR__ . '/../partials/appearance-scripts.php'; ?>
+<script src="/assets/js/lifedash-api.js?v=<?= e($assetVer ?? '1') ?>"></script>
+<script src="/assets/js/packages-manage.js?v=<?= e($assetVer ?? '1') ?>"></script>
+</body>
+</html>

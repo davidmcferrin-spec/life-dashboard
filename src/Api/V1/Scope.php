@@ -218,7 +218,10 @@ final class Scope
         return in_array($m[1], self::PRIVILEGED, true);
     }
 
-    public static function forPath(string $path, bool $write): string
+    /**
+     * @return string|list<string>
+     */
+    public static function forPath(string $path, bool $write): string|array
     {
         // Exact prefix so a later segment such as /widgets/fs-note cannot take fs:read.
         if ($path === '/api/v1/fs' || str_starts_with($path, '/api/v1/fs/')) {
@@ -229,6 +232,9 @@ final class Scope
         }
         if ($path === '/api/v1/opencode' || str_starts_with($path, '/api/v1/opencode/')) {
             return 'agents' . ($write ? ':write' : ':read');
+        }
+        if (preg_match('#/api/v1/settings/tool(?:/([a-z0-9_-]+))?/?$#', $path, $toolMatch) === 1) {
+            return self::toolSettingsScope((string) ($toolMatch[1] ?? ''), $write);
         }
         foreach (array_merge(self::HOMELAB, self::GUARDED, self::PRIVILEGED) as $area) {
             if ($area === 'fs' || $area === 'repos') {
@@ -264,6 +270,82 @@ final class Scope
             $area = 'widgets';
         }
         return $area . ($write ? ':write' : ':read');
+    }
+
+    /**
+     * Drawer settings use the same scope as that tool's own API.
+     * Homelab is per service: any matching service scope opens the route,
+     * and ToolSettings then filters fields the token cannot see.
+     *
+     * @return string|list<string>
+     */
+    public static function toolSettingsScope(string $tool, bool $write): string|array
+    {
+        $verb = $write ? 'write' : 'read';
+        $tool = strtolower(trim($tool));
+        if ($tool === 'homelab') {
+            return array_map(static fn (string $id): string => $id . ':' . $verb, self::HOMELAB);
+        }
+        $area = match ($tool) {
+            'health' => 'health',
+            'fitness' => 'fitness',
+            'spotify' => 'spotify',
+            'wake' => 'wakehub',
+            'money' => 'money',
+            'todos' => 'todos',
+            'pantry', 'meals' => 'pantry',
+            'home' => 'home',
+            'clock', 'feeds', 'settings' => 'widgets',
+            'vault' => 'pages',
+            'investing' => 'invest',
+            'stocks' => 'stocks',
+            'trips' => 'trips',
+            'flights' => 'flights',
+            'packages' => 'packages',
+            'clipboards', 'cloudpad' => 'clipboards',
+            'reddit' => 'reddit',
+            'digest', 'brief' => 'digest',
+            'projects' => 'projects',
+            'handoffs' => 'handoffs',
+            'calls' => 'calls',
+            'videos' => 'videos',
+            'agents', 'hermes' => 'agents',
+            'repos' => 'repos',
+            default => in_array($tool, self::AREAS, true) ? $tool : '',
+        };
+        if ($area === '') {
+            return 'system:read';
+        }
+
+        return $area . ':' . $verb;
+    }
+
+    /**
+     * @param list<string> $granted
+     * @param string|list<string> $required
+     */
+    public static function allowsRequired(array $granted, string|array $required): bool
+    {
+        if (is_array($required)) {
+            foreach ($required as $scope) {
+                if (self::allows($granted, $scope)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return self::allows($granted, $required);
+    }
+
+    public static function paletteWrite(string $action): ?string
+    {
+        return match ($action) {
+            'add_todo', 'move_overdue_friday' => 'todos:write',
+            'save_note' => 'pages:write',
+            default => null,
+        };
     }
 
     /** Token and OAuth client edits stay on the browser session. */

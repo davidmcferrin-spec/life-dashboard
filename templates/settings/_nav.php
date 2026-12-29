@@ -20,7 +20,7 @@ if (!function_exists('settings_nav_groups')) {
         if ($admin) {
             $tracking['flight-provider'] = ['Flight provider', '/settings/flight-provider'];
         }
-        $tracking['packages'] = ['Package tracking', '/settings/packages'];
+        $tracking['packages'] = ['Package tracking', '/packages'];
 
         $groups = [
             'Account' => [

@@ -273,7 +273,7 @@ final class OverviewCards
                 'time'     => $parsed->format('H:i:s') === '00:00:00' ? 'Today' : $parsed->format('g:i A'),
                 'datetime' => $parsed->format('Y-m-d\TH:i:s'),
                 'title'    => $title,
-                'href'     => '/settings/packages',
+                'href'     => '/packages',
             ];
         }
 

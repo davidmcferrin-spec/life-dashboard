@@ -29,6 +29,7 @@ $showAiPresence      = $prefService->getAiPresence($userId);
 $pageTitle        = 'Dashboard';
 $extraStyles      = ['/assets/vendor/gridstack-12.6.0/gridstack.min.css', '/assets/css/lifedash.css'];
 $showNewsFeed     = $feedPrefs->hasDashboardPins($userId);
+$homeBrief = \Dashboard\Home\HomeBriefing::fromDatabase($db)->assemble($userId, (int) ($user['is_admin'] ?? 0) === 1);
 
 $searchEngines  = PreferenceService::searchEnginesForUi();
 $starfieldPref  = $prefService->getStarfield($userId);
@@ -92,17 +93,18 @@ $ldMenuItem = static function (string $action, string $icon, string $label, bool
 
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page min-h-screen" data-ai-presence="<?= $showAiPresence ? '1' : '0' ?>">
+<body class="page glass-shell min-h-screen" data-ai-presence="<?= $showAiPresence ? '1' : '0' ?>">
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 
 <main class="dash-main mx-auto py-6 space-y-6">
+    <?php require __DIR__ . '/partials/home-briefing.php'; ?>
 
     <!-- -------------------------------------------------------
          Search stays fixed and centered. Vitals, agenda, and quick actions
          are ordinary widgets in the grid below.
          ------------------------------------------------------- -->
-    <section class="ld-board" aria-label="Dashboard widgets">
+    <section class="ld-board g-home-widgets" aria-label="Dashboard widgets">
         <?php foreach (['ellipsis', 'grip-vertical', 'lock-keyhole', 'lock-keyhole-open', 'maximize-2', 'pencil', 'plus', 'sliders-horizontal', 'trash-2', 'brain', 'shield-check', 'mic', 'arrow-up-right', 'layout-dashboard', 'clock-3', 'bookmark', 'sun', 'calendar-days', 'sparkles', 'command'] as $ldIconName): ?>
         <template id="ld-ico-<?= e($ldIconName) ?>"><?= $ldIconHtml($ldIconName) ?></template>
         <?php endforeach; ?>
@@ -113,7 +115,7 @@ $ldMenuItem = static function (string $action, string $icon, string $label, bool
                 <button type="button" id="ld-edit" class="btn text-xs" aria-pressed="false"><span class="ld-edit-icon ld-ico"><?= $ldIconHtml('pencil') ?></span><span class="ld-edit-label">Edit layout</span></button>
             </div>
         </div>
-        <div class="ld-search-row">
+        <div class="ld-search-row g-home-search">
             <div class="ld-search-shell">
                 <form id="search-form" method="GET" target="_blank" class="ov-composer ld-search-box" action="https://www.google.com/search">
                     <label class="ov-sr" for="search-input">How can I assist you?</label>
@@ -296,6 +298,7 @@ $ldMenuItem = static function (string $action, string $icon, string $label, bool
 
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
 <script src="/assets/js/dashboard.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/home-briefing.js?v=<?= e($assetVer) ?>"></script>
 <script>
 // dashboard.js writes "Search..." into the placeholder when the engine changes.
 (function () {

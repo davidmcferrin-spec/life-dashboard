@@ -240,9 +240,7 @@ final class ApiRunner
             $mailStatus = str_contains($path, '/api/v1/mail/status');
             if (!str_contains($path, '/agent-prompt') && !$legacyAudit && !$mailStatus) {
                 $required = $scope ?? Scope::forPath($path, $mutating);
-                $allowed = is_array($required)
-                    ? self::allowsAny($row['scopes'], $required)
-                    : Scope::allows($row['scopes'], $required);
+                $allowed = Scope::allowsRequired($row['scopes'], $required);
                 if (!$allowed) {
                     $label = is_array($required) ? implode(' or ', $required) : $required;
                     throw new ForbiddenException('Token is missing the ' . $label . ' scope.');
@@ -695,20 +693,6 @@ final class ApiRunner
             return (int) $m[1];
         }
         return null;
-    }
-
-    /**
-     * @param list<string> $granted
-     * @param list<string> $required
-     */
-    private static function allowsAny(array $granted, array $required): bool
-    {
-        foreach ($required as $scope) {
-            if (Scope::allows($granted, $scope)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public static function safePath(): string

@@ -3,7 +3,7 @@
 $pageTitle = 'Wake Hub';
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page min-h-screen">
+<body class="page glass-shell min-h-screen">
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main mx-auto py-6 platform-page">
     <?php $pageEyebrow = 'LAN'; $pageHeading = 'Wake Hub'; require __DIR__ . '/partials/page-heading.php'; ?>

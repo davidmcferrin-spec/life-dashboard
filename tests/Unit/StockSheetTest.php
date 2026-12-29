@@ -557,9 +557,13 @@ final class StockSheetTest extends TestCase
 
     public function testSheetConnectionLivesInSettings(): void
     {
-        require_once VIEWS_DIR . '/settings/_nav.php';
-        $groups = \settings_nav_groups(false);
-        self::assertSame(['Stocks sheet', '/settings/stock-sheet'], $groups['Connections']['stock-sheet']);
+        $keys = [];
+        foreach (\Dashboard\Settings\SettingsHub::sections(false) as $group) {
+            foreach ($group['rows'] as $row) {
+                $keys[$row['key']] = [$row['label'], $row['href']];
+            }
+        }
+        self::assertSame(['Stock sheet', '/settings/stock-sheet'], $keys['stock-sheet']);
 
         $page = (string) file_get_contents(VIEWS_DIR . '/stocks.php');
         self::assertStringNotContainsString('service_account_json', $page);
@@ -579,7 +583,8 @@ final class StockSheetTest extends TestCase
         self::assertStringContainsString("'/settings/stock-sheet'", $routes);
         self::assertStringContainsString("'/settings/stock-sheet/refresh'", $routes);
         self::assertStringContainsString("'entity' => 'stock_sheet'", $routes);
-        self::assertSame("<?php\n\ndeclare(strict_types=1);\n\nredirect('/stocks');\n", (string) file_get_contents(VIEWS_DIR . '/settings/stocks.php'));
+        self::assertFileDoesNotExist(VIEWS_DIR . '/settings/stocks.php');
+        self::assertStringContainsString("redirect('/stocks')", (string) file_get_contents(ROOT_DIR . '/public/index.php'));
     }
 
     public function testJobAndTimerAreWired(): void

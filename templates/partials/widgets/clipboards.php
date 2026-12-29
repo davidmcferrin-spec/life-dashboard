@@ -18,8 +18,8 @@ if (empty($ldMediaWidgetsCss)) {
             </h2>
             <div class="ld-mk-tools">
                 <span id="clip-widget-status" class="ld-mk-status"></span>
-                <a href="/settings/clipboards#sharing" id="clip-widget-share" class="ld-mk-link">Sharing</a>
-                <a href="/settings/clipboards" id="clip-widget-open" class="ld-mk-link">Manage
+                <a href="/clipboards#sharing" id="clip-widget-share" class="ld-mk-link">Sharing</a>
+                <a href="/clipboards" id="clip-widget-open" class="ld-mk-link">Manage
                     <span class="ld-mk-ico" aria-hidden="true"><?php readfile(__DIR__ . '/../../../public/assets/vendor/lucide/chevron-right.svg'); ?></span>
                 </a>
             </div>
@@ -37,7 +37,7 @@ if (empty($ldMediaWidgetsCss)) {
             $emptyTitle = 'No clipboards pinned';
             $emptyBody = 'Open Cloud Clipboards and turn on Show on dashboard for a board.';
             $emptyAction = 'Open Cloud Clipboards';
-            $emptyHref = '/settings/clipboards';
+            $emptyHref = '/clipboards';
             require __DIR__ . '/../empty-panel.php';
             ?>
         </div>
