@@ -56,7 +56,7 @@ class PhoneState(context: Context) {
         get() = Note.fromSaved(array("notes"))
         set(value) = put("notes", JSONArray(value.map { it.toJson() }))
 
-    /** The token on this phone was made before notifications. */
+    /** The token on this phone lacks the notification scopes. */
     var notesRefused: Boolean
         get() = prefs.getBoolean("notes_refused", false)
         set(value) = prefs.edit().putBoolean("notes_refused", value).apply()

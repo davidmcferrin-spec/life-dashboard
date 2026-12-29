@@ -57,7 +57,7 @@
     <string name="dashboard">Dashboard</string>
     <string name="address">Dashboard address</string>
     <string name="token">Token</string>
-    <string name="token_help">Settings, Health on the dashboard makes one. A token made before timers or notifications were added has to be made again.</string>
+    <string name="token_help">Settings, Health on the dashboard makes one. It keeps working after an update.</string>
     <string name="cloudflare">Cloudflare Access</string>
     <string name="cloudflare_help">Only when Access is in front of the dashboard.</string>
     <string name="client_id">Client id</string>
@@ -77,7 +77,7 @@
     <string name="notifications">Notifications</string>
     <string name="notes_urgent">Urgent from the dashboard</string>
     <string name="notes_normal">From the dashboard</string>
-    <string name="notes_refused">This token was made before phone notifications. Make a new one on the dashboard, under Settings, Health, to get alerts here.</string>
+    <string name="notes_refused">This token cannot read notifications. Update the dashboard, or add notifications to the token on the dashboard under Settings, AI connections.</string>
     <string name="dismiss_named">Dismiss %1$s</string>
     <string name="health_granted">Health Connect access: %1$d of %2$d.</string>
     <string name="water_widget">Today\'s water with two quick add buttons</string>

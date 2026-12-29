@@ -88,6 +88,15 @@ $schema->seedStocksDashboardPins();
 echo "\nMigrating alarm sound storage...\n";
 $schema->migrateAlarmSounds();
 
+echo "\nChecking the phone app's token...\n";
+try {
+    $added = (new \Dashboard\Health\BridgeToken($db))->keepCurrent();
+    echo $added === [] ? "  Nothing to add.\n" : '  Added ' . implode(', ', $added) . ".\n";
+} catch (\Throwable $e) {
+    // The phone keeps what it can do now. That is no reason to stop a deploy.
+    echo '  Skipped: ' . $e->getMessage() . "\n";
+}
+
 // -------------------------------------------------------
 // Create first admin user if none exist
 // -------------------------------------------------------

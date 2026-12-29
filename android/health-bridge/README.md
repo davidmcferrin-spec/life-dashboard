@@ -16,7 +16,7 @@ The dashboard address and the token are typed into the app. Neither is in this r
 2. Download `health-bridge-apk` from the Health bridge workflow, or from the GitHub Release created by running that workflow by hand. The release tag is `health-bridge-v<version>-<build>`.
 3. Allow install from unknown sources and open the APK.
 4. Grant the Health Connect reads the app asks for. The app syncs every granted type and skips a type that is denied or missing on that phone.
-5. Enter the dashboard base URL (https only) and the bridge token from Settings → Health. A token made before notifications were added cannot read them, and the app says so. One made before timers has `health:write` only. Make a new one, or timers answer "This token cannot use timers".
+5. Enter the dashboard base URL (https only) and the bridge token from Settings → Health. The token stays the same after an update. Each dashboard deploy adds what a newer app needs to it.
 6. Allow notifications when the app asks, or no timer can ring.
 
 Supported reads: steps, steps cadence, sleep, heart rate, resting heart rate, HRV, weight, body fat, lean mass, bone mass, body water, BMR, height, SpO2, respiratory rate, blood pressure, body temperature, skin temperature, basal body temperature, VO2 max, exercise, planned exercise, speed, power, cycling cadence, active and total calories, distance, floors, elevation, wheelchair pushes, hydration, nutrition, blood glucose, and mindfulness. Cycle records are not requested.
