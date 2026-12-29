@@ -79,6 +79,33 @@ final class HealthBoardTest extends PgsqlTestCase
         }
     }
 
+    public function testUnpairedBloodPressureDayDoesNotBorrowAnEarlierPair(): void
+    {
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        $canonical->put($this->user, 'bp_sys', '2026-12-20', 138, 'mmHg', 'manual');
+        $canonical->put($this->user, 'bp_dia', '2026-12-20', 86, 'mmHg', 'manual');
+        $canonical->put($this->user, 'bp_sys', '2026-12-26', 122, 'mmHg', 'manual');
+
+        $board = new HealthBoard($this->db, $this->clock);
+        $recorded = $board->day($this->user, '2026-12-26', false);
+        self::assertNotContains('bp', array_column($recorded['cards'], 'metric'));
+
+        $asOf = $board->day($this->user, '2026-12-26', true);
+        $bp = null;
+        foreach ($asOf['cards'] as $card) {
+            if ($card['metric'] === 'bp') {
+                $bp = $card;
+            }
+        }
+        self::assertNotNull($bp);
+        self::assertSame('138/86', $bp['display']);
+        self::assertSame('2026-12-20', $bp['as_of']);
+        self::assertFalse($bp['recorded']);
+        self::assertTrue($bp['last_known']);
+        self::assertSame('Last known', $bp['status_label']);
+        self::assertSame('From Dec 20', $bp['delta']);
+    }
+
     public function testSpeedUsesImperialPreferenceAndHydrationStaysOnItsDay(): void
     {
         (new HealthDisplay($this->db))->save($this->user, ['units' => 'imperial']);

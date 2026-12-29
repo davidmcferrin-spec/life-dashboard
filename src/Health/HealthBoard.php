@@ -174,7 +174,7 @@ final class HealthBoard
             }
         }
         $source = $asOf ? $asOfMap : $recorded;
-        $source = $this->pairBloodPressure($userId, $source);
+        $source = $this->pairBloodPressure($userId, $source, $asOf, $day);
         $cards = [];
         foreach (self::DAY_ORDER as $metric) {
             $card = $this->card($metric, $source, [], $display, $units, $day, true);
@@ -280,7 +280,7 @@ final class HealthBoard
      * @param array<string, array<string, mixed>> $map
      * @return array<string, array<string, mixed>>
      */
-    private function pairBloodPressure(int $userId, array $map): array
+    private function pairBloodPressure(int $userId, array $map, bool $allowEarlier = true, ?string $onDay = null): array
     {
         $sys = $map['bp_sys'] ?? null;
         $dia = $map['bp_dia'] ?? null;
@@ -290,7 +290,12 @@ final class HealthBoard
         if ($sys === null && $dia === null) {
             return $map;
         }
-        $asOf = (string) (($sys['day'] ?? '') > ($dia['day'] ?? '') ? $sys['day'] : ($dia['day'] ?? $sys['day']));
+        if (!$allowEarlier) {
+            unset($map['bp_sys'], $map['bp_dia']);
+
+            return $map;
+        }
+        $bound = $onDay ?? (string) (($sys['day'] ?? '') > ($dia['day'] ?? '') ? $sys['day'] : ($dia['day'] ?? $sys['day']));
         $row = $this->db->fetchOne(
             "SELECT day FROM health_points
              WHERE user_id = ? AND day <= ? AND value IS NOT NULL AND metric IN ('bp_sys', 'bp_dia')
@@ -298,15 +303,20 @@ final class HealthBoard
              HAVING COUNT(DISTINCT metric) = 2
              ORDER BY day DESC
              LIMIT 1",
-            [$userId, $asOf]
+            [$userId, $bound]
         );
         if ($row === null) {
             unset($map['bp_sys'], $map['bp_dia']);
 
             return $map;
         }
-        $paired = $this->index((new HealthDays($this->db, $this->clock))->recordedForDays($userId, [(string) $row['day']])[(string) $row['day']] ?? []);
+        $pairedDay = (string) $row['day'];
+        $paired = $this->index((new HealthDays($this->db, $this->clock))->recordedForDays($userId, [$pairedDay])[$pairedDay] ?? []);
         if (isset($paired['bp_sys'], $paired['bp_dia'])) {
+            if ($onDay !== null && $pairedDay !== $onDay) {
+                $paired['bp_sys']['as_of'] = true;
+                $paired['bp_dia']['as_of'] = true;
+            }
             $map['bp_sys'] = $paired['bp_sys'];
             $map['bp_dia'] = $paired['bp_dia'];
         } else {
