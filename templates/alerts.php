@@ -17,11 +17,11 @@ $pageTitle = 'Alerts';
     <p id="alerts-error" class="ld-error hidden" role="alert"></p>
     <section class="g-panel"><div class="g-home-list" id="alerts-list"></div></section>
     <section class="g-panel" aria-labelledby="phone-title">
-        <header class="g-panel-head"><h2 class="g-panel-title" id="phone-title">What reaches the phone</h2>
+        <header class="g-panel-head"><h2 class="g-panel-title" id="phone-title">Where each one goes</h2>
             <label class="phone-all"><input type="checkbox" id="phone-all" disabled> Alerts on the phone</label></header>
         <div class="g-home-list" id="phone-list"><p class="g-empty">Loading…</p></div>
     </section>
-    <p class="g-page-sub">Everything still shows in the dashboard's own notifications. Checked every 5 minutes. The phone app looks for new notifications about every 10 minutes.</p>
+    <p class="g-page-sub">Web is the bell on the dashboard. Pod says it out loud on the voice pod, and quiet hours on the pod hold it unless the phone is set to pop up. Checked every 5 minutes. The phone app looks about every 10 minutes.</p>
 
     <?php $modalId = 'alert-modal'; $modalTitle = 'Alert'; require __DIR__ . '/partials/modal-open.php'; ?>
         <form id="alert-form" class="g-form" novalidate>
@@ -42,6 +42,8 @@ $pageTitle = 'Alerts';
                 </select>
             </label>
             <label class="full">Name<input class="input" name="name" maxlength="80" placeholder="Written from the rule when blank"></label>
+            <label class="check full"><input type="checkbox" name="web"> Show it on the dashboard</label>
+            <label class="check full"><input type="checkbox" name="pod"> Say it on the voice pod</label>
             <label class="check full"><input type="checkbox" name="phone"> Send it to the phone</label>
             <label class="check full"><input type="checkbox" name="urgent"> Urgent, so it also pops up on the phone's screen</label>
             <label class="check full"><input type="checkbox" name="tell_clear"> Tell me when it is back to normal</label>

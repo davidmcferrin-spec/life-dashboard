@@ -39,7 +39,7 @@ const AlertView = (function () {
         return [said === rule.name ? '' : said, rule.now ? 'now ' + rule.now : ''].filter(Boolean).join(' · ');
     }
 
-    const LEVELS = { off: 'Not on the phone', notify: 'Notify', popup: 'Pop up' };
+    const LEVELS = { off: 'Phone: off', notify: 'Phone: notify', popup: 'Phone: pop up' };
 
     /** The choices under their headings, in the order they came. */
     function groups(choices) {
@@ -54,7 +54,14 @@ const AlertView = (function () {
     /** With alerts off for the phone, only what is not an alert can still reach it. */
     function muted(choice, alertsOn) { return !alertsOn && !choice.key.startsWith('kind:'); }
 
-    return { status, condition, convert, tests, detail, groups, muted, LEVELS };
+    /** What the row says under its name. One that goes nowhere should not look like it is on. */
+    function note(choice, alertsOn) {
+        const phone = choice.level !== 'off' && !muted(choice, alertsOn);
+        const nowhere = !choice.web && !choice.pod && !phone;
+        return [choice.detail, nowhere ? 'Goes nowhere' : ''].filter(Boolean).join(' · ');
+    }
+
+    return { note, status, condition, convert, tests, detail, groups, muted, LEVELS };
 })();
 
 (function () {
@@ -127,13 +134,27 @@ const AlertView = (function () {
         AlertView.groups(data.choices).forEach(function ([name, choices]) {
             rows.push(el('h3', 'phone-group', name));
             choices.forEach(function (choice) {
-                const row = el('label', 'g-row');
+                const row = el('div', 'g-row');
                 const about = el('div');
                 about.append(el('b', '', choice.label));
-                if (choice.detail) about.append(el('small', '', choice.detail));
+                const said = AlertView.note(choice, data.alerts_on);
+                if (said) about.append(el('small', '', said));
                 const end = el('div', 'end alert-end');
                 if (choice.active) end.append(el('span', 'g-chip bad', 'Alert'));
+                [['web', 'Web'], ['pod', 'Pod']].forEach(function ([channel, name]) {
+                    const label = el('label', 'phone-check');
+                    const box = el('input');
+                    box.type = 'checkbox';
+                    box.checked = choice[channel];
+                    box.dataset.key = choice.key;
+                    box.dataset.set = channel;
+                    box.setAttribute('aria-label', name + ', ' + choice.label);
+                    label.append(box, name);
+                    end.append(label);
+                });
                 const select = el('select', 'input');
+                select.setAttribute('aria-label', 'Phone, ' + choice.label);
+                select.dataset.set = 'level';
                 options(select, choice.levels.map((level) => [level, AlertView.LEVELS[level]]), choice.level);
                 select.dataset.key = choice.key;
                 select.disabled = AlertView.muted(choice, data.alerts_on);
@@ -142,9 +163,10 @@ const AlertView = (function () {
                 rows.push(row);
             });
         });
-        const held = phoneList.contains(document.activeElement) ? document.activeElement.dataset.key : '';
+        const held = phoneList.contains(document.activeElement) ? document.activeElement.dataset : null;
+        const back = held && { key: held.key, set: held.set };
         phoneList.replaceChildren.apply(phoneList, rows);
-        if (held) Array.from(phoneList.querySelectorAll('select')).find((one) => one.dataset.key === held)?.focus();
+        if (back) Array.from(phoneList.querySelectorAll('[data-key]')).find((one) => one.dataset.key === back.key && one.dataset.set === back.set)?.focus();
     }
 
     function readPhone() {
@@ -231,7 +253,9 @@ const AlertView = (function () {
         nowLine.textContent = '';
         document.getElementById('alert-modal-title').textContent = rule ? 'Edit alert' : 'New alert';
         field.reading.replaceChildren(new Option('Loading…', ''));
+        field.web.checked = rule ? rule.web : true;
         field.phone.checked = rule ? rule.phone : true;
+        field.pod.checked = rule ? rule.pod : false;
         field.urgent.checked = rule ? rule.urgent : false;
         field.tell_clear.checked = rule ? rule.tell_clear : true;
         field.unit.value = rule && rule.unit === '°C' ? '°C' : (rule && rule.unit === '°F') || navigator.language === 'en-US' ? '°F' : '°C';
@@ -288,7 +312,7 @@ const AlertView = (function () {
         const test = field.test.value;
         const body = {
             name: field.name.value.trim(), for_minutes: Number(field.for_minutes.value), repeat_minutes: Number(field.repeat_minutes.value),
-            phone: field.phone.checked, urgent: field.urgent.checked, tell_clear: field.tell_clear.checked,
+            web: field.web.checked, phone: field.phone.checked, pod: field.pod.checked, urgent: field.urgent.checked, tell_clear: field.tell_clear.checked,
         };
         if (test === 'above' || test === 'below') body.threshold = field.threshold.value === '' ? null : Number(field.threshold.value);
         if (one || !editing) {
@@ -322,7 +346,10 @@ const AlertView = (function () {
         save('/alerts/check', {}).finally(function () { button.disabled = false; });
     });
     phoneAll.addEventListener('change', function () { savePhone({ alerts_on: phoneAll.checked }); });
-    phoneList.addEventListener('change', function (event) { savePhone({ key: event.target.dataset.key, level: event.target.value }); });
+    phoneList.addEventListener('change', function (event) { 
+        const input = event.target;
+        savePhone({ key: input.dataset.key, [input.dataset.set]: input.type === 'checkbox' ? input.checked : input.value });
+    });
     field.reading.addEventListener('change', function () { pick(null); });
     field.test.addEventListener('change', shape);
     field.unit.addEventListener('change', say);

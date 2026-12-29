@@ -50,7 +50,11 @@ final class AlertApi
         ));
 
         $r->get('/api/v1/notifications', fn () => $this->runner->run(
-            fn (int $u) => $this->notes()->list($u, (string) ($_GET['phone'] ?? '') === '1')
+            fn (int $u) => $this->notes()->list($u, match ('1') {
+                (string) ($_GET['pod'] ?? '') => 'pod',
+                (string) ($_GET['phone'] ?? '') => 'phone',
+                default => 'web',
+            })
         ));
         $r->post('/api/v1/notifications', fn () => $this->runner->run(fn (int $u) => $this->send($u), 201, true));
         $r->post('/api/v1/notifications/read', fn () => $this->runner->run(fn (int $u) => $this->notes()->markAllRead($u), 200, true));

@@ -19,6 +19,9 @@ final class WakeAlerts
 {
     public const LEVELS = ['off', 'notify', 'popup'];
 
+    /** Besides the phone, and whether it goes there until someone picks. */
+    private const CHANNELS = ['web' => true, 'pod' => false];
+
     /** What Wake Hub calls it => [words after the probe's name, whether the phone notifies or pops up] */
     private const KINDS = ['high' => ['is too warm', 'popup'], 'low' => ['is too cold', 'notify'], 'stale' => ['stopped reporting', 'notify']];
 
@@ -80,7 +83,7 @@ final class WakeAlerts
     /**
      * Every choice about Wake Hub's alerts, as it stands.
      *
-     * @return list<array{key: string, group: string, label: string, detail: string, level: string, levels: list<string>, active: bool}>
+     * @return list<array{key: string, group: string, label: string, detail: string, level: string, levels: list<string>, web: bool, pod: bool, active: bool}>
      */
     public function choices(int $userId): array
     {
@@ -88,7 +91,7 @@ final class WakeAlerts
         if ($row === null || (new WakeHubSettings($this->db))->credentials($userId) === null) {
             return [];
         }
-        $chosen = self::json($row['choices']);
+        $chosen = self::chosen($row);
         $open = [];
         foreach ($this->db->fetchAll('SELECT plug_id, sensor_key, kind FROM wake_alerts WHERE user_id = ?', [$userId]) as $one) {
             $open['plug:' . $one['plug_id'] . '|' . $one['sensor_key'] . '|' . $one['kind']] = true;
@@ -113,6 +116,8 @@ final class WakeAlerts
                     },
                     'level' => self::level($chosen, $key),
                     'levels' => self::LEVELS,
+                    'web' => self::goes($chosen, $key, 'web'),
+                    'pod' => self::goes($chosen, $key, 'pod'),
                     'active' => isset($open[$key]),
                 ];
             }
@@ -120,20 +125,33 @@ final class WakeAlerts
         foreach (['hub|offline' => ['Wake Hub stops answering', 'After 30 minutes, when it has probes', 'blind_told'], 'hub|disk' => ['Wake Hub\'s disk is full', 'It pauses its temperature alerts then', 'paused_told']] as $key => [$label, $detail, $flag]) {
             $out[] = [
                 'key' => 'wake:' . $key, 'group' => 'Wake Hub itself', 'label' => $label, 'detail' => $detail,
-                'level' => self::level($chosen, $key), 'levels' => self::LEVELS, 'active' => self::truthy($row[$flag]),
+                'level' => self::level($chosen, $key), 'levels' => self::LEVELS,
+                'web' => self::goes($chosen, $key, 'web'), 'pod' => self::goes($chosen, $key, 'pod'), 'active' => self::truthy($row[$flag]),
             ];
         }
 
         return $out;
     }
 
-    /** @param string $key a key from choices() without its wake: */
-    public function choose(int $userId, string $key, string $level): void
+    /**
+     * @param string $key a key from choices() without its wake:
+     * @param array{level?: string, web?: bool, pod?: bool} $set
+     */
+    public function choose(int $userId, string $key, array $set): void
     {
-        $this->db->execute(
-            'UPDATE wake_watch SET choices = choices || jsonb_build_object(?::text, ?::text) WHERE user_id = ?',
-            [$key, $level, $userId]
-        );
+        if (isset($set['level'])) {
+            $this->db->execute(
+                'UPDATE wake_watch SET choices = choices || jsonb_build_object(?::text, ?::text) WHERE user_id = ?',
+                [$key, $set['level'], $userId]
+            );
+        }
+        $channels = array_intersect_key($set, self::CHANNELS);
+        if ($channels !== []) {
+            $this->db->execute(
+                "UPDATE wake_watch SET channels = channels || jsonb_build_object(?::text, COALESCE(channels -> ?::text, '{}'::jsonb) || ?::jsonb) WHERE user_id = ?",
+                [$key, $key, json_encode($channels, JSON_THROW_ON_ERROR), $userId]
+            );
+        }
     }
 
     /**
@@ -143,7 +161,7 @@ final class WakeAlerts
     private function take(int $userId, string $hub, array $seen): array
     {
         $row = $this->row($userId, true) ?? [];
-        $chosen = self::json($row['choices']);
+        $chosen = self::chosen($row);
         $last = $row['last_started'];
         if ($row['hub'] !== $hub) {
             // Another Wake Hub counts its alerts from 1 again.
@@ -184,7 +202,7 @@ final class WakeAlerts
     }
 
     /**
-     * @param array<string, string> $chosen
+     * @param array{levels: array<string, string>, channels: array<string, array<string, bool>>} $chosen
      * @param array<string, array<string, mixed>> $probes
      * @param list<array<string, mixed>> $active
      * @param list<array<string, mixed>> $history
@@ -209,13 +227,13 @@ final class WakeAlerts
         }
         foreach ($new as $alerts) {
             $first = $alerts[0];
-            $names = array_map(static fn (array $one): string => self::name($probes, $one), $alerts);
+            $names = $this->names($chosen, $probes, $alerts);
             [$words] = self::KINDS[$first['kind']];
             $note = $this->tell(
                 $userId,
                 (count($names) === 1 ? $names[0] : $first['plug_name']) . ' ' . $words,
                 count($names) > 1 ? implode(', ', $names) . '.' : ($first['kind'] === 'stale' ? 'Wake Hub has no new reading from it.' : self::reading($probes, $first)),
-                $this->loudest($chosen, $alerts)
+                $this->where($chosen, $alerts)
             );
             foreach ($alerts as $one) {
                 $this->db->execute(
@@ -237,7 +255,7 @@ final class WakeAlerts
                 $userId,
                 self::name($probes, $alert) . ' ' . str_replace('is ', 'was ', self::KINDS[$alert['kind']][0]),
                 'It is over now, after ' . ($minutes === 1 ? '1 minute' : $minutes . ' minutes') . '.',
-                $this->loudest($chosen, [$alert])
+                $this->where($chosen, [$alert])
             );
             $fired++;
         }
@@ -268,12 +286,12 @@ final class WakeAlerts
             }
             $cleared++;
             if (!$gone) {
-                $names = array_map(static fn (array $one): string => self::name($probes, $one), $alerts);
+                $names = $this->names($chosen, $probes, $alerts);
                 $this->tell(
                     $userId,
                     (count($names) === 1 ? $names[0] : $probe['plug']) . ': back to normal',
                     $first['kind'] === 'stale' ? 'It is reporting again.' : ($probe['value'] === null ? '' : 'Now ' . self::degrees((float) $probe['value'], $probe['show']) . '.'),
-                    $this->loudest($chosen, $alerts) === 'off' ? 'off' : 'notify'
+                    self::quietly($this->where($chosen, $alerts))
                 );
             }
         }
@@ -292,7 +310,7 @@ final class WakeAlerts
             $since = $row['blind_since'] === null ? $now : (int) strtotime($row['blind_since'] . ' UTC');
             $this->db->execute('UPDATE wake_watch SET blind_since = ? WHERE user_id = ?', [gmdate('Y-m-d H:i:s', $since), $userId]);
             if ($now - $since >= AlertState::BLIND_AFTER - 60) {
-                $this->itself($userId, $row, self::json($row['choices']), 'blind', true, 'hub|offline', 'Wake Hub is not answering', 'Its temperature alerts cannot arrive until it does.', '', '');
+                $this->itself($userId, $row, self::chosen($row), 'blind', true, 'hub|offline', 'Wake Hub is not answering', 'Its temperature alerts cannot arrive until it does.', '', '');
             }
         });
     }
@@ -301,7 +319,7 @@ final class WakeAlerts
      * Say once that something about Wake Hub itself is wrong, and once that it is over.
      *
      * @param array<string, mixed> $row
-     * @param array<string, string> $chosen
+     * @param array{levels: array<string, string>, channels: array<string, array<string, bool>>} $chosen
      * @param 'blind'|'paused' $what
      */
     private function itself(int $userId, array $row, array $chosen, string $what, bool $wrong, string $key, string $title, string $body, string $overTitle, string $overBody): void
@@ -309,15 +327,15 @@ final class WakeAlerts
         if (self::truthy($row[$what . '_told']) === $wrong) {
             return;
         }
-        $level = self::level($chosen, $key);
+        $where = ['level' => self::level($chosen, $key), 'web' => self::goes($chosen, $key, 'web'), 'pod' => self::goes($chosen, $key, 'pod')];
         $note = null;
         if ($wrong) {
-            $note = $this->tell($userId, $title, $body, $level);
+            $note = $this->tell($userId, $title, $body, $where);
         } else {
             if ($row[$what . '_note'] !== null) {
                 $this->notifications->close($userId, (int) $row[$what . '_note'], 'It is over.');
             }
-            $this->tell($userId, $overTitle, $overBody, $level === 'off' ? 'off' : 'notify');
+            $this->tell($userId, $overTitle, $overBody, self::quietly($where));
         }
         $this->db->execute(
             $what === 'blind'
@@ -327,9 +345,20 @@ final class WakeAlerts
         );
     }
 
-    private function tell(int $userId, string $title, string $body, string $level): int
+    /** @param array{level: string, web: bool, pod: bool} $where */
+    private function tell(int $userId, string $title, string $body, array $where): int
     {
-        return (int) $this->notifications->create($userId, mb_substr($title, 0, 160), mb_substr($body, 0, 2000), '/alerts', 'alert', $level === 'popup', $level !== 'off')['id'];
+        return (int) $this->notifications->create(
+            $userId,
+            mb_substr($title, 0, 160),
+            mb_substr($body, 0, 2000),
+            '/alerts',
+            'alert',
+            $where['level'] === 'popup',
+            $where['level'] !== 'off',
+            $where['web'],
+            $where['pod']
+        )['id'];
     }
 
     /** @param array<string, mixed> $alert */
@@ -340,22 +369,73 @@ final class WakeAlerts
     }
 
     /**
-     * @param array<string, string> $chosen
+     * @param array{levels: array<string, string>, channels: array<string, array<string, bool>>} $chosen
      * @param list<array<string, mixed>> $alerts
+     * @return array{level: string, web: bool, pod: bool} everywhere any of them goes, as loud as the loudest
      */
-    private function loudest(array $chosen, array $alerts): string
+    private function where(array $chosen, array $alerts): array
     {
-        $levels = array_map(static fn (array $one): int => (int) array_search(self::level($chosen, 'plug:' . $one['plug_id'] . '|' . $one['sensor_key'] . '|' . $one['kind']), self::LEVELS, true), $alerts);
+        $out = ['level' => 0, 'web' => false, 'pod' => false];
+        foreach (array_map(self::key(...), $alerts) as $key) {
+            $out['level'] = max($out['level'], (int) array_search(self::level($chosen, $key), self::LEVELS, true));
+            $out['web'] = $out['web'] || self::goes($chosen, $key, 'web');
+            $out['pod'] = $out['pod'] || self::goes($chosen, $key, 'pod');
+        }
 
-        return self::LEVELS[max($levels)];
+        return ['level' => self::LEVELS[$out['level']], 'web' => $out['web'], 'pod' => $out['pod']];
     }
 
-    /** @param array<string, string> $chosen */
+    /**
+     * The probes to name. One that goes nowhere stays out of the text for the others.
+     *
+     * @param array{levels: array<string, string>, channels: array<string, array<string, bool>>} $chosen
+     * @param array<string, array<string, mixed>> $probes
+     * @param list<array<string, mixed>> $alerts
+     * @return list<string>
+     */
+    private function names(array $chosen, array $probes, array $alerts): array
+    {
+        $told = array_filter($alerts, fn (array $one): bool => $this->where($chosen, [$one]) !== ['level' => 'off', 'web' => false, 'pod' => false]);
+
+        return array_values(array_map(static fn (array $one): string => self::name($probes, $one), $told === [] ? $alerts : $told));
+    }
+
+    /** @param array<string, mixed> $alert */
+    private static function key(array $alert): string
+    {
+        return 'plug:' . $alert['plug_id'] . '|' . $alert['sensor_key'] . '|' . $alert['kind'];
+    }
+
+    /**
+     * @param array{level: string, web: bool, pod: bool} $where
+     * @return array{level: string, web: bool, pod: bool} the same places, never a pop up
+     */
+    private static function quietly(array $where): array
+    {
+        return ['level' => $where['level'] === 'off' ? 'off' : 'notify'] + $where;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array{levels: array<string, string>, channels: array<string, array<string, bool>>}
+     */
+    private static function chosen(array $row): array
+    {
+        return ['levels' => self::json($row['choices']), 'channels' => self::json($row['channels'])];
+    }
+
+    /** @param array{levels: array<string, string>, channels: array<string, array<string, bool>>} $chosen */
+    private static function goes(array $chosen, string $key, string $channel): bool
+    {
+        return (bool) ($chosen['channels'][$key][$channel] ?? self::CHANNELS[$channel]);
+    }
+
+    /** @param array{levels: array<string, string>, channels: array<string, array<string, bool>>} $chosen */
     private static function level(array $chosen, string $key): string
     {
         $kind = substr($key, (int) strrpos($key, '|') + 1);
 
-        return in_array($chosen[$key] ?? null, self::LEVELS, true) ? $chosen[$key] : (self::HUB[$key] ?? self::KINDS[$kind][1] ?? 'notify');
+        return in_array($chosen['levels'][$key] ?? null, self::LEVELS, true) ? $chosen['levels'][$key] : (self::HUB[$key] ?? self::KINDS[$kind][1] ?? 'notify');
     }
 
     /**

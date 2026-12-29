@@ -35,6 +35,12 @@ final class ToolPrefs
             ['name' => 'phone_reminder', 'label' => 'Phone: the 8:00 AM todo reminder', 'type' => 'checkbox', 'default' => true],
             ['name' => 'phone_system', 'label' => 'Phone: tunnel down or restored', 'type' => 'checkbox', 'default' => true],
             ['name' => 'phone_message', 'label' => 'Phone: messages from agents and scripts', 'type' => 'checkbox', 'default' => true],
+            ['name' => 'web_reminder', 'label' => 'Web: the 8:00 AM todo reminder', 'type' => 'checkbox', 'default' => true],
+            ['name' => 'web_system', 'label' => 'Web: tunnel down or restored', 'type' => 'checkbox', 'default' => true],
+            ['name' => 'web_message', 'label' => 'Web: messages from agents and scripts', 'type' => 'checkbox', 'default' => true],
+            ['name' => 'pod_reminder', 'label' => 'Pod: the 8:00 AM todo reminder', 'type' => 'checkbox', 'default' => false],
+            ['name' => 'pod_system', 'label' => 'Pod: tunnel down or restored', 'type' => 'checkbox', 'default' => false],
+            ['name' => 'pod_message', 'label' => 'Pod: messages from agents and scripts', 'type' => 'checkbox', 'default' => false],
         ],
         'handoffs' => [
             ['name' => 'show_finished', 'label' => 'Show done and cancelled columns', 'type' => 'checkbox', 'default' => false],

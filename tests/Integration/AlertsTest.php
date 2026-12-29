@@ -93,7 +93,7 @@ final class AlertsTest extends PgsqlTestCase
         self::assertSame(1, $this->rules->run(null, $now + 300)['fired']);
         self::assertSame(0, $this->rules->run(null, $now + 600)['fired']);
 
-        $sent = $this->notes->list($this->user, true)['notifications'];
+        $sent = $this->notes->list($this->user, 'phone')['notifications'];
         self::assertCount(1, $sent);
         self::assertSame('Rack temperature is 87.8 °F, over 86 °F.', $sent[0]['body']);
         self::assertSame(['alert', true, true, '/alerts'], [$sent[0]['kind'], $sent[0]['urgent'], $sent[0]['phone'], $sent[0]['href']]);
@@ -195,7 +195,7 @@ final class AlertsTest extends PgsqlTestCase
         self::assertFalse($this->notes->create($this->user, 'Backup finished')['phone']);
         self::assertTrue($this->notes->create($this->user, 'Tunnel is down', '', null, 'system')['phone']);
         self::assertFalse($this->notes->create($this->user, 'Tea finished', '', null, 'timer')['phone']);
-        self::assertCount(1, $this->notes->list($this->user, true)['notifications']);
+        self::assertCount(1, $this->notes->list($this->user, 'phone')['notifications']);
         self::assertCount(3, $this->notes->list($this->user)['notifications']);
     }
 
