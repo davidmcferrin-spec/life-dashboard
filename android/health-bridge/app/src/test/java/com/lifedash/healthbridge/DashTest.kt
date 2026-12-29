@@ -177,4 +177,58 @@ class DashTest {
         assertEquals(750, Water.toMl(0.75, Water.L))
         assertEquals(100, Water.percent(9000, 2500))
     }
+
+    private val lists = Lists.fromAnswer(
+        JSONObject("""{"today":"2030-03-05","todos":[{"id":1,"title":"Call","due":"2030-03-04"},{"id":2,"title":"Post","due":null},{"id":3,"title":"Pay","due":"2030-03-09"}],"shopping":[{"id":4,"title":"Milk","list":"Groceries"}]}"""),
+    )
+
+    @Test
+    fun aListShowsTheTapsThatStillWait() {
+        assertEquals(listOf("Overdue", "", "Mar 9"), Lists.of(lists, emptyList(), Lists.TODO).map { it.extra })
+        val call = Lists.of(lists, emptyList(), Lists.TODO).first()
+        val done = Lists.check(Lists.TODO, call, true)
+        val waiting = listOf(Lists.add(Lists.TODO, "Mow"), done, Lists.add(Lists.SHOPPING, "Eggs"), Lists.add(Lists.NOTE, "A link"))
+        assertEquals(listOf("Mow", "Post", "Pay"), Lists.of(lists, waiting, Lists.TODO).map { it.title })
+        assertEquals(listOf("Eggs", "Milk"), Lists.of(lists, waiting, Lists.SHOPPING).map { it.title })
+        assertEquals(listOf("Call", "Post", "Pay"), Lists.of(lists, listOf(done, Lists.check(Lists.TODO, call, false)), Lists.TODO).map { it.title })
+        // Once it is taken it stays gone, also before the next read.
+        assertEquals(listOf("Post", "Pay"), Lists.of(Lists.taken(lists, done), emptyList(), Lists.TODO).map { it.title })
+        assertEquals(emptyList<Line>(), Lists.of(null, emptyList(), Lists.TODO))
+    }
+
+    @Test
+    fun sharedTextKeepsItsNameAndAShoppingListIsSplit() {
+        assertEquals("A page\nhttps://example.com", Lists.shared("A page", "https://example.com"))
+        assertEquals("A page https://example.com", Lists.shared("A page", "A page https://example.com"))
+        assertEquals("", Lists.shared(null, null))
+        assertEquals(listOf("milk", "eggs"), Lists.things("- milk\n\n  • eggs "))
+    }
+
+    @Test
+    fun placesGoTogetherAndTheOldestLeaveFirst() {
+        var box = Outbox(JSONArray()).plus(JSONObject().put("kind", Outbox.WATER).put("uid", "w"))
+        repeat(450) { box = box.roomForPlace().plus(JSONObject().put("kind", Outbox.PLACE).put("uid", "p$it")) }
+        assertEquals(401, box.size)
+        assertEquals("p50", box.places().first().getString("uid"))
+        assertEquals(100, box.places().size)
+        assertEquals(301, box.without(box.places().map { it.getString("uid") }.toSet()).size)
+        assertTrue(Where.due(60, 100, 1) && Where.due(60, 0, 56 * 60_000L))
+        assertFalse(Where.due(60, 0, 50 * 60_000L) || Where.due(0, 0, Long.MAX_VALUE))
+    }
+
+    @Test
+    fun aQuietDashboardIsToldOnceAfterAQuarterHour() {
+        val minute = 60_000L
+        var silence = Silence.NONE.missed(1_000_000)
+        assertFalse(silence.due())
+        silence = silence.missed(1_000_000 + 10 * minute)
+        assertFalse(silence.due())
+        silence = silence.missed(1_000_000 + 20 * minute)
+        assertTrue(silence.due())
+        assertFalse(silence.copy(told = true).missed(1_000_000 + 30 * minute).due())
+        // The phone was off in between, so the time in between does not count.
+        assertFalse(Silence.NONE.missed(0).missed(300 * minute).due())
+        assertTrue(Silence.counts(null) && Silence.counts(502))
+        assertFalse(Silence.counts(403))
+    }
 }

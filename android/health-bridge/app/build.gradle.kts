@@ -16,7 +16,7 @@ android {
         targetSdk = 35
         // A build in GitHub Actions counts up on its own, so the app can tell which one is newer.
         versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 4
-        versionName = "2.3.0"
+        versionName = "2.4.0"
         buildConfigField("String", "UPDATE_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: "davidmcferrin-spec/life-dashboard"}\"")
     }
 

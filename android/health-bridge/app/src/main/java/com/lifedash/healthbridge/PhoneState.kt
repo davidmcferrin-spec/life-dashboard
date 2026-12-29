@@ -61,6 +61,47 @@ class PhoneState(context: Context) {
         get() = prefs.getBoolean("notes_refused", false)
         set(value) = prefs.edit().putBoolean("notes_refused", value).apply()
 
+    /** The todos and the shopping list at the last read, or null before the first. */
+    var lists: JSONObject?
+        get() = saved("lists")
+        set(value) = prefs.edit().putString("lists", value?.toString()).apply()
+
+    fun lines(which: String): List<Line> = Lists.of(lists, outbox.items(), which)
+
+    /** Why the lists cannot be read, or blank. */
+    var listsRefused: String
+        get() = prefs.getString("lists_refused", "").orEmpty()
+        set(value) = prefs.edit().putString("lists_refused", value).apply()
+
+    /** The list that the app and its widget show. */
+    var listShown: String
+        get() = prefs.getString("list_shown", Lists.TODO) ?: Lists.TODO
+        set(value) = prefs.edit().putString("list_shown", if (value == Lists.SHOPPING) value else Lists.TODO).apply()
+
+    /** The newest line checked off here, so it can be put back for a while. */
+    var lastCheck: JSONObject?
+        get() = saved("last_check")?.takeIf { System.currentTimeMillis() - it.getLong("at") in 0 until UNCHECK_MS }
+        set(value) = prefs.edit().putString("last_check", value?.toString()).apply()
+
+    var silence: Silence
+        get() = Silence(prefs.getLong("silent_first", 0), prefs.getLong("silent_last", 0), prefs.getInt("silent_count", 0), prefs.getBoolean("silent_told", false))
+        set(value) = prefs.edit().putLong("silent_first", value.first).putLong("silent_last", value.last)
+            .putInt("silent_count", value.count).putBoolean("silent_told", value.told).apply()
+
+    /** Minutes between two reports of where this phone is. 0 is off, which it is until the person picks one. */
+    var whereEvery: Int
+        get() = prefs.getInt("where_every", 0)
+        set(value) = prefs.edit().putInt("where_every", if (value in Where.CHOICES) value else 0).apply()
+
+    var whereAt: Long
+        get() = prefs.getLong("where_at", 0)
+        set(value) = prefs.edit().putLong("where_at", value).apply()
+
+    /** Whether the last try found a place. Location can be off for the whole phone. */
+    var whereFound: Boolean
+        get() = prefs.getBoolean("where_found", true)
+        set(value) = prefs.edit().putBoolean("where_found", value).apply()
+
     /** The first answer sets the mark, so a new phone does not show every old one. */
     fun saveNotes(unread: List<Note>, newest: Long) {
         notes = unread
@@ -146,5 +187,6 @@ class PhoneState(context: Context) {
 
     private companion object {
         const val UNDO_MS = 30 * 60_000L
+        const val UNCHECK_MS = 5 * 60_000L
     }
 }
