@@ -10,8 +10,7 @@
     if (!root || !api) return;
 
     function showError(err) {
-        error.textContent = err && err.message ? err.message : 'Could not save.';
-        error.classList.remove('hidden');
+        window.GlassShell.fail(error, err);
     }
 
     function field(name, value) {

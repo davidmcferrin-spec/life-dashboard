@@ -61,7 +61,7 @@ $pantryNav = [
         <?php endforeach; ?>
         <a href="/settings/pantry">Shelf life</a>
     </nav>
-    <p id="pantry-error" class="ld-error hidden"></p>
+    <p id="pantry-error" class="ld-error hidden" role="alert"></p>
     <div id="pantry-body"></div>
 </main>
 <template id="pantry-icon-x"><?php $pantryIcon('x'); ?></template>

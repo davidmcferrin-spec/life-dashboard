@@ -62,9 +62,7 @@
     const rssHtml = iconHtml('digest-icon-rss');
 
     function showError(error) {
-        const message = (error && error.message) || 'Request failed.';
-        els.error.textContent = message;
-        els.error.classList.remove('hidden');
+        window.GlassShell.fail(els.error, error);
     }
 
     function clearError() {

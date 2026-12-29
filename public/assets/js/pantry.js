@@ -42,8 +42,7 @@
     let sheetOpen = false;
 
     function fail(err) {
-        errorEl.textContent = (err && err.fields && Object.values(err.fields)[0]) || (err && err.message) || 'Something went wrong.';
-        errorEl.classList.remove('hidden');
+        window.GlassShell.fail(errorEl, err);
     }
 
     function clearError() {
