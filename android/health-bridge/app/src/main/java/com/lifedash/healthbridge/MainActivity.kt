@@ -1,93 +1,267 @@
 package com.lifedash.healthbridge
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.Spinner
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.work.Constraints
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
+import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.concurrent.TimeUnit
 
+/** Water, timers, and the health sync. Everything that is set once lives in SettingsActivity. */
 class MainActivity : AppCompatActivity() {
     private val store by lazy { SettingsStore(this) }
-    private val permissionRequest = registerForActivityResult(
-        PermissionController.createRequestPermissionResultContract()
-    ) { granted ->
-        val wanted = BridgeSync.permissions(this)
-        val grantedCount = wanted.count { granted.contains(it) }
-        show("Health Connect permissions granted: $grantedCount/${wanted.size}.")
-    }
+    private val state by lazy { PhoneState(this) }
+    private val rows = mutableMapOf<String, View>()
+    private var syncing = false
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { paintProblem() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        val url = findViewById<EditText>(R.id.base_url)
-        val token = findViewById<EditText>(R.id.token)
-        val accessId = findViewById<EditText>(R.id.access_client_id)
-        val accessSecret = findViewById<EditText>(R.id.access_client_secret)
-        val interval = findViewById<EditText>(R.id.interval)
-        url.setText(store.baseUrl)
-        token.setText(store.token)
-        accessId.setText(store.accessClientId)
-        accessSecret.setText(store.accessClientSecret)
-        interval.setText(store.intervalMinutes.toString())
-        show(store.statusText())
-
-        findViewById<Button>(R.id.save).setOnClickListener {
-            val base = SettingsStore.normalizedHttps(url.text.toString())
-            if (base == null) {
-                show("The dashboard URL must start with https://")
-                return@setOnClickListener
-            }
-            val minutes = interval.text.toString().toIntOrNull() ?: 60
-            store.baseUrl = base
-            store.token = token.text.toString()
-            store.accessClientId = accessId.text.toString()
-            store.accessClientSecret = accessSecret.text.toString()
-            store.intervalMinutes = minutes
-            url.setText(base)
-            schedule(store.intervalMinutes.toLong())
-            show("Saved.\n" + store.statusText())
+        Insets.pad(findViewById(R.id.scroll))
+        click(R.id.open_settings) { startActivity(Intent(this, SettingsActivity::class.java)) }
+        click(R.id.setup_button) { startActivity(Intent(this, SettingsActivity::class.java)) }
+        click(R.id.open_dashboard) { openDashboard() }
+        click(R.id.sync) { sync() }
+        click(R.id.water_custom) { askWater() }
+        click(R.id.new_timer) { askTimer() }
+        listOf(R.id.quick_focus to 25L, R.id.quick_break to 5L, R.id.quick_ten to 10L).forEach { (id, minutes) ->
+            click(id) { startTimer((findViewById<Button>(id)).text.toString(), minutes * 60) }
         }
-        findViewById<Button>(R.id.permissions).setOnClickListener {
-            permissionRequest.launch(BridgeSync.permissions(this))
-        }
-        findViewById<Button>(R.id.sync).setOnClickListener { button ->
-            button.isEnabled = false
-            lifecycleScope.launch {
-                try {
-                    BridgeSync(this@MainActivity).run()
-                    show(store.statusText())
-                } catch (error: Exception) {
-                    val detail = error.message
-                    store.remember(if (detail.isNullOrBlank()) error.javaClass.simpleName else detail, "")
-                    show(store.statusText())
-                } finally {
-                    button.isEnabled = true
+        click(R.id.quick_stopwatch) { startTimer(getString(R.string.stopwatch), null) }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    while (true) {
+                        Dash.refresh(this@MainActivity)
+                        paint()
+                        delay(READ_MS)
+                    }
+                }
+                while (true) {
+                    paint()
+                    delay(1000 - System.currentTimeMillis() % 1000)
                 }
             }
         }
     }
 
-    private fun schedule(minutes: Long) {
-        val request = PeriodicWorkRequestBuilder<SyncWorker>(minutes, TimeUnit.MINUTES)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .build()
-        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-            "health-bridge-sync",
-            ExistingPeriodicWorkPolicy.UPDATE,
-            request,
-        )
+    override fun onStart() {
+        super.onStart()
+        if (ready()) Dash.watch(this)
+        paint()
     }
 
-    private fun show(text: String) {
-        findViewById<TextView>(R.id.status).text = text
+    private fun ready() = store.baseUrl.isNotBlank() && store.token.isNotBlank()
+
+    private fun paint() {
+        val ready = ready()
+        show(R.id.setup_card, !ready)
+        show(R.id.water_card, ready)
+        show(R.id.timer_card, ready)
+        show(R.id.health_card, ready)
+        show(R.id.open_dashboard, ready)
+        if (!ready) return
+        paintWater()
+        paintTimers()
+        paintProblem()
+        if (!syncing) text(R.id.status, store.statusText())
+    }
+
+    private fun paintProblem() {
+        val problem = state.problem.ifBlank { if (Alarms.allowed(this)) "" else getString(R.string.notifications_off) }
+        show(R.id.problem, problem.isNotBlank())
+        text(R.id.problem, problem)
+    }
+
+    private fun paintWater() {
+        val ounces = state.ounces
+        val total = state.waterToday()
+        text(R.id.water_total, Water.progress(total, state.waterGoal, ounces))
+        findViewById<ProgressBar>(R.id.water_bar).progress = Water.percent(total, state.waterGoal)
+        val quick = Water.quick(ounces)
+        listOf(R.id.water_small to quick[0], R.id.water_large to quick[1]).forEach { (id, ml) ->
+            text(id, "+" + Water.amount(ml, ounces))
+            click(id) { addWater(ml) }
+        }
+        val waiting = state.outbox.waterFor(state.today())
+        show(R.id.water_note, waiting != 0)
+        text(R.id.water_note, getString(R.string.water_waiting, Water.amount(waiting, ounces)))
+    }
+
+    private fun addWater(ml: Int) {
+        Dash.addWater(this, ml)
+        paintWater()
+    }
+
+    private fun paintTimers() {
+        val now = System.currentTimeMillis()
+        val list = findViewById<LinearLayout>(R.id.timers)
+        val timers = DashTimer.order(state.timers, now)
+        show(R.id.no_timers, timers.isEmpty())
+        val keys = timers.map { it.key }
+        rows.keys.filterNot { it in keys }.forEach { list.removeView(rows.remove(it)) }
+        timers.forEachIndexed { index, timer ->
+            val row = rows.getOrPut(timer.key) {
+                LayoutInflater.from(this).inflate(R.layout.item_timer, list, false)
+            }
+            if (list.indexOfChild(row) != index) {
+                (row.parent as? ViewGroup)?.removeView(row)
+                list.addView(row, index)
+            }
+            paintTimer(row, timer, now)
+        }
+    }
+
+    private fun paintTimer(row: View, timer: DashTimer, now: Long) {
+        val current = timer.stateAt(now)
+        row.findViewById<TextView>(R.id.name).text =
+            if (current == DashTimer.DONE) getString(R.string.timer_finished, timer.name) else timer.name
+        row.findViewById<TextView>(R.id.clock).apply {
+            text = if (timer.mode == "until" && current == DashTimer.IDLE) "" else DashTimer.clock(timer.secondsAt(now))
+            setTextColor(getColor(if (current == DashTimer.DONE) R.color.warn else R.color.text))
+        }
+        val main = row.findViewById<Button>(R.id.main_action)
+        val (label, action) = when (current) {
+            DashTimer.RUNNING -> R.string.pause to "pause"
+            DashTimer.PAUSED -> R.string.resume to "start"
+            DashTimer.DONE -> R.string.snooze to "snooze"
+            else -> R.string.start to "start"
+        }
+        main.setText(label)
+        // A timer that runs until a time of day cannot pause, and the dashboard works out its next finish.
+        main.visibility = if (timer.mode == "until" && current != DashTimer.DONE) View.GONE else View.VISIBLE
+        main.setOnClickListener { act(timer.key, action) }
+        row.findViewById<Button>(R.id.stop).apply {
+            setText(if (current == DashTimer.DONE) R.string.dismiss else R.string.stop)
+            visibility = if (current == DashTimer.IDLE) View.GONE else View.VISIBLE
+            setOnClickListener { act(timer.key, "stop") }
+        }
+    }
+
+    private fun act(key: String, action: String) {
+        Dash.act(this, key, action)
+        paintTimers()
+    }
+
+    private fun startTimer(name: String, seconds: Long?, sound: String = "chime", snooze: Int = 5, keep: Boolean = false) {
+        if (Build.VERSION.SDK_INT >= 33 && !Alarms.allowed(this)) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        Dash.newTimer(this, name, seconds, sound, snooze, keep)
+        paintTimers()
+    }
+
+    private fun askWater() {
+        val view = layoutInflater.inflate(R.layout.dialog_water, null)
+        val amount = view.findViewById<EditText>(R.id.amount)
+        amount.hint = getString(if (state.ounces) R.string.ounces else R.string.milliliters)
+        form(R.string.log_water, R.string.add, view) {
+            val ml = amount.text.toString().toDoubleOrNull()?.let { Water.toMl(it, state.ounces) } ?: 0
+            if (ml !in -3000..3000 || ml == 0) {
+                amount.error = getString(R.string.water_range)
+                return@form false
+            }
+            addWater(ml)
+            true
+        }
+    }
+
+    private fun askTimer() {
+        val view = layoutInflater.inflate(R.layout.dialog_timer, null)
+        val sounds = listOf("chime", "bell", "builtin", "none")
+        val sound = view.findViewById<Spinner>(R.id.sound)
+        sound.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            listOf(R.string.tone_chime, R.string.tone_bell, R.string.tone_beep, R.string.tone_none).map { getString(it) },
+        )
+        form(R.string.new_timer, R.string.start, view) {
+            fun number(id: Int) = view.findViewById<EditText>(id).text.toString().toLongOrNull() ?: 0
+            val seconds = number(R.id.hours) * 3600 + number(R.id.minutes) * 60 + number(R.id.seconds)
+            if (seconds !in 1..86_400) {
+                view.findViewById<EditText>(R.id.minutes).error = getString(R.string.timer_range)
+                return@form false
+            }
+            val snooze = number(R.id.snooze_minutes)
+            if (snooze !in 1..60) {
+                view.findViewById<EditText>(R.id.snooze_minutes).error = getString(R.string.snooze_range)
+                return@form false
+            }
+            val name = view.findViewById<EditText>(R.id.name).text.toString().trim().ifBlank { getString(R.string.timer) }
+            startTimer(name, seconds, sounds[sound.selectedItemPosition], snooze.toInt(), view.findViewById<CheckBox>(R.id.keep).isChecked)
+            true
+        }
+    }
+
+    /** A dialog that stays open until what was typed is usable. */
+    private fun form(title: Int, button: Int, view: View, save: () -> Boolean) {
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(title).setView(view)
+            .setNegativeButton(R.string.cancel, null).setPositiveButton(button, null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { if (save()) dialog.dismiss() }
+        }
+        dialog.show()
+    }
+
+    private fun sync() {
+        val button = findViewById<Button>(R.id.sync)
+        button.isEnabled = false
+        syncing = true
+        text(R.id.status, getString(R.string.syncing))
+        lifecycleScope.launch {
+            try {
+                BridgeSync(this@MainActivity).run()
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                store.remember(error.message?.ifBlank { null } ?: error.javaClass.simpleName, "")
+            } finally {
+                syncing = false
+                button.isEnabled = true
+            }
+            Dash.refresh(this@MainActivity)
+            paint()
+        }
+    }
+
+    private fun openDashboard() {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(store.baseUrl)))
+        } catch (_: ActivityNotFoundException) {
+            text(R.id.status, getString(R.string.no_browser))
+        }
+    }
+
+    private fun click(id: Int, run: () -> Unit) = findViewById<View>(id).setOnClickListener { run() }
+
+    private fun text(id: Int, value: String) {
+        val view = findViewById<TextView>(id)
+        if (view.text.toString() != value) view.text = value
+    }
+
+    private fun show(id: Int, visible: Boolean) {
+        findViewById<View>(id).visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    private companion object {
+        const val READ_MS = 15_000L
     }
 }

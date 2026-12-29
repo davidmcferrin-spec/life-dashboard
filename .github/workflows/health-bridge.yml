@@ -58,7 +58,7 @@ jobs:
           else
             echo "No ANDROID_KEYSTORE_BASE64 secret. The APK is signed with the debug key. A later build will not install over this one until a stable keystore is saved in the repository secrets."
           fi
-          gradle assembleRelease --no-daemon
+          gradle testDebugUnitTest assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: health-bridge-apk

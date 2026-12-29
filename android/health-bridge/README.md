@@ -1,8 +1,14 @@
 # Health bridge
 
-Small Android app that reads Health Connect on the phone and posts it to Life Dashboard.
+The Life Dashboard phone app. It sends Health Connect readings to the dashboard, logs water, and starts, shows, and rings timers.
 
-The dashboard address and the ingest token are typed into the app. Neither is in this repo.
+The dashboard address and the token are typed into the app. Neither is in this repo. The folder and the application id keep the old name, so an update installs over the old app.
+
+## What is where
+
+- The main screen has water, timers, the last health sync, and **Sync now**.
+- The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, water unit, Health Connect access, and timer notifications.
+- There are two widgets. **Water** shows today's total and has two quick add buttons. **Timers** shows the next timer to finish with pause and stop, or three quick starts. Add them from the Home screen's widget list, under Life dashboard.
 
 ## Sideload
 
@@ -10,17 +16,36 @@ The dashboard address and the ingest token are typed into the app. Neither is in
 2. Download `health-bridge-apk` from the Health bridge workflow, or from the GitHub Release created by running that workflow by hand. The release tag is `health-bridge-<commit>`.
 3. Allow install from unknown sources and open the APK.
 4. Grant the Health Connect reads the app asks for. The app syncs every granted type and skips a type that is denied or missing on that phone.
-5. Enter the dashboard base URL (https only) and the bridge token from Settings → Health.
+5. Enter the dashboard base URL (https only) and the bridge token from Settings → Health. A token made before timers were added has `health:write` only. Make a new one, or timers answer "This token cannot use timers".
+6. Allow notifications when the app asks, or no timer can ring.
 
 Supported reads: steps, steps cadence, sleep, heart rate, resting heart rate, HRV, weight, body fat, lean mass, bone mass, body water, BMR, height, SpO2, respiratory rate, blood pressure, body temperature, skin temperature, basal body temperature, VO2 max, exercise, planned exercise, speed, power, cycling cadence, active and total calories, distance, floors, elevation, wheelchair pushes, hydration, nutrition, blood glucose, and mindfulness. Cycle records are not requested.
 
 Sync runs about once an hour. Sync now posts immediately. The first run reads 30 days. Later runs use the Health Connect change token and re-read the days that changed. Large batches are posted in chunks of at most 400 records. A replace window for a kind is sent only with the first chunk of that kind.
 
+## Water and timers
+
+Every tap shows at once and waits on the phone until the dashboard confirms it, so it works with no signal. A water tap carries its own id, and a retry is counted once. A start, pause, or stop that could not be sent for 10 minutes is dropped, because the timer may have changed since.
+
+A timer started on the phone, or one the phone has already read, rings on time with the app closed. A timer started on the dashboard or the pod reaches the phone when the app is open (every 15 seconds) or at the background read, which Android allows every 15 minutes at most. A short timer started elsewhere can finish before the phone hears of it. It still rings if the phone reads it within that timer's ring time.
+
+The phone plays its own chime, bell, or beep. A sound uploaded to the dashboard plays as the chime. Samsung can put the app to sleep: set its battery use to **Unrestricted** if background reads stop.
+
 ## Cloudflare Access
+
+Water and timers use `/api/v1/health/water` and `/api/v1/timers`. Each needs the same treatment as the ingest path below, and `/api/v1/timers` has to include the paths under it.
 
 If `POST /api/v1/health/ingest` sits behind Cloudflare Access, the phone cannot complete a browser login. The simplest fix is a Bypass policy for `/api/v1/health/ingest`. The ingest token still authenticates the request.
 
 Alternatively, create an Access service token and paste the client id and secret into the optional fields in the app. Leave those fields blank when a Bypass policy is in place.
+
+## Build and test
+
+```bash
+gradle testDebugUnitTest assembleRelease
+```
+
+It needs the Android SDK with platform 36 and build tools 36.0.0. The workflow runs both.
 
 ## Signing
 

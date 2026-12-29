@@ -14,8 +14,8 @@ android {
         applicationId = "com.lifedash.healthbridge"
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "2.0.0"
     }
 
     signingConfigs {
@@ -58,4 +58,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.security:security-crypto:1.0.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    testImplementation("junit:junit:4.13.2")
+    // The org.json in android.jar is a stub that throws in unit tests.
+    testImplementation("org.json:json:20240303")
 }

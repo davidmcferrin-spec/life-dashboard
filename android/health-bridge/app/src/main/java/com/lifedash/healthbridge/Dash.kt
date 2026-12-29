@@ -1,0 +1,179 @@
+package com.lifedash.healthbridge
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/**
+ * Timers and water on this phone. A tap shows at once, waits in the outbox, and is sent
+ * by whichever comes first: the open app or a background worker.
+ */
+object Dash {
+    private val network = Mutex()
+    private val lock = Any()
+
+    /** Send what is waiting, then read the dashboard. Returns a problem to show, or an empty string. */
+    suspend fun refresh(context: Context): String = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val store = SettingsStore(app)
+        if (store.baseUrl.isBlank() || store.token.isBlank()) {
+            return@withContext ""
+        }
+        network.withLock {
+            val state = PhoneState(app)
+            val problem = try {
+                val api = DashboardApi(store)
+                send(api, state)
+                read(api, state)
+                ""
+            } catch (error: IOException) {
+                if (error is ApiException) error.message.orEmpty() else "The dashboard did not answer. Taps are saved and sent later."
+            } catch (_: JSONException) {
+                "The dashboard answer was not understood. It may need an update."
+            }
+            state.problem = problem
+            Alarms.sync(app)
+            Widgets.update(app)
+            problem
+        }
+    }
+
+    private fun send(api: DashboardApi, state: PhoneState) {
+        synchronized(lock) { state.outbox = state.outbox.fresh(System.currentTimeMillis()) }
+        while (true) {
+            val row = state.outbox.items().firstOrNull() ?: return
+            try {
+                deliver(api, state, row)
+            } catch (error: ApiException) {
+                if (!Outbox.final(error.code)) throw error
+            }
+            synchronized(lock) { state.outbox = state.outbox.without(row.getString("uid")) }
+        }
+    }
+
+    private fun deliver(api: DashboardApi, state: PhoneState, row: JSONObject) {
+        when (row.getString("kind")) {
+            Outbox.WATER -> {
+                val answer = api.post(
+                    "/health/water",
+                    JSONObject().put("ml", row.getInt("ml")).put("client_id", row.getString("uid")).put("date", row.getString("date")),
+                )
+                synchronized(lock) { state.saveWater(answer.getString("date"), answer.getInt("total_ml"), answer.getInt("goal_ml")) }
+            }
+            Outbox.NEW_TIMER -> {
+                val body = JSONObject(row.getJSONObject("body").toString())
+                if (!body.isNull("ends_at")) {
+                    val left = (body.getLong("ends_at") - System.currentTimeMillis()) / 1000
+                    // It already rang here. There is nothing left to share.
+                    if (left < 1) return
+                    body.put("remaining_seconds", left)
+                }
+                body.remove("ends_at")
+                val id = api.post("/timers", body).getJSONObject("timer").getLong("id")
+                synchronized(lock) { state.outbox = state.outbox.named(row.getString("key"), id) }
+            }
+            Outbox.ACTION -> {
+                val id = row.getLong("id")
+                if (id > 0) api.post("/timers/$id/${row.getString("action")}", JSONObject())
+            }
+        }
+    }
+
+    private fun read(api: DashboardApi, state: PhoneState) {
+        val timers = api.get("/timers")
+        val water = api.get("/health/water")
+        synchronized(lock) {
+            state.saveWater(water.getString("date"), water.getInt("total_ml"), water.getInt("goal_ml"))
+            // A tap made while this read was on its way is newer than the answer.
+            if (state.outbox.items().none { it.getString("kind") != Outbox.WATER }) {
+                state.timers = DashTimer.fromAnswer(timers, System.currentTimeMillis())
+            }
+        }
+    }
+
+    fun addWater(context: Context, ml: Int) {
+        val state = PhoneState(context)
+        push(context, state, JSONObject().put("kind", Outbox.WATER).put("ml", ml).put("date", state.today())) {}
+    }
+
+    /** start, pause, stop, or snooze. */
+    fun act(context: Context, key: String, action: String) {
+        val state = PhoneState(context)
+        val timer = state.timers.firstOrNull { it.key == key } ?: return
+        val row = JSONObject().put("kind", Outbox.ACTION).put("key", key).put("id", timer.id).put("action", action)
+        push(context, state, row) {
+            val now = System.currentTimeMillis()
+            state.timers = state.timers.map { if (it.key == key) it.after(action, now) else it }
+                // One the dashboard has not seen yet leaves the list. The stop goes out after the create.
+                .filterNot { it.key == key && it.id < 0 && action == "stop" }
+        }
+        if (action == "stop" || action == "snooze") Alarms.quiet(context, key)
+    }
+
+    /** Start a countdown, or a stopwatch when seconds is null. It rings here even with no connection. */
+    fun newTimer(context: Context, name: String, seconds: Long?, sound: String, snoozeMinutes: Int, keep: Boolean) {
+        val state = PhoneState(context)
+        val external = DashTimer.PHONE_PREFIX + UUID.randomUUID()
+        val now = System.currentTimeMillis()
+        val ends = seconds?.let { now + it * 1000 }
+        val body = JSONObject().put("name", name).put("mode", if (seconds == null) "up" else "down")
+            .put("duration_seconds", seconds ?: JSONObject.NULL).put("sound", sound).put("snooze_minutes", snoozeMinutes)
+            .put("keep", keep).put("origin", "phone").put("external_id", external).put("start", true)
+            .put("ends_at", ends ?: JSONObject.NULL)
+        push(context, state, JSONObject().put("kind", Outbox.NEW_TIMER).put("key", external).put("body", body)) {
+            state.timers = state.timers + DashTimer(
+                id = -now, externalId = external, name = name, mode = if (seconds == null) "up" else "down", state = DashTimer.RUNNING,
+                durationSeconds = seconds, startedAt = now, endsAt = ends, finishedAt = null, heldSeconds = seconds ?: 0,
+                sound = sound, ringSeconds = 60, snoozeMinutes = snoozeMinutes, ringPhone = true,
+            )
+        }
+    }
+
+    private fun push(context: Context, state: PhoneState, row: JSONObject, show: () -> Unit) {
+        synchronized(lock) {
+            state.outbox = state.outbox.plus(row.put("uid", UUID.randomUUID().toString()).put("at", System.currentTimeMillis()))
+            show()
+        }
+        Alarms.sync(context)
+        Widgets.update(context)
+        sendSoon(context)
+    }
+
+    fun sendSoon(context: Context) {
+        val request = OneTimeWorkRequestBuilder<DashWorker>().setConstraints(online()).build()
+        // A new tap should not wait behind an earlier try that is backing off. Every tap is safe to send twice.
+        WorkManager.getInstance(context).enqueueUniqueWork("dash-send", ExistingWorkPolicy.REPLACE, request)
+    }
+
+    /** Picks up timers started on another device. Android allows no less than 15 minutes. */
+    fun watch(context: Context) {
+        val request = PeriodicWorkRequestBuilder<DashWorker>(15, TimeUnit.MINUTES).setConstraints(online()).build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork("dash-read", ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
+    private fun online() = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+}
+
+class DashWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val problem = Dash.refresh(applicationContext)
+        val waiting = PhoneState(applicationContext).outbox.size > 0
+        return if (problem.isNotEmpty() && waiting && runAttemptCount < 8) Result.retry() else Result.success()
+    }
+}
