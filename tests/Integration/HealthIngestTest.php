@@ -70,6 +70,27 @@ final class HealthIngestTest extends PgsqlTestCase
         self::assertArrayNotHasKey('bpm', $status['counts']);
     }
 
+    public function testANightWrittenByTwoAppsIsCountedOnce(): void
+    {
+        $clock = new Clock('America/Chicago', new \DateTimeImmutable('2026-12-08 18:00:00', new \DateTimeZone('UTC')));
+        $ingest = new HealthIngest($this->db, $clock);
+        $sleep = static fn (string $id, string $start, string $end, array $stages = []): array => ['type' => 'sleep', 'id' => $id, 'start' => $start, 'end' => $end, 'stages' => $stages];
+        $ingest->ingest($this->user, ['source' => 'health_connect', 'records' => [
+            $sleep('watch', '2026-12-07T23:00:00-06:00', '2026-12-08T06:00:00-06:00', [['stage' => 'light', 'start' => '2026-12-07T23:00:00-06:00', 'end' => '2026-12-08T05:00:00-06:00']]),
+            $sleep('phone', '2026-12-07T22:00:00-06:00', '2026-12-08T07:00:00-06:00'),
+            $sleep('nap', '2026-12-08T11:00:00-06:00', '2026-12-08T11:30:00-06:00'),
+        ]]);
+        $read = fn (): array => array_map('floatval', $this->db->fetchOne('SELECT sleep_minutes, sleep_light_min FROM health_daily WHERE user_id = ? AND day = ?', [$this->user, '2026-12-08']) ?? []);
+        self::assertSame(['sleep_minutes' => 450.0, 'sleep_light_min' => 360.0], $read());
+
+        // A day stored before this rule is corrected once.
+        $this->db->execute("UPDATE health_points SET value = 990 WHERE metric = 'sleep'");
+        $this->db->execute('UPDATE health_daily SET sleep_minutes = 990');
+        self::assertSame(1, $ingest->recountSleep());
+        self::assertSame(['sleep_minutes' => 450.0, 'sleep_light_min' => 360.0], $read());
+        self::assertSame(0, $ingest->recountSleep());
+    }
+
     public function testNewMetricsRollUpAndStayQueryable(): void
     {
         $clock = new Clock('America/Chicago', new \DateTimeImmutable('2026-12-08 18:00:00', new \DateTimeZone('UTC')));
