@@ -346,7 +346,7 @@ const AlertView = (function () {
         save('/alerts/check', {}).finally(function () { button.disabled = false; });
     });
     phoneAll.addEventListener('change', function () { savePhone({ alerts_on: phoneAll.checked }); });
-    phoneList.addEventListener('change', function (event) { 
+    phoneList.addEventListener('change', function (event) {
         const input = event.target;
         savePhone({ key: input.dataset.key, [input.dataset.set]: input.type === 'checkbox' ? input.checked : input.value });
     });
