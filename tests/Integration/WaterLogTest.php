@@ -6,7 +6,10 @@ namespace Dashboard\Tests\Integration;
 
 use Dashboard\Api\V1\Scope;
 use Dashboard\Health\BridgeToken;
+use Dashboard\Health\HealthBoard;
+use Dashboard\Health\HealthDisplay;
 use Dashboard\Health\WaterLog;
+use Dashboard\Home\HomeBriefing;
 use Dashboard\Support\Clock;
 use Dashboard\Support\ValidationException;
 use Dashboard\Tracking\Services;
@@ -58,6 +61,57 @@ final class WaterLogTest extends PgsqlTestCase
         self::assertSame(500, $this->water->today($this->user)['total_ml']);
         $this->svc->metrics->update($this->user, (int) $metric['id'], ['config' => ['goal' => 2500] + $metric['config']]);
         self::assertSame(2500, $this->water->today($this->user)['goal_ml']);
+    }
+
+    public function testTheUnitAndTheGoalAreTheSameEverywhere(): void
+    {
+        $this->water->add($this->user, ['ml' => 473]);
+        $metric = $this->svc->metrics->findByKey($this->user, WaterLog::KEY);
+        self::assertNotNull($metric);
+        $display = new HealthDisplay($this->db);
+        self::assertSame('oz', $this->water->today($this->user)['water_unit']);
+
+        // 85 is what 2,500 ml reads as, so sending it back changes nothing.
+        self::assertSame(2500, $display->save($this->user, ['goal_water' => 85, 'goal_water_unit' => 'oz', 'water_unit' => 'l'])['goal_water_ml']);
+        self::assertSame('l', $this->water->today($this->user)['water_unit']);
+        self::assertSame(2957, $display->save($this->user, ['goal_water' => 100, 'goal_water_unit' => 'oz'])['goal_water_ml']);
+        self::assertSame(2957, $this->water->today($this->user)['goal_ml']);
+
+        $this->svc->metrics->update($this->user, (int) $metric['id'], ['config' => ['goal' => 3000] + $metric['config']]);
+        self::assertSame(3000, $display->get($this->user)['goal_water_ml']);
+
+        $home = (new HomeBriefing($this->db, $this->svc->clock, $this->svc))->assemble($this->user);
+        $shown = $home['log']['water'] ?? null;
+        self::assertIsArray($shown);
+        self::assertSame('0.47 of 3 L', $shown['text']);
+        self::assertSame([['amount' => 250, 'label' => '0.25 L'], ['amount' => 500, 'label' => '0.5 L']], $shown['buttons']);
+        $board = (new HealthBoard($this->db, $this->svc->clock))->board($this->user, 1);
+        self::assertSame('Drink 3 L of water', array_column($board['reminders'], 'title', 'key')['water']);
+        $display->save($this->user, ['water_unit' => 'oz']);
+        $board = (new HealthBoard($this->db, $this->svc->clock))->board($this->user, 1);
+        self::assertSame('16 oz logged today', array_column($board['reminders'], 'detail', 'key')['water']);
+
+        foreach ([['water_unit' => 'cups'], ['goal_water' => 2, 'goal_water_unit' => 'oz']] as $bad) {
+            try {
+                $display->save($this->user, $bad);
+                self::fail('A bad water setting was saved.');
+            } catch (ValidationException) {
+                self::assertSame(3000, $display->get($this->user)['goal_water_ml']);
+            }
+        }
+        $this->expectException(ValidationException::class);
+        $this->svc->metrics->update($this->user, (int) $metric['id'], ['unit' => 'oz']);
+    }
+
+    public function testTheMigrationTakesTheTrackersGoal(): void
+    {
+        $this->water->add($this->user, ['ml' => 250]);
+        $this->db->execute("INSERT INTO health_display (user_id, units, goal_water_ml) VALUES (?, 'metric', 2500)", [$this->user]);
+        $this->db->execute("UPDATE metrics SET config = '{\"goal\": 3000}' WHERE user_id = ? AND key = 'water_ml'", [$this->user]);
+        $this->db->execute('ALTER TABLE health_display DROP COLUMN water_unit');
+        $this->db->pdo()->exec((string) file_get_contents(dirname(__DIR__, 2) . '/database/pgsql/0091_water_unit.sql'));
+        $saved = (new HealthDisplay($this->db))->get($this->user);
+        self::assertSame(['ml', 3000], [$saved['water_unit'], $saved['goal_water_ml']]);
     }
 
     public function testAnOfflineTapKeepsItsDay(): void

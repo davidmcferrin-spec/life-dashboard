@@ -62,7 +62,7 @@ $glassSettingsButton = static function (string $class) use ($glassHasDrawer, $gl
 };
 ?>
 <div class="g-bg" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i><i class="b5"></i></div>
-<div class="g-app" id="glass-app" data-tool="<?= e($glassTool) ?>" data-settings="<?= e($glassSettingsHref) ?>">
+<div class="g-app" id="glass-app" data-water-unit="<?= e(\Dashboard\Health\WaterUnit::forShell((int) ($user['id'] ?? 0))) ?>" data-tool="<?= e($glassTool) ?>" data-settings="<?= e($glassSettingsHref) ?>">
     <aside class="g-sidebar" id="app-sidebar">
         <a class="g-brand" href="/"><?php $glassIcon('command'); ?><span>lifedash</span></a>
         <a class="g-nav<?= $glassPath === '/' ? ' active' : '' ?>" href="/"><?php $glassIcon('house'); ?><span>Home</span></a>

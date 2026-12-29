@@ -7,6 +7,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const root = path.join(__dirname, '..', '..');
+const { water } = require('./ld-water.cjs');
 const script = fs.readFileSync(path.join(root, 'public/assets/js/health.js'), 'utf8');
 
 function node() {
@@ -15,6 +16,7 @@ function node() {
         innerHTML: '',
         hidden: false,
         value: '',
+        dataset: {},
         checked: false,
         classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
         addEventListener() {},
@@ -33,7 +35,7 @@ function boot() {
         'health-day-body', 'health-day-mode', 'health-error-modal', 'health-error-copy',
         'health-error-dismiss', 'health-error-retry', 'health-settings', 'health-settings-form',
         'health-set-units', 'health-set-ranges', 'health-set-steps', 'health-set-sleep',
-        'health-set-water', 'health-set-stale', 'health-bridge-status', 'health-bp-form',
+        'health-set-water', 'health-set-water-unit', 'health-set-water-name', 'health-set-stale', 'health-bridge-status', 'health-bp-form',
         'health-body-form', 'glass-banner',
     ];
     const nodes = {};
@@ -50,6 +52,7 @@ function boot() {
         FormData: function () { this.get = function () { return ''; }; },
         window: {
             LD: {
+                water,
                 esc: (value) => String(value == null ? '' : value),
                 api: {
                     get() { return Promise.resolve({ cards: [], rings: [], readings: [], day_list: { days: [] } }); },

@@ -1,7 +1,7 @@
 'use strict';
 
 (function () {
-    const { api, esc } = window.LD;
+    const { api, esc, water } = window.LD;
     const form = document.getElementById('life-form');
 
     function field(row) {
@@ -14,6 +14,11 @@
         if (m.kind === 'duration') {
             const minutes = row.latest ? Math.round(row.latest.value / 60) : '';
             return `<label class="ld-life-row"><span>${esc(m.name)} (minutes)</span><input class="input" type="number" min="0" step="1" data-metric="${m.id}" data-unit="minutes" value="${esc(minutes)}"></label>`;
+        }
+        if (water.is(m)) {
+            const unit = water.unit();
+            const amount = value === '' ? '' : water.amount(value, unit);
+            return `<label class="ld-life-row"><span>${esc(m.name)} (${esc(water.label(unit))})</span><input class="input" type="number" min="0" step="any" data-metric="${m.id}" data-water="${esc(unit)}" data-was="${esc(amount)}" value="${esc(amount)}"></label>`;
         }
         const shown = value === '' ? '' : value;
         return `<label class="ld-life-row"><span>${esc(m.name)}${m.unit ? ' (' + esc(m.unit) + ')' : ''}</span><input class="input" type="number" step="any" data-metric="${m.id}" value="${esc(shown)}"></label>`;
@@ -35,6 +40,11 @@
             if (input.value === '') return;
             let value = Number(input.value);
             if (input.dataset.unit === 'minutes') value = Math.round(value * 60);
+            if (input.dataset.water) {
+                // The rounded number it opened with is not a new reading.
+                if (input.value === input.dataset.was) return;
+                value = water.toMl(value, input.dataset.water);
+            }
             jobs.push(api.post('/metrics/' + input.dataset.metric + '/datapoints', {
                 value, date: today, dedupe_key: 'day:' + today, source: 'api',
             }));

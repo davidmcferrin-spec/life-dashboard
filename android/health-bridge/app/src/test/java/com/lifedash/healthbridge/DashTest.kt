@@ -60,6 +60,13 @@ class DashTest {
     }
 
     @Test
+    fun aSlowAnswerDoesNotShiftATimer() {
+        // Asked at 10,000 and answered at 12,000 on a phone whose clock matches the dashboard's.
+        val answer = JSONObject().put("server_now", 11_000L).put("timers", JSONArray().put(row("running") { put("ends_at", 71_000L) }))
+        assertEquals(71_000L, DashTimer.fromAnswer(answer, DashTimer.middle(10_000, 12_000)).single().endsAt)
+    }
+
+    @Test
     fun aTimerKeepsItsKeyOnceTheDashboardHasIt() {
         assertEquals("phone-abc", one(row("idle") { put("external_id", "phone-abc") }, 0, 0).key)
         assertEquals("timer-7", one(row("idle") { put("external_id", "pod-1") }, 0, 0).key)
@@ -113,10 +120,13 @@ class DashTest {
     }
 
     @Test
-    fun waterReadsInEitherUnit() {
-        assertEquals(listOf(237, 473), Water.quick(true))
-        assertEquals("8 oz of 85 oz", Water.progress(237, 2500, true))
-        assertEquals("250 ml", Water.progress(250, 0, false))
+    fun waterReadsInAnyUnit() {
+        assertEquals(listOf(237, 473), Water.quick(Water.OZ))
+        assertEquals("8 oz of 85 oz", Water.progress(237, 2500, Water.OZ))
+        assertEquals("250 ml", Water.progress(250, 0, Water.ML))
+        assertEquals("0.25 L of 2.5 L", Water.progress(250, 2500, Water.L))
+        assertEquals("1,250 ml", Water.amount(1250, Water.ML))
+        assertEquals(750, Water.toMl(0.75, Water.L))
         assertEquals(100, Water.percent(9000, 2500))
     }
 }

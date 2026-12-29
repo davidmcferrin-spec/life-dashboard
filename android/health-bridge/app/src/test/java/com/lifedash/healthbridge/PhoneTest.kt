@@ -44,6 +44,9 @@ class PhoneTest {
     private var status = 200
     private var timers = JSONArray()
     private var total = 0
+    private var unit = "oz"
+    private var waterDelay = 0L
+    private val started = mutableListOf<JSONObject>()
     private val server = MockWebServer()
 
     @Before
@@ -57,10 +60,14 @@ class PhoneTest {
                 calls += "${request.method} $path"
                 val answer = when {
                     path == "/health/water" -> {
+                        Thread.sleep(waterDelay)
                         if (status == 200 && request.method == "POST") total += JSONObject(request.body.readUtf8()).getInt("ml")
-                        JSONObject().put("date", LocalDate.now().toString()).put("total_ml", total).put("goal_ml", 2500)
+                        JSONObject().put("date", LocalDate.now().toString()).put("total_ml", total).put("goal_ml", 2500).put("water_unit", unit)
                     }
-                    request.method == "POST" && path == "/timers" -> JSONObject().put("timer", JSONObject().put("id", 31))
+                    request.method == "POST" && path == "/timers" -> {
+                        started += JSONObject(request.body.readUtf8())
+                        JSONObject().put("timer", JSONObject().put("id", 31))
+                    }
                     else -> JSONObject().put("server_now", System.currentTimeMillis()).put("timers", timers)
                 }
                 return MockResponse().setResponseCode(status).setBody(answer.toString())
@@ -99,6 +106,36 @@ class PhoneTest {
         assertEquals(250, total)
         assertEquals(250, state.waterToday())
         assertEquals(0, state.outbox.size)
+    }
+
+    @Test
+    fun theUnitComesFromTheDashboard() = runBlocking {
+        unit = "l"
+        Dash.addWater(app, 500)
+        Dash.refresh(app)
+        val water = Widgets.water(app).apply(app, FrameLayout(app))
+        assertEquals("0.5 L", water.findViewById<TextView>(R.id.water_total).text.toString())
+        unit = "" // An older dashboard does not say.
+        Dash.refresh(app)
+        assertEquals("l", state.waterUnit)
+    }
+
+    @Test
+    fun slowWaterDoesNotMoveATimer() = runBlocking {
+        waterDelay = 1_500
+        val ends = System.currentTimeMillis() + 60_000
+        timers.put(remote(7, "running", endsAt = ends))
+        Dash.refresh(app)
+        assertTrue(kotlin.math.abs(state.timers.single().endsAt!! - ends) < 500)
+    }
+
+    @Test
+    fun aTimerGoesToThePodUnlessItIsLeftOut() = runBlocking {
+        Dash.newTimer(app, "Eggs", 420, "chime", 5, false)
+        Dash.newTimer(app, "Quiet", 60, "chime", 5, false, ringPod = false)
+        Dash.refresh(app)
+        assertEquals(listOf(true, false), started.map { it.getBoolean("ring_pod") })
+        assertEquals(listOf(420, 60), started.map { it.getInt("remaining_seconds") })
     }
 
     @Test
@@ -164,7 +201,7 @@ class PhoneTest {
     @Test
     fun widgetsShowTheStateAndTheirButtonsWork() {
         Dash.addWater(app, 500)
-        state.ounces = false
+        state.saveWater(JSONObject().put("date", LocalDate.now().toString()).put("total_ml", 0).put("goal_ml", 2500).put("water_unit", "ml"))
         val water = Widgets.water(app).apply(app, FrameLayout(app))
         assertEquals("500 ml", water.findViewById<TextView>(R.id.water_total).text.toString())
         WaterWidget().onReceive(app, Intent(Widgets.ADD_WATER).putExtra(Widgets.AMOUNT, 250L))

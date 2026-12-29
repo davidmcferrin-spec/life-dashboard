@@ -41,3 +41,8 @@ test('call returned refreshes the briefing in place', function () {
     assert.match(brief, /data-call-returned/);
     assert.match(brief, /data-live/);
 });
+
+test('the Health drawer is found even though it comes after this script', function () {
+    assert.match(js, /function healthDrawer\(\) \{ return document\.getElementById\('health-settings'\); \}/);
+    assert.doesNotMatch(js, /healthDrawer(?!\()/);
+});

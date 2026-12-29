@@ -1,4 +1,7 @@
 <?php
+
+use Dashboard\Health\WaterUnit;
+
 /**
  * @var array<string, mixed> $user
  * @var array{api_url: string, user_id: string, secret_hint: string, configured: bool} $wearables
@@ -27,6 +30,15 @@ require __DIR__ . '/_shell-top.php';
                     </select>
                 </div>
                 <div class="settings-field">
+                    <label class="settings-label" for="health-water-unit">Show water in</label>
+                    <select class="input" id="health-water-unit" name="water_unit">
+                        <?php foreach (WaterUnit::NAMES as $key => $name): ?>
+                        <option value="<?= e($key) ?>"<?= $display['water_unit'] === $key ? ' selected' : '' ?>><?= e($name) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                    <p class="platform-lead">Used on Home, the Health page, widgets, and the phone app.</p>
+                </div>
+                <div class="settings-field">
                     <label class="settings-label" for="health-ranges">Ranges source</label>
                     <select class="input" id="health-ranges" name="ranges_source">
                         <option value="cited"<?= ($display['ranges_source'] ?? '') === 'cited' ? ' selected' : '' ?>>Cited clinical ranges</option>
@@ -41,9 +53,11 @@ require __DIR__ . '/_shell-top.php';
                     <label class="settings-label" for="health-goal-sleep">Sleep goal, hours</label>
                     <input class="input" id="health-goal-sleep" name="goal_sleep_hours" type="number" min="4" max="12" step="0.5" value="<?= e((string) ($display['goal_sleep_hours'] ?? 7)) ?>">
                 </div>
+                <?php $waterUnit = (string) $display['water_unit']; ?>
                 <div class="settings-field">
-                    <label class="settings-label" for="health-goal-water">Water goal, liters</label>
-                    <input class="input" id="health-goal-water" name="goal_water_l" type="number" min="0.25" max="10" step="0.1" value="<?= e((string) (((int) ($display['goal_water_ml'] ?? 2500)) / 1000)) ?>">
+                    <label class="settings-label" for="health-goal-water">Water goal, <?= e(WaterUnit::label($waterUnit)) ?></label>
+                    <input class="input" id="health-goal-water" name="goal_water" type="number" min="0" step="any" value="<?= e((string) WaterUnit::value((float) $display['goal_water_ml'], $waterUnit)) ?>">
+                    <input type="hidden" name="goal_water_unit" value="<?= e($waterUnit) ?>">
                 </div>
                 <label class="platform-meta"><input type="checkbox" name="show_stale" value="1"<?= !empty($display['show_stale']) ? ' checked' : '' ?>> Show stale readings</label>
                 <button class="btn-primary" type="submit">Save display</button>

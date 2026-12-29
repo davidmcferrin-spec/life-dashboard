@@ -27,7 +27,7 @@ Self-hosted life dashboard. PHP renders pages, vanilla JS and plain CSS run in t
 - Weekly limits for Groceries and Eating out are in `money.options`. `set_category_cap` writes there for those two, and a future date is refused. Other categories use dated caps.
 - The step goal on Health and on the Steps tracker are saved together.
 - A trip's packing list is the `# Packing` section of its vault page.
-- Water is the `water_ml` tracker, which is stored as Health Connect hydration. Home, the Health page, and `/api/v1/health/water` read the same total. `water_taps` holds only the client ids of phone taps, so a retry is counted once.
+- Water is the `water_ml` tracker, which is stored as Health Connect hydration. Home, the Health page, and `/api/v1/health/water` read the same total. It is always stored in ml. The unit it shows in (oz, ml, or L) is `health_display.water_unit`, set on Settings → Health. PHP uses `WaterUnit`, the browser uses `LD.water` with `data-water-unit` from the page shell, and the phone takes `water_unit` from that endpoint. The water goal on Health and on the tracker are saved together. `water_taps` holds only the client ids of phone taps, so a retry is counted once.
 - A timer is a `timers` row (migration 0089). The server owns the finish time as epoch milliseconds, and each client works out what is left from `ends_at` and `server_now`. A finished timer is settled by the next read, once.
 - A playlist's own season is `spotify_playlists.season`. Blank follows its tracks and `none` means no season.
 

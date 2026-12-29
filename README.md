@@ -565,7 +565,7 @@ life-dashboard phases use an **L** prefix to avoid confusion with personal-dashb
 
 ## Phone app and Strava
 
-Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. It also logs water, starts and rings timers, and has a widget for each. Behind Cloudflare Access it needs `/api/v1/health/ingest`, `/api/v1/health/water`, and `/api/v1/timers` with the paths under it. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
+Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. Water shows in the unit picked on Settings → Health (oz, ml, or L), on every page, the phone app, and its widget. It also logs water, starts and rings timers, and has a widget for each. Behind Cloudflare Access it needs `/api/v1/health/ingest`, `/api/v1/health/water`, and `/api/v1/timers` with the paths under it. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
 
 ## Platform API (`/api/v1`)
 

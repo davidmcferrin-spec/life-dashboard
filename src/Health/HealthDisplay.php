@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Health;
 
 use Dashboard\DB\Database;
+use Dashboard\Settings\SettingsRegistry;
 use Dashboard\Support\ValidationException;
 
 /**
@@ -21,18 +22,19 @@ final class HealthDisplay
      *   goal_steps: int,
      *   goal_sleep_hours: float,
      *   goal_water_ml: int,
+     *   water_unit: string,
      *   show_stale: bool
      * }
      */
     public function get(int $userId): array
     {
         $row = $this->db->fetchOne(
-            'SELECT units, ranges_source, goal_steps, goal_sleep_hours, goal_water_ml, show_stale
+            'SELECT units, ranges_source, goal_steps, goal_sleep_hours, goal_water_ml, water_unit, show_stale
              FROM health_display WHERE user_id = ?',
             [$userId]
         );
         if ($row === null) {
-            return self::defaults();
+            return $this->starting($userId);
         }
 
         return [
@@ -41,6 +43,7 @@ final class HealthDisplay
             'goal_steps' => (int) $row['goal_steps'],
             'goal_sleep_hours' => (float) $row['goal_sleep_hours'],
             'goal_water_ml' => (int) $row['goal_water_ml'],
+            'water_unit' => (string) $row['water_unit'],
             'show_stale' => self::truthy($row['show_stale'] ?? true),
         ];
     }
@@ -53,6 +56,7 @@ final class HealthDisplay
      *   goal_steps: int,
      *   goal_sleep_hours: float,
      *   goal_water_ml: int,
+     *   water_unit: string,
      *   show_stale: bool
      * }
      */
@@ -63,13 +67,15 @@ final class HealthDisplay
         $ranges = array_key_exists('ranges_source', $input) ? (string) $input['ranges_source'] : $current['ranges_source'];
         $steps = array_key_exists('goal_steps', $input) ? (int) $input['goal_steps'] : $current['goal_steps'];
         $sleep = array_key_exists('goal_sleep_hours', $input) ? (float) $input['goal_sleep_hours'] : $current['goal_sleep_hours'];
-        $water = array_key_exists('goal_water_ml', $input)
-            ? (int) $input['goal_water_ml']
-            : (array_key_exists('goal_water_l', $input) ? (int) round(((float) $input['goal_water_l']) * 1000) : $current['goal_water_ml']);
+        $waterUnit = array_key_exists('water_unit', $input) ? strtolower(trim((string) $input['water_unit'])) : $current['water_unit'];
+        $water = self::waterGoal($input, $current);
         $stale = array_key_exists('show_stale', $input) ? self::truthy($input['show_stale']) : $current['show_stale'];
 
         if (!in_array($units, ['imperial', 'metric'], true)) {
             throw ValidationException::withFields(['units' => 'Units must be imperial or metric.']);
+        }
+        if (!WaterUnit::valid($waterUnit)) {
+            throw ValidationException::withFields(['water_unit' => 'Water unit must be oz, ml, or l.']);
         }
         if (!in_array($ranges, ['cited', 'trend'], true)) {
             throw ValidationException::withFields(['ranges_source' => 'Ranges source must be cited or trend.']);
@@ -81,29 +87,36 @@ final class HealthDisplay
             throw ValidationException::withFields(['goal_sleep_hours' => 'Sleep goal must be from 4 to 12 hours.']);
         }
         if ($water < 250 || $water > 10000) {
-            throw ValidationException::withFields(['goal_water_ml' => 'Water goal must be from 0.25 L to 10 L.']);
+            throw ValidationException::withFields(['goal_water_ml' => 'Water goal must be from ' . WaterUnit::text(250, $waterUnit) . ' to ' . WaterUnit::text(10000, $waterUnit) . '.']);
         }
 
         $this->db->execute(
             'INSERT INTO health_display (
-                user_id, units, ranges_source, goal_steps, goal_sleep_hours, goal_water_ml, show_stale, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
+                user_id, units, ranges_source, goal_steps, goal_sleep_hours, goal_water_ml, water_unit, show_stale, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())
              ON CONFLICT (user_id) DO UPDATE SET
                 units = EXCLUDED.units,
                 ranges_source = EXCLUDED.ranges_source,
                 goal_steps = EXCLUDED.goal_steps,
                 goal_sleep_hours = EXCLUDED.goal_sleep_hours,
                 goal_water_ml = EXCLUDED.goal_water_ml,
+                water_unit = EXCLUDED.water_unit,
                 show_stale = EXCLUDED.show_stale,
                 updated_at = NOW()',
-            [$userId, $units, $ranges, $steps, $sleep, $water, $stale ? 't' : 'f']
+            [$userId, $units, $ranges, $steps, $sleep, $water, $waterUnit, $stale ? 't' : 'f']
         );
 
-        // The Steps tracker shows the same goal.
+        // The Steps and Water trackers show the same goals.
         $this->db->execute(
             "UPDATE metrics SET config = jsonb_set(COALESCE(config, '{}'::jsonb), '{goal}', to_jsonb(?::int)) WHERE user_id = ? AND key = 'steps'",
             [$steps, $userId]
         );
+        if ($water !== $current['goal_water_ml']) {
+            $this->db->execute(
+                "UPDATE metrics SET config = jsonb_set(COALESCE(config, '{}'::jsonb), '{goal}', to_jsonb(?::int)) WHERE user_id = ? AND key = 'water_ml'",
+                [$water, $userId]
+            );
+        }
 
         return $this->get($userId);
     }
@@ -115,6 +128,7 @@ final class HealthDisplay
      *   goal_steps: int,
      *   goal_sleep_hours: float,
      *   goal_water_ml: int,
+     *   water_unit: string,
      *   show_stale: bool
      * }
      */
@@ -126,8 +140,61 @@ final class HealthDisplay
             'goal_steps' => 10000,
             'goal_sleep_hours' => 7.0,
             'goal_water_ml' => 2500,
+            'water_unit' => WaterUnit::DEFAULT,
             'show_stale' => true,
         ];
+    }
+
+    /**
+     * Before anything is saved: the fitness profile's units, and the goal the water tracker already has.
+     *
+     * @return array<string, mixed>
+     */
+    private function starting(int $userId): array
+    {
+        $values = self::defaults();
+        $fit = (new SettingsRegistry($this->db))->getUserJson($userId, 'fitness.profile');
+        if (is_array($fit) && ($fit['units'] ?? '') === 'kg') {
+            $values['units'] = 'metric';
+            $values['water_unit'] = WaterUnit::ML;
+        }
+        $row = $this->db->fetchOne("SELECT config->>'goal' AS goal FROM metrics WHERE user_id = ? AND key = 'water_ml'", [$userId]);
+        $goal = $row['goal'] ?? null;
+        if (is_numeric($goal) && $goal >= 250 && $goal <= 10000) {
+            $values['goal_water_ml'] = (int) round((float) $goal);
+        }
+
+        return $values;
+    }
+
+    /**
+     * goal_water is in goal_water_unit, the unit the form showed it in. A form that sends back
+     * the rounded number it was given leaves the stored goal as it was.
+     *
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $current
+     */
+    private static function waterGoal(array $input, array $current): int
+    {
+        if (array_key_exists('goal_water_ml', $input)) {
+            return (int) $input['goal_water_ml'];
+        }
+        if (array_key_exists('goal_water', $input)) {
+            $unit = strtolower(trim((string) ($input['goal_water_unit'] ?? $current['water_unit'])));
+            if (!WaterUnit::valid($unit)) {
+                throw ValidationException::withFields(['goal_water_unit' => 'Water unit must be oz, ml, or l.']);
+            }
+            $amount = (float) $input['goal_water'];
+
+            return abs($amount - WaterUnit::value((float) $current['goal_water_ml'], $unit)) < 0.001
+                ? $current['goal_water_ml']
+                : WaterUnit::toMl($amount, $unit);
+        }
+        if (array_key_exists('goal_water_l', $input)) {
+            return (int) round(((float) $input['goal_water_l']) * 1000);
+        }
+
+        return $current['goal_water_ml'];
     }
 
     private static function truthy(mixed $value): bool

@@ -74,12 +74,12 @@ object Dash {
                     "/health/water",
                     JSONObject().put("ml", row.getInt("ml")).put("client_id", row.getString("uid")).put("date", row.getString("date")),
                 )
-                synchronized(lock) { state.saveWater(answer.getString("date"), answer.getInt("total_ml"), answer.getInt("goal_ml")) }
+                synchronized(lock) { state.saveWater(answer) }
             }
             Outbox.NEW_TIMER -> {
                 val body = JSONObject(row.getJSONObject("body").toString())
                 if (!body.isNull("ends_at")) {
-                    val left = (body.getLong("ends_at") - System.currentTimeMillis()) / 1000
+                    val left = (body.getLong("ends_at") - System.currentTimeMillis() + 500) / 1000
                     // It already rang here. There is nothing left to share.
                     if (left < 1) return
                     body.put("remaining_seconds", left)
@@ -96,13 +96,16 @@ object Dash {
     }
 
     private fun read(api: DashboardApi, state: PhoneState) {
-        val timers = api.get("/timers")
+        // Water goes first so the timers answer comes over an open connection, with no set-up time in it.
         val water = api.get("/health/water")
+        val asked = System.currentTimeMillis()
+        val timers = api.get("/timers")
+        val answered = System.currentTimeMillis()
         synchronized(lock) {
-            state.saveWater(water.getString("date"), water.getInt("total_ml"), water.getInt("goal_ml"))
+            state.saveWater(water)
             // A tap made while this read was on its way is newer than the answer.
             if (state.outbox.items().none { it.getString("kind") != Outbox.WATER }) {
-                state.timers = DashTimer.fromAnswer(timers, System.currentTimeMillis())
+                state.timers = DashTimer.fromAnswer(timers, DashTimer.middle(asked, answered))
             }
         }
     }
@@ -127,14 +130,14 @@ object Dash {
     }
 
     /** Start a countdown, or a stopwatch when seconds is null. It rings here even with no connection. */
-    fun newTimer(context: Context, name: String, seconds: Long?, sound: String, snoozeMinutes: Int, keep: Boolean) {
+    fun newTimer(context: Context, name: String, seconds: Long?, sound: String, snoozeMinutes: Int, keep: Boolean, ringPod: Boolean = true) {
         val state = PhoneState(context)
         val external = DashTimer.PHONE_PREFIX + UUID.randomUUID()
         val now = System.currentTimeMillis()
         val ends = seconds?.let { now + it * 1000 }
         val body = JSONObject().put("name", name).put("mode", if (seconds == null) "up" else "down")
             .put("duration_seconds", seconds ?: JSONObject.NULL).put("sound", sound).put("snooze_minutes", snoozeMinutes)
-            .put("keep", keep).put("origin", "phone").put("external_id", external).put("start", true)
+            .put("keep", keep).put("ring_pod", ringPod).put("origin", "phone").put("external_id", external).put("start", true)
             .put("ends_at", ends ?: JSONObject.NULL)
         push(context, state, JSONObject().put("kind", Outbox.NEW_TIMER).put("key", external).put("body", body)) {
             state.timers = state.timers + DashTimer(

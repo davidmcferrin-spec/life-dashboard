@@ -120,5 +120,13 @@
             android:id="@+id/keep"
             android:text="@string/keep_timer"
             android:minHeight="48dp" />
+
+        <CheckBox
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:id="@+id/ring_pod"
+            android:checked="true"
+            android:text="@string/send_to_pod"
+            android:minHeight="48dp" />
     </LinearLayout>
 </ScrollView>

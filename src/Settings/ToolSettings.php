@@ -239,7 +239,8 @@ final class ToolSettings
                 ['name' => 'ranges_source', 'label' => 'Ranges source', 'type' => 'select', 'options' => ['cited' => 'Cited clinical ranges', 'trend' => 'Trend only']],
                 ['name' => 'goal_steps', 'label' => 'Steps', 'type' => 'number'],
                 ['name' => 'goal_sleep_hours', 'label' => 'Sleep, hours', 'type' => 'number'],
-                ['name' => 'goal_water_ml', 'label' => 'Water, ml', 'type' => 'number'],
+                ['name' => 'water_unit', 'label' => 'Show water in', 'type' => 'select', 'options' => \Dashboard\Health\WaterUnit::NAMES],
+                ['name' => 'goal_water_ml', 'label' => 'Water goal, ml', 'type' => 'number'],
                 ['name' => 'show_stale', 'label' => 'Show stale readings', 'type' => 'checkbox'],
             ],
             'todos' => [

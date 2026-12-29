@@ -7,7 +7,7 @@ The dashboard address and the token are typed into the app. Neither is in this r
 ## What is where
 
 - The main screen has water, timers, the last health sync, and **Sync now**.
-- The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, water unit, Health Connect access, and timer notifications.
+- The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, Health Connect access, and timer notifications.
 - There are two widgets. **Water** shows today's total and has two quick add buttons. **Timers** shows the next timer to finish with pause and stop, or three quick starts. Add them from the Home screen's widget list, under Life dashboard.
 
 ## Sideload
@@ -24,6 +24,8 @@ Supported reads: steps, steps cadence, sleep, heart rate, resting heart rate, HR
 Sync runs about once an hour. Sync now posts immediately. The first run reads 30 days. Later runs use the Health Connect change token and re-read the days that changed. Large batches are posted in chunks of at most 400 records. A replace window for a kind is sent only with the first chunk of that kind.
 
 ## Water and timers
+
+Water shows in the unit picked on the dashboard under Settings → Health. The app has no unit setting of its own and picks up a change at its next read. A new timer has a **Send to the voice pod** box, on by default. The quick timers always go to the pod.
 
 Every tap shows at once and waits on the phone until the dashboard confirms it, so it works with no signal. A water tap carries its own id, and a retry is counted once. A start, pause, or stop that could not be sent for 10 minutes is dropped, because the timer may have changed since.
 

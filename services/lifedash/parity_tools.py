@@ -227,7 +227,7 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("extend_timer", "POST", "/api/v1/timers/{timer_id}/extend", "Add seconds to a running or paused countdown, or take them off with a negative number. Requires timers:write.",
           {"timer_id": INT, "seconds": INT}, ("seconds",), sample={"timer_id": 1, "seconds": 60}),
     Entry("delete_timer", "POST", "/api/v1/timers/{timer_id}/delete", "Delete a timer. confirm must be true. Requires timers:write.", {"timer_id": INT}, confirm=True, sample={"timer_id": 1}),
-    Entry("get_water", "GET", "/api/v1/health/water", "Today's water and the goal, in ml. Requires health:read."),
+    Entry("get_water", "GET", "/api/v1/health/water", "Today's water and the goal, in ml, and water_unit, the unit the person sees. Requires health:read."),
     Entry("log_water", "POST", "/api/v1/health/water",
           "Add water in ml to the water_ml tracker, or take some back with a negative amount. The same client_id is counted once. date is YYYY-MM-DD within the last 7 days. Requires health:write.",
           {"ml": INT, "client_id": STR, "date": STR}, ("ml",), sample={"ml": 250}),

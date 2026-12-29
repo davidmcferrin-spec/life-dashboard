@@ -29,7 +29,6 @@ $panelHead = static function (string $icon, string $title, string $href = '', st
     }
     echo '</div>';
 };
-$plain = static fn (float $value): string => rtrim(rtrim(number_format($value, 1, '.', ''), '0'), '.');
 $ringPct = static function (?array $ring): int {
     if ($ring === null) {
         return 0;
@@ -161,14 +160,14 @@ $ringPct = static function (?array $ring): int {
                 </div>
                 <?php endif; ?>
                 <?php if (is_array($log['water'] ?? null)): $water = $log['water']; ?>
-                <div id="home-water" data-key="<?= e($water['key']) ?>" data-goal="<?= e((string) $water['goal']) ?>" data-unit="<?= e($water['unit']) ?>">
+                <div id="home-water" data-key="<?= e($water['key']) ?>">
                     <div class="g-bar-row">
-                        <div><span>Water</span><small><?= e($plain($water['value']) . ' of ' . $plain($water['goal']) . ' ' . $water['unit']) ?></small></div>
+                        <div><span>Water</span><small><?= e($water['text']) ?></small></div>
                         <div class="g-bar"><i style="width: <?= e((string) (int) min(100, $water['goal'] > 0 ? round($water['value'] / $water['goal'] * 100) : 0)) ?>%"></i></div>
                     </div>
                     <div class="g-actions">
-                        <?php foreach ($water['unit'] === 'ml' ? [250, 500] : [8, 16] as $amount): ?>
-                        <button type="button" class="g-btn" data-water="<?= $amount ?>">+<?= $amount ?> <?= e($water['unit']) ?></button>
+                        <?php foreach ($water['buttons'] as $button): ?>
+                        <button type="button" class="g-btn" data-water="<?= $button['amount'] ?>">+<?= e($button['label']) ?></button>
                         <?php endforeach; ?>
                     </div>
                 </div>

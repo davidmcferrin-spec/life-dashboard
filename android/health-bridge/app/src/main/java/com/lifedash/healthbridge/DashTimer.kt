@@ -86,6 +86,9 @@ data class DashTimer(
         const val PHONE_PREFIX = "phone-"
 
         /** The answer from GET /api/v1/timers. The phone's clock can be off, so moments shift by the difference. */
+        /** The phone's time when the dashboard read its own clock, taken as halfway through the request. */
+        fun middle(asked: Long, answered: Long): Long = asked + (answered - asked) / 2
+
         fun fromAnswer(answer: JSONObject, phoneNow: Long): List<DashTimer> {
             val shift = phoneNow - answer.getLong("server_now")
             return each(answer.getJSONArray("timers")).map { row ->

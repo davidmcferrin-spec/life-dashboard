@@ -18,7 +18,7 @@ final class HealthUnits
     /**
      * @return array{system: string, weight: string, distance: string, speed: string, water: string}
      */
-    public static function pack(string $system): array
+    public static function pack(string $system, string $water = WaterUnit::DEFAULT): array
     {
         $metric = $system === 'metric';
 
@@ -27,7 +27,7 @@ final class HealthUnits
             'weight' => $metric ? 'kg' : 'lb',
             'distance' => $metric ? 'km' : 'mi',
             'speed' => $metric ? 'km/h' : 'mph',
-            'water' => 'L',
+            'water' => WaterUnit::label($water),
         ];
     }
 
@@ -54,11 +54,6 @@ final class HealthUnits
         }
 
         return round($lb, 1);
-    }
-
-    public static function hydrationLiters(float $ml): float
-    {
-        return round($ml / 1000, 2);
     }
 
     public static function sleepLabel(float $minutes): string

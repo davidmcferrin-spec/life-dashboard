@@ -114,6 +114,13 @@ $glassIcon = static function (string $name, string $class = '') : void {
                 <option value="metric">Metric (kg, km)</option>
             </select>
         </label>
+        <label class="g-fld">Show water in
+            <select name="water_unit" id="health-set-water-unit">
+                <?php foreach (\Dashboard\Health\WaterUnit::NAMES as $key => $name): ?>
+                <option value="<?= e($key) ?>"><?= e($name) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </label>
         <label class="g-fld">Ranges source
             <select name="ranges_source" id="health-set-ranges">
                 <option value="cited">Cited clinical ranges</option>
@@ -125,7 +132,7 @@ $glassIcon = static function (string $name, string $class = '') : void {
             <div class="g-fld">Goals</div>
             <label class="g-goal-row">Steps <input name="goal_steps" id="health-set-steps" type="number" min="1000" max="50000"></label>
             <label class="g-goal-row">Sleep, hours <input name="goal_sleep_hours" id="health-set-sleep" type="number" min="4" max="12" step="0.5"></label>
-            <label class="g-goal-row">Water, L <input name="goal_water_l" id="health-set-water" type="number" min="0.25" max="10" step="0.05"></label>
+            <label class="g-goal-row"><span>Water, <span id="health-set-water-name">oz</span></span> <input name="goal_water" id="health-set-water" type="number" min="0" step="any"></label>
         </div>
         <label class="g-check"><input type="checkbox" name="show_stale" id="health-set-stale"> Show stale readings</label>
         <div class="g-drawer-actions">
