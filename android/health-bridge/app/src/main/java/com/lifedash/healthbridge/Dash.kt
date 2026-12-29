@@ -192,6 +192,8 @@ class DashWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val problem = Dash.refresh(applicationContext)
         val waiting = PhoneState(applicationContext).outbox.size > 0
+        Updates.check(applicationContext)
+        Updates.tell(applicationContext)
         return if (problem.isNotEmpty() && waiting && runAttemptCount < 8) Result.retry() else Result.success()
     }
 }

@@ -31,6 +31,26 @@ class PhoneState(context: Context) {
         get() = prefs.getString("problem", "").orEmpty()
         set(value) = prefs.edit().putString("problem", value).apply()
 
+    /** A newer build seen on GitHub, and when to look again. */
+    var update: Release?
+        get() {
+            val code = prefs.getLong("update_code", 0)
+            return if (code == 0L) null else Release(
+                prefs.getString("update_name", "").orEmpty(), code,
+                prefs.getString("update_url", "").orEmpty(), prefs.getString("update_sha256", "").orEmpty(),
+            )
+        }
+        set(value) = prefs.edit().putLong("update_code", value?.code ?: 0).putString("update_name", value?.name)
+            .putString("update_url", value?.url).putString("update_sha256", value?.sha256).apply()
+
+    var updateDue: Long
+        get() = prefs.getLong("update_due", 0)
+        set(value) = prefs.edit().putLong("update_due", value).apply()
+
+    var updateTold: Long
+        get() = prefs.getLong("update_told", 0)
+        set(value) = prefs.edit().putLong("update_told", value).apply()
+
     /** Set on the dashboard. Until the first answer arrives this is a guess from the phone's region. */
     val waterUnit: String
         get() = prefs.getString("water_unit", null) ?: if (java.util.Locale.getDefault().country == "US") Water.OZ else Water.ML

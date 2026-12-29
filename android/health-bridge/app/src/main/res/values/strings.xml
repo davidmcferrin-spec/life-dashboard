@@ -83,4 +83,21 @@
     </plurals>
     <string name="focus_name">Focus</string>
     <string name="break_name">Break</string>
+    <string name="updates">App updates</string>
+    <string name="update">Update</string>
+    <string name="update_ready">Version %1$s is ready</string>
+    <string name="update_open">Open the app to install it.</string>
+    <string name="update_help">Android asks before it installs. Your settings stay.</string>
+    <string name="update_downloading">Downloading, %1$d%%</string>
+    <string name="update_allow">Allow this app to install updates, then come back and tap Update.</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_current">Version %1$s (%2$d) is the newest.</string>
+    <string name="update_found">Version %1$s is ready. Go back and tap Update.</string>
+    <string name="update_version">Version %1$s (%2$d)</string>
+    <string name="update_unreachable">GitHub did not answer. Try again later.</string>
+    <string name="update_failed">The download did not finish. Try again.</string>
+    <string name="update_damaged">The download was not a whole copy of this app, so it was deleted.</string>
+    <string name="update_other_key">That build was signed with a different key, so Android will not install it over this one.</string>
+    <string name="update_no_installer">This phone has no installer for the file.</string>
 </resources>

@@ -81,6 +81,7 @@ class PhoneTest {
             }
         }
         server.start()
+        Updates.api = "http://127.0.0.1:${server.port}/releases"
         SettingsStore(app).apply {
             baseUrl = "http://127.0.0.1:${server.port}"
             token = "sample"

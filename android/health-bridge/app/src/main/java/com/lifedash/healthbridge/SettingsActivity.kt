@@ -43,6 +43,8 @@ class SettingsActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= 33 && !Alarms.allowed(this)) noticeRequest.launch(Manifest.permission.POST_NOTIFICATIONS) else openNoticeSettings()
         }
         findViewById<View>(R.id.save).setOnClickListener { save() }
+        updateNote(getString(R.string.update_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
+        findViewById<View>(R.id.update_check).setOnClickListener { checkUpdates() }
     }
 
     private fun save() {
@@ -66,6 +68,25 @@ class SettingsActivity : AppCompatActivity() {
             val problem = Dash.refresh(this@SettingsActivity)
             note(if (store.token.isBlank()) getString(R.string.saved_no_token) else problem.ifBlank { getString(R.string.saved_connected) })
         }
+    }
+
+    private fun checkUpdates() {
+        updateNote(getString(R.string.update_checking))
+        lifecycleScope.launch {
+            val problem = Updates.check(this@SettingsActivity, now = true)
+            val release = Updates.waiting(this@SettingsActivity)
+            updateNote(
+                when {
+                    problem.isNotEmpty() -> problem
+                    release != null -> getString(R.string.update_found, release.name)
+                    else -> getString(R.string.update_current, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                },
+            )
+        }
+    }
+
+    private fun updateNote(text: String) {
+        findViewById<TextView>(R.id.update_note).text = text
     }
 
     private fun openNoticeSettings() {
