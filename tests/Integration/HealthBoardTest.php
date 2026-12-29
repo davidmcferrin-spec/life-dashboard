@@ -112,6 +112,91 @@ final class HealthBoardTest extends PgsqlTestCase
         self::assertStringNotContainsString('m/s', (string) $by['speed']['display'] . $by['speed']['unit']);
         self::assertSame('2026-10-24', $by['hydration']['as_of']);
         self::assertTrue($by['hydration']['stale']);
-        self::assertSame('stale', $by['hydration']['status']);
+        self::assertSame('trend', $by['hydration']['status']);
+        self::assertSame('trend', $by['hydration']['range_status']);
+    }
+
+    public function testStaleBloodPressureKeepsClinicalStatusInTheVerdict(): void
+    {
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        $canonical->put($this->user, 'bp_sys', '2026-12-20', 138, 'mmHg', 'manual');
+        $canonical->put($this->user, 'bp_dia', '2026-12-20', 86, 'mmHg', 'manual');
+        (new HealthDisplay($this->db))->save($this->user, ['show_stale' => false]);
+
+        $board = (new HealthBoard($this->db, $this->clock))->board($this->user, 30);
+        $metrics = array_column($board['cards'], 'metric');
+        self::assertNotContains('bp', $metrics);
+        $bp = null;
+        foreach ($board['all_cards'] as $card) {
+            if ($card['metric'] === 'bp') {
+                $bp = $card;
+            }
+        }
+        self::assertNotNull($bp);
+        self::assertSame('stage1', $bp['status']);
+        self::assertSame('stage1', $bp['range_status']);
+        self::assertTrue($bp['stale']);
+        self::assertSame('Stale', $bp['status_label']);
+        $chipText = array_column($board['verdict']['chips'], 'text');
+        self::assertContains('BP Stage 1 · stale', $chipText);
+        self::assertStringContainsString('Blood pressure was 138/86 (Stage 1) on Dec 20', $board['verdict']['sentence']);
+    }
+
+    public function testBloodPressurePairsTheSameReadingAndCountsStoredDays(): void
+    {
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        $canonical->put($this->user, 'bp_sys', '2026-12-18', 118, 'mmHg', 'manual');
+        $canonical->put($this->user, 'bp_dia', '2026-12-18', 70, 'mmHg', 'manual');
+        $canonical->put($this->user, 'bp_sys', '2026-12-20', 138, 'mmHg', 'manual');
+        $canonical->put($this->user, 'bp_dia', '2026-12-20', 86, 'mmHg', 'manual');
+        $canonical->put($this->user, 'bp_sys', '2026-12-28', 122, 'mmHg', 'manual');
+
+        $boardSvc = new HealthBoard($this->db, $this->clock);
+        $board = $boardSvc->board($this->user, 30);
+        $bp = null;
+        foreach ($board['cards'] as $card) {
+            if ($card['metric'] === 'bp') {
+                $bp = $card;
+            }
+        }
+        self::assertNotNull($bp);
+        self::assertSame('138/86', $bp['display']);
+        self::assertSame('2026-12-20', $bp['as_of']);
+        self::assertSame(2, $board['bp']['count']);
+        self::assertSame('2 readings stored', $board['bp']['note']);
+    }
+
+    public function testWaterSleepAndRingsStayOnToday(): void
+    {
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        $canonical->put($this->user, 'hydration', '2026-12-28', 1000, 'ml', 'manual');
+        $canonical->put($this->user, 'sleep', '2026-12-20', 382, 'min', 'manual');
+        $canonical->put($this->user, 'steps', '2026-12-20', 4000, 'count', 'manual');
+
+        $board = (new HealthBoard($this->db, $this->clock))->board($this->user, 1);
+        $water = null;
+        $sleep = null;
+        foreach ($board['reminders'] as $row) {
+            if ($row['key'] === 'water') {
+                $water = $row;
+            }
+            if ($row['key'] === 'sleep') {
+                $sleep = $row;
+            }
+        }
+        self::assertNotNull($water);
+        self::assertNotSame('Stale', $water['pill']);
+        self::assertSame('warn', $water['tone']);
+        self::assertNotNull($sleep);
+        self::assertStringContainsString('on Dec 20', $sleep['detail']);
+        self::assertStringNotContainsString('last night', $sleep['detail']);
+        $rings = [];
+        foreach ($board['rings'] as $ring) {
+            $rings[$ring['key']] = $ring;
+        }
+        self::assertSame('—', $rings['sleep']['value']);
+        self::assertSame('No sleep today', $rings['sleep']['delta']);
+        self::assertSame('—', $rings['steps']['value']);
+        self::assertSame('No steps today', $rings['steps']['delta']);
     }
 }

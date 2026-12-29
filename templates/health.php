@@ -31,20 +31,75 @@ $glassIcon = static function (string $name, string $class = '') : void {
     <section class="health-bottom" id="health-bottom"></section>
     <p class="g-sources" id="health-sources"></p>
     <details class="g-panel health-log">
-        <summary class="g-panel-head"><?php $glassIcon('heart-pulse'); ?><span class="g-panel-title">Log a reading</span></summary>
-        <div class="g-panel-body health-log-grid">
-            <form id="health-bp-form" class="health-log-form">
-                <p>Blood pressure</p>
-                <input name="systolic" type="number" min="50" max="300" step="1" placeholder="Systolic" required>
-                <input name="diastolic" type="number" min="30" max="200" step="1" placeholder="Diastolic" required>
-                <input name="pulse" type="number" min="20" max="250" step="1" placeholder="Pulse, optional">
-                <button class="g-btn primary" type="submit">Save reading</button>
-            </form>
-            <form id="health-body-form" class="health-log-form">
-                <p>Weight</p>
-                <input name="weight_lb" type="number" min="1" max="1500" step="0.1" placeholder="Weight, pounds" required>
-                <button class="g-btn primary" type="submit">Save weight</button>
-            </form>
+        <summary class="g-panel-head"><?php $glassIcon('list-checks'); ?><span class="g-panel-title">Logs and connections</span></summary>
+        <div class="g-panel-body health-log-stack">
+            <section class="g-panel" id="health-setup" hidden></section>
+            <section class="g-panel" id="health-mindfulness"></section>
+            <section class="g-panel" id="health-strava"></section>
+            <section class="g-panel">
+                <div class="g-panel-head"><?php $glassIcon('timer'); ?><span class="g-panel-title">Workouts</span></div>
+                <div class="g-panel-body">
+                    <div id="health-workouts"></div>
+                    <div class="health-log-actions">
+                        <button type="button" class="g-btn" id="health-sync">Sync Open Wearables</button>
+                        <a class="g-link" href="/settings/health">Connection</a>
+                    </div>
+                </div>
+            </section>
+            <div class="health-log-grid">
+                <form id="health-workout-form" class="g-panel health-log-form">
+                    <p>Log workout</p>
+                    <input name="title" placeholder="Title" required maxlength="80">
+                    <input name="minutes" type="number" min="1" max="1440" step="1" placeholder="Minutes" required>
+                    <input name="note" placeholder="Note" maxlength="500">
+                    <button class="g-btn primary" type="submit">Save workout</button>
+                </form>
+                <form id="health-meal-form" class="g-panel health-log-form">
+                    <p>Log meal</p>
+                    <select name="meal_type" aria-label="Meal" required>
+                        <option value="breakfast">Breakfast</option>
+                        <option value="lunch">Lunch</option>
+                        <option value="dinner">Dinner</option>
+                        <option value="snack">Snack</option>
+                        <option value="other">Other</option>
+                    </select>
+                    <input name="description" placeholder="What you ate" required maxlength="500">
+                    <input name="place" placeholder="Place, optional" maxlength="160">
+                    <input name="cost" type="number" min="0" max="100000" step="0.01" placeholder="Cost, optional">
+                    <label class="g-check"><input type="checkbox" name="eaten_out"> Eaten out</label>
+                    <button class="g-btn primary" type="submit">Save meal</button>
+                    <div id="health-meals"></div>
+                </form>
+                <form id="health-bp-form" class="g-panel health-log-form">
+                    <p>Blood pressure</p>
+                    <input name="systolic" type="number" min="50" max="300" step="1" placeholder="Systolic" required>
+                    <input name="diastolic" type="number" min="30" max="200" step="1" placeholder="Diastolic" required>
+                    <input name="pulse" type="number" min="20" max="250" step="1" placeholder="Pulse, optional">
+                    <button class="g-btn primary" type="submit">Save reading</button>
+                </form>
+                <form id="health-body-form" class="g-panel health-log-form">
+                    <p>Weight</p>
+                    <input id="health-weight-input" name="weight" type="number" min="1" max="1500" step="0.1" placeholder="Weight, pounds" required>
+                    <button class="g-btn primary" type="submit">Save weight</button>
+                </form>
+                <form id="health-med-form" class="g-panel health-log-form">
+                    <p>Medications</p>
+                    <div id="health-meds"></div>
+                    <input name="name" placeholder="Name" required maxlength="160">
+                    <input name="dose" placeholder="Dose" maxlength="80">
+                    <input name="schedule" placeholder="Schedule" maxlength="160">
+                    <button class="g-btn primary" type="submit">Add medication</button>
+                </form>
+                <form id="health-appt-form" class="g-panel health-log-form">
+                    <p>Appointments</p>
+                    <div id="health-appts"></div>
+                    <input name="provider" placeholder="Provider" required maxlength="160">
+                    <input name="specialty" placeholder="Specialty" maxlength="80">
+                    <input name="starts_at" type="datetime-local" aria-label="When" required>
+                    <input name="location" placeholder="Location" maxlength="200">
+                    <button class="g-btn primary" type="submit">Add appointment</button>
+                </form>
+            </div>
         </div>
     </details>
 </div>
@@ -70,7 +125,7 @@ $glassIcon = static function (string $name, string $class = '') : void {
             <div class="g-fld">Goals</div>
             <label class="g-goal-row">Steps <input name="goal_steps" id="health-set-steps" type="number" min="1000" max="50000"></label>
             <label class="g-goal-row">Sleep, hours <input name="goal_sleep_hours" id="health-set-sleep" type="number" min="4" max="12" step="0.5"></label>
-            <label class="g-goal-row">Water, L <input name="goal_water_l" id="health-set-water" type="number" min="0.25" max="10" step="0.1"></label>
+            <label class="g-goal-row">Water, L <input name="goal_water_l" id="health-set-water" type="number" min="0.25" max="10" step="0.05"></label>
         </div>
         <label class="g-check"><input type="checkbox" name="show_stale" id="health-set-stale"> Show stale readings</label>
         <div class="g-drawer-actions">
@@ -81,7 +136,7 @@ $glassIcon = static function (string $name, string $class = '') : void {
 </aside>
 
 <div class="g-overlay" id="health-day-modal" hidden>
-    <div class="g-modal" role="dialog" aria-modal="true" aria-labelledby="health-day-title">
+    <div class="g-modal" role="dialog" aria-modal="true" aria-labelledby="health-day-title" tabindex="-1">
         <div class="g-modal-head">
             <div>
                 <span class="g-eyebrow" id="health-day-when"></span>

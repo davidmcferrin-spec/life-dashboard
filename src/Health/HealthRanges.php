@@ -46,6 +46,9 @@ final class HealthRanges
         if ($mgDl === null) {
             return self::none('ADA fasting');
         }
+        if ($mgDl < 70) {
+            return self::hit('low', 'Low range', 'bad', 'ADA', 'ADA: under 70 mg/dL is low');
+        }
         if ($mgDl < 100) {
             return self::hit('normal', 'Normal range', 'ok', 'ADA fasting', 'ADA fasting scale; fasting unknown');
         }
@@ -185,7 +188,7 @@ final class HealthRanges
     public static function sourceNote(): string
     {
         return 'Blood pressure: AHA/ACC (normal <120/<80, elevated 120-129/<80, stage 1 130-139 or 80-89, stage 2 140+ or 90+). '
-            . 'Glucose: ADA fasting (<100 normal, 100-125 prediabetes range, 126+ diabetes range); shown as a range, not a diagnosis, because fasting status is not stored. '
+            . 'Glucose: ADA (under 70 low; fasting <100 normal, 100-125 prediabetes range, 126+ diabetes range); shown as a range, not a diagnosis, because fasting status is not stored. '
             . 'Resting heart rate: AHA 60-100 bpm. Sleep: CDC/AASM 7-9 h. Steps: Tudor-Locke step index (<5,000 low, 5,000 to 7,499 low active). '
             . 'Body fat: ACE, men (25%+ obese range). Weight, BMR, exercise, distance, calories, speed and hydration have no standard range and show trend only. '
             . 'Step, sleep, and water goals are the values saved in Health settings.';

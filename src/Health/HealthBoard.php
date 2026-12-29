@@ -45,12 +45,16 @@ final class HealthBoard
             ? $summary
             : (new HealthSummary($this->db, $this->clock))->summary($userId, 30);
         $series = $this->seriesFromSummary($summary, $display['units']);
-        $cards = [];
+        $allCards = [];
         foreach (self::LATEST as $metric) {
             $card = $this->card($metric, $latest, $series, $display, $units, $today, false);
             if ($card === null) {
                 continue;
             }
+            $allCards[] = $card;
+        }
+        $cards = [];
+        foreach ($allCards as $card) {
             if (!$display['show_stale'] && !empty($card['stale'])) {
                 continue;
             }
@@ -62,17 +66,18 @@ final class HealthBoard
         $dayList = $this->days($userId, 12, null);
         $week = $this->week($userId, $today, $display, $units);
         $sleepChart = $this->sleepChart($sleepSummary, $today);
-        $bp = $this->bpPanel($latest, $display, $today);
+        $bp = $this->bpPanel($userId, $latest, $display, $today);
 
         return [
             'today' => $today,
             'days' => $days,
             'display' => $display,
             'units' => $units,
-            'verdict' => $this->verdict($cards, $readiness, $today),
+            'verdict' => $this->verdict($allCards, $readiness, $today),
             'rings' => $this->rings($latest, $readiness, $display, $today),
             'readings' => $this->readings($cards),
             'cards' => $cards,
+            'all_cards' => $allCards,
             'reminders' => $this->reminders($latest, $display, $today),
             'sleep' => $sleepChart,
             'bp' => $bp,
@@ -97,7 +102,7 @@ final class HealthBoard
     {
         $board = $this->board($userId, 30);
         $metrics = [];
-        foreach ($board['cards'] as $card) {
+        foreach ($board['all_cards'] as $card) {
             $metrics[] = [
                 'metric' => $card['metric'],
                 'label' => $card['label'],
@@ -106,6 +111,7 @@ final class HealthBoard
                 'display' => $card['display'],
                 'status' => $card['status'],
                 'status_label' => $card['status_label'],
+                'range_status' => $card['range_status'],
                 'range_source' => $card['range_source'],
                 'as_of' => $card['as_of'],
                 'stale' => $card['stale'],
@@ -129,12 +135,16 @@ final class HealthBoard
         $today = $this->clock->today();
         $display = $this->display($userId);
         $units = HealthUnits::pack($display['units']);
-        $listed = (new HealthDays($this->db, $this->clock))->listDays($userId, $limit, $before);
-        $days = [];
+        $healthDays = new HealthDays($this->db, $this->clock);
+        $listed = $healthDays->listDays($userId, $limit, $before);
+        $dayKeys = [];
         foreach ($listed['days'] as $row) {
-            $day = (string) $row['day'];
-            $payload = (new HealthDays($this->db, $this->clock))->oneDay($userId, $day, false);
-            $map = $this->index($payload['recorded']);
+            $dayKeys[] = (string) $row['day'];
+        }
+        $recordedByDay = $healthDays->recordedForDays($userId, $dayKeys);
+        $days = [];
+        foreach ($dayKeys as $day) {
+            $map = $this->index($recordedByDay[$day] ?? []);
             $days[] = $this->dayRow($day, $today, $map, $display, $units);
         }
 
@@ -164,6 +174,7 @@ final class HealthBoard
             }
         }
         $source = $asOf ? $asOfMap : $recorded;
+        $source = $this->pairBloodPressure($userId, $source);
         $cards = [];
         foreach (self::DAY_ORDER as $metric) {
             $card = $this->card($metric, $source, [], $display, $units, $day, true);
@@ -180,7 +191,6 @@ final class HealthBoard
                 continue;
             }
             if ($card['last_known'] && empty($card['stale'])) {
-                $card['status'] = 'last_known';
                 $card['status_label'] = 'Last known';
                 $card['tone'] = 'neutral';
             }
@@ -261,7 +271,49 @@ final class HealthBoard
     {
         $latest = (new HealthDays($this->db, $this->clock))->latest($userId);
 
-        return $this->index($latest['metrics']);
+        return $this->pairBloodPressure($userId, $this->index($latest['metrics']));
+    }
+
+    /**
+     * Keep systolic and diastolic from the same stored day.
+     *
+     * @param array<string, array<string, mixed>> $map
+     * @return array<string, array<string, mixed>>
+     */
+    private function pairBloodPressure(int $userId, array $map): array
+    {
+        $sys = $map['bp_sys'] ?? null;
+        $dia = $map['bp_dia'] ?? null;
+        if ($sys !== null && $dia !== null && (string) $sys['day'] === (string) $dia['day']) {
+            return $map;
+        }
+        if ($sys === null && $dia === null) {
+            return $map;
+        }
+        $asOf = (string) (($sys['day'] ?? '') > ($dia['day'] ?? '') ? $sys['day'] : ($dia['day'] ?? $sys['day']));
+        $row = $this->db->fetchOne(
+            "SELECT day FROM health_points
+             WHERE user_id = ? AND day <= ? AND value IS NOT NULL AND metric IN ('bp_sys', 'bp_dia')
+             GROUP BY day
+             HAVING COUNT(DISTINCT metric) = 2
+             ORDER BY day DESC
+             LIMIT 1",
+            [$userId, $asOf]
+        );
+        if ($row === null) {
+            unset($map['bp_sys'], $map['bp_dia']);
+
+            return $map;
+        }
+        $paired = $this->index((new HealthDays($this->db, $this->clock))->recordedForDays($userId, [(string) $row['day']])[(string) $row['day']] ?? []);
+        if (isset($paired['bp_sys'], $paired['bp_dia'])) {
+            $map['bp_sys'] = $paired['bp_sys'];
+            $map['bp_dia'] = $paired['bp_dia'];
+        } else {
+            unset($map['bp_sys'], $map['bp_dia']);
+        }
+
+        return $map;
     }
 
     /**
@@ -313,7 +365,9 @@ final class HealthBoard
                 'paired' => (float) $dia['value'],
                 'unit' => 'mmHg',
                 'display' => ((int) round((float) $sys['value'])) . '/' . ((int) round((float) $dia['value'])),
-                'status' => $stale ? 'stale' : $range['status'],
+                'status' => $range['status'],
+                'range_status' => $range['status'],
+                'range_label' => $range['label'],
                 'status_label' => $stale ? 'Stale' : $range['label'],
                 'tone' => $tone,
                 'range_source' => $range['source'],
@@ -367,7 +421,8 @@ final class HealthBoard
             $bar = [
                 'kind' => 'range', 'min' => 60, 'max' => 180, 'value' => $raw,
                 'segments' => [
-                    ['from' => 60, 'to' => 100, 'tone' => 'ok'],
+                    ['from' => 60, 'to' => 70, 'tone' => 'bad'],
+                    ['from' => 70, 'to' => 100, 'tone' => 'ok'],
                     ['from' => 100, 'to' => 126, 'tone' => 'warn'],
                     ['from' => 126, 'to' => 180, 'tone' => 'bad'],
                 ],
@@ -430,7 +485,9 @@ final class HealthBoard
             'value' => $converted['value'],
             'unit' => $converted['unit'],
             'display' => $converted['display'],
-            'status' => $stale ? 'stale' : $range['status'],
+            'status' => $range['status'],
+            'range_status' => $range['status'],
+            'range_label' => $range['label'],
             'status_label' => $statusLabel,
             'tone' => $tone,
             'range_source' => $range['source'],
@@ -546,25 +603,36 @@ final class HealthBoard
         $bits = [];
         $chips = [];
         $easy = false;
-        if (isset($by['bp']) && in_array($by['bp']['status'], ['stage1', 'stage2', 'crisis'], true)) {
+        if (isset($by['bp']) && in_array($by['bp']['range_status'] ?? $by['bp']['status'], ['stage1', 'stage2', 'crisis'], true)) {
             $easy = true;
-            $bits[] = 'Blood pressure is ' . $by['bp']['display'] . ' (' . $by['bp']['status_label'] . ')';
-            $chips[] = ['text' => 'BP ' . $by['bp']['status_label'], 'tone' => $by['bp']['tone']];
+            $label = (string) ($by['bp']['range_label'] ?? $by['bp']['status_label']);
+            if (!empty($by['bp']['stale'])) {
+                $bits[] = 'Blood pressure was ' . $by['bp']['display'] . ' (' . $label . ') on ' . $this->shortDay((string) $by['bp']['as_of']);
+                $chips[] = ['text' => 'BP ' . $label . ' · stale', 'tone' => 'stale'];
+            } else {
+                $bits[] = 'Blood pressure is ' . $by['bp']['display'] . ' (' . $label . ')';
+                $chips[] = ['text' => 'BP ' . $label, 'tone' => $by['bp']['tone']];
+            }
         }
-        if (isset($by['sleep']) && $by['sleep']['status'] === 'short') {
+        if (isset($by['sleep']) && ($by['sleep']['range_status'] ?? $by['sleep']['status']) === 'short') {
             $easy = true;
-            $bits[] = 'sleep was ' . $by['sleep']['display'] . ' (under 7 h)';
-            $chips[] = ['text' => 'Sleep below 7 h', 'tone' => 'warn'];
+            $age = !empty($by['sleep']['stale']) ? ' on ' . $this->shortDay((string) $by['sleep']['as_of']) : '';
+            $bits[] = 'sleep was ' . $by['sleep']['display'] . ' (under 7 h)' . $age;
+            $chips[] = ['text' => 'Sleep below 7 h' . (!empty($by['sleep']['stale']) ? ' · stale' : ''), 'tone' => !empty($by['sleep']['stale']) ? 'stale' : 'warn'];
         }
-        if (isset($by['steps']) && $by['steps']['status'] === 'low') {
-            $bits[] = 'steps are ' . $by['steps']['display'] . ' so far (low)';
-            $chips[] = ['text' => 'Steps low', 'tone' => 'warn'];
+        if (isset($by['steps']) && ($by['steps']['range_status'] ?? $by['steps']['status']) === 'low') {
+            $age = !empty($by['steps']['stale']) ? ' on ' . $this->shortDay((string) $by['steps']['as_of']) : ' so far';
+            $bits[] = 'steps are ' . $by['steps']['display'] . $age . ' (low)';
+            $chips[] = ['text' => 'Steps low' . (!empty($by['steps']['stale']) ? ' · stale' : ''), 'tone' => !empty($by['steps']['stale']) ? 'stale' : 'warn'];
         }
-        if (isset($by['glucose']) && $by['glucose']['status'] === 'prediabetes') {
-            $chips[] = ['text' => 'Glucose: prediabetes range', 'tone' => 'warn'];
+        if (isset($by['glucose']) && ($by['glucose']['range_status'] ?? $by['glucose']['status']) === 'low') {
+            $chips[] = ['text' => 'Glucose: low' . (!empty($by['glucose']['stale']) ? ' · stale' : ''), 'tone' => !empty($by['glucose']['stale']) ? 'stale' : 'bad'];
         }
-        if (isset($by['resting_hr']) && $by['resting_hr']['status'] === 'in_range') {
-            $chips[] = ['text' => 'Resting HR in range', 'tone' => 'ok'];
+        if (isset($by['glucose']) && ($by['glucose']['range_status'] ?? $by['glucose']['status']) === 'prediabetes') {
+            $chips[] = ['text' => 'Glucose: prediabetes range' . (!empty($by['glucose']['stale']) ? ' · stale' : ''), 'tone' => !empty($by['glucose']['stale']) ? 'stale' : 'warn'];
+        }
+        if (isset($by['resting_hr']) && ($by['resting_hr']['range_status'] ?? $by['resting_hr']['status']) === 'in_range') {
+            $chips[] = ['text' => 'Resting HR in range' . (!empty($by['resting_hr']['stale']) ? ' · stale' : ''), 'tone' => !empty($by['resting_hr']['stale']) ? 'stale' : 'ok'];
         }
         if (isset($by['hydration']) && !empty($by['hydration']['stale'])) {
             $chips[] = ['text' => 'Hydration stale since ' . $this->shortDay((string) $by['hydration']['as_of']), 'tone' => 'stale'];
@@ -603,11 +671,16 @@ final class HealthBoard
     private function rings(array $latest, array $readiness, array $display, string $today): array
     {
         $score = $readiness['row']['readiness_score'] ?? null;
+        $readyDay = isset($readiness['row']['day']) ? (string) $readiness['row']['day'] : (string) ($readiness['day'] ?? '');
         $confidence = isset($readiness['row']['readiness_confidence'])
             ? (int) round(((float) $readiness['row']['readiness_confidence']) * 100)
             : null;
-        $sleep = isset($latest['sleep']) ? (float) $latest['sleep']['value'] : null;
-        $steps = isset($latest['steps']) ? (float) $latest['steps']['value'] : null;
+        $readyDelta = $confidence === null ? 'No score stored' : 'Confidence ' . $confidence . '%';
+        if ($score !== null && $readyDay !== '' && $readyDay !== $today) {
+            $readyDelta .= ' · ' . $this->shortDay($readyDay);
+        }
+        $sleep = isset($latest['sleep']) && (string) $latest['sleep']['day'] === $today ? (float) $latest['sleep']['value'] : null;
+        $steps = isset($latest['steps']) && (string) $latest['steps']['day'] === $today ? (float) $latest['steps']['value'] : null;
         $sleepGoal = (float) $display['goal_sleep_hours'] * 60;
         $stepGoal = (int) $display['goal_steps'];
         $sleepShort = $sleep !== null && $sleep < $sleepGoal ? (int) round($sleepGoal - $sleep) : 0;
@@ -620,7 +693,7 @@ final class HealthBoard
                 'sub' => 'of 100',
                 'pct' => $score === null ? 0 : ((int) $score) / 100,
                 'label' => 'Readiness',
-                'delta' => $confidence === null ? 'No score stored' : 'Confidence ' . $confidence . '%',
+                'delta' => $readyDelta,
                 'delta_tone' => 'neutral',
             ],
             [
@@ -629,7 +702,7 @@ final class HealthBoard
                 'sub' => $sleep === null ? '' : HealthUnits::sleepLabel($sleep),
                 'pct' => $sleep === null || $sleepGoal <= 0 ? 0 : min(1, $sleep / $sleepGoal),
                 'label' => 'Sleep vs ' . rtrim(rtrim(number_format((float) $display['goal_sleep_hours'], 1), '0'), '.') . ' h',
-                'delta' => $sleep === null ? 'No sleep stored' : ($sleepShort > 0 ? $sleepShort . ' min short' : 'Goal met'),
+                'delta' => $sleep === null ? 'No sleep today' : ($sleepShort > 0 ? $sleepShort . ' min short' : 'Goal met'),
                 'delta_tone' => $sleepShort > 0 ? 'warn' : 'ok',
             ],
             [
@@ -638,7 +711,7 @@ final class HealthBoard
                 'sub' => $steps === null ? '' : number_format((int) round($steps)),
                 'pct' => $steps === null || $stepGoal <= 0 ? 0 : min(1, $steps / $stepGoal),
                 'label' => 'Steps vs ' . number_format($stepGoal),
-                'delta' => $steps === null ? 'No steps stored' : ($stepsLeft > 0 ? number_format($stepsLeft) . ' to go' : 'Goal met'),
+                'delta' => $steps === null ? 'No steps today' : ($stepsLeft > 0 ? number_format($stepsLeft) . ' to go' : 'Goal met'),
                 'delta_tone' => $stepsLeft > 0 ? 'warn' : 'ok',
             ],
         ];
@@ -671,11 +744,15 @@ final class HealthBoard
         $steps = isset($latest['steps']) && (string) $latest['steps']['day'] === $today ? (float) $latest['steps']['value'] : 0.0;
         $sleep = isset($latest['sleep']) ? (float) $latest['sleep']['value'] : 0.0;
         $sleepDay = isset($latest['sleep']) ? (string) $latest['sleep']['day'] : '';
+        $yesterday = (new \DateTimeImmutable($today))->modify('-1 day')->format('Y-m-d');
+        $sleepLastNight = $sleepDay === $today || $sleepDay === $yesterday;
         $water = isset($latest['hydration']) && (string) $latest['hydration']['day'] === $today ? (float) $latest['hydration']['value'] : 0.0;
+        $waterStale = isset($latest['hydration']) && $water <= 0 && HealthRanges::isStale((string) $latest['hydration']['day'], $today);
         $bpToday = isset($latest['bp_sys']) && (string) $latest['bp_sys']['day'] === $today;
         $stepGoal = (int) $display['goal_steps'];
         $sleepGoal = (float) $display['goal_sleep_hours'];
         $waterGoal = (int) $display['goal_water_ml'];
+        $waterPct = $waterGoal > 0 ? ((int) round(($water / $waterGoal) * 100)) . '%' : '';
 
         return [
             [
@@ -689,7 +766,11 @@ final class HealthBoard
             [
                 'key' => 'sleep',
                 'title' => 'Sleep ' . rtrim(rtrim(number_format($sleepGoal, 1), '0'), '.') . ' h',
-                'detail' => $sleepDay !== '' ? HealthUnits::sleepLabel($sleep) . ' last night' : 'No sleep stored',
+                'detail' => $sleepDay === ''
+                    ? 'No sleep stored'
+                    : ($sleepLastNight
+                        ? HealthUnits::sleepLabel($sleep) . ' last night'
+                        : HealthUnits::sleepLabel($sleep) . ' on ' . $this->shortDay($sleepDay)),
                 'done' => $sleep >= $sleepGoal * 60,
                 'tone' => $sleep >= $sleepGoal * 60 ? 'ok' : 'warn',
                 'pill' => $sleep >= $sleepGoal * 60 ? 'Done' : 'Short',
@@ -703,8 +784,8 @@ final class HealthBoard
                         ? 'Last logged ' . number_format(HealthUnits::hydrationLiters((float) $latest['hydration']['value']), 2) . ' L on ' . $this->shortDay((string) $latest['hydration']['day'])
                         : 'No water logged'),
                 'done' => $water >= $waterGoal,
-                'tone' => $water >= $waterGoal ? 'ok' : 'stale',
-                'pill' => $water >= $waterGoal ? 'Done' : 'Stale',
+                'tone' => $water >= $waterGoal ? 'ok' : ($waterStale ? 'stale' : 'warn'),
+                'pill' => $water >= $waterGoal ? 'Done' : ($waterStale ? 'Stale' : ($water > 0 ? $waterPct : 'Short')),
             ],
             [
                 'key' => 'bp',
@@ -763,7 +844,7 @@ final class HealthBoard
      * @param array<string, mixed> $display
      * @return array<string, mixed>|null
      */
-    private function bpPanel(array $latest, array $display, string $today): ?array
+    private function bpPanel(int $userId, array $latest, array $display, string $today): ?array
     {
         if (!isset($latest['bp_sys'], $latest['bp_dia'])) {
             return null;
@@ -771,6 +852,18 @@ final class HealthBoard
         $sys = (float) $latest['bp_sys']['value'];
         $dia = (float) $latest['bp_dia']['value'];
         $range = HealthRanges::forMetric('bp', $sys, $dia, (string) $display['ranges_source']);
+        $count = (int) $this->db->fetchScalar(
+            "SELECT COUNT(*) FROM (
+                SELECT day FROM health_points
+                WHERE user_id = ? AND value IS NOT NULL AND metric IN ('bp_sys', 'bp_dia')
+                GROUP BY day
+                HAVING COUNT(DISTINCT metric) = 2
+             ) paired",
+            [$userId]
+        );
+        $note = $count <= 1
+            ? 'One reading stored, so there is no trend yet'
+            : $count . ' readings stored';
 
         return [
             'systolic' => $sys,
@@ -781,7 +874,8 @@ final class HealthBoard
             'tone' => $range['tone'],
             'as_of' => (string) $latest['bp_sys']['day'],
             'as_of_label' => $this->asOfLabel((string) $latest['bp_sys']['day'], $today),
-            'note' => 'One reading stored, so there is no trend yet',
+            'note' => $note,
+            'count' => $count,
             'sys_bar' => ['min' => 80, 'max' => 180, 'value' => $sys],
             'dia_bar' => ['min' => 50, 'max' => 120, 'value' => $dia],
         ];
@@ -798,26 +892,30 @@ final class HealthBoard
         $days = [];
         $cursor = new \DateTimeImmutable($from);
         $end = new \DateTimeImmutable($today);
-        $healthDays = new HealthDays($this->db, $this->clock);
+        $dayKeys = [];
         while ($cursor <= $end) {
-            $day = $cursor->format('Y-m-d');
-            $payload = $healthDays->oneDay($userId, $day, false);
-            $map = $this->index($payload['recorded']);
+            $dayKeys[] = $cursor->format('Y-m-d');
+            $cursor = $cursor->modify('+1 day');
+        }
+        $healthDays = new HealthDays($this->db, $this->clock);
+        $recordedByDay = $healthDays->recordedForDays($userId, $dayKeys);
+        $activity = $healthDays->activityOnDays($userId, $dayKeys);
+        foreach ($dayKeys as $day) {
+            $map = $this->index($recordedByDay[$day] ?? []);
             $steps = isset($map['steps']) ? (float) $map['steps']['value'] : null;
             $sleep = isset($map['sleep']) ? (float) $map['sleep']['value'] : null;
             $water = isset($map['hydration']) ? (float) $map['hydration']['value'] : null;
-            $workout = ($payload['workouts'] !== [] || $payload['exercise'] !== [] || isset($map['exercise_min']));
+            $workout = isset($activity[$day]) || isset($map['exercise_min']);
             $bp = isset($map['bp_sys']);
             $days[] = [
                 'day' => $day,
-                'label' => $cursor->format('D'),
+                'label' => (new \DateTimeImmutable($day))->format('D'),
                 'steps' => $steps === null ? 'none' : ($steps >= (int) $display['goal_steps'] ? 'met' : 'miss'),
                 'sleep' => $sleep === null ? 'none' : ($sleep >= ((float) $display['goal_sleep_hours'] * 60) ? 'met' : 'miss'),
                 'water' => $water !== null && $water > 0 ? 'logged' : 'none',
                 'workout' => $workout ? 'logged' : 'none',
                 'bp' => $bp ? 'logged' : 'none',
             ];
-            $cursor = $cursor->modify('+1 day');
         }
 
         return [

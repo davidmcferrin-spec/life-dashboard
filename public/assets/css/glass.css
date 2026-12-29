@@ -115,16 +115,17 @@ body.glass-shell .g-ask-panel {
 }
 body.glass-shell .g-ask-form { display: flex; flex-direction: column; gap: 8px; }
 body.glass-shell .g-ask-form input, body.glass-shell .g-drawer input, body.glass-shell .g-drawer select,
-body.glass-shell .health-log-form input {
+body.glass-shell .health-log-form input, body.glass-shell .health-log-form select {
   height: 36px; padding: 0 10px; border-radius: 8px; color: var(--text);
   background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .10);
 }
 body.glass-shell .g-banner-slot {
   position: sticky; top: 0; z-index: 50; padding: 8px 22px;
+  background: #0b1220;
 }
 body.glass-shell .g-alert {
   display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; border-radius: 12px;
-  background: linear-gradient(90deg, rgba(255, 107, 125, .22), rgba(255, 107, 125, .10));
+  background: #3a1820;
   border: 1px solid rgba(255, 107, 125, .45); color: #ffe3e7; font-size: 13px;
 }
 body.glass-shell .g-alert .msg { flex: 1; }

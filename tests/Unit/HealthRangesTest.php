@@ -28,6 +28,9 @@ final class HealthRangesTest extends TestCase
         self::assertSame('Prediabetes range', $pre['label']);
         self::assertStringContainsString('fasting unknown', $pre['note']);
         self::assertSame('normal', HealthRanges::glucose(99)['status']);
+        self::assertSame('low', HealthRanges::glucose(69)['status']);
+        self::assertSame('Low range', HealthRanges::glucose(69)['label']);
+        self::assertNotSame('Normal range', HealthRanges::glucose(69)['label']);
         self::assertSame('diabetes', HealthRanges::glucose(126)['status']);
         self::assertSame('Diabetes range', HealthRanges::glucose(140)['label']);
     }

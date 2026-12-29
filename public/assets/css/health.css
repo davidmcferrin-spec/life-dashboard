@@ -43,8 +43,13 @@ body.glass-shell .chk { width: 18px; height: 18px; border-radius: 6px; border: 1
 body.glass-shell .chk.done { background: var(--ok); border-color: var(--ok); color: #06101f; }
 body.glass-shell .health-log { margin-top: 4px; }
 body.glass-shell .health-log summary { cursor: pointer; list-style: none; }
+body.glass-shell .health-log-stack { display: flex; flex-direction: column; gap: 12px; }
 body.glass-shell .health-log-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-body.glass-shell .health-log-form { display: flex; flex-direction: column; gap: 8px; }
+body.glass-shell .health-log-form { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+body.glass-shell .health-log-form select,
+body.glass-shell .health-log-form input { height: 36px; padding: 0 10px; border-radius: 8px; color: var(--text); background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .10); }
+body.glass-shell .health-log-actions { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+body.glass-shell .health-log .g-row { grid-template-columns: 1fr auto; padding: 8px 0; }
 body.glass-shell .g-modal .health-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 body.glass-shell .modal-split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 body.glass-shell .m-day { display: none; }

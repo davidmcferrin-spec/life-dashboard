@@ -79,6 +79,17 @@ test('health page template has the glass frames and lucide close', () => {
     assert.match(page, /Last known as of this day/);
     assert.match(page, /glass-shell-open/);
     assert.match(page, /health-settings/);
+    assert.match(page, /Logs and connections/);
+    assert.match(page, /id="health-setup"/);
+    assert.match(page, /id="health-mindfulness"/);
+    assert.match(page, /id="health-strava"/);
+    assert.match(page, /id="health-workouts"/);
+    assert.match(page, /id="health-sync"/);
+    assert.match(page, /id="health-workout-form"/);
+    assert.match(page, /id="health-meal-form"/);
+    assert.match(page, /id="health-meals"/);
+    assert.match(page, /id="health-med-form"/);
+    assert.match(page, /id="health-appt-form"/);
     assert.doesNotMatch(page, /\$assetVer \+ 1/);
     const icon = fs.readFileSync(path.join(root, 'public/assets/vendor/lucide/heart-pulse.svg'), 'utf8');
     assert.match(icon, /lucide/);

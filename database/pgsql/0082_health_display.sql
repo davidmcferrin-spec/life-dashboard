@@ -2,7 +2,7 @@
 -- Goals default to the Health v2 reference values until a person saves their own.
 
 CREATE TABLE IF NOT EXISTS health_display (
-    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     units VARCHAR(16) NOT NULL DEFAULT 'imperial',
     ranges_source VARCHAR(16) NOT NULL DEFAULT 'cited',
     goal_steps INTEGER NOT NULL DEFAULT 10000,
