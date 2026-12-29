@@ -1,7 +1,10 @@
 package com.lifedash.healthbridge
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
+import android.util.Base64
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -21,13 +24,14 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Timers, water, drinks, and the bowel log on this phone. A tap shows at once, waits in the outbox, and is sent
+ * Timers, water, drinks, the bowel log, and the lists on this phone. A tap shows at once, waits in the outbox, and is sent
  * by whichever comes first: the open app or a background worker.
  */
 object Dash {
@@ -45,14 +49,17 @@ object Dash {
             val state = PhoneState(app)
             val problem = try {
                 val api = DashboardApi(store)
-                val held = send(api, state)
+                val held = send(app, api, state)
                 read(api, state)
                 if (notes) {
                     readBowel(api, state)
+                    readLists(api, state)
                     readNotes(api, state)
                 }
+                answered(app, state)
                 held
             } catch (error: IOException) {
+                if (Silence.counts((error as? ApiException)?.code)) silent(app, state) else answered(app, state)
                 if (error is ApiException) error.message.orEmpty() else "The dashboard did not answer. Taps are saved and sent later."
             } catch (_: JSONException) {
                 "The dashboard answer was not understood. It may need an update."
@@ -66,27 +73,42 @@ object Dash {
     }
 
     /** Returns what to say about taps that the dashboard cannot take yet. */
-    private fun send(api: DashboardApi, state: PhoneState): String {
+    private fun send(context: Context, api: DashboardApi, state: PhoneState): String {
         val held = mutableSetOf<String>()
         var problem = ""
         synchronized(lock) { state.outbox = state.outbox.fresh(System.currentTimeMillis()) }
         while (true) {
-            val row = state.outbox.items().firstOrNull { it.getString("uid") !in held } ?: return problem
+            val row = state.outbox.items().firstOrNull { it.getString("uid") !in held && it.getString("kind") !in held } ?: return problem
+            val kind = row.getString("kind")
+            val sent = if (kind == Outbox.PLACE) state.outbox.places() else listOf(row)
             try {
-                deliver(api, state, row)
+                if (kind == Outbox.PLACE) {
+                    api.post("/phone/location", JSONObject().put("points", JSONArray(sent.map { it.getJSONObject("point") })))
+                } else {
+                    deliver(context, api, state, row)
+                }
             } catch (error: ApiException) {
-                if (Outbox.waits(row.getString("kind"), error.code)) {
-                    held += row.getString("uid")
-                    problem = if (error.code == 404) "Update the dashboard to log AG1, coffee, and bowel entries. Yours are kept on this phone." else error.message.orEmpty()
+                if (Outbox.waits(kind, error.code)) {
+                    // The lists and places each have one path, so the rest of them would hear the same.
+                    held += if (kind == Outbox.TAP || kind == Outbox.PLACE) kind else row.getString("uid")
+                    problem = if (error.code == 404) "Update the dashboard to match this app. What it cannot take yet is kept on this phone." else error.message.orEmpty()
                     continue
                 }
                 if (!Outbox.final(error.code)) throw error
+                if (kind == Outbox.TAP) Notes.refused(context, words(row), error.message.orEmpty())
             }
-            synchronized(lock) { state.outbox = state.outbox.without(row.getString("uid")) }
+            synchronized(lock) { state.outbox = state.outbox.without(sent.map { it.getString("uid") }.toSet()) }
+            // The photo leaves with its row, so a phone that stops in between only sends it twice.
+            row.optString("file").takeIf { it.isNotEmpty() }?.let { File(photos(context), it).delete() }
         }
     }
 
-    private fun deliver(api: DashboardApi, state: PhoneState, row: JSONObject) {
+    /** What a refused tap was about, for its notification. */
+    private fun words(row: JSONObject): String = row.optString("title").ifBlank { row.getJSONObject("body").optString("text") }.take(80)
+
+    fun photos(context: Context): File = File(context.filesDir, "shared").apply { mkdirs() }
+
+    private fun deliver(context: Context, api: DashboardApi, state: PhoneState, row: JSONObject) {
         when (row.getString("kind")) {
             Outbox.WATER -> {
                 val answer = api.post(
@@ -137,6 +159,17 @@ object Dash {
                     synchronized(lock) { state.saveWater(answer) }
                 }
             }
+            Outbox.TAP -> {
+                val body = JSONObject(row.getJSONObject("body").toString()).put("client_id", row.getString("uid"))
+                val photo = row.optString("file").takeIf { it.isNotEmpty() }?.let { File(photos(context), it) }
+                if (photo != null && photo.exists()) {
+                    body.put("filename", "shared.jpg").put("alt", "Shared photo").put("content_base64", Base64.encodeToString(photo.readBytes(), Base64.NO_WRAP))
+                } else if (photo != null && body.optString("text").isEmpty()) {
+                    return
+                }
+                api.post("/phone/tap", body)
+                synchronized(lock) { state.lists = Lists.taken(state.lists, row) }
+            }
             Outbox.READ -> try {
                 api.post("/notifications/${row.getLong("id")}/read", JSONObject())
             } catch (error: ApiException) {
@@ -172,6 +205,35 @@ object Dash {
         } catch (error: ApiException) {
             if (error.code !in 300..499) throw error
         }
+    }
+
+    /** An older dashboard has no such path, and Cloudflare Access may still hold it. The rest of the app works without. */
+    private fun readLists(api: DashboardApi, state: PhoneState) {
+        try {
+            val answer = Lists.fromAnswer(api.get("/phone"))
+            synchronized(lock) { state.lists = answer }
+            state.listsRefused = ""
+        } catch (error: ApiException) {
+            if (error.code !in 300..499) throw error
+            state.listsRefused = if (error.code == 404) "" else error.message.orEmpty()
+        }
+    }
+
+    private fun answered(context: Context, state: PhoneState) {
+        if (state.silence == Silence.NONE) return
+        state.silence = Silence.NONE
+        Notes.answered(context)
+    }
+
+    /** Only a phone that is online can say anything about the dashboard. */
+    private fun silent(context: Context, state: PhoneState) {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val online = manager.getNetworkCapabilities(manager.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        if (!online) return
+        val now = state.silence.missed(System.currentTimeMillis())
+        val due = now.due() && Alarms.allowed(context)
+        state.silence = if (due) now.copy(told = true) else now
+        if (due) Notes.silent(context, now.first)
     }
 
     /** An older token cannot read these. Timers and water still work, and the app says what to do. */
@@ -237,6 +299,41 @@ object Dash {
         }
     }
 
+    /** A todo or something to buy. */
+    fun addLine(context: Context, which: String, text: String) = push(context, PhoneState(context), Lists.add(which, text)) {}
+
+    fun check(context: Context, which: String, line: Line) {
+        val state = PhoneState(context)
+        val row = Lists.check(which, line, true)
+        push(context, state, row) { state.lastCheck = row }
+    }
+
+    /** Put the last checked line back. */
+    fun uncheck(context: Context) {
+        val state = PhoneState(context)
+        val last = state.lastCheck ?: return
+        val line = Line(last.getJSONObject("body").getLong("id"), last.getString("title"), last.getString("extra"))
+        push(context, state, Lists.check(last.getString("which"), line, false)) { state.lastCheck = null }
+    }
+
+    /** Words, a photo in the photos folder, or both, for the vault page of shared things. */
+    fun share(context: Context, text: String, photo: String?) = push(
+        context, PhoneState(context), Lists.add(Lists.NOTE, text).put("file", photo.orEmpty()),
+    ) {}
+
+    fun addPlace(context: Context, point: JSONObject) {
+        val state = PhoneState(context)
+        push(context, state, JSONObject().put("kind", Outbox.PLACE).put("point", point)) {}
+    }
+
+    /** Reports that were not sent yet, when the person turns this off. */
+    fun forgetPlaces(context: Context) {
+        val state = PhoneState(context)
+        synchronized(lock) {
+            state.outbox = state.outbox.without(state.outbox.items().filter { it.getString("kind") == Outbox.PLACE }.map { it.getString("uid") }.toSet())
+        }
+    }
+
     /** start, pause, stop, or snooze. */
     fun act(context: Context, key: String, action: String) {
         val state = PhoneState(context)
@@ -272,7 +369,8 @@ object Dash {
 
     private fun push(context: Context, state: PhoneState, row: JSONObject, show: () -> Unit) {
         synchronized(lock) {
-            state.outbox = state.outbox.plus(row.put("uid", UUID.randomUUID().toString()).put("at", System.currentTimeMillis()))
+            val kept = if (row.getString("kind") == Outbox.PLACE) state.outbox.roomForPlace() else state.outbox
+            state.outbox = kept.plus(row.put("uid", UUID.randomUUID().toString()).put("at", System.currentTimeMillis()))
             show()
         }
         Alarms.sync(context)

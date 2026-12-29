@@ -26,6 +26,7 @@ VARIANTS = [
 BROWSER = "needs this browser: a sign-in, a camera or microphone, a player, or a live connection"
 SECRET = "hands out or stores a secret, or changes who has access"
 HOOK = "called by another system and not by a person"
+PHONE = "the phone app reports its own position; a person or an assistant has none to give"
 COVERED = "the same information or action is behind another tool"
 SETUP = "first-run setup"
 # The rule is not met for these. They need a new token scope first.
@@ -70,6 +71,9 @@ EXEMPT = {
     r"(GET|POST) /api/v1/tokens.*|POST /api/v1/oauth/clients/\{id\}/update": SECRET,
     r"(GET|POST) /api/v1/life/hooks.*": SECRET,
     r"POST /api/v1/system/deploy/mcp-updates": SECRET,
+    r"POST /api/v1/alerts/push": SECRET,
+    r"(GET|POST) /api/v1/phone(/tap)?": COVERED,
+    r"POST /api/v1/phone/location": PHONE,
     r"(GET|POST) /api/share/.*|POST /api/\w+/\{id\}/shares/link.*": SECRET,
     r"(GET|POST) /api/admin/cloud-storage|(GET|POST) /api/storage/(connect|disconnect|dismiss|dropbox-app|migrate|oauth).*": SECRET,
     r"POST /api/v1/life/hook/\{token\}|POST /api/v1/health/ingest|(GET|POST) /api/v1/strava/webhook": HOOK,

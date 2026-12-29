@@ -483,16 +483,17 @@ final class SpotifyLibrary
 
     /**
      * Record a playlist-page rating. source is user.
+     * With no playlist, as for a song from the player, only the rating and the list are kept.
      * Thumbs down is "not for my playlists": it joins the local do-not-use list.
      * Removal is staged, then the caller pushes, only when this account can edit the playlist.
      *
      * @param array{name?: mixed, artists?: mixed} $label
      * @return array<string, mixed>
      */
-    public function rateTrack(int $userId, int $playlistId, mixed $uri, string $rating, string $by, array $label = []): array
+    public function rateTrack(int $userId, ?int $playlistId, mixed $uri, string $rating, string $by, array $label = []): array
     {
-        $playlistId = $this->currentPlaylistId($userId, $playlistId);
-        $row = $this->playlistRow($userId, $playlistId);
+        $playlistId = $playlistId === null ? null : $this->currentPlaylistId($userId, $playlistId);
+        $row = $playlistId === null ? null : $this->playlistRow($userId, $playlistId);
         if ($rating !== 'up' && $rating !== 'down') {
             throw ValidationException::withFields(['rating' => 'rating must be up or down.']);
         }
@@ -539,7 +540,10 @@ final class SpotifyLibrary
                     ]
                 );
                 // Followed and subscribed playlists are left alone. The dislike still sticks.
-                if (self::canEdit($row) && $this->previewHas($userId, $playlistId, $trackUri)) {
+                if ($row === null) {
+                    // It was not playing from a playlist kept here, so there is nothing to take it out of.
+                    $skipped = null;
+                } elseif (self::canEdit($row) && $this->previewHas($userId, $playlistId, $trackUri)) {
                     $this->stage($db, $userId, $playlistId, 'remove', ['uris' => [$trackUri]], $by);
                     $db->execute(
                         'UPDATE spotify_playlists SET local_dirty = 1, updated_at = (now() AT TIME ZONE \'UTC\') WHERE id = ? AND user_id = ?',
@@ -584,6 +588,34 @@ final class SpotifyLibrary
             return $requested;
         }
         return $setting;
+    }
+
+    /**
+     * The player's song with its newest thumb, and the playlist here that it plays from.
+     *
+     * @param array<string, mixed>|null $now
+     * @return array<string, mixed>|null
+     */
+    public function withRating(int $userId, ?array $now): ?array
+    {
+        if ($now === null) {
+            return null;
+        }
+        $uri = (string) ($now['uri'] ?? '');
+        $rating = $uri === '' ? null : $this->db->fetchScalar(
+            'SELECT rating FROM spotify_track_ratings WHERE user_id = ? AND track_uri = ? ORDER BY id DESC LIMIT 1',
+            [$userId, $uri]
+        );
+
+        return ['rating' => is_string($rating) ? $rating : null, 'playlist_id' => $this->playlistOf($userId, $now['playlist_spotify_id'] ?? null)] + $now;
+    }
+
+    private function playlistOf(int $userId, mixed $spotifyId): ?int
+    {
+        $id = !is_string($spotifyId) || $spotifyId === '' ? null
+            : $this->db->fetchScalar('SELECT id FROM spotify_playlists WHERE user_id = ? AND spotify_id = ? ORDER BY id LIMIT 1', [$userId, $spotifyId]);
+
+        return is_numeric($id) ? (int) $id : null;
     }
 
     /**

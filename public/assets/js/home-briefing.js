@@ -75,6 +75,8 @@
             node.remove();
             sent.delete(key);
         });
+        // spotify-player.js runs the Now playing panel, and can know a newer song than the server did.
+        document.dispatchEvent(new CustomEvent('ld-now-tile'));
         root.setAttribute('data-needs', next.getAttribute('data-needs') || '0');
     }
 
@@ -106,6 +108,10 @@
         timer = setTimeout(read, at - Date.now());
     }
 
+    document.addEventListener('ld-spotify-now', function (event) {
+        const now = event.detail && event.detail.now;
+        if (now && now.name && !document.getElementById('home-playing')) soon(EVENT_MS);
+    });
     document.addEventListener('lifedash:todos-changed', function () { soon(0); });
     window.addEventListener('lifedash:event', function () {
         // A sync writes many rows. One read a few seconds later covers them.
@@ -196,9 +202,7 @@
         const pressed = button.getAttribute('aria-pressed') === 'true';
         const row = button.closest('.g-row');
 
-        if (button.id === 'home-playing-pause') {
-            save(button, '/spotify/playback/pause', {}, 0, function () { button.textContent = 'Paused'; });
-        } else if (button.hasAttribute('data-call-returned')) {
+        if (button.hasAttribute('data-call-returned')) {
             save(button, '/calls/' + encodeURIComponent(button.getAttribute('data-call-returned')) + '/status', { status: 'returned', return_needed: false }, 0);
         } else if (button.matches('.g-tick') && row.hasAttribute('data-habit')) {
             const id = row.getAttribute('data-habit');

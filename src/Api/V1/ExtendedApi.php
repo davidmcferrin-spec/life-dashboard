@@ -83,6 +83,10 @@ final class ExtendedApi
             $this->assertSystemAdmin($u);
             return $this->host()->live(($_GET['fresh'] ?? '') === '1');
         }, 200, false, 'system:read'));
+        $r->get('/api/v1/system/jobs', fn () => $this->run(function (int $u): array {
+            $this->assertSystemAdmin($u);
+            return ['jobs' => \Dashboard\Alerts\JobWatch::fromDatabase($this->svc->db)->states()];
+        }, 200, false, 'system:read'));
         $r->get('/api/v1/system/host/metrics', fn () => $this->run(function (int $u): array {
             $this->assertSystemAdmin($u);
             $host = $this->host();
@@ -1047,6 +1051,8 @@ final class ExtendedApi
         (new ShellApi($this->runner, $this->svc))->register($r);
         (new TimerApi($this->runner, $this->svc))->register($r);
         (new AlertApi($this->runner, $this->svc))->register($r);
+        (new AgendaApi($this->runner, $this->svc))->register($r);
+        (new LocationApi($this->runner, $this->svc))->register($r);
     }
 
     private function registerWakeHub(Router $r): void

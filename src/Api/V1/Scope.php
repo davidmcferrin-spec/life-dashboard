@@ -28,6 +28,7 @@ final class Scope
         'bookmarks', 'todos', 'projects', 'flights', 'packages', 'stocks', 'clipboards', 'audit', 'shopping', 'calls', 'pantry',
         'spotify', 'ollama', 'digest', 'home', 'mail', 'handoffs', 'assist',
         'trips', 'videos', 'findings', 'wakehub', 'timers', 'alerts', 'notifications',
+        'calendar', 'documents',
     ];
 
     public const MONEY_ENTITIES = [
@@ -85,8 +86,10 @@ final class Scope
      * health:read still is. health:write is not, including ingest.
      * An explicit health:write still includes health:read.
      * fitness:read follows health:read. fitness:write is explicit.
+     * location and automations are explicit for read and write: one says where the person is, and the other
+     * acts on the house by itself. phone is what the phone app sends.
      */
-    public const GUARDED = ['health', 'strava', 'fitness'];
+    public const GUARDED = ['health', 'strava', 'fitness', 'location', 'automations', 'phone'];
 
     /** Privileged scopes. Present only when an admin put them on the token. */
     public const EXPLICIT = ['system:read', 'system:deploy'];
@@ -134,6 +137,10 @@ final class Scope
         'timer',
         'alert',
         'notification',
+        'calendar',
+        'document',
+        'location',
+        'automation',
     ];
 
     /**
@@ -233,6 +240,10 @@ final class Scope
         if ($path === '/api/v1/repos' || str_starts_with($path, '/api/v1/repos/')) {
             return 'repos' . ($write ? ':write' : ':read');
         }
+        // /api/v1/alerts/phone belongs to alerts.
+        if ($path === '/api/v1/phone' || str_starts_with($path, '/api/v1/phone/')) {
+            return 'phone' . ($write ? ':write' : ':read');
+        }
         if ($path === '/api/v1/opencode' || str_starts_with($path, '/api/v1/opencode/')) {
             return 'agents' . ($write ? ':write' : ':read');
         }
@@ -240,7 +251,7 @@ final class Scope
             return self::toolSettingsScope((string) ($toolMatch[1] ?? ''), $write);
         }
         foreach (array_merge(self::HOMELAB, self::GUARDED, self::PRIVILEGED) as $area) {
-            if ($area === 'fs' || $area === 'repos') {
+            if ($area === 'fs' || $area === 'repos' || $area === 'phone') {
                 continue;
             }
             if (str_contains($path, '/' . $area)) {
@@ -320,6 +331,7 @@ final class Scope
             'videos' => 'videos',
             'agents', 'hermes' => 'agents',
             'repos' => 'repos',
+            'location' => 'location',
             default => in_array($tool, self::AREAS, true) ? $tool : '',
         };
         if ($area === '') {
@@ -488,6 +500,18 @@ final class Scope
         }
         if (self::allows($granted, 'notifications:read')) {
             $allow[] = 'notification';
+        }
+        if (self::allows($granted, 'calendar:read')) {
+            $allow[] = 'calendar';
+        }
+        if (self::allows($granted, 'documents:read')) {
+            $allow[] = 'document';
+        }
+        if (self::allows($granted, 'location:read')) {
+            $allow[] = 'location';
+        }
+        if (self::allows($granted, 'automations:read')) {
+            $allow[] = 'automation';
         }
         if (self::allows($granted, 'wakehub:read')) {
             $allow = array_merge($allow, ['wake_hub']);

@@ -1,14 +1,14 @@
 # Health bridge
 
-The Life Dashboard phone app. It sends Health Connect readings to the dashboard, logs water, AG1, coffee, and bowel movements, starts, shows, and rings timers, and shows alerts and other notifications from the dashboard.
+The Life Dashboard phone app. It sends Health Connect readings to the dashboard, logs water, AG1, coffee, and bowel movements, starts, shows, and rings timers, shows your todos and shopping list, saves what you share from other apps, and shows alerts and other notifications from the dashboard. It can also report where the phone is, when you turn that on.
 
 The dashboard address and the token are typed into the app. Neither is in this repo. The folder and the application id keep the old name, so an update installs over the old app.
 
 ## What is where
 
-- The main screen has water with AG1 and coffee, the bowel log, timers, the last health sync, and **Sync now**. **Open dashboard** opens the web app in the browser.
-- The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, Health Connect access, and timer notifications.
-- There are three widgets. **Water** shows today's total and has two quick add buttons, AG1, and Coffee. **Bowel log** has one button for each Bristol type, 1 (hard) to 7 (watery), and says when the last one was. **Timers** shows the next timer to finish with pause and stop, or three quick starts. Add them from the Home screen's widget list, under Life dashboard.
+- The main screen has water with AG1 and coffee, todos and shopping, the bowel log, timers, the last health sync, and **Sync now**. **Open dashboard** opens the web app in the browser.
+- The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, Health Connect access, notifications, and location.
+- There are four widgets. **Water** shows today's total and has two quick add buttons, AG1, and Coffee. **Bowel log** has one button for each Bristol type, 1 (hard) to 7 (watery), and says when the last one was. **Timers** shows the next timer to finish with pause and stop, or three quick starts. **Todos and shopping** shows either list to check off, with Undo for 5 minutes and a plus that opens the app. Add them from the Home screen's widget list, under Life dashboard.
 
 ## Sideload
 
@@ -33,7 +33,19 @@ A build is newer when its number is higher. GitHub Actions sets that number to t
 
 Alerts, the morning todo reminder, tunnel warnings, and messages from agents show on the phone. Pick the kinds with the settings button on the dashboard's Alerts page. The app looks every 10 minutes, also while the phone sleeps, and every 30 seconds while it is open. There is no push service in between. An urgent one pops up on the screen. The others use the phone's normal notification sound. The lock screen follows the phone's own setting for private notifications.
 
-Swiping one away, or **Dismiss**, marks it read on the dashboard. One read on the dashboard leaves the phone at the next look. A tap opens its page in the browser. The first look after an install shows only what comes later.
+Swiping one away, or **Dismiss**, marks it read on the dashboard. One read on the dashboard leaves the phone at the next look. An urgent one that already went out through your ntfy server shows without a sound. A tap opens its page in the browser. The first look after an install shows only what comes later.
+
+When the dashboard has not answered for 15 minutes and the phone is online, the phone says so once. **Dashboard not answering** in Android's notification settings for this app turns that off. A phone that sleeps checks less often, so it can take longer.
+
+## Todos, shopping, and sharing
+
+The two lists are the first 40 open todos and the first 40 things to buy. A line checked off leaves at once and is sent like every other tap. A new thing to buy goes on the first shopping list.
+
+**Save to dashboard** is in Android's share menu for text, links, and one photo. Text becomes a note on the vault page **Shared from phone**, a todo, or things to buy, one for each line. A photo goes to that vault page, made smaller to 1,600 pixels on its longest side. It waits in the app's private storage until the dashboard has it. If the dashboard refuses something for good, a notification says what it was.
+
+## Location
+
+Location is off until you pick how often under Settings → Location: about every 60, 30, or 15 minutes. Android asks twice, first for location and then to allow it all the time, which it needs because the app is closed most of the day. Each report is a position, its accuracy, and the time, sent only to your dashboard. With no signal the last 400 wait on the phone. Turning it off drops the ones that wait. An hourly report is slow for an arrival rule, so a Home Assistant person or tracker is better for those.
 
 ## Water, drinks, and timers
 
@@ -53,7 +65,7 @@ The phone plays its own chime, bell, or beep. A sound uploaded to the dashboard 
 
 ## Cloudflare Access
 
-Water, the bowel log, timers, and notifications use `/api/v1/health/water`, `/api/v1/health/bowel`, `/api/v1/timers`, and `/api/v1/notifications`. Each needs the same treatment as the ingest path below, and has to include the paths under it. AG1 and coffee are under the water path.
+Water, the bowel log, timers, notifications, and the lists, shares, and location use `/api/v1/health/water`, `/api/v1/health/bowel`, `/api/v1/timers`, `/api/v1/notifications`, and `/api/v1/phone`. Each needs the same treatment as the ingest path below, and has to include the paths under it. AG1 and coffee are under the water path.
 
 If `POST /api/v1/health/ingest` sits behind Cloudflare Access, the phone cannot complete a browser login. The simplest fix is a Bypass policy for `/api/v1/health/ingest`. The ingest token still authenticates the request.
 

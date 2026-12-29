@@ -59,6 +59,9 @@ class PhoneTest {
     private var coffees = 0
     private val sent = mutableListOf<JSONObject>()
     private var notifications = JSONArray()
+    private var phoneStatus = 200
+    private val open = linkedMapOf(1 to "Call", 2 to "Post")
+    private val taps = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
     private val started = mutableListOf<JSONObject>()
     private val server = MockWebServer()
 
@@ -74,6 +77,18 @@ class PhoneTest {
                 val answer = when {
                     newerStatus != 200 && (path.startsWith("/health/bowel") || path.startsWith("/health/water/")) ->
                         return MockResponse().setResponseCode(newerStatus).setBody("{}")
+                    path.startsWith("/phone") && phoneStatus != 200 ->
+                        return MockResponse().setResponseCode(phoneStatus).setBody(JSONObject().put("error", "Too long.").toString())
+                    path == "/phone" -> JSONObject().put("today", "2030-01-01").put("shopping", JSONArray())
+                        .put("todos", JSONArray(open.map { JSONObject().put("id", it.key).put("title", it.value).put("due", JSONObject.NULL) }))
+                    path.startsWith("/phone/") -> {
+                        val body = JSONObject(request.body.readUtf8())
+                        if (status == 200) {
+                            taps += body
+                            if (body.optString("kind") == "todo_done") if (body.getBoolean("done")) open.remove(body.getInt("id")) else open[body.getInt("id")] = "Call"
+                        }
+                        JSONObject().put("ok", true).put("again", false)
+                    }
                     path == "/health/bowel/latest" -> JSONObject().put("last", bowel)
                     path == "/health/bowel/undo" -> JSONObject().put("removed", true).also { bowel = JSONObject.NULL }
                     path == "/health/bowel" -> {
@@ -448,5 +463,196 @@ class PhoneTest {
         activity.findViewById<TextView>(R.id.base_url).text = "http://example.com"
         activity.findViewById<View>(R.id.save).performClick()
         assertTrue(SettingsStore(app).baseUrl.startsWith("http://127.0.0.1"))
+    }
+
+    @Test
+    fun aCheckedTodoLeavesAtOnceAndCanBePutBack() = runBlocking {
+        Dash.refresh(app)
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val list = activity.findViewById<LinearLayout>(R.id.lines)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.list_card).visibility)
+        assertEquals(2, list.childCount)
+        list.getChildAt(0).findViewById<View>(R.id.line_check).performClick()
+        assertEquals(1, list.childCount)
+        Dash.refresh(app)
+        assertEquals(setOf(2), open.keys)
+        activity.findViewById<View>(R.id.list_undo).performClick()
+        assertEquals("Call", state.lines(Lists.TODO).first().title)
+        Dash.refresh(app)
+        assertEquals(setOf(1, 2), open.keys)
+        assertEquals(listOf("todo_done", "todo_done"), taps.map { it.getString("kind") })
+        assertTrue(taps.all { it.getString("client_id").length == 36 })
+    }
+
+    @Test
+    fun theListWidgetShowsChecksAndSwitches() = runBlocking {
+        val unread = ListWidget.draw(app).apply(app, FrameLayout(app))
+        assertEquals(app.getString(R.string.list_unread), unread.findViewById<TextView>(R.id.list_empty).text.toString())
+        Dash.refresh(app)
+        val rows = ListRows(app).apply { onDataSetChanged() }
+        assertEquals(2, rows.count)
+        assertEquals("Call", rows.getViewAt(0).apply(app, FrameLayout(app)).findViewById<TextView>(R.id.line_title).text.toString())
+        // The list got shorter while it was drawn.
+        rows.getViewAt(9).apply(app, FrameLayout(app))
+        ListWidget().onReceive(app, Intent(ListWidget.CHECK).putExtra(ListWidget.WHICH, Lists.TODO).putExtra(Widgets.AMOUNT, 1L))
+        ListWidget().onReceive(app, Intent(ListWidget.CHECK).putExtra(ListWidget.WHICH, Lists.TODO).putExtra(Widgets.AMOUNT, 77L))
+        assertEquals(listOf("Post"), state.lines(Lists.TODO).map { it.title })
+        val shown = ListWidget.draw(app).apply(app, FrameLayout(app))
+        assertEquals("Todos 1", shown.findViewById<TextView>(R.id.list_todos).text.toString())
+        assertEquals(View.VISIBLE, shown.findViewById<View>(R.id.list_undo).visibility)
+        ListWidget().onReceive(app, Intent(ListWidget.UNDO))
+        assertEquals(2, state.lines(Lists.TODO).size)
+        ListWidget().onReceive(app, Intent(ListWidget.SHOW).putExtra(ListWidget.WHICH, Lists.SHOPPING))
+        assertEquals(Lists.SHOPPING, state.listShown)
+    }
+
+    @Test
+    fun theWidgetsPlusOpensTheFormForItsList() {
+        val add = Intent(MainActivity.ADD).putExtra(ListWidget.WHICH, Lists.SHOPPING)
+        Robolectric.buildActivity(MainActivity::class.java, add).setup()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        dialog.findViewById<TextView>(R.id.line_text)!!.text = "Eggs"
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        assertEquals(listOf("Eggs"), state.lines(Lists.SHOPPING).map { it.title })
+    }
+
+    @Test
+    fun sharedTextBecomesATodoOrThingsToBuyOrANote() = runBlocking {
+        fun share(button: Int, text: String) = Robolectric.buildActivity(
+            ShareActivity::class.java, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text),
+        ).setup().get().let {
+            it.findViewById<View>(button).performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue(it.isFinishing)
+        }
+        share(R.id.share_todo, "Read https://example.com")
+        share(R.id.share_shopping, "milk\neggs")
+        share(R.id.share_note, "A thought")
+        assertEquals("", Dash.refresh(app))
+        assertEquals(listOf("todo", "shopping", "shopping", "note"), taps.map { it.getString("kind") })
+        assertEquals("A thought", taps.last().getString("text"))
+    }
+
+    @Test
+    fun aSharedPhotoWaitsAsAFileAndLeavesOnceSent() = runBlocking {
+        java.io.File(Dash.photos(app), "sample.jpg").writeBytes(byteArrayOf(1, 2, 3))
+        status = 503
+        Dash.share(app, "", "sample.jpg")
+        Dash.refresh(app)
+        assertEquals(1, Dash.photos(app).list()!!.size)
+        status = 200
+        Dash.refresh(app)
+        assertEquals("AQID", taps.single().getString("content_base64"))
+        assertEquals(0, Dash.photos(app).list()!!.size)
+    }
+
+    @Test
+    fun aShareNeverReadsAFilePathOrThisAppsOwnFiles() {
+        for (bad in listOf("file:///data/data/com.lifedash.healthbridge/shared_prefs/health_bridge.xml", "content://com.lifedash.healthbridge.updates/updates/x")) {
+            val intent = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, android.net.Uri.parse(bad))
+            val activity = Robolectric.buildActivity(ShareActivity::class.java, intent).setup().get()
+            for (turn in 1..50) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                if (activity.findViewById<View>(R.id.share_problem).visibility == View.VISIBLE) break
+                Thread.sleep(20)
+            }
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.share_problem).visibility)
+            assertEquals(false, activity.findViewById<View>(R.id.share_note).isEnabled)
+        }
+    }
+
+    @Test
+    fun aRefusedAddIsToldAndOneWithNoWayInIsKept() = runBlocking {
+        phoneStatus = 404
+        Dash.addLine(app, Lists.TODO, "Mow")
+        Dash.addLine(app, Lists.TODO, "Rake")
+        assertTrue(Dash.refresh(app).startsWith("Update the dashboard"))
+        assertEquals(2, state.outbox.size)
+        // The second would hear the same, so it is not asked.
+        assertEquals(1, calls.count { it == "POST /phone/tap" })
+        phoneStatus = 422
+        Dash.refresh(app)
+        assertEquals(0, state.outbox.size)
+        assertEquals("The dashboard did not take this", notes.single().notification.extras.getString(Notification.EXTRA_TITLE))
+    }
+
+    @Test
+    fun placesAreSentTogetherWithTheTimeTheyWereSeen() = runBlocking {
+        phoneStatus = 503
+        Dash.addPlace(app, Where.point(10.5, 20.5, 12.4f, 0))
+        Dash.addPlace(app, Where.point(10.6, 20.6, 0f, 3_600_000))
+        Dash.refresh(app)
+        phoneStatus = 200
+        Dash.refresh(app)
+        val points = taps.single().getJSONArray("points")
+        assertEquals(2, points.length())
+        assertEquals("1970-01-01T01:00:00Z", points.getJSONObject(1).getString("at"))
+        assertEquals(12, points.getJSONObject(0).getInt("accuracy_m"))
+        assertEquals(0, state.outbox.size)
+    }
+
+    @Test
+    fun locationIsOffUntilItIsPickedAndAllowed() = runBlocking {
+        val manager = app.getSystemService(android.location.LocationManager::class.java)
+        shadowOf(manager).setProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER, true)
+        shadowOf(manager).simulateLocation(
+            android.location.Location(android.location.LocationManager.NETWORK_PROVIDER).apply {
+                latitude = 10.5
+                longitude = 20.5
+                accuracy = 30f
+                time = System.currentTimeMillis()
+                elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos()
+            },
+        )
+        suspend fun work() = TestListenableWorkerBuilder<WhereWorker>(app).build().doWork()
+        work()
+        assertEquals(0, state.outbox.size)
+        state.whereEvery = 60
+        work()
+        assertEquals(0, state.outbox.size)
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        val looking = async(Dispatchers.Default) { work() }
+        withTimeout(20_000) {
+            while (looking.isActive) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                delay(20)
+            }
+        }
+        assertEquals(10.5, state.outbox.places().single().getJSONObject("point").getDouble("latitude"), 0.0)
+        Dash.forgetPlaces(app)
+        assertEquals(0, state.outbox.size)
+    }
+
+    @Test
+    fun aPushedAlertIsQuiet() = runBlocking {
+        notifications = JSONArray().put(note(4, read = true))
+        Dash.refresh(app)
+        notifications = JSONArray().put(note(5, urgent = true).put("pushed", true))
+        Dash.refresh(app)
+        assertEquals("dash_quiet", notes.single().notification.channelId)
+    }
+
+    @Test
+    fun aDashboardThatStopsAnsweringIsToldOnceUntilItIsBack() = runBlocking {
+        val manager = app.getSystemService(android.net.ConnectivityManager::class.java)
+        val online = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+        shadowOf(online).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        status = 502
+        Dash.refresh(app)
+        // This phone was offline, so it says nothing about the dashboard.
+        assertEquals(Silence.NONE, state.silence)
+        shadowOf(manager).setNetworkCapabilities(manager.activeNetwork, online)
+        Dash.refresh(app)
+        val now = System.currentTimeMillis()
+        state.silence = Silence(now - 16 * 60_000, now - 60_000, 2, false)
+        Dash.refresh(app)
+        assertEquals("dash_silent", notes.single().notification.channelId)
+        app.getSystemService(NotificationManager::class.java).cancelAll()
+        Dash.refresh(app)
+        assertEquals(0, notes.size)
+        status = 200
+        Dash.refresh(app)
+        assertEquals(Silence.NONE, state.silence)
     }
 }

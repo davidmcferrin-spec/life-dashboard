@@ -3,9 +3,9 @@ package com.lifedash.healthbridge
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One unread notification from the dashboard. No Android classes, so a plain test can run it. */
-data class Note(val id: Long, val title: String, val body: String, val href: String, val urgent: Boolean) {
-    fun toJson(): JSONObject = JSONObject().put("id", id).put("title", title).put("body", body).put("href", href).put("urgent", urgent)
+/** One unread notification from the dashboard. A pushed one already sounded in the person's ntfy app. No Android classes, so a plain test can run it. */
+data class Note(val id: Long, val title: String, val body: String, val href: String, val urgent: Boolean, val pushed: Boolean = false) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("title", title).put("body", body).put("href", href).put("urgent", urgent).put("pushed", pushed)
 
     /** Where a tap goes. Only a page of this dashboard, never another address. */
     fun address(baseUrl: String): String =
@@ -22,7 +22,7 @@ data class Note(val id: Long, val title: String, val body: String, val href: Str
 
         private fun one(row: JSONObject) = Note(
             row.getLong("id"), row.getString("title"), row.optString("body"),
-            if (row.isNull("href")) "" else row.optString("href"), row.optBoolean("urgent"),
+            if (row.isNull("href")) "" else row.optString("href"), row.optBoolean("urgent"), row.optBoolean("pushed"),
         )
 
         private fun rows(list: JSONArray): List<JSONObject> = (0 until list.length()).map { list.getJSONObject(it) }

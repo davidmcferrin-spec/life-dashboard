@@ -158,6 +158,20 @@ function spotifyEqualizerHtml(playing) {
         + '</span>';
 }
 
+// How long a control that was just used keeps its own value over a read.
+const SPOTIFY_TOUCH_MS = 1500;
+
+/** The song as it stands now: Spotify's last answer, moved on by the time since. */
+function spotifyMoved(now, at, clock) {
+    if (!now || !now.is_playing || !now.duration_ms) return now;
+    const progress = Math.min(Number(now.duration_ms), Number(now.progress_ms || 0) + Math.max(0, clock - at));
+    return Object.assign({}, now, { progress_ms: progress });
+}
+
+function spotifySameSong(a, b) {
+    return String((a && a.uri) || '') === String((b && b.uri) || '');
+}
+
 function spotifyChangeDevice(root, refresh) {
     const openDeviceList = function () {
         const select = root && root.querySelector ? root.querySelector('[data-device]') : null;
@@ -190,7 +204,21 @@ function spotifyChangeDevice(root, refresh) {
     let volumeTimer = null;
     let volumeLevel = 50;
     let mutedFrom = 50;
+    const SESSION = 'ld_spotify_now';
+    const POLL_MS = 5000;
+    const DEVICES_MS = 30000;
+    const PLAYLISTS_MS = 300000;
     let view = { now: null, devices: [], playlists: [], queue: [] };
+    // When Spotify said it, so the clock can run between reads.
+    let nowAt = 0;
+    let turn = 0;
+    let quietUntil = 0;
+    let devicesAt = 0;
+    let playlistsAt = 0;
+    let queueFor = null;
+    let ending = '';
+    let chasing = [];
+    let touched = { volume: 0, seek: 0 };
     // A phone has no room for the open player beside the page, so it starts as the small bar.
     const startSmall = window.innerWidth < 900;
     let state = loadState();
@@ -199,8 +227,9 @@ function spotifyChangeDevice(root, refresh) {
     function loadState() {
         try {
             const raw = JSON.parse(localStorage.getItem(STORE) || '{}');
-            const x = Number(raw.x);
-            const y = Number(raw.y);
+            // An empty place is not zero. Zero would put the player in the top corner.
+            const x = raw.x == null ? NaN : Number(raw.x);
+            const y = raw.y == null ? NaN : Number(raw.y);
             return {
                 x: Number.isFinite(x) ? x : null,
                 y: Number.isFinite(y) ? y : null,
@@ -251,6 +280,7 @@ function spotifyChangeDevice(root, refresh) {
         return el;
     }
 
+    /** Put the player where it was left, or in the corner. What is saved changes only by a drag, so it comes back after it was open. */
     function clamp(el) {
         el.classList.toggle('is-min', state.min);
         const margin = 8;
@@ -262,19 +292,21 @@ function spotifyChangeDevice(root, refresh) {
         const floor = window.innerHeight - (tabs ? tabs.offsetHeight : 0);
         const maxX = Math.max(margin, window.innerWidth - width - margin);
         const maxY = Math.max(margin, floor - height - margin);
-        if (state.x == null) state.x = Math.max(margin, window.innerWidth - width - inset);
-        if (state.y == null) state.y = Math.max(margin, floor - height - (tabs && tabs.offsetHeight ? margin : inset));
-        state.x = Math.round(Math.min(maxX, Math.max(margin, state.x)));
-        state.y = Math.round(Math.min(maxY, Math.max(margin, state.y)));
+        const wantX = state.x == null ? window.innerWidth - width - inset : state.x;
+        const wantY = state.y == null ? floor - height - (tabs && tabs.offsetHeight ? margin : inset) : state.y;
+        const x = Math.round(Math.min(maxX, Math.max(margin, wantX)));
+        const y = Math.round(Math.min(maxY, Math.max(margin, wantY)));
         // Inline edges override the narrow-screen dock so a saved position still moves.
         el.style.right = 'auto';
         el.style.bottom = 'auto';
-        el.style.left = state.x + 'px';
-        el.style.top = state.y + 'px';
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
     }
 
+    const LUCIDE = ['chevron-up', 'chevron-down', 'volume-2', 'music-2', 'monitor', 'thumbs-up', 'thumbs-down'];
+
     function loadLucideIcons() {
-        const names = ['chevron-up', 'chevron-down', 'volume-2', 'music-2', 'monitor'];
+        const names = LUCIDE;
         return Promise.all(names.map(function (name) {
             return fetch('/assets/vendor/lucide/' + name + '.svg', { credentials: 'same-origin' })
                 .then(function (res) { return res.ok ? res.text() : ''; })
@@ -286,7 +318,7 @@ function spotifyChangeDevice(root, refresh) {
     }
 
     function icon(name) {
-        if (name === 'chevron-up' || name === 'chevron-down' || name === 'volume-2' || name === 'music-2' || name === 'monitor') {
+        if (LUCIDE.indexOf(name) !== -1) {
             return lucideMarkup[name] || '';
         }
         const stroke = {
@@ -450,6 +482,52 @@ function spotifyChangeDevice(root, refresh) {
         }
     }
 
+    function thumbHtml(rating, now) {
+        const up = rating === 'up';
+        const on = !!(now && now.rating === rating);
+        const label = up ? 'Thumbs up' : 'Thumbs down, not for my playlists';
+        return '<button type="button" data-rate="' + rating + '" class="' + (on ? 'is-on' : '') + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + label + '" title="' + label + '"'
+            + (now && now.uri ? '' : ' disabled') + '>' + icon(up ? 'thumbs-up' : 'thumbs-down') + '</button>';
+    }
+
+    function paintThumbs(root, now) {
+        root.querySelectorAll('[data-rate], [data-np-rate]').forEach(function (button) {
+            const on = !!(now && now.rating === (button.dataset.rate || button.dataset.npRate));
+            button.classList.toggle('is-on', on);
+            button.setAttribute('aria-pressed', on ? 'true' : 'false');
+            button.disabled = !(now && now.uri);
+        });
+    }
+
+    /** Every other place that shows the song: the Home panel, the Home widget, and the Music page. */
+    function paintTiles(now) {
+        document.querySelectorAll('[data-np]').forEach(function (tile) {
+            const put = function (key, value) {
+                const node = tile.querySelector('[data-np-' + key + ']');
+                if (node && node.textContent !== value) node.textContent = value;
+            };
+            const has = !!(now && now.name);
+            put('title', has ? String(now.name) : 'Nothing is playing');
+            put('artist', has && now.artists ? now.artists.join(', ') : '');
+            put('state', !has || now.is_playing ? 'Now playing' : 'Paused');
+            const art = tile.querySelector('[data-np-art]');
+            const url = has && /^https:\/\//i.test(String(now.image_url || '')) ? String(now.image_url) : '';
+            if (art && (art.dataset.url || '') !== url) {
+                art.dataset.url = url;
+                art.innerHTML = url ? '<img alt="" referrerpolicy="no-referrer" src="' + escapeHtml(url) + '">' : icon('music-2');
+            }
+            const toggle = tile.querySelector('[data-np-cmd="toggle"]');
+            if (toggle) {
+                const on = !!(now && now.is_playing);
+                const label = on ? 'Pause' : 'Play';
+                toggle.classList.toggle('is-playing', on);
+                toggle.setAttribute('aria-label', label);
+                toggle.setAttribute('title', label);
+            }
+            paintThumbs(tile, now);
+        });
+    }
+
     function patchLive(el, now, devices, collapsed, volume, volumeFocused) {
         el.classList.toggle('is-min', collapsed);
         const spinning = !!(now && now.is_playing);
@@ -480,8 +558,9 @@ function spotifyChangeDevice(root, refresh) {
         const durationText = spotifyClock(now && now.duration_ms);
         if (elapsed && elapsed.textContent !== elapsedText) elapsed.textContent = elapsedText;
         if (duration && duration.textContent !== durationText) duration.textContent = durationText;
+        paintThumbs(el, now);
         const seek = el.querySelector('[data-seek]');
-        if (seek && document.activeElement !== seek) {
+        if (seek && Date.now() - touched.seek > SPOTIFY_TOUCH_MS) {
             const max = now && now.duration_ms ? String(now.duration_ms) : '0';
             const value = now && now.progress_ms ? String(now.progress_ms) : '0';
             if (seek.max !== max) seek.max = max;
@@ -654,9 +733,11 @@ function spotifyChangeDevice(root, refresh) {
                     <p class="sp-artists">${artists}</p>
                 </div>
                 <div class="sp-controls">
+                    ${thumbHtml('down', now)}
                     <button type="button" data-cmd="previous" aria-label="Previous" title="Previous">${icon('previous')}</button>
                     <button type="button" class="sp-play" data-cmd="${playName}" aria-label="${playing ? 'Pause' : 'Play'}" title="${playing ? 'Pause' : 'Play'}">${icon(playName)}</button>
                     <button type="button" data-cmd="next" aria-label="Next" title="Next">${icon('next')}</button>
+                    ${thumbHtml('up', now)}
                     <button type="button" class="sp-queue-compact" data-queue aria-label="Queue" title="Queue">${icon('queue')}</button>
                     <div class="sp-vol-pop sp-mini-only">
                         <button type="button" data-mute aria-pressed="${volume > 0 ? 'false' : 'true'}" aria-label="${muteLabel}" title="${muteLabel}">${volumeIcon(volume)}</button>
@@ -711,7 +792,8 @@ function spotifyChangeDevice(root, refresh) {
         const collapsed = state.min === true;
         const active = activeDevice(devices);
         const reported = active && active.volume_percent != null ? active.volume_percent : volumeLevel;
-        const volumeFocused = document.activeElement && el.contains(document.activeElement) && document.activeElement.matches('[data-volume]');
+        // Only a slider in use keeps its value. One that merely has the focus must not freeze the rest.
+        const volumeFocused = Date.now() - touched.volume < SPOTIFY_TOUCH_MS;
         if (!volumeFocused) {
             volumeLevel = reported;
             if (reported > 0) mutedFrom = reported;
@@ -722,10 +804,6 @@ function spotifyChangeDevice(root, refresh) {
         const playlistId = heldPlaylistId(playlists);
         const chosenDevice = heldDeviceId(devices) || (active ? String(active.id) : '');
         const playlistSelect = el.querySelector('[data-playlist]');
-        const deviceSelect = el.querySelector('[data-device]');
-        if (playlistSelect && (pickerOpen(playlistSelect) || pickerOpen(deviceSelect))) {
-            return;
-        }
         if (!playlistSelect) {
             el.classList.toggle('is-min', collapsed);
             writeShell(el, now, devices, playlists, collapsed, volume, playlistId, chosenDevice);
@@ -757,40 +835,144 @@ function spotifyChangeDevice(root, refresh) {
             .replace(/"/g, '&quot;');
     }
 
+    function remember() {
+        try {
+            sessionStorage.setItem(SESSION, JSON.stringify({ at: nowAt, now: view.now, devices: view.devices, config: config }));
+        } catch (err) { /* private mode: the next page starts empty */ }
+    }
+
+    /** What the last page knew, so this one opens on the same song instead of an empty player. */
+    function recall() {
+        try {
+            const saved = JSON.parse(sessionStorage.getItem(SESSION) || 'null');
+            if (!saved || Date.now() - Number(saved.at) > 600000) return null;
+            return saved;
+        } catch (err) {
+            return null;
+        }
+    }
+
+    function draw(config) {
+        const now = spotifyMoved(view.now, nowAt, Date.now());
+        const host = document.getElementById('sp-player');
+        if (config && isShown() && host && !host.hidden) render(config, now, view.devices, view.playlists, view.queue);
+        paintTiles(now);
+    }
+
+    function setNow(now) {
+        const changed = !spotifySameSong(view.now, now) || !!(view.now && view.now.is_playing) !== !!(now && now.is_playing);
+        view.now = now || null;
+        nowAt = Date.now();
+        remember();
+        if (changed) document.dispatchEvent(new CustomEvent('ld-spotify-now', { detail: { now: view.now } }));
+    }
+
+    async function quietly(path) {
+        try {
+            return await api('GET', path);
+        } catch (err) {
+            // Spotify asks for a pause when it is read too often. Reading on makes the pause longer.
+            if (err.status === 429) quietUntil = Date.now() + 30000;
+            return null;
+        }
+    }
+
+    /** Read the song first and show it at once. The slower lists follow, and only when they are due. */
     async function refresh(config, force) {
-        let now = null;
-        let devices = [];
-        let playlists = [];
-        try {
-            const playingNow = await api('GET', '/spotify/player');
-            now = playingNow.now;
-        } catch (err) {
-            now = null;
-        }
-        try {
-            devices = (await api('GET', '/spotify/devices')).devices || [];
-        } catch (err) {
-            devices = view.devices || [];
-        }
-        try {
-            playlists = (await api('GET', '/spotify/playlists')).playlists || [];
-        } catch (err) {
-            playlists = view.playlists || [];
-        }
-        let queue = view.queue || [];
-        if (!state.min) {
-            try {
-                queue = (await api('GET', '/spotify/queue')).queue || [];
-            } catch (err) {
-                queue = view.queue || [];
+        const mine = ++turn;
+        const started = Date.now();
+        const answer = await quietly('/spotify/player');
+        // A newer read or a tap since then knows better.
+        if (mine !== turn) return;
+        // With no answer, the last song known stays. An empty player would be a guess.
+        if (answer) setNow(answer.now);
+        draw(config);
+        if (!isShown()) return;
+        if (force || started - devicesAt >= DEVICES_MS) {
+            const found = await quietly('/spotify/devices');
+            if (found) {
+                view.devices = found.devices || [];
+                devicesAt = started;
             }
         }
-        const host = document.getElementById('sp-player');
-        if (!force && document.activeElement && host && host.contains(document.activeElement) && document.activeElement.matches('input, select')) {
-            view.queue = queue;
-            return;
+        if (!playlistsAt || started - playlistsAt >= PLAYLISTS_MS) {
+            const found = await quietly('/spotify/playlists');
+            if (found) {
+                view.playlists = found.playlists || [];
+                playlistsAt = started;
+            }
         }
-        render(config, now, devices, playlists, queue);
+        const song = String((view.now && view.now.uri) || '');
+        if (!state.min && (force || queueFor !== song)) {
+            const found = await quietly('/spotify/queue');
+            if (found) {
+                view.queue = found.queue || [];
+                queueFor = song;
+            }
+        }
+        draw(config);
+    }
+
+    /** Spotify can take a second or two to report a command, so look more than once. */
+    function chase() {
+        chasing.forEach(window.clearTimeout);
+        chasing = [300, 1200, 3000].map(function (wait) {
+            return window.setTimeout(function () { refresh(config, false); }, wait);
+        });
+    }
+
+    /** Show a play or pause at once. A song change waits for its name. */
+    function expect(playingNow) {
+        turn += 1;
+        if (view.now) {
+            view.now = Object.assign({}, spotifyMoved(view.now, nowAt, Date.now()), { is_playing: playingNow });
+            nowAt = Date.now();
+        }
+        draw(config);
+    }
+
+    async function toggle() {
+        const was = !!(view.now && view.now.is_playing);
+        expect(!was);
+        try {
+            if (!await command(was ? 'pause' : 'play')) expect(was);
+        } catch (err) {
+            expect(was);
+            throw err;
+        }
+    }
+
+    async function rate(rating) {
+        const now = view.now;
+        if (!now || !now.uri || now.rating === rating) return;
+        const before = now.rating || null;
+        const mark = function (value) {
+            // The song can have changed while the answer was on its way.
+            if (spotifySameSong(view.now, now)) view.now = Object.assign({}, view.now, { rating: value });
+            remember();
+            draw(config);
+        };
+        turn += 1;
+        mark(rating);
+        try {
+            const saved = await api('POST', '/spotify/rate', { uri: now.uri, rating: rating, name: now.name, artists: now.artists, playlist_id: now.playlist_id || null });
+            if (window.DashboardToast) window.DashboardToast.show(saved.summary || 'Saved.', 'ok');
+        } catch (err) {
+            mark(before);
+            throw err;
+        }
+    }
+
+    function tick() {
+        if (document.hidden || dragging || !view.now || !view.now.is_playing) return;
+        draw(config);
+        const left = Number(view.now.duration_ms || 0) - (Number(view.now.progress_ms || 0) + Date.now() - nowAt);
+        const song = String(view.now.uri || '');
+        // The song is over, so do not wait for the next read to name the new one.
+        if (view.now.duration_ms && left <= 0 && ending !== song + nowAt) {
+            ending = song + nowAt;
+            window.setTimeout(function () { refresh(config, false); }, 700);
+        }
     }
 
     async function command(name, body) {
@@ -809,7 +991,7 @@ function spotifyChangeDevice(root, refresh) {
     }
 
     // The Music page sends its own play buttons through here, so both ask the same way.
-    window.SpotifyDevice = { send: command };
+    window.SpotifyDevice = { send: function (name, body) { return command(name, body).then(function (sent) { chase(); return sent; }); } };
 
     let answerDevice = null;
 
@@ -981,12 +1163,16 @@ function spotifyChangeDevice(root, refresh) {
                 return;
             }
             try {
-                if (button.dataset.cmd === 'play') {
+                if (button.dataset.rate) {
+                    await rate(button.dataset.rate);
+                    return;
+                }
+                if (button.dataset.cmd === 'play' || button.dataset.cmd === 'pause') {
                     // Without a device, Spotify uses the active one. Naming this browser would pull the music here.
-                    await command('play');
+                    await toggle();
                     notePick('device', '');
                 } else if (button.dataset.cmd) {
-                    const map = { pause: 'pause', next: 'next', previous: 'previous', shuffle: 'shuffle', repeat: 'repeat' };
+                    const map = { next: 'next', previous: 'previous', shuffle: 'shuffle', repeat: 'repeat' };
                     const action = map[button.dataset.cmd];
                     if (action === 'shuffle') await command('shuffle', { state: !shuffleOn });
                     else if (action === 'repeat') {
@@ -1019,10 +1205,12 @@ function spotifyChangeDevice(root, refresh) {
             } catch (err) {
                 showCommandError(err);
             }
-            window.setTimeout(function () { refresh(config, true); }, 400);
+            chase();
         });
         el.addEventListener('input', function (event) {
+            if (event.target.matches('[data-seek]')) touched.seek = Date.now();
             if (!event.target.matches('[data-volume]')) return;
+            touched.volume = Date.now();
             const value = Number(event.target.value);
             if (Number.isFinite(value)) volumeLevel = value;
             el.querySelectorAll('[data-volume]').forEach(function (slider) {
@@ -1043,8 +1231,16 @@ function spotifyChangeDevice(root, refresh) {
         el.addEventListener('change', async function (event) {
             try {
                 if (event.target.matches('[data-seek]')) {
-                    await command('seek', { position_ms: Number(event.target.value) });
+                    const position = Number(event.target.value);
+                    touched.seek = 0;
+                    turn += 1;
+                    if (view.now) {
+                        view.now = Object.assign({}, view.now, { progress_ms: position });
+                        nowAt = Date.now();
+                    }
+                    await command('seek', { position_ms: position });
                 } else if (event.target.matches('[data-volume]')) {
+                    touched.volume = Date.now();
                     window.clearTimeout(volumeTimer);
                     await sendVolume(Number(event.target.value));
                     el.querySelectorAll('[data-volume]').forEach(function (slider) {
@@ -1093,8 +1289,8 @@ function spotifyChangeDevice(root, refresh) {
             }
             const startX = event.clientX;
             const startY = event.clientY;
-            const originX = state.x;
-            const originY = state.y;
+            const originX = el.offsetLeft;
+            const originY = el.offsetTop;
             function move(ev) {
                 if (!dragging) return;
                 state.x = originX + ev.clientX - startX;
@@ -1157,6 +1353,8 @@ function spotifyChangeDevice(root, refresh) {
             if (el) paintNote(el);
             if (config) refresh(config, true);
         });
+        // This browser is the speaker, so it hears of a new song before Spotify's web answer does.
+        player.addListener('player_state_changed', chase);
         player.addListener('authentication_error', onSdkFailure('authentication_error'));
         player.addListener('account_error', onSdkFailure('account_error'));
         player.addListener('initialization_error', onSdkFailure('initialization_error'));
@@ -1221,17 +1419,13 @@ function spotifyChangeDevice(root, refresh) {
     function hidePlayer() {
         const el = document.getElementById('sp-player');
         if (el) el.hidden = true;
-        if (pollTimer) {
-            window.clearInterval(pollTimer);
-            pollTimer = null;
-        }
     }
 
     function showPlayer() {
         if (!config) return;
         const el = shell();
         el.hidden = false;
-        render(config, null, [], []);
+        render(config, spotifyMoved(view.now, nowAt, Date.now()), view.devices, view.playlists);
         if (!started) {
             bind(config);
             started = true;
@@ -1239,11 +1433,23 @@ function spotifyChangeDevice(root, refresh) {
         if (!config.connected) return;
         startSdk(config);
         refresh(config, true);
-        if (!pollTimer) {
-            pollTimer = window.setInterval(function () {
-                if (!document.hidden && !dragging) refresh(config, false);
-            }, 5000);
-        }
+    }
+
+    /** The song is read while something on the page shows it: the player, or a tile. */
+    function wanted() {
+        return !!(config && config.connected) && !document.hidden && !dragging && Date.now() >= quietUntil
+            && (isShown() || !!document.querySelector('[data-np]'));
+    }
+
+    function follow() {
+        if (pollTimer) return;
+        pollTimer = window.setInterval(function () { if (wanted()) refresh(config, false); }, POLL_MS);
+        window.setInterval(tick, 1000);
+        const back = function () { if (wanted()) refresh(config, false); };
+        document.addEventListener('visibilitychange', back);
+        window.addEventListener('pageshow', function (event) { if (event.persisted) back(); });
+        // A tile that was just put on the page has what the server knew. This has the newer answer.
+        document.addEventListener('ld-now-tile', function () { if (nowAt) paintTiles(spotifyMoved(view.now, nowAt, Date.now())); });
     }
 
     function setOn(on) {
@@ -1255,15 +1461,34 @@ function spotifyChangeDevice(root, refresh) {
     }
 
     async function boot() {
-        await loadLucideIcons();
+        const icons = loadLucideIcons();
+        const saved = recall();
+        await icons;
+        if (saved && saved.config) {
+            config = saved.config;
+            view.now = saved.now || null;
+            view.devices = saved.devices || [];
+            nowAt = Number(saved.at);
+            paintToggles();
+            paintTiles(spotifyMoved(view.now, nowAt, Date.now()));
+            if (isShown()) showPlayer();
+        }
         try {
-            config = await api('GET', '/spotify/player-config');
+            const fresh = await api('GET', '/spotify/player-config');
+            const same = JSON.stringify(fresh) === JSON.stringify(config);
+            config = fresh;
+            remember();
+            paintToggles();
+            if (!same || !saved) {
+                if (isShown()) showPlayer();
+                else hidePlayer();
+            }
         } catch (err) {
             paintToggles();
-            return;
+            if (!config) return;
         }
-        paintToggles();
-        if (isShown()) showPlayer();
+        follow();
+        if (wanted() && !isShown()) refresh(config, false);
     }
 
     document.addEventListener('keydown', function (event) {
@@ -1283,6 +1508,24 @@ function spotifyChangeDevice(root, refresh) {
         event.preventDefault();
         setOn(!isShown());
     });
+    document.addEventListener('click', async function (event) {
+        const button = event.target.closest('[data-np-cmd], [data-np-rate]');
+        if (!button) return;
+        event.preventDefault();
+        wakeSdk();
+        try {
+            if (button.dataset.npRate) {
+                await rate(button.dataset.npRate);
+                return;
+            }
+            if (button.dataset.npCmd === 'toggle') await toggle();
+            else await command(button.dataset.npCmd);
+        } catch (err) {
+            showCommandError(err);
+            if (window.DashboardToast) window.DashboardToast.show(err.message || 'Spotify request failed.', 'error');
+        }
+        chase();
+    });
     document.addEventListener('ld-spotify-player', function (event) {
         setOn(!!(event.detail && event.detail.on));
     });
@@ -1290,7 +1533,6 @@ function spotifyChangeDevice(root, refresh) {
         const el = document.getElementById('sp-player');
         if (!el || el.hidden) return;
         clamp(el);
-        saveState();
     });
 
     if (document.readyState === 'loading') {

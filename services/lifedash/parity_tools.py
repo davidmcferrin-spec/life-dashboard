@@ -27,6 +27,16 @@ TIMER = {
     "sound": STR, "ring_seconds": INT, "snooze_minutes": INT, "notify": BOOL, "ring_pod": BOOL, "ring_phone": BOOL, "keep": BOOL,
 }
 
+CALENDAR = {
+    "name": STR, "url": STR, "color": {"type": "string", "enum": ["blue", "green", "amber", "red", "purple", "gray"]}, "show_home": BOOL, "enabled": BOOL,
+}
+DOCUMENT = {
+    "name": STR, "owner": STR, "issued_on": STR, "expires_on": STR, "remind_days": INT, "place": STR, "link": STR, "notes": STR,
+    "kind": {"type": "string", "enum": ["id", "license", "insurance", "vehicle", "warranty", "receipt", "contract", "medical", "membership", "other"]},
+}
+PLACE = {"name": STR, "kind": {"type": "string", "enum": ["home", "office", "other"]}, "where": STR, "here": BOOL, "radius_m": INT}
+STAY = {"name": STR, "city": STR, "airport": STR, "check_in": STR, "check_out": STR, "where": STR, "notes": STR}
+RULE = {"name": STR, "enabled": BOOL, "trigger": OBJ, "conditions": OBJ, "actions": OBJS, "wait_minutes": INT, "cooldown_minutes": INT}
 ALERT = {
     "name": STR, "reading": STR, "test": {"type": "string", "enum": ["above", "below", "is", "silent"]}, "threshold": NUM, "want": STR, "unit": STR,
     "for_minutes": INT, "repeat_minutes": INT, "urgent": BOOL, "web": BOOL, "phone": BOOL, "pod": BOOL, "tell_clear": BOOL, "enabled": BOOL,
@@ -194,6 +204,9 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("rate_spotify_track", "POST", "/api/v1/spotify/playlists/{playlist_id}/rate",
           "Thumbs up or down for a track in a playlist. rating is up or down. save_liked also saves it to Liked Songs. Requires spotify:write.",
           {"playlist_id": INT, "uri": STR, "rating": STR, "name": STR, "artists": STRS, "save_liked": BOOL}, ("uri", "rating"), sample={"playlist_id": 1, "uri": "spotify:track:1", "rating": "up"}),
+    Entry("rate_song", "POST", "/api/v1/spotify/rate",
+          "Thumbs up or down for any song, such as the one playing. rating is up or down. A thumbs down keeps it out of new playlists. With playlist_id, get_now_playing gives the one it plays from, it is also taken off that playlist when it is your own. Requires spotify:write.",
+          {"uri": STR, "rating": STR, "name": STR, "artists": STRS, "playlist_id": INT, "save_liked": BOOL}, ("uri", "rating"), sample={"uri": "spotify:track:1", "rating": "up"}),
     Entry("set_spotify_like_on_thumbs_up", "POST", "/api/v1/spotify/likes", "Whether a thumbs up also saves to Liked Songs. Requires spotify:write.",
           {"enabled": BOOL}, ("enabled",), sample={"enabled": True}),
     Entry("get_library_track", "GET", "/api/v1/spotify/library/drawer", "One track's genres, season, playlists and notes, as the library drawer shows. Requires spotify:read.",
@@ -242,7 +255,7 @@ ENTRIES: tuple[Entry, ...] = (
           "Every alert rule with its condition, its state (new, ok, pending, firing), the reading at the last check, and whether that reading could be read. Requires alerts:read."),
     Entry("list_alert_readings", "GET", "/api/v1/alerts/readings",
           "Everything an alert can watch: Wake Hub watts, volts, amps, temperature, battery, and on or off, plus uptime checks. "
-          "Readings of this server need an admin's key with system:read. Each row has the key create_alert takes, its unit, and its choices when it is a state. Requires alerts:read."),
+          "Readings of this server and of Home Assistant need an admin's key with system:read. Each row has the key create_alert takes, its unit, and its choices when it is a state. Requires alerts:read."),
     Entry("get_alert_reading", "GET", "/api/v1/alerts/reading", "One reading as it is now. key comes from list_alert_readings. Requires alerts:read.",
           {"key": STR}, ("key",), sample={"key": "wake|plug:1|power_w"}),
     Entry("create_alert", "POST", "/api/v1/alerts",
@@ -262,6 +275,75 @@ ENTRIES: tuple[Entry, ...] = (
           "Choose where one thing goes. key comes from list_phone_alerts. Send any of web, pod, and level (the phone: off, notify, or popup). Omitted ones stay. All off means nobody is told. alerts_on turns all alerts on the phone on or off. "
           "Requires alerts:write.",
           {"key": STR, "level": {"type": "string", "enum": ["off", "notify", "popup"]}, "web": BOOL, "pod": BOOL, "alerts_on": BOOL}, sample={"key": "kind:reminder", "level": "off"}),
+    Entry("get_push_relay", "GET", "/api/v1/alerts/push", "Where urgent phone alerts are pushed at once: the ntfy server and topic, and whether it is on. The token is masked. Needs an admin's key. Requires alerts:read."),
+    Entry("test_push_relay", "POST", "/api/v1/alerts/push/test", "Send a test push through the saved ntfy server. Needs an admin's key. Requires alerts:write."),
+    Entry("list_job_states", "GET", "/api/v1/system/jobs",
+          "The nightly backup and every scheduled job: ok, failed, late, local (a backup with no copy off this server), or unknown (never run here), with the last run. Needs an admin's key. Requires system:read."),
+    # Calendar and documents
+    Entry("list_calendar_events", "GET", "/api/v1/calendar/events",
+          "What is on the person's calendars, all of them at once. from and to are YYYY-MM-DD and default to today and 30 days on. starts_at is their local time, and null for an all day event. "
+          "problems names a calendar that could not be read. Read only: events are changed in the calendar itself. Requires calendar:read.", {"from": STR, "to": STR}),
+    Entry("list_calendars", "GET", "/api/v1/calendar/sources", "The saved calendars, when each was last read, and why one was not. The address is never shown. Requires calendar:read."),
+    Entry("add_calendar", "POST", "/api/v1/calendar/sources",
+          "Add a calendar by its iCal (ICS) address, from Google, Outlook, iCloud, or another public https host. Any number up to 20. A secret address is a password, so do not repeat it. Requires calendar:write.",
+          CALENDAR, ("name", "url"), sample={"name": "Work", "url": "https://calendar.example/work.ics"}),
+    Entry("update_calendar", "POST", "/api/v1/calendar/sources/{calendar_id}", "Rename a calendar, change its color or address, hide it from Home, or turn it off with enabled false. Omitted fields stay. Requires calendar:write.",
+          {"calendar_id": INT, **CALENDAR}, sample={"calendar_id": 1, "show_home": False}),
+    Entry("remove_calendar", "POST", "/api/v1/calendar/sources/{calendar_id}/delete", "Remove a calendar from the dashboard. The calendar itself is not changed. confirm must be true. Requires calendar:write.",
+          {"calendar_id": INT}, confirm=True, sample={"calendar_id": 1}),
+    Entry("sync_calendars", "POST", "/api/v1/calendar/sync", "Read every calendar now instead of at the next 15 minute check. Requires calendar:write."),
+    Entry("list_documents", "GET", "/api/v1/documents",
+          "Passports, insurance, warranties, receipts, and other papers with when each expires and where it is kept. state is expired, soon, ok, or none. within_days keeps those that expire within that many days, and the expired ones. Requires documents:read.",
+          {"kind": DOCUMENT["kind"], "within_days": INT}, sample={"within_days": 60}),
+    Entry("add_document", "POST", "/api/v1/documents",
+          "Log a paper and when it expires. Dates are YYYY-MM-DD. remind_days is how many days before to say so first (default 30), then again at 7 days and that day. "
+          "link points at the file where it already is. Never store a document number or a password in it. Requires documents:write.",
+          DOCUMENT, ("name",), sample={"name": "Passport", "kind": "id", "expires_on": "2030-05-01"}),
+    Entry("update_document", "POST", "/api/v1/documents/{document_id}", "Change a logged paper, such as its new expiry date. Omitted fields stay, and a blank date clears it. Requires documents:write.",
+          {"document_id": INT, **DOCUMENT}, sample={"document_id": 1, "expires_on": "2031-05-01"}),
+    Entry("delete_document", "POST", "/api/v1/documents/{document_id}/delete", "Delete a paper from the log. confirm must be true. Requires documents:write.", {"document_id": INT}, confirm=True, sample={"document_id": 1}),
+    # Location, the travel map, and rules
+    Entry("where_now", "GET", "/api/v1/location/now",
+          "Where the person (me) and the car are now: a saved place or Away, since when, the last point, and the city it is near. Also the saved places and the location settings. Private: do not pass it on. Requires location:read."),
+    Entry("save_location_settings", "POST", "/api/v1/location/settings",
+          "Set which Home Assistant person and car tracker to read (an admin's key only, blank to stop), and keep_days, how long points are kept (0 is always). Omitted fields stay. Requires location:write.",
+          {"person_entity": STR, "car_entity": STR, "keep_days": INT}, sample={"keep_days": 365}),
+    Entry("list_location_entities", "GET", "/api/v1/location/entities", "The people and device trackers Home Assistant has, for save_location_settings. Needs an admin's key. Requires location:read."),
+    Entry("forget_location", "POST", "/api/v1/location/forget",
+          "Delete location history for good: all of it, or what is before a YYYY-MM-DD date. Places, flights, and hotels stay. confirm must be true. Requires location:write.", {"before": STR}, confirm=True, sample={"before": "2026-01-01"}),
+    Entry("find_airport", "GET", "/api/v1/location/airports", "Look up an airport by code, city, or name. Requires location:read.", {"q": STR}, ("q",), sample={"q": "Nashville"}),
+    Entry("list_places", "GET", "/api/v1/location/places", "The saved places, such as Home and the office, that rules use. Requires location:read."),
+    Entry("add_place", "POST", "/api/v1/location/places",
+          "Save a place. where is \"latitude, longitude\" or a long map link, or send here true for the phone's last point. radius_m is how near counts as there (default 200). There is one home. Requires location:write.",
+          PLACE, ("name",), sample={"name": "Office", "kind": "office", "where": "40.0, -100.0"}),
+    Entry("update_place", "POST", "/api/v1/location/places/{place_id}", "Change a saved place. Omitted fields stay. Requires location:write.", {"place_id": INT, **PLACE}, sample={"place_id": 1, "radius_m": 300}),
+    Entry("delete_place", "POST", "/api/v1/location/places/{place_id}/delete", "Delete a place that no rule uses. confirm must be true. Requires location:write.", {"place_id": INT}, confirm=True, sample={"place_id": 1}),
+    Entry("get_travel_map", "GET", "/api/v1/location/map",
+          "The Travel map: past flights with miles, airports, hotel stays, areas the phone was in with days, and totals. year keeps one year. Requires location:read.", {"year": INT}, sample={"year": 2026}),
+    Entry("add_past_flight", "POST", "/api/v1/location/flown",
+          "Put a flight already flown on the travel map. origin and dest are airport codes and flown_on is YYYY-MM-DD. One tracked with create_flight is added by itself after it lands. Requires location:write.",
+          {"origin": STR, "dest": STR, "flown_on": STR, "ident": STR}, ("origin", "dest", "flown_on"), sample={"origin": "HSV", "dest": "BNA", "flown_on": "2026-01-01"}),
+    Entry("delete_past_flight", "POST", "/api/v1/location/flown/{flight_id}/delete", "Take a flight off the travel map. confirm must be true. Requires location:write.", {"flight_id": INT}, confirm=True, sample={"flight_id": 1}),
+    Entry("add_hotel_stay", "POST", "/api/v1/location/stays",
+          "Log a hotel stay on the travel map. Dates are YYYY-MM-DD. where is optional coordinates or a long map link. Without it the stay goes where the phone slept, or at airport, a nearby airport's code. Requires location:write.",
+          STAY, ("name", "check_in", "check_out"), sample={"name": "Hotel", "airport": "BNA", "check_in": "2026-01-01", "check_out": "2026-01-03"}),
+    Entry("update_hotel_stay", "POST", "/api/v1/location/stays/{stay_id}", "Change a hotel stay. Omitted fields stay, and a blank where clears the spot. Requires location:write.", {"stay_id": INT, **STAY}, sample={"stay_id": 1, "city": "Nashville"}),
+    Entry("delete_hotel_stay", "POST", "/api/v1/location/stays/{stay_id}/delete", "Delete a hotel stay. confirm must be true. Requires location:write.", {"stay_id": INT}, confirm=True, sample={"stay_id": 1}),
+    Entry("list_rules", "GET", "/api/v1/automations", "The if-this-then-that rules, each with when, only, and does in words, and its last run. Requires automations:read."),
+    Entry("list_rule_runs", "GET", "/api/v1/automations/runs", "What the rules did, newest first, with any error. Requires automations:read.", {"limit": INT}, sample={"limit": 20}),
+    Entry("list_rule_options", "GET", "/api/v1/automations/options",
+          "What a rule can use: places, alerts, Wake Hub salvos (with wakehub:read), Home Assistant entities with the services allowed on each, and Home Assistant sensors with what each can say (both with home:read and an admin's key). Requires automations:read."),
+    Entry("create_rule", "POST", "/api/v1/automations",
+          "Make a rule. trigger is {kind: arrive or leave, who: me or car, place_id}, {kind: alert_on or alert_off, alert_id}, {kind: state, entity_id, is} for a Home Assistant sensor such as a room being Occupied or Empty, or {kind: time, at: \"17:30\", days}. days are 1 Monday to 7 Sunday, and empty is every day. "
+          "conditions, all optional: where [{who, place_id, there: true or false}], state {entity_id, is}, after and before (HH:MM, may cross midnight), days. Sensors and what each can say are in list_rule_options, and they need home:read and an admin's key. "
+          "actions, 1 to 6: {do: notify, title, web, phone, pod, urgent}, {do: todo, title}, {do: salvo, slug}, {do: home, entity_id, service}. wait_minutes runs it only if it is still so by then. "
+          "It acts with nobody asked, so read the rule back to the person before you save it. It cannot unlock or open anything. Each action also needs its own scope: notifications:write, todos:write, wakehub:write, or home:write. Requires automations:write.",
+          RULE, ("trigger", "actions"),
+          sample={"trigger": {"kind": "leave", "who": "car", "place_id": 1}, "actions": [{"do": "notify", "title": "The car left"}]}),
+    Entry("update_rule", "POST", "/api/v1/automations/{rule_id}", "Change a rule, or turn it off with enabled false. Omitted fields stay. trigger, conditions, and actions are replaced whole. Requires automations:write.",
+          {"rule_id": INT, **RULE}, sample={"rule_id": 1, "enabled": False}),
+    Entry("delete_rule", "POST", "/api/v1/automations/{rule_id}/delete", "Delete a rule and its history. confirm must be true. Requires automations:write.", {"rule_id": INT}, confirm=True, sample={"rule_id": 1}),
+    Entry("run_rule", "POST", "/api/v1/automations/{rule_id}/run", "Do a rule's actions now without checking its conditions. confirm must be true. Requires automations:write.", {"rule_id": INT}, confirm=True, sample={"rule_id": 1}),
     Entry("list_notifications", "GET", "/api/v1/notifications", "The latest 30 dashboard notifications and how many are unread. Requires notifications:read."),
     Entry("send_notification", "POST", "/api/v1/notifications",
           "Send the person a notification on the dashboard and in the phone app, which reads about every 10 minutes. urgent also pops up on the phone's screen. phone false keeps it on the dashboard. "

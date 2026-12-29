@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Alerts;
 
 use Dashboard\DB\Database;
+use Dashboard\Home\HomeStates;
 use Dashboard\Host\HostReadings;
 use Dashboard\Host\HostStore;
 use Dashboard\Ping\PingRepository;
@@ -55,12 +56,16 @@ final class AlertReadings
 
     private int $wakeSlow = 0;
 
-    /** @param bool $host whether this caller may see the server's own readings */
+    /** @var list<array<string, mixed>>|null|false false until Home Assistant is asked, once per run */
+    private array|null|false $homeSeen = false;
+
+    /** @param bool $host whether this caller may see the server's own readings and Home Assistant */
     public function __construct(
         private readonly Database $db,
         private readonly WakeHubService $wake,
         private readonly int $userId,
         private readonly bool $host,
+        private readonly ?HomeStates $home = null,
     ) {}
 
     /**
@@ -83,6 +88,15 @@ final class AlertReadings
             $label = (string) $ping['label'];
             $rows[] = self::row('ping|' . (int) $ping['id'] . '|state', 'Uptime checks', $label, 'State', '', ['Up', 'Down']);
             $rows[] = self::row('ping|' . (int) $ping['id'] . '|latency_ms', 'Uptime checks', $label, 'Latency', 'ms');
+        }
+        if ($this->host && $this->home?->configured()) {
+            $states = $this->homeStates();
+            if ($states === null) {
+                $problems[] = 'Home Assistant did not answer.';
+            }
+            foreach (HomeStates::catalog($states ?? []) as $one) {
+                $rows[] = self::row('ha|' . $one['id'] . '|state', 'Home Assistant', $one['name'], $one['choices'] === [] ? 'Value' : 'State', $one['unit'], $one['choices']);
+            }
         }
         if ($this->host) {
             foreach ((new HostStore($this->db))->catalog() as $metric) {
@@ -113,9 +127,20 @@ final class AlertReadings
         return match ($source) {
             'wake' => $this->wakeNow($subject, $field),
             'ping' => $this->pingNow((int) $subject, $field),
+            'ha' => $this->host && ($states = $this->homeStates()) !== null ? HomeStates::reading($states, $subject) : null,
             'host' => $this->host ? $this->hostNow($subject, $field) : null,
             default => null,
         };
+    }
+
+    /** @return list<array<string, mixed>>|null */
+    private function homeStates(): ?array
+    {
+        if ($this->homeSeen === false) {
+            $this->homeSeen = $this->home?->all();
+        }
+
+        return $this->homeSeen;
     }
 
     /** @return array{0: string, 1: string, 2: string} */

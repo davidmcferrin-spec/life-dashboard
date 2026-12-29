@@ -15,6 +15,7 @@ import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import java.text.DateFormat
 
 /** Dashboard notifications on this phone: alerts, reminders, and messages. Timers have Alarms. */
 object Notes {
@@ -24,6 +25,10 @@ object Notes {
     const val TAG = "note"
     private const val URGENT = "dash_urgent"
     private const val NORMAL = "dash_normal"
+    private const val QUIET = "dash_quiet"
+    private const val SILENT = "dash_silent"
+    private const val SILENT_ID = 3
+    private const val REFUSED_ID = 4
     private const val EVERY_MS = 10 * 60_000L
 
     /** Show what is new, and take away what was read on another device. */
@@ -64,13 +69,13 @@ object Notes {
         val dismiss = PendingIntent.getBroadcast(
             context, 0, Intent(DISMISS, data, context, NoteReceiver::class.java).putExtra(ID, note.id), PendingIntent.FLAG_IMMUTABLE,
         )
-        val built = NotificationCompat.Builder(context, channel(context, note.urgent))
+        val built = NotificationCompat.Builder(context, channel(context, if (note.pushed) QUIET else if (note.urgent) URGENT else NORMAL))
             .setSmallIcon(R.drawable.ic_bell)
             .setColor(ContextCompat.getColor(context, R.color.accent))
             .setContentTitle(note.title)
             .setContentText(note.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(note.body))
-            .setPriority(if (note.urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(if (note.pushed) NotificationCompat.PRIORITY_LOW else if (note.urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             // The lock screen says that something came, and not what.
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
@@ -81,13 +86,47 @@ object Notes {
         NotificationManagerCompat.from(context).notify(TAG, note.id.toInt(), built)
     }
 
-    private fun channel(context: Context, urgent: Boolean): String {
-        val id = if (urgent) URGENT else NORMAL
-        val channel = NotificationChannel(
-            id, context.getString(if (urgent) R.string.notes_urgent else R.string.notes_normal),
-            if (urgent) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT,
+    /** The dashboard cannot say this itself. It is told once, and leaves when the dashboard answers. */
+    fun silent(context: Context, since: Long) = own(
+        context, SILENT_ID, SILENT, context.getString(R.string.silent_title),
+        context.getString(R.string.silent_body, DateFormat.getTimeInstance(DateFormat.SHORT).format(since)),
+    )
+
+    fun answered(context: Context) = NotificationManagerCompat.from(context).cancel(SILENT_ID)
+
+    /** Something typed or shared here that the dashboard will never take. Losing it without a word would be worse. */
+    fun refused(context: Context, what: String, why: String) = own(
+        context, REFUSED_ID, NORMAL, context.getString(R.string.refused_title), listOf(what, why).filter { it.isNotBlank() }.joinToString("\n"),
+    )
+
+    @SuppressLint("MissingPermission")
+    private fun own(context: Context, id: Int, channel: String, title: String, body: String) {
+        if (!Alarms.allowed(context)) return
+        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        NotificationManagerCompat.from(context).notify(
+            id,
+            NotificationCompat.Builder(context, channel(context, channel))
+                .setSmallIcon(R.drawable.ic_bell)
+                .setColor(ContextCompat.getColor(context, R.color.accent))
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .build(),
         )
-        channel.enableVibration(urgent)
+    }
+
+    /** Each has its own switch and sound in Android's settings for this app. */
+    private fun channel(context: Context, id: String): String {
+        val (name, importance) = when (id) {
+            URGENT -> R.string.notes_urgent to NotificationManager.IMPORTANCE_HIGH
+            QUIET -> R.string.notes_quiet to NotificationManager.IMPORTANCE_LOW
+            SILENT -> R.string.notes_silent to NotificationManager.IMPORTANCE_DEFAULT
+            else -> R.string.notes_normal to NotificationManager.IMPORTANCE_DEFAULT
+        }
+        val channel = NotificationChannel(id, context.getString(name), importance)
+        channel.enableVibration(id == URGENT)
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         return id
     }
@@ -99,6 +138,7 @@ class NoteReceiver : BroadcastReceiver() {
             Notes.CHECK -> {
                 Notes.arm(context)
                 Dash.sendSoon(context)
+                Where.tick(context)
             }
             Notes.DISMISS -> Dash.readNote(context, intent.getLongExtra(Notes.ID, 0))
         }

@@ -2,17 +2,23 @@ package com.lifedash.healthbridge
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.EditText
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
+import java.text.DateFormat
 
 /** The address, the token, and what the phone may do. */
 class SettingsActivity : AppCompatActivity() {
@@ -24,6 +30,16 @@ class SettingsActivity : AppCompatActivity() {
     private val noticeRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         // After two refusals Android stops asking, and only its own page can turn it on.
         if (!granted) openNoticeSettings()
+    }
+
+    private val whereRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+        // Android stops asking after two refusals. Its page for this app is then the only way.
+        if (answers.values.any { it }) askWhere() else openAppSettings()
+        paintWhere()
+    }
+    private val alwaysRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) Where.tick(this, now = true)
+        paintWhere()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,8 +59,62 @@ class SettingsActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= 33 && !Alarms.allowed(this)) noticeRequest.launch(Manifest.permission.POST_NOTIFICATIONS) else openNoticeSettings()
         }
         findViewById<View>(R.id.save).setOnClickListener { save() }
+        val every = findViewById<Spinner>(R.id.where_every)
+        every.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            Where.CHOICES.map { if (it == 0) getString(R.string.where_off) else getString(R.string.where_minutes, it) },
+        )
+        every.setSelection(Where.CHOICES.indexOf(PhoneState(this).whereEvery))
+        every.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            // Also called once when the page opens, with the saved choice.
+            override fun onItemSelected(parent: AdapterView<*>, view: View?, position: Int, id: Long) = pickWhere(Where.CHOICES[position])
+
+            override fun onNothingSelected(parent: AdapterView<*>) = Unit
+        }
+        click(R.id.where_allow) { askWhere() }
         updateNote(getString(R.string.update_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
         findViewById<View>(R.id.update_check).setOnClickListener { checkUpdates() }
+    }
+
+    /** Allowing it all the time happens on Android's own page, so the answer is read when the person comes back. */
+    override fun onResume() {
+        super.onResume()
+        paintWhere()
+    }
+
+    private fun pickWhere(minutes: Int) {
+        val state = PhoneState(this)
+        if (state.whereEvery == minutes) return
+        state.whereEvery = minutes
+        state.whereAt = 0
+        if (minutes == 0) Dash.forgetPlaces(this) else if (!Where.allowedAlways(this)) askWhere() else Where.tick(this, now = true)
+        paintWhere()
+    }
+
+    /** Android asks in two steps: first while the app is open, and then all the time. */
+    private fun askWhere() {
+        when {
+            Where.allowedAlways(this) -> Where.tick(this, now = true)
+            !Where.allowed(this) -> whereRequest.launch(Where.FOREGROUND)
+            else -> MaterialAlertDialogBuilder(this).setTitle(R.string.where_always).setMessage(R.string.where_always_help)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.where_open) { _, _ -> alwaysRequest.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
+                .show()
+        }
+    }
+
+    private fun paintWhere() {
+        val state = PhoneState(this)
+        val on = state.whereEvery > 0
+        val allowed = Where.allowedAlways(this)
+        findViewById<View>(R.id.where_allow).visibility = if (on && !allowed) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.where_note).text = when {
+            !on -> getString(R.string.where_help)
+            !allowed -> getString(R.string.where_denied)
+            !state.whereFound -> getString(R.string.where_lost)
+            state.whereAt == 0L -> getString(R.string.where_soon)
+            else -> getString(R.string.where_last, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(state.whereAt))
+        }
     }
 
     private fun save() {
@@ -88,6 +158,12 @@ class SettingsActivity : AppCompatActivity() {
     private fun updateNote(text: String) {
         findViewById<TextView>(R.id.update_note).text = text
     }
+
+    private fun openAppSettings() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
+
+    private fun click(id: Int, run: () -> Unit) = findViewById<View>(id).setOnClickListener { run() }
 
     private fun openNoticeSettings() {
         startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))

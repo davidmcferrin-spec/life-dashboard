@@ -80,11 +80,27 @@ Money has accounts, transactions, budget, debt snowball, recurring bills, envelo
 
 `/clock` has a full-screen clock and timers that count down, count up, or run until a time of day. The server owns the finish time. The nearest timer shows in the top bar. Dismissing one on any device silences it on the rest.
 
-`/alerts` watches a reading and sends a notification: a Wake Hub temperature, wattage, battery, or on and off, an uptime check, or this server's own readings. Rules are checked every 5 minutes. Under Where each one goes, Web, Pod, and the phone are set per source. Quiet hours on the pod hold a message unless it is set to pop up. Everything that tells the person something is a `notifications` row. The phone reads `/api/v1/notifications?phone=1`. There is no push service.
+`/alerts` watches a reading and sends a notification: a Wake Hub temperature, wattage, battery, or on and off, an uptime check, this server's own readings, or a Home Assistant sensor, switch, lock, cover, or person (an admin's rules only). Rules are checked every 5 minutes. Under Where each one goes, Web, Pod, and the phone are set per source. Quiet hours on the pod hold a message unless it is set to pop up. Everything that tells the person something is a `notifications` row. The phone reads `/api/v1/notifications?phone=1`. There is no push service of our own.
+
+**Faster urgent alerts:** an alert set to pop up on the phone can also go out at once through your own ntfy server. It is off until an admin sets it on the Alerts page, and can leave out what the alert says. The phone app then shows the same alert without a sound.
+
+**Backup and job alerts:** the same 5 minute check reads the nightly backup's result and every scheduled job. A backup that failed, is over 36 hours old, or has no copy off the server, and a job that fails or stops running, tells each admin once, and once more when it works again. Settings → System shows the backup beside the jobs. If the alert job itself or the whole server stops, nothing here can say so.
+
+### Rules
+
+`/automations` does something when you or the car arrives at or leaves a place, when a Home Assistant sensor changes, such as a room becoming occupied or empty, when an alert starts or ends, or at a time of day. It can also wait first, and run only if you, the car, or a sensor is where or what you say. A rule can send a notification, add a todo, run a Wake Hub salvo, or control a short list of Home Assistant devices. It cannot unlock or open anything. Set places such as Home there. A room inside the house is too small for GPS, so use its occupancy sensor. Your position comes from the phone app about once an hour, or from a Home Assistant person or device tracker every 2 minutes, which is what makes an arrival quick. The car's comes from Home Assistant.
+
+### Calendar and documents
+
+`/calendar` reads any number of calendars (up to 20) from their iCal address: Google, Outlook, iCloud, or another public https host. They are read every 15 minutes and never written to. Events show in Coming up on Home and in the morning brief, and each calendar can be kept off Home. The address is encrypted and never shown again. An address on the local network is refused.
+
+`/documents` logs a passport, policy, warranty, or receipt: when it expires, where it is kept, and a link to the file. Reminders come on the day set for each one, 7 days before, and that day, from 8:00 AM. It stores no file and no document number.
 
 ### Travel
 
 `/trips` is the travel board: the next trip, its flights, and a packing list. The list is the `# Packing` section of the trip's vault page. Flight watches poll from 24 hours before departure. Package tracking uses UPS, FedEx, and DHL when those keys are saved, and link-only carriers otherwise.
+
+`/trips/map` draws the places you flew to, the hotels you stayed at, and where the phone was, by year. A tracked flight is added about 12 hours after it lands, and older ones are added by hand from an airport code or city. The map and the airport list are files in this repo, so no position is sent to a map service. Where the phone was is kept 730 days by default, and can be deleted.
 
 ### Vault, todos, and the rest
 
@@ -100,7 +116,7 @@ Ollama, Hermes, and OpenCode run on the same machine and are reached through the
 
 ### MCP
 
-`lifedash-mcp` registers 625 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
+`lifedash-mcp` registers 661 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
 
 ### Other features
 
@@ -397,7 +413,7 @@ LAN access by IP is unchanged. A forwarded `https` scheme is trusted only when t
 | Restart MCP | Settings → Setup → Restart MCP service |
 | Tunnel | Settings → Tunnel (token, hostnames, Start / Stop / Restart) |
 | Boot secrets | `APP_SECRET` and the database password stay in the environment `setup.sh` installs (`sudo lifedash-env edit` is only for those) |
-| Run a job now | `sudo systemctl start lifedash-job@feeds` (feeds, flights, packages, pings, stocks, shares, prune, media, reddit, routines, plaid, stocksheet, host, strava, alerts) |
+| Run a job now | `sudo systemctl start lifedash-job@feeds` (feeds, flights, packages, pings, stocks, shares, prune, media, reddit, routines, plaid, stocksheet, host, strava, alerts, calendar, automations) |
 | Job logs | `storage/logs/<job>.log` · `journalctl -u 'lifedash-job@*'` |
 | Backup now / list | `sudo systemctl start lifedash-backup` · `sudo lifedash-backup snapshots` |
 | PHP errors | `storage/logs/php-error.log` · `/var/log/apache2/lifedash_error.log` |
@@ -526,6 +542,8 @@ The in-browser player also needs the page itself on HTTPS or `http://127.0.0.1`.
 
 The **Player** button in the dashboard header shows or hides the floating player on this browser immediately. Drag the grip in the player header. **Reset** returns it to the corner. It is on by default while a Spotify account is connected, and it stays on other pages until you turn it off. On a phone it starts as the small bar. The same button on Settings → Spotify follows that choice.
 
+The player, the Now playing panel on Home, the Spotify widget, and the Music page all show the same song and take the same buttons: previous, play or pause, next, and thumbs up or down. The song is read every 5 seconds, right after a command, when a song ends, and when you come back to the tab. The next page opens on the song the last one showed. If Spotify does not answer, the last song known stays. A thumbs down means the same as on a playlist: the song goes on the do-not-use list, and it is taken off the playlist it is playing from when that playlist is yours. It does not skip the song. Music that plays in the dashboard's own tab stops when you change page, since each page loads fresh. Music on any other device keeps playing.
+
 ## API Keys
 
 Weather, stocks, flights, packages, Spotify, Reddit, and X are saved on Settings → Setup. A value already in `.env` is used until that field is saved. Boot secrets (`APP_SECRET` and the database password) stay in the environment.
@@ -588,13 +606,13 @@ life-dashboard phases use an **L** prefix to avoid confusion with personal-dashb
 
 ## Phone app and Strava
 
-Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. The main screen is water, drinks, the bowel log, timers, and the last health sync. **Open dashboard** opens the web app. Water shows in the unit picked on Settings → Health (oz, ml, or L), on every page, the phone app, and its widget. It also logs water, AG1, coffee, and bowel movements, starts and rings timers, shows dashboard notifications, and has widgets for water, the bowel log, and timers. A newer GitHub Release shows an in-app update. Behind Cloudflare Access it needs `/api/v1/health/ingest`, `/api/v1/health/water`, `/api/v1/health/bowel`, `/api/v1/timers`, and `/api/v1/notifications` with the paths under it. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
+Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. **Open dashboard** opens the web app. Water shows in the unit picked on Settings → Health (oz, ml, or L), on every page, the phone app, and its widget. It also logs water, AG1, coffee, and bowel movements, starts and rings timers, shows dashboard notifications, todos, and the shopping list, and has widgets for water, the bowel log, timers, and the lists. A newer GitHub Release shows an in-app update. It saves text, links, and photos shared from other apps, reports its location when that is turned on, and says when the dashboard has not answered for 15 minutes. Behind Cloudflare Access it needs `/api/v1/health/ingest`, `/api/v1/health/water`, `/api/v1/health/bowel`, `/api/v1/timers`, `/api/v1/notifications`, and `/api/v1/phone` with the paths under them. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
 
 **Bowel log** (`/health/bowel`) records a Bristol type from 1 to 7 with one tap, and the time, tags, and notes after. It shows the time since the last one, the count and average type over 7 days, and 30 days by type with gaps of 3 or more days marked. A note appears after more than 3 days, or when blood is tagged. AG1 and coffee are on Health and on Home's Quick log. AG1 is once a day, and it and the first two coffees of a day count as water. Their serving sizes are on Settings → Health, 8 oz each to start.
 
 ## MCP
 
-`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 625 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
+`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 661 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
 
 Scopes are `{area}:read` or `{area}:write`. `read`, `write`, and `*` cover the core areas. They do not grant `health:write`, `fitness:write`, `strava:read`, `strava:write`, homelab scopes, `agents:*`, `fs:*`, `repos:*`, `pages:bulk`, `system:read`, or `system:deploy`. Homelab scopes are `sonarr`, `radarr`, `prowlarr`, `qbittorrent`, `unraid`, `jellyfin`, and `plex`. Write includes read for that same service.
 

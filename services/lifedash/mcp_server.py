@@ -4462,11 +4462,12 @@ OAUTH_AREAS = (
     "bookmarks", "todos", "projects", "flights", "packages", "stocks", "clipboards", "audit",
     "shopping", "calls", "pantry", "spotify", "ollama", "digest", "agents", "handoffs", "assist",
     "trips", "videos", "findings", "wakehub", "timers", "alerts", "notifications",
+    "calendar", "documents",
 )
 # Homelab scopes are explicit. read, write, and * do not grant them.
 HOMELAB_AREAS = ("sonarr", "radarr", "prowlarr", "qbittorrent", "unraid", "jellyfin", "plex")
-# health:write, fitness:write, and Strava are explicit. read, write, and * still grant health:read and fitness:read.
-GUARDED_AREAS = ("health", "strava", "fitness")
+# health:write, fitness:write, Strava, location, and automations are explicit. read, write, and * still grant health:read and fitness:read.
+GUARDED_AREAS = ("health", "strava", "fitness", "location", "automations", "phone")
 
 
 class RpcReply(dict[str, Any]):

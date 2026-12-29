@@ -18,6 +18,7 @@ $pageTitle = 'Alerts';
     <section class="g-panel"><div class="g-home-list" id="alerts-list"></div></section>
     <section class="g-panel" aria-labelledby="phone-title">
         <header class="g-panel-head"><h2 class="g-panel-title" id="phone-title">Where each one goes</h2>
+            <button type="button" class="btn push-open" id="push-open"<?= (int) ($user['is_admin'] ?? 0) === 1 ? '' : ' hidden' ?>>Faster alerts</button>
             <label class="phone-all"><input type="checkbox" id="phone-all" disabled> Alerts on the phone</label></header>
         <div class="g-home-list" id="phone-list"><p class="g-empty">Loading…</p></div>
     </section>
@@ -49,6 +50,20 @@ $pageTitle = 'Alerts';
             <label class="check full"><input type="checkbox" name="tell_clear"> Tell me when it is back to normal</label>
             <p class="g-form-error" role="alert" hidden></p>
             <div class="g-form-actions"><button type="button" class="btn-danger" id="alert-delete">Delete</button><button type="button" class="btn" data-close>Cancel</button><button class="btn-primary" type="submit">Save</button></div>
+        </form>
+    <?php require __DIR__ . '/partials/modal-close.php'; ?>
+
+    <?php $modalId = 'push-modal'; $modalTitle = 'Faster urgent alerts'; require __DIR__ . '/partials/modal-open.php'; ?>
+        <form id="push-form" class="g-form" novalidate>
+            <p class="full g-row-note">The phone app looks about every 10 minutes. For an alert that cannot wait, such as a freezer, the dashboard can push it at once through your own ntfy server and the ntfy app. Only alerts set to pop up on the phone are sent.</p>
+            <label class="full">Server<input class="input" name="url" maxlength="300" autocomplete="off" placeholder="https://ntfy.example.com"></label>
+            <label>Topic<input class="input" name="topic" maxlength="64" autocomplete="off"></label>
+            <label>Access token<input class="input" name="token" type="password" maxlength="200" autocomplete="off"></label>
+            <label class="check full"><input type="checkbox" name="details"> Send what the alert says. Off sends only that there is one</label>
+            <label class="check full"><input type="checkbox" name="enabled"> Push urgent alerts</label>
+            <p class="full g-row-note">On a public server, anyone who knows the topic can read it. Use your own, with a token.</p>
+            <p class="g-form-error" role="alert" hidden></p>
+            <div class="g-form-actions"><button type="button" class="btn" id="push-test">Save and test</button><button type="button" class="btn" data-close>Cancel</button><button class="btn-primary" type="submit">Save</button></div>
         </form>
     <?php require __DIR__ . '/partials/modal-close.php'; ?>
 </main>

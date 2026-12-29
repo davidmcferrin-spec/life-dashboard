@@ -35,6 +35,10 @@ object Widgets {
             ?.let { manager.updateAppWidget(it, timer(context)) }
         manager.getAppWidgetIds(ComponentName(context, BowelWidget::class.java)).takeIf { it.isNotEmpty() }
             ?.let { manager.updateAppWidget(it, bowel(context)) }
+        manager.getAppWidgetIds(ComponentName(context, ListWidget::class.java)).takeIf { it.isNotEmpty() }?.let {
+            manager.updateAppWidget(it, ListWidget.draw(context))
+            manager.notifyAppWidgetViewDataChanged(it, R.id.lines)
+        }
     }
 
     fun water(context: Context): RemoteViews {

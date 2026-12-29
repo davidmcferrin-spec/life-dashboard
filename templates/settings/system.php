@@ -174,7 +174,7 @@ require __DIR__ . '/_shell-top.php';
 
             <section class="settings-block">
                 <h2 class="text-primary font-medium mb-1">Cron jobs</h2>
-                <p class="text-muted text-sm mb-4">Last run times are parsed from the most recent timestamp in each log file.</p>
+                <p class="text-muted text-sm mb-4">Last run times are parsed from the most recent timestamp in each log file. A backup or job that fails or stops running sends a notification, and Alerts picks where it goes.</p>
 
                 <div class="overflow-x-auto">
                     <table class="w-full text-sm">
@@ -188,7 +188,14 @@ require __DIR__ . '/_shell-top.php';
                             </tr>
                         </thead>
                         <tbody class="mono text-xs">
-                            <?php foreach ($cronJobs as $job): ?>
+                            <?php $backup = $jobStates['backup']; ?>
+                            <tr class="border-b border-chrome">
+                                <td class="py-2.5 pr-4 text-primary"><?= e($backup['label']) ?></td>
+                                <td class="py-2.5 pr-4 text-muted">Every night</td>
+                                <td class="py-2.5 pr-4 text-muted"><?= e($backup['last_run_at'] === null ? '—' : date('Y-m-d H:i:s', (int) strtotime($backup['last_run_at']))) ?></td>
+                                <td class="py-2.5 pr-4 <?= $statusClass($backup['state'] === 'ok' ? 'ok' : 'stale') ?>" colspan="2"><?= e($backup['state'] === 'ok' ? 'OK' : $backup['detail']) ?></td>
+                            </tr>
+                            <?php foreach ($cronJobs as $jobId => $job): ?>
                             <?php $class = $statusClass((string) $job['status']); ?>
                             <tr class="border-b border-chrome last:border-0">
                                 <td class="py-2.5 pr-4 text-primary"><?= e((string) $job['label']) ?></td>
@@ -197,7 +204,7 @@ require __DIR__ . '/_shell-top.php';
                                     <?= e((string) ($job['last_run_at'] ?? '—')) ?>
                                 </td>
                                 <td class="py-2.5 pr-4 <?= $class ?>">
-                                    <?= e($statusLabel((string) $job['status'])) ?>
+                                    <?= e(($jobStates[$jobId]['state'] ?? '') === 'failed' ? $jobStates[$jobId]['detail'] : $statusLabel((string) $job['status'])) ?>
                                 </td>
                                 <td class="py-2.5 text-faint">
                                     <?php if ((bool) $job['log_exists']): ?>

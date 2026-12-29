@@ -8,7 +8,9 @@ use Dashboard\Alerts\AlertRules;
 use Dashboard\Alerts\PhoneChoices;
 use Dashboard\Alerts\WakeAlerts;
 use Dashboard\Notification\NotificationService;
+use Dashboard\Notification\PushRelay;
 use Dashboard\Router\Router;
+use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
 use Dashboard\Tracking\Services;
@@ -38,6 +40,9 @@ final class AlertApi
             200,
             true
         ));
+        $r->get('/api/v1/alerts/push', fn () => $this->runner->run(fn (int $u) => $this->relay($u)->view($u)));
+        $r->post('/api/v1/alerts/push', fn () => $this->runner->run(fn (int $u) => $this->relay($u)->save($u, $this->runner->body()), 200, true));
+        $r->post('/api/v1/alerts/push/test', fn () => $this->runner->run(fn (int $u) => $this->relay($u)->test($u), 200, true));
         $r->post('/api/v1/alerts/{id}', fn (array $p) => $this->runner->run(
             fn (int $u) => $this->rules()->update($u, (int) $p['id'], $this->runner->body(), $this->host($u)),
             200,
@@ -94,6 +99,16 @@ final class AlertApi
 
         return (int) $this->svc->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]) === 1
             && ($scopes === null || Scope::allows($scopes, 'system:read'));
+    }
+
+    /** The server calls the saved address, which can be on this network, so it is for an admin. */
+    private function relay(int $userId): PushRelay
+    {
+        if ((int) $this->svc->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]) !== 1) {
+            throw new ForbiddenException('Only an admin can use a push server.');
+        }
+
+        return new PushRelay($this->svc->db);
     }
 
     private function rules(): AlertRules

@@ -34,12 +34,14 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** Water, drinks, the bowel log, timers, and the health sync. Everything that is set once lives in SettingsActivity. */
+/** Water, drinks, todos and shopping, the bowel log, timers, and the health sync. Everything that is set once lives in SettingsActivity. */
 class MainActivity : AppCompatActivity() {
     private val store by lazy { SettingsStore(this) }
     private val state by lazy { PhoneState(this) }
     private val rows = mutableMapOf<String, View>()
     private var drawnNotes: List<Note>? = null
+    private var drawnLines: Triple<String, List<Line>, Boolean>? = null
+    private var allLines = false
     private var syncing = false
     private var updating = false
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { paintProblem() }
@@ -53,6 +55,18 @@ class MainActivity : AppCompatActivity() {
         click(R.id.open_dashboard) { openDashboard() }
         click(R.id.sync) { sync() }
         click(R.id.update_button) { update() }
+        click(R.id.list_todos) { showList(Lists.TODO) }
+        click(R.id.list_shopping) { showList(Lists.SHOPPING) }
+        click(R.id.list_add) { askLine() }
+        click(R.id.list_undo) {
+            Dash.uncheck(this)
+            paintLists()
+        }
+        click(R.id.list_more) {
+            allLines = !allLines
+            paintLists()
+        }
+        if (savedInstanceState == null) added(intent)
         click(R.id.water_custom) { askWater() }
         click(R.id.drink_ag1) { drink(Drinks.AG1) }
         click(R.id.drink_coffee) { drink(Drinks.COFFEE) }
@@ -82,6 +96,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        added(intent)
+    }
+
+    /** The plus on the widget. */
+    private fun added(intent: Intent) {
+        if (intent.action != ADD || !ready()) return
+        state.listShown = intent.getStringExtra(ListWidget.WHICH).orEmpty()
+        askLine()
+    }
+
     override fun onStart() {
         super.onStart()
         if (ready()) Dash.watch(this)
@@ -99,6 +125,7 @@ class MainActivity : AppCompatActivity() {
         paintUpdate()
         show(R.id.setup_card, !ready)
         show(R.id.water_card, ready)
+        show(R.id.list_card, ready && state.lists != null)
         show(R.id.bowel_card, ready)
         show(R.id.timer_card, ready)
         show(R.id.health_card, ready)
@@ -109,6 +136,7 @@ class MainActivity : AppCompatActivity() {
         }
         paintNotes()
         paintWater()
+        paintLists()
         paintBowel()
         paintTimers()
         paintProblem()
@@ -190,7 +218,9 @@ class MainActivity : AppCompatActivity() {
         val problem = state.problem.ifBlank {
             when {
                 !Alarms.allowed(this) -> getString(R.string.notifications_off)
+                state.listsRefused.isNotBlank() -> state.listsRefused
                 state.notesRefused -> getString(R.string.notes_refused)
+                state.whereEvery > 0 && !Where.allowedAlways(this) -> getString(R.string.where_denied)
                 else -> ""
             }
         }
@@ -216,6 +246,70 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.drink_ag1).isEnabled = drinks.ag1At == null
         text(R.id.drink_coffee, Widgets.coffee(this, drinks))
         show(R.id.drink_undo, state.lastTap?.getString("kind") == Outbox.DRINK)
+    }
+
+    private fun showList(which: String) {
+        state.listShown = which
+        allLines = false
+        paintLists()
+        Widgets.update(this)
+    }
+
+    private fun paintLists() {
+        val which = state.listShown
+        for ((id, name) in listOf(R.id.list_todos to Lists.TODO, R.id.list_shopping to Lists.SHOPPING)) {
+            text(id, ListWidget.title(this, state, name))
+            findViewById<View>(id).run {
+                if (isSelected == (name == which) && tag != null) return@run
+                tag = name
+                isSelected = name == which
+                setBackgroundResource(if (isSelected) R.drawable.widget_button else 0)
+            }
+        }
+        show(R.id.list_undo, state.lastCheck != null)
+        val lines = state.lines(which)
+        val drawn = Triple(which, lines, allLines)
+        if (drawn == drawnLines) return
+        drawnLines = drawn
+        show(R.id.list_empty, lines.isEmpty())
+        text(R.id.list_empty, getString(ListWidget.empty(state, which)))
+        show(R.id.list_more, lines.size > LINES_SHOWN)
+        text(R.id.list_more, if (allLines) getString(R.string.show_fewer) else getString(R.string.show_all, lines.size))
+        val list = findViewById<LinearLayout>(R.id.lines)
+        list.removeAllViews()
+        for (line in if (allLines) lines else lines.take(LINES_SHOWN)) {
+            val row = layoutInflater.inflate(R.layout.item_line, list, false)
+            row.findViewById<TextView>(R.id.line_extra).apply {
+                text = line.extra
+                visibility = if (line.extra.isEmpty()) View.GONE else View.VISIBLE
+            }
+            row.findViewById<CheckBox>(R.id.line_check).apply {
+                text = line.title
+                // One the dashboard has not saved has no number to check off yet.
+                isEnabled = line.id > 0
+                setOnClickListener {
+                    Dash.check(this@MainActivity, which, line)
+                    paintLists()
+                }
+            }
+            list.addView(row)
+        }
+    }
+
+    private fun askLine() {
+        val which = state.listShown
+        val view = layoutInflater.inflate(R.layout.dialog_line, null)
+        val words = view.findViewById<EditText>(R.id.line_text)
+        form(getString(if (which == Lists.TODO) R.string.new_todo else R.string.new_shopping), R.string.add, view) {
+            val text = words.text.toString().trim()
+            if (text.isEmpty()) {
+                words.error = getString(R.string.line_empty)
+                return@form false
+            }
+            Dash.addLine(this, which, text)
+            paintLists()
+            true
+        }
     }
 
     private fun paintBowel() {
@@ -411,9 +505,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(id).visibility = if (visible) View.VISIBLE else View.GONE
     }
 
-    private companion object {
-        const val READ_MS = 5_000L
-        const val NOTES_EVERY = 6
-        const val NOTES_SHOWN = 5
+    companion object {
+        const val ADD = "com.lifedash.healthbridge.LIST_ADD"
+        private const val LINES_SHOWN = 6
+        private const val READ_MS = 5_000L
+        private const val NOTES_EVERY = 6
+        private const val NOTES_SHOWN = 5
     }
 }

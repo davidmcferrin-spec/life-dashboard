@@ -265,12 +265,22 @@ $ringPct = static function (?array $ring): int {
         <?php if ($playing !== null): ?>
         <section class="g-panel" id="home-playing" data-private="media" data-live="playing">
             <?php $panelHead('music', 'Now playing', '/spotify'); ?>
-            <div class="g-panel-body">
-                <p><b><?= e((string) ($playing['title'] ?? '')) ?></b></p>
-                <p class="g-page-sub"><?= e((string) ($playing['artist'] ?? '')) ?></p>
-                <?php if (!empty($playing['playing'])): ?>
-                <p class="g-actions"><button type="button" class="g-btn" id="home-playing-pause">Pause</button></p>
-                <?php endif; ?>
+            <div class="g-panel-body np" data-np>
+                <span class="np-art" data-np-art data-url="<?= e((string) ($playing['image_url'] ?? '')) ?>"><?php if (!empty($playing['image_url'])): ?><img alt="" referrerpolicy="no-referrer" src="<?= e((string) $playing['image_url']) ?>"><?php else: ?><?php $glassIcon('music-2'); ?><?php endif; ?></span>
+                <div class="np-copy">
+                    <b data-np-title><?= e((string) ($playing['title'] ?? '')) ?></b>
+                    <small data-np-artist><?= e((string) ($playing['artist'] ?? '')) ?></small>
+                </div>
+                <div class="np-controls">
+                    <?php $thumb = static function (string $rating, string $icon, string $label) use ($playing, $glassIcon): void { $on = ($playing['rating'] ?? null) === $rating; ?>
+                    <button type="button" data-np-rate="<?= e($rating) ?>"<?= $on ? ' class="is-on"' : '' ?> aria-pressed="<?= $on ? 'true' : 'false' ?>" aria-label="<?= e($label) ?>" title="<?= e($label) ?>"><?php $glassIcon($icon); ?></button>
+                    <?php }; ?>
+                    <?php $thumb('down', 'thumbs-down', 'Thumbs down, not for my playlists'); ?>
+                    <button type="button" data-np-cmd="previous" aria-label="Previous" title="Previous"><?php $glassIcon('skip-back'); ?></button>
+                    <button type="button" class="np-toggle<?= !empty($playing['playing']) ? ' is-playing' : '' ?>" data-np-cmd="toggle" aria-label="<?= !empty($playing['playing']) ? 'Pause' : 'Play' ?>" title="<?= !empty($playing['playing']) ? 'Pause' : 'Play' ?>"><span class="np-play"><?php $glassIcon('play'); ?></span><span class="np-pause"><?php $glassIcon('pause'); ?></span></button>
+                    <button type="button" data-np-cmd="next" aria-label="Next" title="Next"><?php $glassIcon('skip-forward'); ?></button>
+                    <?php $thumb('up', 'thumbs-up', 'Thumbs up'); ?>
+                </div>
             </div>
         </section>
         <?php endif; ?>

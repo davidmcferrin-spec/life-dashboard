@@ -12,9 +12,10 @@ AREAS = (
     "bookmarks", "todos", "projects", "flights", "packages", "stocks", "clipboards", "audit",
     "shopping", "calls", "pantry", "spotify", "ollama", "digest", "home", "mail", "handoffs",
     "assist", "trips", "videos", "findings", "wakehub", "timers", "alerts", "notifications",
+    "calendar", "documents",
 )
 HOMELAB = ("sonarr", "radarr", "prowlarr", "qbittorrent", "unraid", "jellyfin", "plex")
-GUARDED = ("health", "strava", "fitness")
+GUARDED = ("health", "strava", "fitness", "location", "automations", "phone")
 PRIVILEGED = ("agents", "fs", "repos")
 
 # Minimal arguments so resolve() can name the REST path.
@@ -346,13 +347,17 @@ def scope_for_path(path: str, write: bool) -> str | list[str]:
         return "fs" + (":write" if write else ":read")
     if full == "/api/v1/repos" or full.startswith("/api/v1/repos/"):
         return "repos" + (":write" if write else ":read")
+    if full == "/api/v1/phone" or full.startswith("/api/v1/phone/"):
+        return "phone" + (":write" if write else ":read")
     if full == "/api/v1/opencode" or full.startswith("/api/v1/opencode/"):
         return "agents" + (":write" if write else ":read")
+    if full.startswith("/api/v1/system/"):
+        return "system:deploy" if write else "system:read"
     if full.startswith("/api/v1/settings/tool"):
         tool = full.rsplit("/", 1)[-1]
         return _tool_settings_scope(tool, write)
     for area in HOMELAB + GUARDED + PRIVILEGED:
-        if area in ("fs", "repos"):
+        if area in ("fs", "repos", "phone"):
             continue
         if "/" + area in full:
             return area + (":write" if write else ":read")
@@ -422,6 +427,7 @@ def _tool_settings_scope(tool: str, write: bool) -> str | list[str]:
         "agents": "agents",
         "hermes": "agents",
         "repos": "repos",
+        "location": "location",
     }.get(tool, tool if tool in AREAS else "")
     if area == "":
         return "system:read"

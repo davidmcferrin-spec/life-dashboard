@@ -22,6 +22,25 @@ final class SpotifyTrackRatingTest extends PgsqlTestCase
         $this->library = new SpotifyLibrary($this->db);
     }
 
+    public function testASongFromThePlayerIsRatedWithNoPlaylist(): void
+    {
+        $rated = $this->library->rateTrack($this->user, null, 'spotify:track:abc', 'down', 'david', ['name' => 'North Line', 'artists' => ['Example']]);
+        self::assertFalse($rated['removed']);
+        self::assertNull($rated['playlist_id']);
+        self::assertSame(1, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM spotify_disliked_tracks'));
+
+        $playlist = $this->playlist('owned1', 'Mine', 1, 'created');
+        $now = ['uri' => 'spotify:track:abc', 'name' => 'North Line', 'playlist_spotify_id' => 'owned1'];
+        $seen = $this->library->withRating($this->user, $now);
+        self::assertSame(['down', $playlist], [$seen['rating'], $seen['playlist_id']]);
+        $this->library->rateTrack($this->user, null, 'spotify:track:abc', 'up', 'david');
+        self::assertSame('up', $this->library->withRating($this->user, $now)['rating']);
+        self::assertSame(0, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM spotify_disliked_tracks'));
+        $other = $this->library->withRating($this->user, ['uri' => null, 'playlist_spotify_id' => 'elsewhere']);
+        self::assertSame([null, null], [$other['rating'], $other['playlist_id']]);
+        self::assertNull($this->library->withRating($this->user, null));
+    }
+
     public function testThumbsDownOnAnOwnedPlaylistStagesRemovalAndADoNotUseRow(): void
     {
         $playlist = $this->playlist('owned1', 'Mine', 1, 'created');

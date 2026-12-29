@@ -908,7 +908,7 @@
         ctx.body.innerHTML = `<div class="ld-money ld-money-port"><div class="ld-money-hero"><strong>${esc(fmt.money(d.market_value))}</strong><span>market value · unrealized <b class="${tone(d.unrealized)}">${esc(fmt.money(d.unrealized))}</b></span></div>${rows || emptyPanel('No positions', 'Import holdings to see them here.', 'Open investing', '/settings/investing')}</div>`;
     }
 
-    const MEDIA_ICONS = ['music-2', 'file-text', 'chevron-right', 'terminal', 'message-square', 'command', 'play', 'pause', 'skip-back', 'skip-forward', 'external-link'];
+    const MEDIA_ICONS = ['music-2', 'file-text', 'chevron-right', 'terminal', 'message-square', 'command', 'play', 'pause', 'skip-back', 'skip-forward', 'external-link', 'thumbs-up', 'thumbs-down'];
     const mediaIconSvg = Object.create(null);
 
     function mediaSheet() {
@@ -1494,29 +1494,37 @@
         const cover = art
             ? `<img alt="" referrerpolicy="no-referrer" src="${esc(art)}">`
             : mediaIcon('music-2');
-        const known = now && typeof now.is_playing === 'boolean';
-        const playing = !!(known && now.is_playing);
-        // Status glyph only. Playback controls stay on the floating player.
-        const transport = title && known
-            ? `<span class="ld-mk-transport">${mediaIcon(playing ? 'pause' : 'play')}</span>`
-            : '';
-        const stateLabel = !known || playing ? 'Now playing' : 'Paused';
+        const playing = !!(now && now.is_playing);
+        const thumb = function (rating, label) {
+            const on = !!(now && now.rating === rating);
+            return `<button type="button" data-np-rate="${rating}"${on ? ' class="is-on"' : ''} aria-pressed="${on}" aria-label="${label}" title="${label}">${mediaIcon('thumbs-' + rating)}</button>`;
+        };
+        // spotify-player.js runs these buttons and keeps the song up to date.
+        const controls = title ? `<div class="np-controls">
+                    ${thumb('down', 'Thumbs down, not for my playlists')}
+                    <button type="button" data-np-cmd="previous" aria-label="Previous" title="Previous">${mediaIcon('skip-back')}</button>
+                    <button type="button" class="np-toggle${playing ? ' is-playing' : ''}" data-np-cmd="toggle" aria-label="${playing ? 'Pause' : 'Play'}" title="${playing ? 'Pause' : 'Play'}"><span class="np-play">${mediaIcon('play')}</span><span class="np-pause">${mediaIcon('pause')}</span></button>
+                    <button type="button" data-np-cmd="next" aria-label="Next" title="Next">${mediaIcon('skip-forward')}</button>
+                    ${thumb('up', 'Thumbs up')}
+                </div>` : '';
+        const stateLabel = !now || playing ? 'Now playing' : 'Paused';
         const nowCopy = title
-            ? `<small>${stateLabel}</small><strong>${esc(title)}</strong><p>${esc(artistsNow)}</p>`
+            ? `<small data-np-state>${stateLabel}</small><strong data-np-title>${esc(title)}</strong><p data-np-artist>${esc(artistsNow)}</p>`
             : `<p class="ld-mk-quiet">${esc(data.now_error || 'Nothing playing')}</p>`;
         const artists = (data.top_artists || []).map((row) => esc(String(row.name || '') + ' ' + (row.plays ?? ''))).join(' · ');
         const minutes = esc(String(data.minutes_today || 0)) + ' min today · ' + esc(String(data.minutes_week || 0)) + ' min this week';
         ctx.body.innerHTML = `
-            <div class="ld-mk ld-mk-spotify">
-                <span class="ld-mk-cover">${cover}</span>
+            <div class="ld-mk ld-mk-spotify"${title ? ' data-np' : ''}>
+                <span class="ld-mk-cover" data-np-art data-url="${esc(art)}">${cover}</span>
                 <span class="ld-mk-now">${nowCopy}</span>
-                ${transport}
+                ${controls}
                 <footer>
                     <span>${minutes}</span>
                     ${artists ? `<span class="ld-mk-artists">${artists}</span>` : ''}
                 </footer>
                 <a class="ld-mk-open" href="/spotify">Playlists ${mediaIcon('chevron-right')}</a>
             </div>`;
+        document.dispatchEvent(new CustomEvent('ld-now-tile'));
     }
 
     function briefs(ctx) {

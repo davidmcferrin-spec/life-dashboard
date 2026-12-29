@@ -152,7 +152,9 @@ lifedash_install_runtime_units() {
         lifedash-digest.service \
         lifedash-digest.timer \
         lifedash-job@.service \
-        lifedash-job-alerts.timer
+        lifedash-job-alerts.timer \
+        lifedash-job-calendar.timer \
+        lifedash-job-automations.timer
     do
         src=$app/deploy/systemd/$unit
         [[ -f $src ]] || continue
@@ -185,6 +187,8 @@ lifedash_install_runtime_units() {
     systemctl start --no-block lifedash-ollama-models.timer >/dev/null || true
     systemctl enable --now lifedash-digest.timer >/dev/null
     systemctl enable --now lifedash-job-alerts.timer >/dev/null
+    systemctl enable --now lifedash-job-calendar.timer >/dev/null
+    systemctl enable --now lifedash-job-automations.timer >/dev/null
     if [[ $action == install ]]; then
         systemctl enable --now cloudflared >/dev/null
     fi

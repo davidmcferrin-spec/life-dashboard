@@ -104,6 +104,18 @@ class SystemHealthService
             'staleMinutes'  => 20,
             'scheduleHint'  => 'Every 5 min',
         ],
+        'automations' => [
+            'label'         => 'Rules and location',
+            'log'           => 'automations.log',
+            'staleMinutes'  => 15,
+            'scheduleHint'  => 'Every 2 min',
+        ],
+        'calendar' => [
+            'label'         => 'Calendar sync',
+            'log'           => 'calendar.log',
+            'staleMinutes'  => 45,
+            'scheduleHint'  => 'Every 15 min',
+        ],
         'strava' => [
             'label'         => 'Strava sync',
             'log'           => 'strava.log',
@@ -168,6 +180,8 @@ class SystemHealthService
                 'log_exists'    => $exists,
                 'log_size'      => $size,
                 'log_file'      => $def['log'],
+                'stale_minutes' => $def['staleMinutes'],
+                'failures'      => $this->failures($id),
             ];
         }
 
@@ -353,6 +367,14 @@ class SystemHealthService
             'status' => 'ok',
             'detail' => "{$mb} MB free",
         ];
+    }
+
+    /** How many runs in a row have failed. lifedash-job writes it, so a job run another way has none. */
+    private function failures(string $jobId): int
+    {
+        $path = STORAGE_DIR . '/logs/' . $jobId . '.status';
+
+        return is_readable($path) ? max(0, (int) file_get_contents($path)) : 0;
     }
 
     private function cronStatus(string $lastRunAt, int $staleMinutes): string

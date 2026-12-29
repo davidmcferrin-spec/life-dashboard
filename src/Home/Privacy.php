@@ -21,11 +21,11 @@ final class Privacy
         'assistant' => 'All of the assistant and briefs',
         'health' => 'Health, mood, and fitness',
         'trackers' => 'Habits, trackers, charts, and custom widgets',
-        'todos' => 'Todos, agenda, and handoffs',
+        'todos' => 'Todos, calendar, and handoffs',
         'calls' => 'Calls',
         'trips' => 'Trips, flights, and packages',
         'shopping' => 'Shopping and pantry',
-        'notes' => 'Notes, clipboard, and bookmarks',
+        'notes' => 'Notes, documents, clipboard, and bookmarks',
         'homelab' => 'Servers and homelab',
         'media' => 'Music, videos, and news',
     ];
@@ -55,13 +55,13 @@ final class Privacy
     {
         return match (strtok($href, '#?')) {
             '/money' => 'money',
-            '/todos' => 'todos',
+            '/todos', '/calendar' => 'todos',
             '/calls' => 'calls',
             '/trips', '/flights' => 'trips',
             '/homelab' => 'homelab',
             '/health', '/health/bowel', '/fitness' => 'health',
             '/shopping', '/pantry' => 'shopping',
-            '/brain' => 'notes',
+            '/brain', '/documents' => 'notes',
             default => '',
         };
     }

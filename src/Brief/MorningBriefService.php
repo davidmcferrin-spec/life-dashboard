@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dashboard\Brief;
 
+use Dashboard\Calendar\CalendarService;
 use Dashboard\DB\Database;
 use Dashboard\Digest\DigestService;
 use Dashboard\Health\HealthService;
@@ -35,7 +36,7 @@ final class MorningBriefService
     public function compose(int $userId): array
     {
         $facts = [
-            'calendar' => ['connected' => false],
+            'calendar' => $this->calendar($userId),
             'digests'  => $this->digests($userId),
             'money'    => $this->money($userId),
             'home'     => $this->home(),
@@ -237,6 +238,21 @@ final class MorningBriefService
             'bills'        => $bills,
             'moves_money'  => false,
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function calendar(int $userId): array
+    {
+        try {
+            $calendar = new CalendarService($this->db, $this->clock);
+            $today = $this->clock->today();
+
+            return ['connected' => $calendar->connected($userId), 'events' => $calendar->events($userId, $today, $today)['events']];
+        } catch (\Throwable) {
+            return ['connected' => true, 'error' => true];
+        }
     }
 
     /**

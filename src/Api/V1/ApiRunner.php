@@ -691,6 +691,11 @@ final class ApiRunner
             '/timers'               => 'timer',
             '/alerts'               => 'alert',
             '/notifications'        => 'notification',
+            '/v1/phone'             => 'phone',
+            '/v1/location'          => 'location',
+            '/v1/automations'       => 'automation',
+            '/v1/calendar'          => 'calendar',
+            '/v1/documents'         => 'document',
             '/videos'               => 'video',
             '/findings'             => 'finding',
             '/brief'                => 'brief',
@@ -705,6 +710,7 @@ final class ApiRunner
             '/sonarr'               => 'sonarr',
             '/radarr'               => 'radarr',
             '/system/host'          => 'host',
+            '/system/jobs'          => 'host',
             '/system/deploy'        => 'deploy',
             '/assist'               => 'assist',
         ];
@@ -721,7 +727,7 @@ final class ApiRunner
      */
     public static function entityIdFromPayload(array $payload): ?int
     {
-        foreach (['debt', 'account', 'sinking_fund', 'bill', 'envelope', 'payment', 'inflow', 'pot', 'plaid_item', 'todo', 'category', 'project', 'transaction', 'habit', 'item', 'list', 'call', 'contact', 'agency', 'product', 'lot', 'component', 'pairing', 'recipe', 'day', 'playlist', 'prompt', 'reading', 'medication', 'dose', 'appointment', 'meal', 'handoff', 'digest', 'trip', 'video', 'finding', 'timer'] as $key) {
+        foreach (['debt', 'account', 'sinking_fund', 'bill', 'envelope', 'payment', 'inflow', 'pot', 'plaid_item', 'todo', 'category', 'project', 'transaction', 'habit', 'item', 'list', 'call', 'contact', 'agency', 'product', 'lot', 'component', 'pairing', 'recipe', 'day', 'playlist', 'prompt', 'reading', 'medication', 'dose', 'appointment', 'meal', 'handoff', 'digest', 'trip', 'video', 'finding', 'timer', 'calendar', 'document', 'place', 'stay', 'flight', 'automation'] as $key) {
             $row = $payload[$key] ?? null;
             if (is_array($row) && isset($row['id']) && is_numeric($row['id']) && (int) $row['id'] > 0) {
                 return (int) $row['id'];
@@ -740,7 +746,7 @@ final class ApiRunner
         if (preg_match('#/wakehub/devices/(\d+)\b#', $path, $m) === 1) {
             return (int) $m[1];
         }
-        if (preg_match('#/(?:debts|accounts|transactions|sinking-funds|bills|envelopes|payments|inflows|benefit-pots|plaid/items|plaid/accounts|items|categories|habits|lists|calls|contacts|lots|products|recipes|components|playlists|prompts|medications|appointments|handoffs|trips|videos|findings|timers|alerts|notifications|digests|projects)/(\d+)\b#', $path, $m) === 1) {
+        if (preg_match('#/(?:debts|accounts|transactions|sinking-funds|bills|envelopes|payments|inflows|benefit-pots|plaid/items|plaid/accounts|items|categories|habits|lists|calls|contacts|lots|products|recipes|components|playlists|prompts|medications|appointments|handoffs|trips|videos|findings|timers|alerts|notifications|digests|projects|calendar/sources|documents|location/places|location/stays|location/flown|automations)/(\d+)\b#', $path, $m) === 1) {
             return (int) $m[1];
         }
         return null;

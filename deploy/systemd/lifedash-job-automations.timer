@@ -1,0 +1,13 @@
+# rules and location every 2 min
+[Unit]
+Description=life-dashboard schedule: automations (rules and location every 2 min)
+
+[Timer]
+OnCalendar=*:0/2
+Unit=lifedash-job@automations.service
+Persistent=true
+RandomizedDelaySec=5s
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

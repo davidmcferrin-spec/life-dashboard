@@ -18,6 +18,8 @@ final class PhoneChoices
 {
     private const KINDS = [
         'reminder' => ['Todo reminder', 'Every day at 8:00 AM'],
+        'document' => ['Documents about to expire', 'On the day set for each one, 7 days before, and that day'],
+        'job' => ['Backups and scheduled jobs', 'When one fails, stops running, or works again'],
         'system' => ['Tunnel down or restored', ''],
         'message' => ['Messages from agents and scripts', ''],
     ];
@@ -50,7 +52,7 @@ final class PhoneChoices
             $out[] = [
                 'key' => 'kind:' . $kind, 'group' => 'Everything else', 'label' => $label, 'detail' => $detail,
                 'level' => $prefs['phone_' . $kind] ? 'notify' : 'off', 'levels' => ['off', 'notify'],
-                'web' => (bool) $prefs['web_' . $kind], 'pod' => (bool) $prefs['pod_' . $kind], 'active' => false,
+                'web' => (bool) $prefs['web_' . $kind], 'pod' => (bool) $prefs['pod_' . $kind], 'active' => $kind === 'job' && JobWatch::active($this->db),
             ];
         }
 

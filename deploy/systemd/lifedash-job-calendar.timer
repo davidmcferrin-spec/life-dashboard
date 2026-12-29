@@ -1,0 +1,13 @@
+# calendar feeds every 15 min
+[Unit]
+Description=life-dashboard schedule: calendar (calendar feeds every 15 min)
+
+[Timer]
+OnCalendar=*:4/15
+Unit=lifedash-job@calendar.service
+Persistent=true
+RandomizedDelaySec=20s
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

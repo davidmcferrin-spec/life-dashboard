@@ -75,7 +75,16 @@ final class BriefText
     private static function calendar(array $facts): string
     {
         if (!empty($facts['connected'])) {
-            return 'Calendar: connected, and no events were returned.';
+            if (!empty($facts['error'])) {
+                return 'Calendar: the saved calendars did not load.';
+            }
+            $said = [];
+            foreach ($facts['events'] ?? [] as $event) {
+                $said[] = ($event['all_day'] ? 'all day ' : (new \DateTimeImmutable($event['starts_at']))->format('g:i A') . ' ') . $event['title'];
+            }
+            $more = count($said) - 8;
+
+            return $said === [] ? 'Calendar: nothing today.' : 'Calendar: ' . implode('; ', array_slice($said, 0, 8)) . ($more > 0 ? '; and ' . $more . ' more' : '') . '.';
         }
 
         return 'Calendar: no calendar is connected on this server.';

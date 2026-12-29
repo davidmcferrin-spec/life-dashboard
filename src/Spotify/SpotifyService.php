@@ -108,7 +108,7 @@ final class SpotifyService
         $now = null;
         $status = $this->account->status($userId);
         if (!empty($status['connected'])) {
-            $now = $this->playback->cachedNow($userId, false);
+            $now = $this->library->withRating($userId, $this->playback->cachedNow($userId, false));
             if ($now === null) {
                 $now = ['unavailable' => true];
             }
