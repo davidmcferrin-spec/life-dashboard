@@ -112,6 +112,30 @@ final class PlatformApi
                 $asOf === '1' || $asOf === 'true'
             );
         }));
+        $r->get('/api/v1/health/board', fn () => $this->run(function (int $u): array {
+            $days = (int) (self::str('days') ?? '30');
+
+            return (new \Dashboard\Health\HealthBoard($this->svc->db, $this->svc->clock))->board($u, $days);
+        }));
+        $r->get('/api/v1/health/board/days', fn () => $this->run(function (int $u): array {
+            $limit = (int) (self::str('limit') ?? '12');
+
+            return (new \Dashboard\Health\HealthBoard($this->svc->db, $this->svc->clock))->days($u, $limit, self::str('before'));
+        }));
+        $r->get('/api/v1/health/board/day/{date}', fn (array $p) => $this->run(function (int $u) use ($p): array {
+            $asOf = self::str('as_of');
+
+            return (new \Dashboard\Health\HealthBoard($this->svc->db, $this->svc->clock))->day(
+                $u,
+                (string) ($p['date'] ?? ''),
+                $asOf === '1' || $asOf === 'true'
+            );
+        }));
+        $r->get('/api/v1/health/status-summary', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthBoard($this->svc->db, $this->svc->clock))->statusSummary($u)));
+        $r->get('/api/v1/health/display', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthBoard($this->svc->db, $this->svc->clock))->display($u)));
+        $r->post('/api/v1/health/display', fn () => $this->run(function (int $u): array {
+            return (new \Dashboard\Health\HealthDisplay($this->svc->db))->save($u, $this->runner->body());
+        }, 200, true));
         $r->get('/api/v1/health/trends', fn () => $this->run(function (int $u): array {
             $days = (int) (self::str('days') ?? '30');
 

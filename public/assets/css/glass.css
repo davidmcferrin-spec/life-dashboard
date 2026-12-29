@@ -1,0 +1,344 @@
+/* Shared glass shell and components. Scoped so other pages keep the current chrome. */
+body.glass-shell {
+  --bg-base: #0b1430;
+  --glass-fill: linear-gradient(180deg, rgba(14, 20, 46, .78), rgba(10, 16, 38, .70));
+  --glass-blur: blur(18px) saturate(130%);
+  --glass-border: rgba(255, 255, 255, .08);
+  --glass-border-soft: rgba(255, 255, 255, .07);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, .04);
+  --glass-shadow: 0 12px 32px rgba(4, 8, 24, .28);
+  --radius-panel: 14px;
+  --radius-card: 12px;
+  --radius-ctl: 8px;
+  --text: #f4f7ff;
+  --text-2: rgba(226, 233, 248, .78);
+  --text-3: rgba(206, 216, 236, .58);
+  --accent: #2f7bf0;
+  --ok: #3ddc97;
+  --warn: #f5c451;
+  --bad: #ff6b7d;
+  --stale: #c9a6ff;
+  --neutral: #9fb3d1;
+  --ok-bg: rgba(61, 220, 151, .14);
+  --warn-bg: rgba(245, 196, 81, .15);
+  --bad-bg: rgba(255, 107, 125, .16);
+  --stale-bg: rgba(201, 166, 255, .15);
+  --neutral-bg: rgba(159, 179, 209, .13);
+  --sidebar-w: 228px;
+  margin: 0;
+  min-height: 100vh;
+  color: var(--text);
+  background: #0c1634;
+  font-family: Inter, "Inter var", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+}
+body.glass-shell .g-bg {
+  position: fixed; inset: 0; z-index: -1; overflow: hidden;
+  background: linear-gradient(145deg, #1a3f78 0%, #24356e 28%, #3a2a68 52%, #6a2d6a 74%, #1d4f86 100%);
+}
+body.glass-shell .g-bg i { position: absolute; border-radius: 50%; filter: blur(90px); display: block; }
+body.glass-shell .g-bg .b1 { width: 760px; height: 760px; left: -180px; top: -260px; background: radial-gradient(circle, #3d6fbf 0%, rgba(61, 111, 191, 0) 70%); opacity: .7; }
+body.glass-shell .g-bg .b2 { width: 720px; height: 720px; left: 8%; bottom: -180px; background: radial-gradient(circle, #1aa3a0 0%, rgba(26, 163, 160, 0) 70%); opacity: .55; }
+body.glass-shell .g-bg .b3 { width: 820px; height: 820px; right: -260px; top: 10%; background: radial-gradient(circle, #c44b8a 0%, rgba(196, 75, 138, 0) 70%); opacity: .55; }
+body.glass-shell .g-bg .b4 { width: 700px; height: 700px; right: 5%; bottom: -300px; background: radial-gradient(circle, #2a5ea8 0%, rgba(42, 94, 168, 0) 70%); opacity: .55; }
+body.glass-shell .g-bg .b5 { width: 600px; height: 600px; left: 10%; bottom: -260px; background: radial-gradient(circle, #1b8f9a 0%, rgba(27, 143, 154, 0) 70%); opacity: .45; }
+
+body.glass-shell .g-ic {
+  display: inline-block; width: 16px; height: 16px; flex: none;
+  background: currentColor;
+  -webkit-mask: var(--g-icon) center / contain no-repeat;
+  mask: var(--g-icon) center / contain no-repeat;
+}
+body.glass-shell .g-ic.s14 { width: 14px; height: 14px; }
+body.glass-shell .g-ic.s20 { width: 20px; height: 20px; }
+
+body.glass-shell .g-app { display: grid; grid-template-columns: var(--sidebar-w) 1fr; min-height: 100vh; }
+body.glass-shell .g-sidebar {
+  position: sticky; top: 0; align-self: start; height: 100vh; overflow: auto;
+  padding: 16px 12px 14px; border-right: 1px solid rgba(255, 255, 255, .06);
+  background: rgba(8, 14, 36, .42); backdrop-filter: var(--glass-blur);
+  display: flex; flex-direction: column; gap: 1px;
+}
+body.glass-shell .g-brand {
+  display: flex; align-items: center; gap: 8px; padding: 2px 8px 16px;
+  font-weight: 500; font-size: 15px; color: #f4f7ff; text-decoration: none;
+}
+body.glass-shell .g-nav-sec { font-size: 12px; color: var(--text-3); padding: 16px 10px 6px; }
+body.glass-shell .g-nav {
+  display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px;
+  color: rgba(232, 238, 250, .82); font-size: 13.5px; text-decoration: none;
+}
+body.glass-shell .g-nav .chev { margin-left: auto; opacity: .45; }
+body.glass-shell .g-nav-badge { margin-left: auto; font-size: 12px; color: var(--text-3); }
+body.glass-shell .g-nav.active { color: #fff; background: rgba(255, 255, 255, .10); }
+body.glass-shell .g-side-foot { margin-top: auto; padding-top: 8px; }
+
+body.glass-shell .g-main { min-width: 0; display: flex; flex-direction: column; }
+body.glass-shell .g-topbar {
+  height: 56px; display: grid; grid-template-columns: 1fr minmax(280px, 520px) 1fr;
+  align-items: center; gap: 16px; padding: 0 22px;
+}
+body.glass-shell .g-crumbs { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-2); }
+body.glass-shell .g-iconbtn {
+  width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center;
+  background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .08);
+  color: var(--text-2); cursor: pointer;
+}
+body.glass-shell .g-iconbtn.sliders { background: rgba(120, 160, 230, .16); border-color: rgba(150, 180, 240, .22); color: #d5e4ff; }
+body.glass-shell .g-ask {
+  display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px;
+  border-radius: 10px; background: rgba(8, 12, 32, .55); border: 1px solid rgba(255, 255, 255, .08);
+  color: var(--text-2); font-size: 13px; cursor: pointer; width: 100%;
+}
+body.glass-shell .g-ask .g-ic { color: #8eb6ff; }
+body.glass-shell .g-ask .ph { flex: 1; text-align: left; }
+body.glass-shell .g-ask .kbd { margin-left: auto; color: var(--text-3); font-size: 12px; }
+body.glass-shell .g-ask-mic { color: var(--text-3); }
+body.glass-shell .g-mobile-brand { display: none; align-items: center; gap: 8px; color: #f4f7ff; text-decoration: none; font-weight: 500; }
+body.glass-shell .g-settings-mobile { display: none; }
+body.glass-shell #starfield-canvas { display: none !important; }
+body.glass-shell .g-ask-panel .app-header-search {
+  position: relative; display: flex; width: 100%; flex: 1 1 auto; height: auto;
+  min-width: 0; padding: 0; background: transparent; border: 0; box-shadow: none;
+}
+body.glass-shell .g-ask-form input { width: 100%; }
+body.glass-shell .g-ask-panel .app-header-search-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+body.glass-shell .g-ask-panel .app-header-results {
+  position: static; margin-top: 8px; background: transparent; border: 0; box-shadow: none; max-height: 280px; overflow: auto;
+}
+body.glass-shell .g-ask-panel .assist-slot { margin-top: 10px; }
+body.glass-shell .g-top-right { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+body.glass-shell .g-clock { font-size: 13px; color: var(--text); }
+body.glass-shell .g-ask-panel {
+  margin: 0 22px 8px; padding: 12px; border-radius: 12px;
+  background: var(--glass-fill); border: 1px solid var(--glass-border);
+}
+body.glass-shell .g-ask-form { display: flex; flex-direction: column; gap: 8px; }
+body.glass-shell .g-ask-form input, body.glass-shell .g-drawer input, body.glass-shell .g-drawer select,
+body.glass-shell .health-log-form input {
+  height: 36px; padding: 0 10px; border-radius: 8px; color: var(--text);
+  background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .10);
+}
+body.glass-shell .g-banner-slot {
+  position: sticky; top: 0; z-index: 50; padding: 8px 22px;
+}
+body.glass-shell .g-alert {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; border-radius: 12px;
+  background: linear-gradient(90deg, rgba(255, 107, 125, .22), rgba(255, 107, 125, .10));
+  border: 1px solid rgba(255, 107, 125, .45); color: #ffe3e7; font-size: 13px;
+}
+body.glass-shell .g-alert .msg { flex: 1; }
+body.glass-shell .g-content { padding: 8px 22px 28px; display: flex; flex-direction: column; gap: 16px; }
+
+body.glass-shell .g-page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+body.glass-shell .g-page-title { margin: 0; font-size: 40px; font-weight: 300; letter-spacing: -.02em; }
+body.glass-shell .g-page-sub { margin: 2px 0 0; font-size: 14px; color: var(--text-2); }
+body.glass-shell .g-seg {
+  display: inline-flex; padding: 3px; border-radius: 10px;
+  background: rgba(8, 12, 32, .35); border: 1px solid rgba(255, 255, 255, .08); gap: 2px;
+}
+body.glass-shell .g-seg button {
+  padding: 5px 11px; border-radius: 8px; font-size: 12px; color: var(--text-2);
+  background: transparent; border: 0; cursor: pointer;
+}
+body.glass-shell .g-seg button.on { background: rgba(255, 255, 255, .12); color: #fff; }
+
+body.glass-shell .g-panel, body.glass-shell .g-metric {
+  border-radius: var(--radius-panel); background: var(--glass-fill);
+  border: 1px solid var(--glass-border); box-shadow: var(--glass-highlight), var(--glass-shadow);
+  backdrop-filter: var(--glass-blur); overflow: hidden; min-width: 0;
+}
+body.glass-shell .g-metric { border-radius: var(--radius-card); }
+body.glass-shell .g-panel-head {
+  height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 0 0 14px;
+  background: rgba(6, 10, 28, .28); border-bottom: 1px solid rgba(255, 255, 255, .07);
+}
+body.glass-shell .g-panel-title { font-size: 14px; font-weight: 500; }
+body.glass-shell .g-panel-head .sub { font-size: 12px; color: var(--text-3); }
+body.glass-shell .g-panel-actions { margin-left: auto; align-self: stretch; display: flex; }
+body.glass-shell .g-panel-actions button {
+  width: 42px; height: 100%; border: 0; border-left: 1px solid rgba(255, 255, 255, .07);
+  background: transparent; color: var(--text-3); cursor: pointer;
+}
+body.glass-shell .g-panel-body { padding: 14px; }
+body.glass-shell .g-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px;
+  border-radius: 8px; font-size: 12px; border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, .07); color: var(--text); cursor: pointer;
+}
+body.glass-shell .g-btn.primary { background: #2f7bf0; border-color: #2f7bf0; color: #fff; font-weight: 500; }
+body.glass-shell .g-chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px;
+  border-radius: 999px; font-size: 11px; font-weight: 500; white-space: nowrap;
+}
+body.glass-shell .g-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+body.glass-shell .g-chip.ok { color: var(--ok); background: var(--ok-bg); }
+body.glass-shell .g-chip.warn { color: var(--warn); background: var(--warn-bg); }
+body.glass-shell .g-chip.bad { color: var(--bad); background: var(--bad-bg); }
+body.glass-shell .g-chip.stale { color: var(--stale); background: var(--stale-bg); }
+body.glass-shell .g-chip.neutral { color: var(--neutral); background: var(--neutral-bg); }
+
+body.glass-shell .g-metric {
+  padding: 11px 13px 10px; display: flex; flex-direction: column; gap: 7px; position: relative;
+}
+body.glass-shell .g-metric::before {
+  content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 2px; border-radius: 2px;
+  background: var(--tone, transparent); opacity: .7;
+}
+body.glass-shell .g-metric.t-ok { --tone: var(--ok); }
+body.glass-shell .g-metric.t-warn { --tone: var(--warn); }
+body.glass-shell .g-metric.t-bad { --tone: var(--bad); }
+body.glass-shell .g-metric.t-stale { --tone: var(--stale); }
+body.glass-shell .g-metric.t-neutral { --tone: rgba(159, 179, 209, .45); }
+body.glass-shell .mc-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+body.glass-shell .mc-ico {
+  width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center;
+  background: rgba(255, 255, 255, .07); border: 1px solid var(--glass-border-soft); color: var(--text-2);
+}
+body.glass-shell .mc-label { font-size: 12.5px; color: var(--text-2); }
+body.glass-shell .mc-top .g-chip { margin-left: auto; }
+body.glass-shell .mc-val { display: flex; align-items: baseline; gap: 5px; }
+body.glass-shell .mc-val b { font-size: 30px; font-weight: 300; letter-spacing: -.015em; line-height: 1.05; white-space: nowrap; }
+body.glass-shell .mc-val small { font-size: 12px; color: var(--text-3); }
+body.glass-shell .mc-mid { display: flex; align-items: flex-end; gap: 10px; min-height: 34px; }
+body.glass-shell .mc-mid .left { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+body.glass-shell .mc-note { font-size: 11.5px; color: var(--text-3); line-height: 1.3; }
+body.glass-shell .spark { width: 84px; height: 32px; flex: none; }
+body.glass-shell .range, body.glass-shell .goal { position: relative; width: 100%; height: 6px; border-radius: 4px; background: rgba(255, 255, 255, .08); display: flex; }
+body.glass-shell .range i { display: block; height: 6px; }
+body.glass-shell .range .mk, body.glass-shell .bp-track .mk {
+  position: absolute; top: -3px; width: 3px; height: 12px; border-radius: 2px; background: #fff;
+  box-shadow: 0 0 0 2px rgba(8, 12, 30, .7); transform: translateX(-50%);
+}
+body.glass-shell .goal i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: #2f7bf0; }
+body.glass-shell .mc-foot {
+  display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--text-3);
+  border-top: 1px solid var(--glass-border-soft); padding-top: 7px;
+}
+
+body.glass-shell .g-ring-stat { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+body.glass-shell .g-ring { position: relative; width: 92px; height: 92px; }
+body.glass-shell .g-ring svg { width: 92px; height: 92px; transform: rotate(-90deg); }
+body.glass-shell .g-ring .c { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+body.glass-shell .g-ring .c b { font-size: 22px; font-weight: 300; color: #fff; }
+body.glass-shell .g-ring .c small { font-size: 10px; color: var(--text-3); }
+body.glass-shell .g-ring-stat .lbl { font-size: 12px; color: var(--text-2); }
+body.glass-shell .g-ring-stat .dl { font-size: 11px; color: var(--text-3); }
+
+body.glass-shell .g-row {
+  display: grid; grid-template-columns: 18px 1fr auto auto; gap: 10px; align-items: center;
+  padding: 8px 14px; border-bottom: 1px solid rgba(255, 255, 255, .06); font-size: 13px;
+}
+body.glass-shell .g-days { width: 100%; border-collapse: collapse; font-size: 13px; }
+body.glass-shell .g-days th {
+  font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3);
+  font-weight: 500; text-align: right; padding: 9px 14px; border-bottom: 1px solid var(--glass-border-soft);
+}
+body.glass-shell .g-days th:first-child, body.glass-shell .g-days td:first-child { text-align: left; }
+body.glass-shell .g-days td { padding: 8px 14px; text-align: right; border-bottom: 1px solid rgba(255, 255, 255, .05); }
+body.glass-shell .g-days tbody tr { cursor: pointer; }
+body.glass-shell .g-days tbody tr:hover td { background: rgba(255, 255, 255, .04); }
+body.glass-shell .g-days .na { color: var(--text-3); }
+body.glass-shell .g-tag { font-size: 11px; color: var(--accent); margin-left: 6px; }
+body.glass-shell .sdots { display: inline-flex; gap: 4px; align-items: center; justify-content: flex-end; }
+body.glass-shell .sdots i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+body.glass-shell .g-days-foot { display: flex; justify-content: center; padding: 8px; }
+body.glass-shell .g-days-foot button { background: none; border: 0; color: #8eb6ff; cursor: pointer; }
+
+body.glass-shell .g-drawer {
+  position: fixed; top: 68px; right: 16px; width: 320px; z-index: 35;
+  border-radius: 14px; background: linear-gradient(180deg, rgba(12, 16, 38, .98), rgba(10, 14, 34, .97));
+  border: 1px solid rgba(255, 255, 255, .10); box-shadow: 0 24px 60px rgba(0, 0, 0, .45); overflow: hidden;
+  backdrop-filter: blur(22px) saturate(140%);
+}
+body.glass-shell .g-drawer-head {
+  height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, .07); font-size: 14px; font-weight: 500;
+}
+body.glass-shell .g-drawer-head .g-iconbtn { margin-left: auto; }
+body.glass-shell .g-drawer-body { padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+body.glass-shell .g-fld { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-2); }
+body.glass-shell .g-bridge {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px;
+  background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .08); font-size: 13px;
+}
+body.glass-shell .g-bridge small { display: block; color: var(--text-3); font-size: 11px; }
+body.glass-shell .g-bridge .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+body.glass-shell .g-goal-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, .06); font-size: 13px;
+}
+body.glass-shell .g-goal-row input { width: 88px; }
+body.glass-shell .g-check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+body.glass-shell .g-drawer-actions { display: flex; align-items: center; gap: 12px; }
+body.glass-shell .g-link { color: #8eb6ff; font-size: 13px; }
+
+body.glass-shell .g-overlay {
+  position: fixed; inset: 0; background: rgba(4, 7, 20, .55); backdrop-filter: blur(6px);
+  z-index: 40; display: flex; align-items: flex-start; justify-content: center; padding-top: 64px;
+}
+body.glass-shell:has(.g-banner-slot:not([hidden])) .g-overlay { padding-top: 148px; }
+body.glass-shell .g-overlay[hidden], body.glass-shell .g-drawer[hidden], body.glass-shell .g-ask-panel[hidden],
+body.glass-shell .g-banner-slot[hidden] { display: none !important; }
+body.glass-shell .g-modal {
+  width: 980px; max-width: calc(100vw - 48px); max-height: calc(100vh - 88px); overflow: auto;
+  border-radius: 18px; background: linear-gradient(180deg, rgba(22, 30, 58, .82), rgba(14, 18, 40, .86));
+  border: 1px solid rgba(255, 255, 255, .18); box-shadow: 0 30px 80px rgba(0, 0, 0, .55);
+}
+body.glass-shell .g-modal-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px 12px; }
+body.glass-shell .g-modal-head h2 { margin: 2px 0 0; font-size: 26px; font-weight: 300; }
+body.glass-shell .g-modal-head .g-iconbtn { margin-left: auto; }
+body.glass-shell .g-eyebrow { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--text-3); }
+body.glass-shell .g-modal-tools { display: flex; align-items: center; gap: 12px; padding: 0 18px 12px; flex-wrap: wrap; }
+body.glass-shell .g-modal-tools .hint { font-size: 12px; color: var(--text-3); margin: 0; }
+body.glass-shell .g-modal-body { padding: 0 18px 16px; display: flex; flex-direction: column; gap: 12px; }
+body.glass-shell .g-dialog {
+  width: 440px; max-width: calc(100vw - 32px); border-radius: 16px; padding: 18px;
+  background: linear-gradient(180deg, rgba(26, 30, 58, .92), rgba(16, 18, 40, .94));
+  border: 1px solid rgba(255, 255, 255, .18);
+}
+body.glass-shell .g-dialog h3 { margin: 0 0 6px; font-size: 17px; font-weight: 500; display: flex; align-items: center; gap: 8px; }
+body.glass-shell .g-dialog p { margin: 0 0 14px; color: var(--text-2); font-size: 13px; line-height: 1.5; }
+body.glass-shell .g-dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
+
+body.glass-shell .g-tabbar { display: none; }
+body.glass-shell .g-section-label { display: flex; align-items: baseline; gap: 10px; }
+body.glass-shell .g-section-label h3 { margin: 0; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--text-2); font-weight: 500; }
+body.glass-shell .g-section-label span { font-size: 12px; color: var(--text-3); }
+body.glass-shell .g-sources { font-size: 11px; line-height: 1.5; color: var(--text-3); margin: 0; }
+body.glass-shell .g-notify { position: absolute; right: 22px; top: 52px; }
+
+@media (max-width: 900px) {
+  body.glass-shell .g-app { grid-template-columns: 1fr; }
+  body.glass-shell .g-sidebar { display: none; }
+  body.glass-shell .g-main { display: flex; flex-direction: column; }
+  body.glass-shell .g-topbar {
+    grid-template-columns: 1fr auto; grid-template-areas: "crumbs right" "ask ask";
+    height: auto; padding: 10px 14px 8px; gap: 10px;
+  }
+  body.glass-shell .g-crumbs { grid-area: crumbs; }
+  body.glass-shell .g-crumb-label, body.glass-shell .g-clock, body.glass-shell .g-ask .kbd, body.glass-shell .g-crumbs .g-settings-open { display: none; }
+  body.glass-shell .g-mobile-brand { display: flex; }
+  body.glass-shell .g-settings-mobile { display: grid; }
+  body.glass-shell .g-ask { grid-area: ask; display: flex; }
+  body.glass-shell .g-top-right { grid-area: right; }
+  body.glass-shell .g-content { padding: 12px 14px 108px; }
+  body.glass-shell .g-ask-panel { margin: 0 14px 8px; }
+  body.glass-shell .g-page-title { font-size: 34px; }
+  body.glass-shell .g-page-head { flex-direction: column; align-items: stretch; }
+  body.glass-shell .g-tabbar {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 68px; display: grid;
+    grid-template-columns: repeat(5, 1fr); background: rgba(8, 12, 30, .82);
+    border-top: 1px solid rgba(255, 255, 255, .08); backdrop-filter: blur(18px); z-index: 30;
+    padding: 6px 4px 8px;
+  }
+  body.glass-shell .g-tab {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3px; color: var(--text-3); font-size: 11px; text-decoration: none;
+  }
+  body.glass-shell .g-tab.active { color: #fff; }
+  body.glass-shell .g-drawer { top: 56px; right: 10px; left: 10px; width: auto; }
+  body.glass-shell .g-banner-slot { padding: 8px 14px; }
+  body.glass-shell .g-overlay { padding: 12px 10px; }
+  body.glass-shell:has(.g-banner-slot:not([hidden])) .g-overlay { padding-top: 196px; }
+}

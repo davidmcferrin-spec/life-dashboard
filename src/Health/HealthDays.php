@@ -166,19 +166,18 @@ final class HealthDays
     }
 
     /**
-     * @return array{distance: string, weight: string}
+     * @return array{distance: string, weight: string, speed: string, system: string}
      */
     public function units(int $userId): array
     {
-        $units = 'lb';
-        $row = $this->db->fetchOne('SELECT units FROM fitness_profiles WHERE user_id = ?', [$userId]);
-        if (is_array($row) && ($row['units'] ?? '') === 'kg') {
-            $units = 'kg';
-        }
+        $display = (new HealthBoard($this->db, $this->clock))->display($userId);
+        $pack = HealthUnits::pack($display['units']);
 
         return [
-            'weight' => $units,
-            'distance' => $units === 'kg' ? 'km' : 'mi',
+            'weight' => $pack['weight'],
+            'distance' => $pack['distance'],
+            'speed' => $pack['speed'],
+            'system' => $pack['system'],
         ];
     }
 

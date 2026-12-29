@@ -13,6 +13,41 @@ require __DIR__ . '/_shell-top.php';
 ?>
             <?php $pageEyebrow = 'Connections'; $pageHeading = 'Health'; require __DIR__ . '/../partials/page-heading.php'; ?>
             <p class="platform-lead">Open Wearables stays available. The phone bridge posts Health Connect samples with a token from this page. Strava uses the client id and secret you paste here.</p>
+            <?php $display = is_array($display ?? null) ? $display : \Dashboard\Health\HealthDisplay::defaults(); ?>
+            <h2 class="settings-label">Display</h2>
+            <p class="platform-lead">Units, cited ranges, goals, and stale readings for the Health page. Speed follows the unit choice: mph for imperial, km/h for metric.</p>
+            <form method="post" action="/settings/health">
+                <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                <input type="hidden" name="action" value="display">
+                <div class="settings-field">
+                    <label class="settings-label" for="health-units">Units</label>
+                    <select class="input" id="health-units" name="units">
+                        <option value="imperial"<?= ($display['units'] ?? '') === 'imperial' ? ' selected' : '' ?>>Imperial (lb, mi, mph)</option>
+                        <option value="metric"<?= ($display['units'] ?? '') === 'metric' ? ' selected' : '' ?>>Metric (kg, km, km/h)</option>
+                    </select>
+                </div>
+                <div class="settings-field">
+                    <label class="settings-label" for="health-ranges">Ranges source</label>
+                    <select class="input" id="health-ranges" name="ranges_source">
+                        <option value="cited"<?= ($display['ranges_source'] ?? '') === 'cited' ? ' selected' : '' ?>>Cited clinical ranges</option>
+                        <option value="trend"<?= ($display['ranges_source'] ?? '') === 'trend' ? ' selected' : '' ?>>Trend only</option>
+                    </select>
+                </div>
+                <div class="settings-field">
+                    <label class="settings-label" for="health-goal-steps">Step goal</label>
+                    <input class="input" id="health-goal-steps" name="goal_steps" type="number" min="1000" max="50000" step="1" value="<?= e((string) ($display['goal_steps'] ?? 10000)) ?>">
+                </div>
+                <div class="settings-field">
+                    <label class="settings-label" for="health-goal-sleep">Sleep goal, hours</label>
+                    <input class="input" id="health-goal-sleep" name="goal_sleep_hours" type="number" min="4" max="12" step="0.5" value="<?= e((string) ($display['goal_sleep_hours'] ?? 7)) ?>">
+                </div>
+                <div class="settings-field">
+                    <label class="settings-label" for="health-goal-water">Water goal, liters</label>
+                    <input class="input" id="health-goal-water" name="goal_water_l" type="number" min="0.25" max="10" step="0.1" value="<?= e((string) (((int) ($display['goal_water_ml'] ?? 2500)) / 1000)) ?>">
+                </div>
+                <label class="platform-meta"><input type="checkbox" name="show_stale" value="1"<?= !empty($display['show_stale']) ? ' checked' : '' ?>> Show stale readings</label>
+                <button class="btn-primary" type="submit">Save display</button>
+            </form>
             <form id="health-connection-form" method="post" action="/settings/health" autocomplete="off">
                 <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
                 <div class="settings-field">
