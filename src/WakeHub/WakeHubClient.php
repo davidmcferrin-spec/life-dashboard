@@ -95,6 +95,12 @@ final class WakeHubClient
         return $this->object($this->call('GET', $path, null, self::TIMEOUT_READ), 'power log');
     }
 
+    /** @return array<string, mixed> */
+    public function health(): array
+    {
+        return $this->object($this->call('GET', '/healthz', null, self::TIMEOUT_READ), 'health');
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -148,11 +154,12 @@ final class WakeHubClient
     }
 
     /**
+     * @param array<string, mixed> $light checked by WakeHubActions::light()
      * @return array<string, mixed>
      */
-    public function power(WakeHubTarget $target, string $action, bool $confirm, string $method = 'auto'): array
+    public function power(WakeHubTarget $target, string $action, bool $confirm, string $method = 'auto', array $light = []): array
     {
-        $wire = WakeHubActions::forKind($target->kind, $action);
+        $wire = $action === 'set' ? 'set' : WakeHubActions::forKind($target->kind, $action);
         if ($target->kind === 'device') {
             return $this->object($this->call('POST', '/api/v1/devices/' . $target->id . '/power', [
                 'action'  => $wire,
@@ -168,7 +175,7 @@ final class WakeHubClient
             $body = ['action' => $wire, 'confirm' => $confirm];
         } elseif ($target->kind === 'plug') {
             $path = '/api/v1/plugs/' . $target->id . '/power';
-            $body = ['action' => $wire, 'confirm' => $confirm];
+            $body = ['action' => $wire, 'confirm' => $confirm] + $light;
         } elseif ($target->kind === 'jetkvm') {
             $path = '/api/v1/jetkvm/' . $target->id . '/power';
             $body = ['action' => $wire, 'confirm' => $confirm];

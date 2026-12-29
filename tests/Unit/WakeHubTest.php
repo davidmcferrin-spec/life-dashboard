@@ -687,6 +687,46 @@ PHP;
             }
         }
     }
+
+    public function testEveryKindOfTargetHasAReadableState(): void
+    {
+        $of = static fn (string $kind, array $result): array => array_values(array_slice(\Dashboard\WakeHub\WakeHubState::of($kind, $result), 0, 2));
+        self::assertSame(['up', 'Up'], $of('device', ['reachable' => true]));
+        self::assertSame(['unknown', 'Not checked'], $of('device', ['reachable' => null]));
+        self::assertSame(['down', 'Off'], $of('plug', ['on' => false]));
+        self::assertSame(['unknown', 'Unknown'], $of('plug', []));
+        self::assertSame(['down', 'Standby'], $of('roku', ['on' => true, 'power_state' => 'Standby']));
+        self::assertSame(['down', 'Off'], $of('amt', ['power_name' => 'off_soft']));
+        self::assertSame(['up', 'On'], $of('jetkvm', ['reachable' => true, 'atx' => ['power_led' => true]]));
+        self::assertSame(['warn', 'On battery'], $of('ups', ['output_status' => 'on_battery']));
+        $pdu = \Dashboard\WakeHub\WakeHubState::of('pdu', ['outlets' => [['on' => true], ['on' => false]], 'bank_amps' => [1.25, 0.5]]);
+        self::assertSame('1 of 2 outlets on · 1.8 A', $pdu['detail']);
+    }
+
+    public function testAPillWithoutAnOutputReportsInsteadOfSayingOff(): void
+    {
+        $probe = ['component' => 'temperature', 'id' => 100, 'name' => 'Freezer', 'temperature_c' => -18.0, 'temperature_unit' => 'F', 'stale' => false];
+        $pill = ['on' => false, 'controllable' => false, 'sensors' => [$probe, ['component' => 'humidity', 'id' => 1, 'humidity' => 41.0, 'stale' => true]]];
+        self::assertSame(['level' => 'up', 'label' => 'Reporting', 'detail' => 'Freezer -0.4 °F · Humidity 2 no reading'], \Dashboard\WakeHub\WakeHubState::of('plug', $pill));
+        $pill['sensors'] = [['stale' => true] + $probe];
+        self::assertSame(['warn', 'No reading'], array_values(array_slice(\Dashboard\WakeHub\WakeHubState::of('plug', $pill), 0, 2)));
+        self::assertSame('Off', \Dashboard\WakeHub\WakeHubState::of('plug', ['controllable' => true] + $pill)['label']);
+    }
+
+    public function testLightSettingsAreCheckedAndOnlyForAPlug(): void
+    {
+        $light = \Dashboard\WakeHub\WakeHubActions::light(...);
+        self::assertSame([], $light('device', 'on', ['action' => 'on', 'confirm' => false]));
+        self::assertSame(['component' => 'rgb', 'channel' => 0, 'rgb' => [1, 2, 3]], $light('plug', 'set', ['action' => 'set', 'component' => 'rgb', 'channel' => 0, 'rgb' => [1, 2, 3]]));
+        foreach ([['plug', 'set', []], ['plug', 'set', ['channel' => 1]], ['amt', 'on', ['brightness' => 5]], ['plug', 'on', ['brightness' => 101]], ['plug', 'on', ['rgb' => [1, 2]]], ['plug', 'on', ['component' => 'lamp']]] as [$kind, $action, $input]) {
+            try {
+                $light($kind, $action, $input);
+                self::fail(json_encode([$kind, $action, $input]) . ' was accepted.');
+            } catch (\Dashboard\Support\ValidationException $e) {
+                self::assertNotSame([], $e->fields());
+            }
+        }
+    }
 }
 
 final class WakePrefMemory extends Database
@@ -748,20 +788,5 @@ final class WakePrefMemory extends Database
         }
 
         throw new \RuntimeException($sql);
-    }
-
-    public function testEveryKindOfTargetHasAReadableState(): void
-    {
-        $of = static fn (string $kind, array $result): array => array_values(array_slice(\Dashboard\WakeHub\WakeHubState::of($kind, $result), 0, 2));
-        self::assertSame(['up', 'Up'], $of('device', ['reachable' => true]));
-        self::assertSame(['unknown', 'Not checked'], $of('device', ['reachable' => null]));
-        self::assertSame(['down', 'Off'], $of('plug', ['on' => false]));
-        self::assertSame(['unknown', 'Unknown'], $of('plug', []));
-        self::assertSame(['down', 'Standby'], $of('roku', ['on' => true, 'power_state' => 'Standby']));
-        self::assertSame(['down', 'Off'], $of('amt', ['power_name' => 'off_soft']));
-        self::assertSame(['up', 'On'], $of('jetkvm', ['reachable' => true, 'atx' => ['power_led' => true]]));
-        self::assertSame(['warn', 'On battery'], $of('ups', ['output_status' => 'on_battery']));
-        $pdu = \Dashboard\WakeHub\WakeHubState::of('pdu', ['outlets' => [['on' => true], ['on' => false]], 'bank_amps' => [1.25, 0.5]]);
-        self::assertSame('1 of 2 outlets on · 1.8 A', $pdu['detail']);
     }
 }

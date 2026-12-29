@@ -4,7 +4,7 @@
 declare(strict_types=1);
 
 /**
- * cron/check_alerts.php — check every alert rule once.
+ * cron/check_alerts.php — check every alert rule once, and pass on Wake Hub's own alerts.
  *
  *   php cron/check_alerts.php
  * systemd: lifedash-job@alerts every 5 minutes.
@@ -18,10 +18,17 @@ if (PHP_SAPI !== 'cli') {
 require dirname(__DIR__) . '/bootstrap.php';
 
 use Dashboard\Alerts\AlertRules;
+use Dashboard\Alerts\WakeAlerts;
 use Dashboard\DB\Database;
 
 $started = microtime(true);
-$result = AlertRules::fromDatabase(Database::getInstance())->run();
+$db = Database::getInstance();
+// Wake Hub's own alerts go first, so a problem with a rule cannot hold them up.
+$wake = WakeAlerts::fromDatabase($db)->run();
+if ($wake['hubs'] > 0) {
+    printf("[%s] Wake Hub: %d new, %d over, %d not answering.\n", date('Y-m-d H:i:s'), $wake['fired'], $wake['cleared'], $wake['unread']);
+}
+$result = AlertRules::fromDatabase($db)->run();
 echo $result['busy']
     ? sprintf('[%s] Done. Another check is still running.', date('Y-m-d H:i:s'))
     : sprintf(

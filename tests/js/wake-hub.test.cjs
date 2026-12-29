@@ -281,3 +281,25 @@ test('readLog fetches the newest page for history and more', async () => {
         assert.equal(more.includes('newest=1'), false);
     }
 });
+
+test('a Pill that only reads probes has no output to switch', () => {
+    const card = load();
+    assert.equal(card.plugFace({ result: { on: false, controllable: false } }).output, false);
+    assert.equal(card.plugFace({ result: { on: false } }).output, true);
+});
+
+test('a light channel offers what it can do and sends only what changed', () => {
+    const card = load();
+    const [rgbw, cct] = card.lightChannels({ channels: [
+        { component: 'rgbw', id: 0, on: true, brightness: 40, rgb: [255, 0, 16], white: 5 },
+        { component: 'cct', id: 1, ct: 3000, ct_range: null },
+        { component: 'switch', id: 0 },
+    ] });
+    assert.equal(card.lightLabel(rgbw), 'Color 1');
+    assert.equal(card.lightControls(rgbw).map((one) => one.key).join(','), 'rgb,brightness,white');
+    assert.equal(card.lightControls(rgbw)[0].value, '#ff0010');
+    assert.equal(card.lightControls(cct).map((one) => one.key).join(','), 'brightness,ct');
+    assert.equal(JSON.stringify(card.lightBody(rgbw, 'rgb', '#0a0b0c')), '{"action":"set","confirm":false,"component":"rgbw","channel":0,"rgb":[10,11,12]}');
+    assert.equal(card.lightBody(cct, 'ct', '4200').ct, 4200);
+    assert.equal(card.lightChannels({}).length, 0);
+});

@@ -180,8 +180,58 @@
         } else if (result && result.on === false) {
             face.reach = 'Off';
         }
+        // A Pill that only reads probes has nothing to turn on.
+        face.output = !(result && result.controllable === false);
         face.firmware = firmwareText(result);
         return face;
+    }
+
+    var LIGHTS = { light: 'Light', rgb: 'Color', rgbw: 'Color', cct: 'White' };
+
+    /** The channels of a light controller that can be dimmed or colored. */
+    function lightChannels(result) {
+        var rows = result && Array.isArray(result.channels) ? result.channels : [];
+        return rows.filter(function (row) {
+            return row && Object.prototype.hasOwnProperty.call(LIGHTS, row.component) && Number.isInteger(row.id);
+        });
+    }
+
+    function lightLabel(channel) {
+        return LIGHTS[channel.component] + ' ' + (channel.id + 1);
+    }
+
+    /** The settings one channel takes, with where each stands now. */
+    function lightControls(channel) {
+        var out = [];
+        if (channel.component === 'rgb' || channel.component === 'rgbw') {
+            out.push({ key: 'rgb', label: 'Color', type: 'color', value: rgbToHex(channel.rgb) });
+        }
+        out.push({ key: 'brightness', label: 'Brightness', type: 'range', min: 0, max: 100, value: channel.brightness });
+        if (channel.component === 'rgbw') {
+            out.push({ key: 'white', label: 'White', type: 'range', min: 0, max: 255, value: channel.white });
+        }
+        if (channel.component === 'cct') {
+            var span = Array.isArray(channel.ct_range) && channel.ct_range[0] && channel.ct_range[1] ? channel.ct_range : [2700, 6500];
+            out.push({ key: 'ct', label: 'Warmth (K)', type: 'range', min: span[0], max: span[1], value: channel.ct });
+        }
+        return out;
+    }
+
+    function rgbToHex(rgb) {
+        if (!Array.isArray(rgb) || rgb.length !== 3) {
+            return '#ffffff';
+        }
+        return '#' + rgb.map(function (part) {
+            return Math.max(0, Math.min(255, Math.round(Number(part) || 0))).toString(16).padStart(2, '0');
+        }).join('');
+    }
+
+    function lightBody(channel, key, value) {
+        var body = { action: 'set', confirm: false, component: channel.component, channel: channel.id };
+        body[key] = key === 'rgb'
+            ? [1, 3, 5].map(function (at) { return parseInt(value.slice(at, at + 2), 16); })
+            : Math.round(Number(value));
+        return body;
     }
 
     // What to ask next: a PDU answers for its outlets, and a JetKVM is asked once per
@@ -342,6 +392,10 @@
         wattsAge: wattsAge,
         firmwareText: firmwareText,
         plugFace: plugFace,
+        lightChannels: lightChannels,
+        lightLabel: lightLabel,
+        lightControls: lightControls,
+        lightBody: lightBody,
         readsFor: readsFor,
         salvoNeedsConfirm: salvoNeedsConfirm,
         salvoRunPath: salvoRunPath,
@@ -494,12 +548,15 @@
                 buttons += '<button type="button" class="btn text-xs wake-hub-btn" data-wake="' + esc(device.id) + '"' + disabled + '>'
                     + icon('play') + '<span>Wake</span></button>';
             }
+            var output = device.type === 'plug' ? ' data-output' + (device.pill ? ' hidden' : '') : '';
             actionsFor(device.type).forEach(function (item) {
-                buttons += '<button type="button" class="btn text-xs wake-hub-btn" data-power="' + item.action + '" data-device="' + esc(device.id) + '" data-name="' + esc(device.name) + '"' + disabled + '>'
+                buttons += '<button type="button" class="btn text-xs wake-hub-btn"' + output + ' data-power="' + item.action + '" data-device="' + esc(device.id) + '" data-name="' + esc(device.name) + '"' + disabled + '>'
                     + icon(item.action) + '<span>' + item.label + '</span></button>';
             });
             if (device.type === 'plug') {
-                buttons += '<button type="button" class="btn text-xs wake-hub-btn" data-power-log="' + esc(device.id) + '" data-name="' + esc(device.name) + '">'
+                buttons += '<button type="button" class="btn text-xs wake-hub-btn" data-light="' + esc(device.id) + '" hidden>'
+                    + icon('light') + '<span>Light</span></button>';
+                buttons += '<button type="button" class="btn text-xs wake-hub-btn"' + output + ' data-power-log="' + esc(device.id) + '" data-name="' + esc(device.name) + '">'
                     + icon('log') + '<span>Power log</span></button>';
             }
             var firmware = device.type === 'plug' ? firmwareText(device) : '';
@@ -600,6 +657,9 @@
                 }
             }
         }
+        if (typeof face.output === 'boolean') {
+            row.querySelectorAll('[data-output]').forEach(function (button) { button.hidden = !face.output; });
+        }
         var firmware = row.querySelector('[data-wake-firmware]');
         if (firmware && face.firmware) {
             firmware.hidden = false;
@@ -695,6 +755,11 @@
                 face.stamp = result.power_w_at;
             }
             applyFace(row, face);
+            device.channels = lightChannels(result);
+            var light = row.querySelector('[data-light]');
+            if (light) {
+                light.hidden = !device.channels.length;
+            }
             if (result.firmware_status) {
                 device.firmware = result.firmware || device.firmware || '';
                 device.firmware_id = result.firmware_id || device.firmware_id || '';
@@ -758,6 +823,102 @@
             throw new Error(errorText(payload));
         }
         return payload;
+    }
+
+    var lightModal = null;
+    var lightView = null;
+
+    function ensureLight() {
+        if (lightModal) {
+            return;
+        }
+        lightModal = document.createElement('div');
+        lightModal.className = 'app-modal hidden';
+        lightModal.setAttribute('role', 'dialog');
+        lightModal.setAttribute('aria-modal', 'true');
+        lightModal.setAttribute('aria-labelledby', 'wake-light-title');
+        lightModal.innerHTML = '<div class="app-modal-backdrop" data-close aria-hidden="true"></div>'
+            + '<div class="app-modal-panel surface">'
+            + '<div class="flex items-center justify-between gap-2 mb-3">'
+            + '<h3 id="wake-light-title" class="section-title text-sm"></h3>'
+            + '<button type="button" class="app-modal-close" data-close aria-label="Close">×</button>'
+            + '</div>'
+            + '<p class="text-xs" data-light-status role="status"></p>'
+            + '<div data-light-channels></div></div>';
+        lightModal.addEventListener('click', onLightClick);
+        lightModal.addEventListener('change', onLightChange);
+        document.body.appendChild(lightModal);
+    }
+
+    function paintLight() {
+        var box = lightModal.querySelector('[data-light-channels]');
+        box.innerHTML = (lightView.device.channels || []).map(function (channel, index) {
+            return '<fieldset class="wake-light" data-channel="' + index + '"><legend>' + esc(lightLabel(channel)) + '</legend>'
+                + '<button type="button" class="btn text-xs" data-light-power>' + (channel.on ? 'Turn off' : 'Turn on') + '</button>'
+                + lightControls(channel).map(function (one) {
+                    var range = one.type === 'range' ? ' min="' + esc(one.min) + '" max="' + esc(one.max) + '"' : '';
+                    return '<label>' + esc(one.label) + '<input type="' + one.type + '" data-light-key="' + one.key + '"' + range
+                        + ' value="' + esc(one.value == null ? one.max : one.value) + '"></label>';
+                }).join('') + '</fieldset>';
+        }).join('');
+    }
+
+    async function sendLight(body) {
+        var view = lightView;
+        var status = lightModal.querySelector('[data-light-status]');
+        status.textContent = 'Sending…';
+        try {
+            await post('/api/v1/wakehub/devices/' + encodeURIComponent(view.device.id) + '/power', body);
+            await readPlug(view.host, view.device);
+            status.textContent = '';
+        } catch (err) {
+            status.textContent = err && err.message ? err.message : 'Wake Hub did not answer.';
+        }
+        if (view === lightView) {
+            paintLight();
+        }
+    }
+
+    function openLight(host, id) {
+        var device = (listed.get(host) || []).find(function (item) { return item.id === id; });
+        if (!device) {
+            return;
+        }
+        ensureLight();
+        lightView = { host: host, device: device };
+        lightModal.querySelector('#wake-light-title').textContent = device.name;
+        lightModal.querySelector('[data-light-status]').textContent = '';
+        paintLight();
+        lightModal.classList.remove('hidden');
+        document.body.classList.add('app-modal-open');
+    }
+
+    function lightOf(node) {
+        return lightView.device.channels[Number(node.closest('[data-channel]').dataset.channel)];
+    }
+
+    function onLightClick(event) {
+        if (event.target.closest('[data-close]')) {
+            lightModal.classList.add('hidden');
+            if (!document.querySelector('.app-modal:not(.hidden)')) {
+                document.body.classList.remove('app-modal-open');
+            }
+            return;
+        }
+        var button = event.target.closest('[data-light-power]');
+        if (button) {
+            var channel = lightOf(button);
+            button.disabled = true;
+            // Turning a light off drops no machine's power, so the button is the confirmation.
+            sendLight({ action: channel.on ? 'off' : 'on', confirm: channel.on === true, component: channel.component, channel: channel.id });
+        }
+    }
+
+    function onLightChange(event) {
+        var key = event.target.dataset.lightKey;
+        if (key) {
+            sendLight(lightBody(lightOf(event.target), key, event.target.value));
+        }
     }
 
     async function readLog(id, query) {
@@ -1099,6 +1260,11 @@
         var history = event.target.closest('[data-power-log]');
         var salvo = event.target.closest('[data-salvo]');
         var host = event.target.closest('[data-wake-hub]');
+        var light = event.target.closest('[data-light]');
+        if (light && host) {
+            openLight(host, light.dataset.light);
+            return;
+        }
         if (history && host) {
             openLog(host, history.dataset.powerLog, history.dataset.name);
             return;

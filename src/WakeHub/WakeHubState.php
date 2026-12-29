@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Dashboard\WakeHub;
 
+use Dashboard\Alerts\AlertState;
+
 /**
  * One readable state for every kind of Wake Hub target. Each kind reports power
  * in its own shape, so the page and the MCP tools read this instead of guessing.
@@ -20,7 +22,8 @@ final class WakeHubState
     {
         return match ($kind) {
             'device' => self::reach($result),
-            'plug', 'outlet' => self::toggle($result['on'] ?? null),
+            'plug' => self::plug($result),
+            'outlet' => self::toggle($result['on'] ?? null),
             'roku' => self::roku($result),
             'amt' => self::amt($result),
             'jetkvm' => self::jetkvm($result),
@@ -44,6 +47,29 @@ final class WakeHubState
             false => self::state('down', 'Off', $detail),
             default => self::state('unknown', 'Unknown', $detail),
         };
+    }
+
+    /** @return array{level: string, label: string, detail: string} */
+    private static function plug(array $result): array
+    {
+        $bits = [];
+        $fresh = 0;
+        $sensors = WakeHubSensors::of($result);
+        foreach ($sensors as $one) {
+            $name = $one['name'] !== '' ? $one['name'] : $one['label'];
+            if ($one['stale'] || $one['value'] === null) {
+                $bits[] = $name . ' no reading';
+                continue;
+            }
+            $fresh++;
+            $bits[] = $name . ' ' . AlertState::amount(round(AlertState::convert($one['value'], $one['unit'], $one['show']), 1), $one['show']);
+        }
+        $detail = implode(' · ', $bits);
+        if (!WakeHubSensors::only($result)) {
+            return self::toggle($result['on'] ?? null, $detail);
+        }
+
+        return $sensors !== [] && $fresh === 0 ? self::state('warn', 'No reading', $detail) : self::state('up', 'Reporting', $detail);
     }
 
     /** @return array{level: string, label: string, detail: string} */

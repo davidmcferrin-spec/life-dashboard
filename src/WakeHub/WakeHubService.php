@@ -118,6 +118,76 @@ final class WakeHubService
     }
 
     /**
+     * Wake Hub's probes, its own alerts about them, and whether a full disk has paused both.
+     * active is null when this Wake Hub is too old to have alerts.
+     *
+     * @return array{probes: list<array<string, mixed>>, active: ?list<array<string, mixed>>, history: list<array<string, mixed>>, paused: ?bool}
+     */
+    public function watch(int $userId): array
+    {
+        $client = $this->client($userId);
+        $probes = [];
+        foreach ($this->rows($client, '/api/v1/plugs') as $plug) {
+            $name = trim((string) ($plug['name'] ?? ''));
+            foreach (WakeHubSensors::of($plug) as $sensor) {
+                if ($sensor['kind'] !== 'temperature') {
+                    continue;
+                }
+                $rule = $plug['sensor_alerts'][$sensor['key']] ?? null;
+                $limit = static fn (string $key): ?float => is_array($rule) && is_numeric($rule[$key] ?? null) ? (float) $rule[$key] : null;
+                $probes[] = [
+                    'key' => 'plug:' . (int) ($plug['id'] ?? 0) . '|' . $sensor['key'],
+                    'plug' => $name,
+                    'name' => $sensor['name'] !== '' ? $sensor['name'] : trim($name . ' ' . lcfirst($sensor['label'])),
+                    'high' => $limit('high_c'),
+                    'low' => $limit('low_c'),
+                    'value' => $sensor['stale'] ? null : $sensor['value'],
+                    'show' => $sensor['show'],
+                ];
+            }
+        }
+        try {
+            $active = self::hubAlerts($client->list('/api/v1/alerts'));
+            $history = self::hubAlerts($client->list('/api/v1/alerts/history?limit=200'));
+        } catch (WakeHubException $e) {
+            if ($e->status !== 404) {
+                throw $e;
+            }
+            $active = null;
+            $history = [];
+        }
+        $paused = $client->health()['logging_paused'] ?? null;
+
+        return ['probes' => $probes, 'active' => $active, 'history' => $history, 'paused' => is_bool($paused) ? $paused : null];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private static function hubAlerts(array $rows): array
+    {
+        $out = [];
+        foreach ($rows as $row) {
+            if (!in_array($row['kind'] ?? null, ['high', 'low', 'stale'], true) || !is_string($row['started_at'] ?? null) || !is_numeric($row['id'] ?? null)) {
+                continue;
+            }
+            $out[] = [
+                'id' => (int) $row['id'],
+                'plug_id' => (int) ($row['plug_id'] ?? 0),
+                'plug_name' => trim((string) ($row['plug_name'] ?? '')),
+                'sensor_key' => mb_substr((string) ($row['sensor_key'] ?? ''), 0, 40),
+                'kind' => (string) $row['kind'],
+                'started_at' => mb_substr($row['started_at'], 0, 40),
+                'cleared_at' => is_string($row['cleared_at'] ?? null) ? $row['cleared_at'] : null,
+                'reading_c' => is_numeric($row['reading_c'] ?? null) ? (float) $row['reading_c'] : null,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
      * @return array{configured: bool, hub_url: string, salvos: list<array<string, mixed>>}
      */
     public function salvos(int $userId): array
@@ -237,13 +307,15 @@ final class WakeHubService
 
     /**
      * @param array<string, mixed> $stamp
+     * @param array<string, mixed> $light channel, component, brightness, rgb, white, or ct for a light controller
      * @return array<string, mixed>
      */
-    public function power(int $userId, int|string $target, string $action, bool $confirm, string $method, string $actor, ?string $tool, array $stamp): array
+    public function power(int $userId, int|string $target, string $action, bool $confirm, string $method, string $actor, ?string $tool, array $stamp, array $light = []): array
     {
         $parsed = WakeHubTarget::parse($target);
         $action = WakeHubActions::normalize($action);
-        if (!in_array($action, WakeHubActions::DEVICE, true)) {
+        $light = WakeHubActions::light($parsed->kind, $action, $light);
+        if ($action !== 'set' && !in_array($action, WakeHubActions::DEVICE, true)) {
             throw ValidationException::withFields(['action' => 'action must be on, off, cycle, reboot, or shutdown.']);
         }
         $method = strtolower(trim($method));
@@ -263,7 +335,7 @@ final class WakeHubService
             );
         }
         try {
-            $result = $this->client($userId)->power($parsed, $action, $confirm, $method);
+            $result = $this->client($userId)->power($parsed, $action, $confirm, $method, $light);
         } catch (WakeHubException $e) {
             $this->record($userId, $actor, $tool, $parsed, $action, false, $stamp, $e->getMessage());
             throw $e;
@@ -347,6 +419,12 @@ final class WakeHubService
             if (isset($row['power_w_at']) && is_string($row['power_w_at']) && $row['power_w_at'] !== '') {
                 $item['power_w_at'] = $row['power_w_at'];
             }
+            $sensors = WakeHubSensors::of($row);
+            if ($sensors !== []) {
+                $item['sensors'] = $sensors;
+            }
+            // Which Pill modes have an output is only in its status.
+            $item['pill'] = ($row['shelly_profile'] ?? '') === 'pill';
         }
 
         return $item;

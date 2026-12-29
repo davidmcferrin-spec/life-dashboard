@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Dashboard\Api\V1;
 
 use Dashboard\Alerts\AlertRules;
+use Dashboard\Alerts\PhoneChoices;
+use Dashboard\Alerts\WakeAlerts;
 use Dashboard\Notification\NotificationService;
 use Dashboard\Router\Router;
 use Dashboard\Support\NotFoundException;
@@ -27,7 +29,15 @@ final class AlertApi
             fn (int $u) => $this->rules()->readNow($u, (string) ($_GET['key'] ?? ''), $this->host($u))
         ));
         $r->post('/api/v1/alerts', fn () => $this->runner->run(fn (int $u) => $this->rules()->create($u, $this->runner->body(), $this->host($u)), 201, true));
-        $r->post('/api/v1/alerts/check', fn () => $this->runner->run(fn (int $u) => $this->rules()->run($u), 200, true));
+        $r->post('/api/v1/alerts/check', fn () => $this->runner->run(fn (int $u) => $this->rules()->run($u) + [
+            'wake_hub' => WakeAlerts::fromDatabase($this->svc->db)->run($u),
+        ], 200, true));
+        $r->get('/api/v1/alerts/phone', fn () => $this->runner->run(fn (int $u) => PhoneChoices::fromDatabase($this->svc->db)->list($u)));
+        $r->post('/api/v1/alerts/phone', fn () => $this->runner->run(
+            fn (int $u) => PhoneChoices::fromDatabase($this->svc->db)->set($u, $this->runner->body()),
+            200,
+            true
+        ));
         $r->post('/api/v1/alerts/{id}', fn (array $p) => $this->runner->run(
             fn (int $u) => $this->rules()->update($u, (int) $p['id'], $this->runner->body(), $this->host($u)),
             200,

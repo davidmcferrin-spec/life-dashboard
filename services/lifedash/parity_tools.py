@@ -248,7 +248,15 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("update_alert", "POST", "/api/v1/alerts/{alert_id}", "Change an alert, or turn it off with enabled false. Omitted fields stay. Requires alerts:write.",
           {"alert_id": INT, **ALERT}, sample={"alert_id": 1, "enabled": False}),
     Entry("delete_alert", "POST", "/api/v1/alerts/{alert_id}/delete", "Delete an alert. confirm must be true. Requires alerts:write.", {"alert_id": INT}, confirm=True, sample={"alert_id": 1}),
-    Entry("check_alerts", "POST", "/api/v1/alerts/check", "Check your alerts now instead of at the next 5 minute check. One that fires sends its notification. Requires alerts:write."),
+    Entry("check_alerts", "POST", "/api/v1/alerts/check",
+          "Check your alerts now instead of at the next 5 minute check, and read Wake Hub's own temperature alerts. One that fires sends its notification. Requires alerts:write."),
+    Entry("list_phone_alerts", "GET", "/api/v1/alerts/phone",
+          "Everything that can reach the phone, and how: off, notify, or popup. It covers each alert rule, each Wake Hub probe (too warm, too cold, stopped reporting), "
+          "Wake Hub itself, the todo reminder, the tunnel, and messages. active is true while it is happening. alerts_on false keeps all alerts off the phone. Requires alerts:read."),
+    Entry("set_phone_alert", "POST", "/api/v1/alerts/phone",
+          "Choose how one thing reaches the phone. key and level come from list_phone_alerts. alerts_on turns all alerts on the phone on or off. "
+          "The dashboard's own notification list keeps everything. Requires alerts:write.",
+          {"key": STR, "level": {"type": "string", "enum": ["off", "notify", "popup"]}, "alerts_on": BOOL}, sample={"key": "kind:reminder", "level": "off"}),
     Entry("list_notifications", "GET", "/api/v1/notifications", "The latest 30 dashboard notifications and how many are unread. Requires notifications:read."),
     Entry("send_notification", "POST", "/api/v1/notifications",
           "Send the person a notification on the dashboard and in the phone app, which reads about every 10 minutes. urgent also pops up on the phone's screen. phone false keeps it on the dashboard. "

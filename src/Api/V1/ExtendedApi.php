@@ -1108,7 +1108,7 @@ final class ExtendedApi
             $method = isset($body['method']) ? (string) $body['method'] : 'auto';
             $actor = $this->runner->actor();
 
-            return $hub()->power($u, self::wakeTarget($p), $action, $confirm, $method, $actor->kind, $actor->tool, $stamp());
+            return $hub()->power($u, self::wakeTarget($p), $action, $confirm, $method, $actor->kind, $actor->tool, $stamp(), $body);
         }, 200, true));
     }
 
