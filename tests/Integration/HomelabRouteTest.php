@@ -125,4 +125,26 @@ final class HomelabRouteTest extends PgsqlTestCase
             }
         }
     }
+
+    public function testOnlyEnabledAppsAreOnThePageAndTheDrawerShowsOneApp(): void
+    {
+        $user = (int) $this->db->fetchScalar("SELECT id FROM users WHERE username = 'ada'");
+        $settings = new \Dashboard\Homelab\Settings($this->db);
+        self::assertSame([], $settings->enabledIds($user));
+        \Dashboard\Config::overlay('APP_SECRET', 'homelab-test-secret-homelab-test');
+
+        $tool = new \Dashboard\Settings\ToolSettings($this->db);
+        $saved = $tool->save($user, 'homelab', [
+            'prowlarr_enabled' => true, 'prowlarr_base_url' => 'http://indexer.lan:9696', 'prowlarr_api_key' => 'sample-key-1234',
+        ], null, 'prowlarr');
+        self::assertSame(['prowlarr'], array_values($settings->enabledIds($user)));
+        $names = array_column($saved['fields'], 'name');
+        self::assertContains('prowlarr_api_key', $names);
+        self::assertSame([], array_filter($names, static fn (string $name): bool => !str_starts_with($name, 'prowlarr_')));
+        self::assertStringNotContainsString('sample-key-1234', json_encode($saved, JSON_THROW_ON_ERROR));
+
+        $tool->save($user, 'homelab', ['prowlarr_enabled' => false, 'prowlarr_base_url' => 'http://indexer.lan:9696'], null, 'prowlarr');
+        self::assertSame([], $settings->enabledIds($user));
+        \Dashboard\Config::overlay('APP_SECRET', null);
+    }
 }

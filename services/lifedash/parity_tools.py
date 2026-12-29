@@ -22,6 +22,10 @@ OBJ = {"type": "object"}
 INTS = {"type": "array", "items": INT}
 STRS = {"type": "array", "items": STR}
 OBJS = {"type": "array", "items": OBJ}
+TIMER = {
+    "name": STR, "mode": {"type": "string", "enum": ["down", "up", "until"]}, "duration_seconds": INT, "until_time": STR, "timezone": STR,
+    "sound": STR, "ring_seconds": INT, "snooze_minutes": INT, "notify": BOOL, "ring_pod": BOOL, "ring_phone": BOOL, "keep": BOOL,
+}
 
 
 @dataclass(frozen=True)
@@ -196,6 +200,9 @@ ENTRIES: tuple[Entry, ...] = (
           {"uris": STRS}, ("uris",), sample={"uris": ["spotify:track:1"]}),
     Entry("refresh_track_catalog", "POST", "/api/v1/spotify/tracks/catalog", "Fetch missing album, length and release details for library tracks. Requires spotify:write."),
     Entry("list_playlist_facets", "GET", "/api/v1/spotify/playlists/facets", "The filters on the playlist page and how many match each. Requires spotify:read."),
+    Entry("set_playlist_season", "POST", "/api/v1/spotify/playlists/{playlist_id}/season",
+          "Set a playlist's season on this dashboard. Blank follows its tracks and none means no season. The tracks keep their own tags. Requires spotify:write.",
+          {"playlist_id": INT, "season": STR}, ("season",), sample={"playlist_id": 1, "season": "none"}),
     Entry("list_seasons", "GET", "/api/v1/spotify/seasons", "Season windows for seasonal music. Requires spotify:read."),
     Entry("save_season", "POST", "/api/v1/spotify/seasons", "Set when a season's music is allowed. start_anchor is blank or thanksgiving. Requires spotify:write.",
           {"season": STR, "start_anchor": STR, "start_month": INT, "start_day": INT, "end_month": INT, "end_day": INT, "allow_outside": BOOL},
@@ -203,6 +210,32 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("get_mixtape_locks", "GET", "/api/v1/spotify/mixtape/locks", "Tracks pinned to a place in the mixtape. Requires spotify:read."),
     Entry("save_mixtape_locks", "POST", "/api/v1/spotify/mixtape/locks", "Replace the mixtape pins. locks are {uri, position}, and position starts at 0. Requires spotify:write.",
           {"locks": OBJS}, ("locks",), sample={"locks": []}),
+    # Timers
+    Entry("list_timers", "GET", "/api/v1/timers",
+          "Every timer on the Clock page with its state, what is left, and whether it is ringing. Moments are epoch milliseconds, and server_now is the server's clock. Requires timers:read."),
+    Entry("list_timer_sounds", "GET", "/api/v1/timers/sounds", "The sounds a timer can use: the built-in tones and uploads. Requires timers:read."),
+    Entry("create_timer", "POST", "/api/v1/timers",
+          "Add a timer. mode is down (duration_seconds), until (until_time as HH:MM, today or tomorrow), or up (a stopwatch, or up to duration_seconds). start true starts it now. "
+          "keep false removes it once it is stopped. sound is chime, bell, builtin, none, or an upload. notify, ring_pod, and ring_phone choose where it alerts. Requires timers:write.",
+          {**TIMER, "start": BOOL, "origin": STR, "external_id": STR}, ("mode",), sample={"mode": "down", "duration_seconds": 300}),
+    Entry("update_timer", "POST", "/api/v1/timers/{timer_id}", "Change a timer's name, length, or alarm. Omitted fields stay. The length cannot change while it runs. Requires timers:write.",
+          {"timer_id": INT, **TIMER}, sample={"timer_id": 1, "name": "Tea"}),
+    Entry("start_timer", "POST", "/api/v1/timers/{timer_id}/start", "Start a timer, or go on after a pause. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
+    Entry("pause_timer", "POST", "/api/v1/timers/{timer_id}/pause", "Pause a running timer. One that runs until a time of day cannot pause. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
+    Entry("stop_timer", "POST", "/api/v1/timers/{timer_id}/stop", "Stop a timer and set it back to the start, or dismiss one that is ringing. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
+    Entry("snooze_timer", "POST", "/api/v1/timers/{timer_id}/snooze", "Ring a finished timer again after its snooze minutes. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
+    Entry("extend_timer", "POST", "/api/v1/timers/{timer_id}/extend", "Add seconds to a running or paused countdown, or take them off with a negative number. Requires timers:write.",
+          {"timer_id": INT, "seconds": INT}, ("seconds",), sample={"timer_id": 1, "seconds": 60}),
+    Entry("delete_timer", "POST", "/api/v1/timers/{timer_id}/delete", "Delete a timer. confirm must be true. Requires timers:write.", {"timer_id": INT}, confirm=True, sample={"timer_id": 1}),
+    Entry("get_water", "GET", "/api/v1/health/water", "Today's water and the goal, in ml. Requires health:read."),
+    Entry("log_water", "POST", "/api/v1/health/water",
+          "Add water in ml to the water_ml tracker, or take some back with a negative amount. The same client_id is counted once. date is YYYY-MM-DD within the last 7 days. Requires health:write.",
+          {"ml": INT, "client_id": STR, "date": STR}, ("ml",), sample={"ml": 250}),
+    Entry("rename_shopping_list", "POST", "/api/v1/shopping/lists/{list_id}", "Rename a shopping list. Requires shopping:write.",
+          {"list_id": INT, "name": STR}, ("list_id", "name"), sample={"list_id": 3, "name": "Costco"}),
+    Entry("delete_shopping_list", "POST", "/api/v1/shopping/lists/{list_id}/delete",
+          "Delete a shopping list and every item on it. Needs confirm true. Requires shopping:write.",
+          {"list_id": INT, "confirm": BOOL}, ("list_id", "confirm"), sample={"list_id": 3, "confirm": True}),
     # Wake Hub and Ollama
     Entry("wake_hub_settings", "GET", "/api/v1/wakehub/settings", "Wake Hub address. The token is masked. Requires wakehub:read."),
     Entry("wake_hub_save_settings", "POST", "/api/v1/wakehub/settings", "Save the Wake Hub address or token. A blank token keeps the saved one. Requires wakehub:write.",

@@ -11,7 +11,7 @@ AREAS = (
     "metrics", "widgets", "life", "pages", "money", "invest", "search", "reddit",
     "bookmarks", "todos", "projects", "flights", "packages", "stocks", "clipboards", "audit",
     "shopping", "calls", "pantry", "spotify", "ollama", "digest", "home", "mail", "handoffs",
-    "assist", "trips", "videos", "findings", "wakehub",
+    "assist", "trips", "videos", "findings", "wakehub", "timers",
 )
 HOMELAB = ("sonarr", "radarr", "prowlarr", "qbittorrent", "unraid", "jellyfin", "plex")
 GUARDED = ("health", "strava", "fitness")

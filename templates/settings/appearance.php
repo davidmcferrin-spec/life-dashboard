@@ -14,6 +14,7 @@ $userId           = (int) $user['id'];
 $prefs            = new PreferenceService($db);
 $searchEngine     = $prefs->getSearchEngine($userId);
 $themePref        = $prefs->getTheme($userId);
+$colorScheme      = $prefs->getColorScheme($userId);
 $jarvisAccent     = $prefs->getJarvisAccent($userId);
 $jarvisRgb        = JarvisAccent::rgb($jarvisAccent);
 $clockFormat      = $prefs->getClockFormat($userId);
@@ -49,9 +50,9 @@ require __DIR__ . '/_shell-top.php';
 
                     <h2 class="settings-section">Appearance</h2>
                     <div class="settings-field">
-                        <span class="settings-label" id="theme-label">Theme</span>
+                        <span class="settings-label" id="theme-label">Mode</span>
                         <div class="settings-seg" role="radiogroup" aria-labelledby="theme-label">
-                            <?php foreach (['jarvis' => 'JARVIS', 'light' => 'Light', 'dark' => 'Dark', 'system' => 'System'] as $key => $label): ?>
+                            <?php foreach (['light' => 'Light', 'dark' => 'Dark', 'system' => 'System'] as $key => $label): ?>
                             <label class="settings-seg-btn">
                                 <input class="settings-seg-input" type="radio" name="theme" value="<?= e($key) ?>"
                                     <?= $themePref === $key ? 'checked' : '' ?>>
@@ -59,14 +60,27 @@ require __DIR__ . '/_shell-top.php';
                             </label>
                             <?php endforeach; ?>
                         </div>
-                        <p class="settings-help">JARVIS is blue and violet glass. Dark is a quieter version, and Light is the daytime one. System follows the device.</p>
+                        <p class="settings-help">System follows the device.</p>
+                    </div>
+                    <div class="settings-field">
+                        <span class="settings-label" id="scheme-label">Colors</span>
+                        <div class="g-schemes" role="radiogroup" aria-labelledby="scheme-label">
+                            <?php foreach (PreferenceService::SCHEMES as $key => $label): ?>
+                            <label class="g-scheme" data-swatch="<?= e($key) ?>">
+                                <input type="radio" name="color_scheme" value="<?= e($key) ?>" <?= $colorScheme === $key ? 'checked' : '' ?>>
+                                <i aria-hidden="true"></i>
+                                <span><?= e($label) ?></span>
+                            </label>
+                            <?php endforeach; ?>
+                        </div>
+                        <p class="settings-help">Every set has a light and a dark version. Mode and colors change as you pick them. They are also under the palette button at the top of every page.</p>
 
                         <div id="jarvis-accent" class="jarvis-accent mt-4">
-                            <h3 class="section-title mb-2">JARVIS accent</h3>
+                            <h3 class="section-title mb-2">Accent</h3>
                             <div class="flex flex-wrap items-end gap-3">
                                 <label class="mono text-xs text-muted">
                                     Color
-                                    <input type="color" id="jarvis-accent-picker" value="<?= e($jarvisAccent) ?>" aria-label="JARVIS accent color">
+                                    <input type="color" id="jarvis-accent-picker" value="<?= e($jarvisAccent) ?>" aria-label="Accent color">
                                 </label>
                                 <label class="mono text-xs text-muted">
                                     R
@@ -87,7 +101,7 @@ require __DIR__ . '/_shell-top.php';
                                 <button type="button" class="btn text-xs" id="jarvis-accent-reset">Reset</button>
                                 <span class="jarvis-swatch" aria-hidden="true"></span>
                             </div>
-                            <p class="text-faint text-xs mono mt-2">Buttons, links, and gauges use this color in the JARVIS theme. Light and Dark keep their own blue.</p>
+                            <p class="text-faint text-xs mono mt-2">Buttons, links, and gauges use this color in dark mode. Light mode keeps its own blue, which reads better on white.</p>
                         </div>
                     </div>
 
@@ -111,7 +125,7 @@ require __DIR__ . '/_shell-top.php';
                                 <?= $showBroadcastWeek ? 'checked' : '' ?>>
                             <span>
                                 <span class="settings-label">Broadcast week</span>
-                                <span class="settings-help">Monday–Sunday weeks. Week 1 contains January 1, using Eastern Time for today. The large clock and alarm are under <a href="/settings/clock" class="link">Focus Clock</a>.</span>
+                                <span class="settings-help">Monday–Sunday weeks. Week 1 contains January 1, using Eastern Time for today. The large clock and alarm are under <a href="/settings/clock" class="link">Clock</a>.</span>
                             </span>
                         </label>
                     </div>

@@ -891,6 +891,12 @@ final class ExtendedApi
             'cleared' => $this->svc->shopping->clearBought($u, self::id($p)),
             'list'    => ['id' => self::id($p)],
         ], 200, true));
+        $r->post('/api/v1/shopping/lists/{id}/delete', fn (array $p) => $this->run(fn (int $u) => [
+            'removed' => $this->svc->shopping->deleteList($u, self::id($p), filter_var($this->runner->body()['confirm'] ?? false, FILTER_VALIDATE_BOOLEAN)),
+        ], 200, true));
+        $r->post('/api/v1/shopping/lists/{id}', fn (array $p) => $this->run(fn (int $u) => [
+            'list' => $this->svc->shopping->renameList($u, self::id($p), (string) ($this->runner->body()['name'] ?? '')),
+        ], 200, true));
         $r->post('/api/v1/shopping/clear-bought', fn () => $this->run(fn (int $u) => [
             'cleared' => $this->svc->shopping->clearBought($u, null),
         ], 200, true));
@@ -1035,6 +1041,7 @@ final class ExtendedApi
         (new BoardApi($this->runner, $this->svc))->register($r);
         (new FitnessApi($this->runner, $this->svc))->register($r);
         (new ShellApi($this->runner, $this->svc))->register($r);
+        (new TimerApi($this->runner, $this->svc))->register($r);
     }
 
     private function registerWakeHub(Router $r): void

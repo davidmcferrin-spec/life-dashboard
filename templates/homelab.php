@@ -13,6 +13,9 @@ $homelabJson = json_encode($homelabServices, JSON_THROW_ON_ERROR | JSON_HEX_TAG 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main homelab-page py-6 platform-page">
     <?php $pageEyebrow = ''; $pageHeading = 'Homelab'; require __DIR__ . '/partials/page-heading.php'; ?>
+    <?php if ($homelabServices === []): ?>
+    <div class="g-panel"><div class="g-panel-body"><p class="g-empty">No homelab apps are turned on.</p><a class="g-btn" href="/settings/homelab">Choose apps</a></div></div>
+    <?php else: ?>
     <div data-homelab="page">
         <div class="homelab-tabs g-seg" role="tablist">
             <?php $first = true; foreach ($homelabServices as $service => $meta): ?>
@@ -21,6 +24,9 @@ $homelabJson = json_encode($homelabServices, JSON_THROW_ON_ERROR | JSON_HEX_TAG 
             </button>
             <?php $first = false; endforeach; ?>
         </div>
+        <?php if (count($homelabServices) < count(\Dashboard\Homelab\Catalog::ids())): ?>
+        <a class="g-link homelab-more-apps" href="/settings/homelab">Add or remove apps</a>
+        <?php endif; ?>
         <?php $first = true; foreach ($homelabServices as $service => $meta): ?>
         <section class="homelab-panel<?= $first ? '' : ' is-hidden' ?>" data-panel="<?= e((string) $service) ?>" role="tabpanel"<?= $first ? '' : ' hidden' ?>>
             <p class="homelab-status" data-homelab-status>Loading…</p>
@@ -101,6 +107,7 @@ $homelabJson = json_encode($homelabServices, JSON_THROW_ON_ERROR | JSON_HEX_TAG 
         </section>
         <?php $first = false; endforeach; ?>
     </div>
+    <?php endif; ?>
     <script type="application/json" id="homelab-services"><?= $homelabJson ?></script>
 </main>
 <?php require __DIR__ . '/partials/app-shell-close.php'; ?>

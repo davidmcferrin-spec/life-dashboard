@@ -37,7 +37,7 @@ final class Palette
     {
         $access = $access instanceof FactAccess ? $access : FactAccess::session($access);
         $q = trim($q);
-        $goto = $this->goto($q, $access->sessionAdmin());
+        $goto = $this->goto($userId, $q, $access->sessionAdmin());
         $settings = SettingsHub::search($q, $access->sessionAdmin());
         $actions = $this->actions($userId, $q, $access);
         $hits = [];
@@ -147,11 +147,12 @@ final class Palette
      *
      * @return list<array{label: string, href: string, hint: string}>
      */
-    private function goto(string $q, bool $admin): array
+    private function goto(int $userId, string $q, bool $admin): array
     {
         $ranked = [];
         $seen = [];
-        foreach (NavMap::pages($admin) as $i => $page) {
+        $homelab = (new \Dashboard\Homelab\Settings($this->db))->enabledIds($userId);
+        foreach (NavMap::pages($admin, $homelab) as $i => $page) {
             $href = (string) $page['href'];
             if (str_starts_with($href, '/settings') && $href !== '/settings') {
                 continue;

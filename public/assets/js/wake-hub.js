@@ -171,13 +171,28 @@
             face.watts = wattsText(result.power_w);
             face.age = wattsAge(result.power_w_at, false);
         }
-        if (result && result.on === true) {
+        if (status && status.state && status.state.label) {
+            face.reach = status.state.label;
+            face.level = status.state.level;
+            face.detail = status.state.detail || '';
+        } else if (result && result.on === true) {
             face.reach = 'On';
         } else if (result && result.on === false) {
             face.reach = 'Off';
         }
         face.firmware = firmwareText(result);
         return face;
+    }
+
+    // What to ask next: a PDU answers for its outlets, and a JetKVM is asked once per
+    // visit because a status read can take the single console session it allows.
+    function readsFor(devices, first) {
+        return (devices || []).filter(function (device) {
+            if (device.type === 'outlet' || device.enabled === false) {
+                return false;
+            }
+            return first || device.type !== 'jetkvm';
+        });
     }
 
     function stamp(date) {
@@ -327,6 +342,7 @@
         wattsAge: wattsAge,
         firmwareText: firmwareText,
         plugFace: plugFace,
+        readsFor: readsFor,
         salvoNeedsConfirm: salvoNeedsConfirm,
         salvoRunPath: salvoRunPath,
         salvoLine: salvoLine,
@@ -373,7 +389,7 @@
         if (value === false) {
             return { cls: 'is-down', text: 'Down' };
         }
-        return { cls: 'is-unknown', text: 'Unknown' };
+        return { cls: 'is-unknown', text: 'Checking…' };
     }
 
     async function post(url, body) {
@@ -499,7 +515,7 @@
                 + '<span class="wake-hub-watts mono text-xs" data-wake-watts' + (initialWatts ? '' : ' hidden') + '>' + esc(initialWatts) + '</span>'
                 + '<span class="wake-hub-age mono text-xs" data-wake-age' + (device.power_w_at ? ' data-stamp="' + esc(device.power_w_at) + '"' : '') + (initialAge ? '' : ' hidden') + '>' + esc(initialAge) + '</span>'
                 + '</span>'
-                + '<span class="wake-hub-reach mono text-xs" data-wake-reach>' + reach.text + '</span>'
+                + '<span class="wake-hub-reach text-xs"><span data-wake-reach>' + (device.enabled === false ? 'Disabled' : reach.text) + '</span><span class="wake-hub-detail" data-wake-detail hidden></span></span>'
                 + '<span class="wake-hub-actions">' + buttons + '</span>'
                 + '</li>';
         }).join('');
@@ -524,6 +540,7 @@
             var count = devices.length ? devices.length + (devices.length === 1 ? ' device' : ' devices') : 'No devices yet.';
             paint(host, devices, note || count);
             refreshPlugs(host);
+            refreshStates(host, true);
             armPoll(host);
         } catch (err) {
             if (status) {
@@ -599,9 +616,70 @@
         if (!dot) {
             return;
         }
-        dot.classList.remove('is-up', 'is-down', 'is-unknown');
-        dot.classList.add(face.reach === 'On' ? 'is-up' : 'is-down');
+        var level = face.level || (face.reach === 'On' ? 'up' : 'down');
+        dot.classList.remove('is-up', 'is-down', 'is-unknown', 'is-warn');
+        dot.classList.add('is-' + level);
         dot.title = face.reach;
+        var detail = row.querySelector('[data-wake-detail]');
+        if (detail) {
+            detail.textContent = face.detail || '';
+            detail.hidden = !face.detail;
+        }
+    }
+
+    function rowOf(host, id) {
+        var row = host.querySelector('[data-id="' + cssAttr(id) + '"]');
+        return row && row.isConnected ? row : null;
+    }
+
+    function paintState(host, id, state) {
+        var row = rowOf(host, id);
+        if (row && state && state.label) {
+            applyFace(row, { reach: state.label, level: state.level, detail: state.detail || '', firmware: '', watts: '', age: '' });
+        }
+    }
+
+    async function readDevice(host, device) {
+        try {
+            var payload = await getJson('/api/v1/wakehub/devices/' + encodeURIComponent(device.id) + '/status');
+            paintState(host, device.id, payload.state);
+            (payload.outlets || []).forEach(function (outlet) {
+                paintState(host, outlet.device_id, outlet.state);
+            });
+        } catch (err) {
+            var missed = { level: 'unknown', label: 'No answer', detail: err && err.message ? err.message : '' };
+            paintState(host, device.id, missed);
+            if (device.type === 'pdu') {
+                (listed.get(host) || []).forEach(function (row) {
+                    if (row.type === 'outlet' && String(row.id).indexOf(device.id + ':') === 0) {
+                        paintState(host, row.id, { level: 'unknown', label: 'No answer', detail: '' });
+                    }
+                });
+            }
+        }
+    }
+
+    // Four at a time: a machine that is off takes seconds to time out, and it must not hold up the rest.
+    var LANES = 4;
+    var reading = new WeakSet();
+
+    async function refreshStates(host, first) {
+        if (reading.has(host)) {
+            return;
+        }
+        reading.add(host);
+        var queue = readsFor(listed.get(host), first).filter(function (device) { return device.type !== 'plug'; });
+        async function lane() {
+            while (queue.length) {
+                await readDevice(host, queue.shift());
+            }
+        }
+        var lanes = [];
+        for (var i = 0; i < LANES; i += 1) {
+            lanes.push(lane());
+        }
+        await Promise.all(lanes);
+        reading.delete(host);
     }
 
     async function readPlug(host, device) {
@@ -636,7 +714,7 @@
             device.powerFailed = true;
             var missed = host.querySelector('[data-id="' + cssAttr(device.id) + '"]');
             if (missed && missed.isConnected) {
-                applyFace(missed, { failed: true, watts: '', age: '', reach: '', firmware: '' });
+                applyFace(missed, { failed: true, watts: '', age: '', reach: 'No answer', level: 'unknown', detail: err && err.message ? err.message : '', firmware: '' });
             }
             paintLogLive();
         }
@@ -655,11 +733,16 @@
         if (polling.has(host)) {
             return;
         }
+        var ticks = 0;
         polling.set(host, setInterval(function () {
             if (document.hidden) {
                 return;
             }
             refreshPlugs(host);
+            ticks += 1;
+            if (ticks % 6 === 0) {
+                refreshStates(host, false);
+            }
         }, 10000));
     }
 

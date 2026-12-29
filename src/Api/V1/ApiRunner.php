@@ -301,7 +301,8 @@ final class ApiRunner
                 return true;
             }
         }
-        return false;
+        // The pod and the phone read these every few seconds. Each start, stop, and tap is still logged.
+        return $path === '/api/v1/timers' || $path === '/api/v1/health/water';
     }
 
     /**
@@ -640,6 +641,7 @@ final class ApiRunner
             '/health'               => 'health_point',
             '/digests'              => 'news_digest',
             '/trips'                => 'trip',
+            '/timers'               => 'timer',
             '/videos'               => 'video',
             '/findings'             => 'finding',
             '/brief'                => 'brief',
@@ -670,7 +672,7 @@ final class ApiRunner
      */
     public static function entityIdFromPayload(array $payload): ?int
     {
-        foreach (['debt', 'account', 'sinking_fund', 'bill', 'envelope', 'payment', 'inflow', 'pot', 'plaid_item', 'todo', 'category', 'project', 'transaction', 'habit', 'item', 'list', 'call', 'contact', 'agency', 'product', 'lot', 'component', 'pairing', 'recipe', 'day', 'playlist', 'prompt', 'reading', 'medication', 'dose', 'appointment', 'meal', 'handoff', 'digest', 'trip', 'video', 'finding'] as $key) {
+        foreach (['debt', 'account', 'sinking_fund', 'bill', 'envelope', 'payment', 'inflow', 'pot', 'plaid_item', 'todo', 'category', 'project', 'transaction', 'habit', 'item', 'list', 'call', 'contact', 'agency', 'product', 'lot', 'component', 'pairing', 'recipe', 'day', 'playlist', 'prompt', 'reading', 'medication', 'dose', 'appointment', 'meal', 'handoff', 'digest', 'trip', 'video', 'finding', 'timer'] as $key) {
             $row = $payload[$key] ?? null;
             if (is_array($row) && isset($row['id']) && is_numeric($row['id']) && (int) $row['id'] > 0) {
                 return (int) $row['id'];
@@ -689,7 +691,7 @@ final class ApiRunner
         if (preg_match('#/wakehub/devices/(\d+)\b#', $path, $m) === 1) {
             return (int) $m[1];
         }
-        if (preg_match('#/(?:debts|accounts|transactions|sinking-funds|bills|envelopes|payments|inflows|benefit-pots|plaid/items|plaid/accounts|items|categories|habits|lists|calls|contacts|lots|products|recipes|components|playlists|prompts|medications|appointments|handoffs|trips|videos|findings|digests|projects)/(\d+)\b#', $path, $m) === 1) {
+        if (preg_match('#/(?:debts|accounts|transactions|sinking-funds|bills|envelopes|payments|inflows|benefit-pots|plaid/items|plaid/accounts|items|categories|habits|lists|calls|contacts|lots|products|recipes|components|playlists|prompts|medications|appointments|handoffs|trips|videos|findings|timers|digests|projects)/(\d+)\b#', $path, $m) === 1) {
             return (int) $m[1];
         }
         return null;

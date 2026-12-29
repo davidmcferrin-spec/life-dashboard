@@ -30,7 +30,7 @@ final class NavMap
                     ['label' => 'Projects', 'href' => '/projects', 'icon' => 'folder'],
                     ['label' => 'Handoffs', 'href' => '/handoffs', 'icon' => 'inbox'],
                     ['label' => 'Calls', 'href' => '/calls', 'icon' => 'phone'],
-                    ['label' => 'Focus clock', 'href' => '/clock', 'icon' => 'clock-3'],
+                    ['label' => 'Clock', 'href' => '/clock', 'icon' => 'clock-3'],
                 ],
             ],
             [
@@ -73,6 +73,7 @@ final class NavMap
                 'icon' => 'chef-hat',
                 'href' => '/pantry',
                 'pages' => [
+                    ['label' => 'Shopping', 'href' => '/shopping', 'icon' => 'shopping-cart'],
                     ['label' => 'Pantry', 'href' => '/pantry', 'icon' => 'shopping-basket'],
                     ['label' => 'Meal prep', 'href' => '/pantry?view=meals', 'icon' => 'cooking-pot'],
                 ],
@@ -132,12 +133,13 @@ final class NavMap
      * Pages that are a tab on another page. They keep their address and the palette
      * finds them, but the sidebar only lists the page that carries the tabs.
      *
+     * @param list<string>|null $homelabIds apps turned on for this person; null lists every app
      * @return array<string, list<array{label: string, href: string, group: string, tab?: string}>>
      */
-    public static function tabs(): array
+    public static function tabs(?array $homelabIds = null): array
     {
         $homelab = [];
-        foreach (Catalog::ids() as $id) {
+        foreach ($homelabIds ?? Catalog::ids() as $id) {
             $homelab[] = ['label' => Catalog::label($id), 'href' => '/homelab#' . $id, 'group' => 'Servers and home'];
         }
 
@@ -175,9 +177,10 @@ final class NavMap
     /**
      * Front-facing pages plus settings sections. Used by the palette and the reachability test.
      *
+     * @param list<string>|null $homelabIds
      * @return list<array{label: string, href: string, group: string, admin?: bool}>
      */
-    public static function pages(bool $admin = false): array
+    public static function pages(bool $admin = false, ?array $homelabIds = null): array
     {
         $pages = [
             ['label' => 'Home', 'href' => '/', 'group' => 'Home'],
@@ -196,7 +199,7 @@ final class NavMap
                 ];
             }
         }
-        foreach (self::tabs() as $owner => $tabs) {
+        foreach (self::tabs($homelabIds) as $owner => $tabs) {
             foreach ($tabs as $tab) {
                 if ($tab['href'] !== $owner) {
                     $pages[] = ['label' => $tab['label'], 'href' => $tab['href'], 'group' => $tab['group']];
@@ -247,6 +250,7 @@ final class NavMap
             '/digest',
             '/health',
             '/fitness',
+            '/shopping',
             '/pantry',
             '/trips',
             '/flights',
@@ -352,6 +356,7 @@ final class NavMap
             '/fitness' => 'fitness',
             '/investing' => 'investing',
             '/stocks' => 'stocks',
+            '/shopping' => 'shopping',
             '/pantry' => 'pantry',
             '/trips' => 'trips',
             '/flights' => 'flights',
@@ -415,7 +420,7 @@ final class NavMap
             'agents', 'hermes', 'handoffs', 'calls' => '/settings/agents',
             'repos' => '/settings/agents#github-repos',
             'home' => '/settings/appearance',
-            'projects', 'videos' => '',
+            'projects', 'videos', 'shopping' => '',
             default => '/settings',
         };
     }

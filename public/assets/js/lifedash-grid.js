@@ -274,7 +274,8 @@
         return !type.startsWith('legacy.');
     }
 
-    async function loadData(id) {
+    // quiet is a background refresh: nothing flickers, and a failed one keeps what is shown.
+    async function loadData(id, quiet) {
         const entry = widgets.get(id);
         if (!entry || !entry.body) return;
         if (entry.loading) {
@@ -285,13 +286,15 @@
         if (!entry.data) paintSkeleton(entry.body);
         try {
             const res = await api.get(`/widgets/${id}/data`);
+            const same = quiet && entry.data && JSON.stringify(entry.data) === JSON.stringify(res.data);
             entry.data = res.data;
-            render(entry);
+            if (!same) render(entry);
         } catch (e) {
             if (e.status === 404) {
                 removeLocal(id);
                 return;
             }
+            if (quiet && entry.data) return;
             entry.data = null;
             paintState(entry.body, {
                 kind: 'error',
@@ -1753,6 +1756,17 @@
             if (entry.body) loadData(id);
         });
     }
+
+    // Weather, server, and web sources change without a database event.
+    const REFRESH_MS = 60000;
+    setInterval(function () {
+        const board = document.getElementById('home-widgets');
+        if (document.hidden || editing || !board || board.hasAttribute('data-folded')) return;
+        const active = document.activeElement;
+        widgets.forEach((entry, id) => {
+            if (entry.body && entry.data && !entry.el.contains(active)) loadData(id, true);
+        });
+    }, REFRESH_MS);
 
     function refreshTypes(types) {
         widgets.forEach((entry, id) => {

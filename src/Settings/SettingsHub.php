@@ -29,7 +29,7 @@ final class SettingsHub
             ['key' => 'life', 'label' => 'Life', 'hint' => 'Daily defaults', 'href' => '/settings/life'],
             ['key' => 'trackers', 'label' => 'Habits and trackers', 'hint' => 'Names and goals', 'href' => '/settings/trackers'],
             ['key' => 'todos', 'label' => 'Todo lists', 'hint' => 'Sharing and defaults', 'href' => '/settings/todos'],
-            ['key' => 'clock', 'label' => 'Focus clock', 'hint' => 'Alarm and length', 'href' => '/settings/clock'],
+            ['key' => 'clock', 'label' => 'Clock', 'hint' => 'Alarm and length', 'href' => '/settings/clock'],
             ['key' => 'jarvis', 'label' => 'JARVIS', 'hint' => 'Identity and routines', 'href' => '/settings/jarvis'],
             ['key' => 'bookmarks', 'label' => 'Bookmarks', 'hint' => 'Folders and capture', 'href' => '/settings/bookmarks'],
             ['key' => 'tokens', 'label' => 'Auto-login tokens', 'hint' => 'Device links', 'href' => '/settings/tokens'],

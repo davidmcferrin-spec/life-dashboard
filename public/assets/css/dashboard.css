@@ -1,6 +1,6 @@
 /*
  * dashboard.css — theme tokens + component styles
- * Themes: jarvis (default) | light | dark | system
+ * Themes: light | dark | system. Background colors are data-scheme, in glass.css
  * Faces are self-hosted (OFL) in /assets/fonts — the UI is LAN-only.
  */
 
@@ -49,9 +49,9 @@
 
 /* -------------------------------------------------------
    Theme tokens
-   Figma palette on the existing names. Teal stays on jarvis
-   and light. Dark uses the design grey accent. A saved
-   JarvisAccent still tints JARVIS only. The design tertiary
+   Figma palette on the existing names. Teal stays on
+   light. Dark uses the saved accent, teal by default.
+   The design tertiary
    is ~3:1, so muted stays a readable colour. Radius 6 / 10 / 14 / 999.
    ------------------------------------------------------- */
 
@@ -134,60 +134,8 @@ html[data-theme="light"] {
     --player-bg: var(--surface-raised);
 }
 
-html[data-theme="dark"] {
-    color-scheme: dark;
-    --bg: #101314;
-    --bg-elev: #171b1d;
-    --surface-raised: #1d2325;
-    --page-bg: var(--bg);
-    --page-text: #e7ebeb;
-    --text: #e7ebeb;
-    --border-soft: rgba(182, 200, 201, 0.12);
-    --chrome-border: var(--border-soft);
-    --line: var(--border-soft);
-    --surface-bg: var(--bg-elev);
-    --surface: var(--surface-bg);
-    --surface-border: var(--border-soft);
-    --surface-hover: #242b2d;
-    --text-primary: var(--text);
-    --text-secondary: #929c9e;
-    --text-dim: var(--text-secondary);
-    /* Tertiary #626e70 is ~3.5:1. Keep the readable muted. */
-    --text-muted: #8b979e;
-    --text-faint: var(--text-muted);
-    --text-label: var(--text-muted);
-    --accent: #9ab4b5;
-    --accent-hover: #bacccd;
-    --accent-ink: #06201f;
-    --accent-soft: rgba(154, 180, 181, 0.11);
-    --accent-border: color-mix(in srgb, var(--accent) 30%, transparent);
-    --input-bg: var(--bg);
-    --input-border: #333d40;
-    --input-placeholder: var(--text-label);
-    --focus-ring: color-mix(in srgb, var(--accent) 22%, transparent);
-    --shadow-focus: rgba(0, 0, 0, 0.45);
-    --shadow: 0 18px 50px rgba(0, 0, 0, 0.24);
-    --shadow-modal: 0 30px 80px rgba(0, 0, 0, 0.55);
-    --elev-dialog: var(--shadow-modal);
-    --shadow-player: 0 20px 60px rgba(0, 0, 0, 0.5), 0 0 20px color-mix(in srgb, var(--accent) 18%, transparent);
-    --danger: #e06e75;
-    --danger-soft: color-mix(in srgb, var(--danger) 12%, transparent);
-    --warn: #e3b45f;
-    --warn-soft: color-mix(in srgb, var(--warn) 12%, transparent);
-    --ok: #62c99a;
-    --ok-ink: #06201f;
-    --ok-soft: color-mix(in srgb, var(--ok) 12%, transparent);
-    --scroll-track: var(--bg);
-    --scroll-thumb: #333d40;
-    --scroll-thumb-hover: var(--text-muted);
-    --row-hover: rgba(182, 200, 201, 0.06);
-    --editor-bg: var(--bg);
-    --nav-active-bg: var(--accent-soft);
-    --player-bg: var(--surface-raised);
-}
-
 /* A saved JARVIS accent still tints links and gauges. */
-html[data-theme="jarvis"] {
+html[data-theme="dark"] {
     color-scheme: dark;
     --bg: #080b0c;
     --bg-elev: #0e1315;
@@ -259,50 +207,18 @@ textarea:focus-visible {
     outline-offset: 2px;
 }
 
-/* Starfield background (dark mode, per-user setting) */
-#starfield-canvas {
-    position: fixed;
+/* Star field: fills whichever element Sky.mount() was given. */
+.sky-canvas {
+    position: absolute;
     inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    display: block;
-    margin: 0;
-    padding: 0;
-    border: none;
     width: 100%;
     height: 100%;
-}
-
-html[data-starfield-pref="1"][data-theme="dark"] {
-    background-color: var(--bg);
-}
-
-html[data-starfield-pref="1"][data-theme="dark"] body.page {
-    background-color: transparent;
-    position: relative;
-}
-
-html[data-starfield-pref="1"][data-theme="dark"] main {
-    background: transparent;
-}
-
-html[data-starfield-pref="1"][data-theme="dark"] .chrome,
-html[data-starfield-pref="1"][data-theme="dark"] .app-sidebar,
-html[data-starfield-pref="1"][data-theme="dark"] .app-header {
-    background: var(--bg);
-}
-
-html[data-starfield-pref="1"][data-theme="dark"] .surface,
-html[data-starfield-pref="1"][data-theme="dark"] .search-input {
-    background: var(--surface-bg);
+    display: block;
+    pointer-events: none;
 }
 
 input[type="checkbox"],
 input[type="radio"] {
-    accent-color: var(--accent);
-}
-
-.starfield-toggle input {
     accent-color: var(--accent);
 }
 
@@ -1360,17 +1276,6 @@ html[data-theme="dark"] .feed-tag-8 { border-color: rgba(129, 140, 248, 0.35); c
 html[data-theme="dark"] .feed-tag-9 { border-color: rgba(163, 230, 53, 0.35); color: #a3e635; }
 html[data-theme="dark"] .feed-tag-10 { border-color: rgba(244, 114, 182, 0.35); color: #f472b6; }
 
-html[data-theme="jarvis"] .feed-tag-0 { border-color: rgba(59, 130, 246, 0.35); color: #60a5fa; }
-html[data-theme="jarvis"] .feed-tag-1 { border-color: rgba(167, 139, 250, 0.35); color: #a78bfa; }
-html[data-theme="jarvis"] .feed-tag-2 { border-color: rgba(74, 222, 128, 0.35); color: #4ade80; }
-html[data-theme="jarvis"] .feed-tag-3 { border-color: rgba(251, 146, 60, 0.35); color: #fb923c; }
-html[data-theme="jarvis"] .feed-tag-4 { border-color: rgba(34, 211, 238, 0.35); color: #22d3ee; }
-html[data-theme="jarvis"] .feed-tag-5 { border-color: rgba(251, 113, 133, 0.35); color: #fb7185; }
-html[data-theme="jarvis"] .feed-tag-6 { border-color: rgba(250, 204, 21, 0.35); color: #facc15; }
-html[data-theme="jarvis"] .feed-tag-7 { border-color: rgba(45, 212, 191, 0.35); color: #2dd4bf; }
-html[data-theme="jarvis"] .feed-tag-8 { border-color: rgba(129, 140, 248, 0.35); color: #818cf8; }
-html[data-theme="jarvis"] .feed-tag-9 { border-color: rgba(163, 230, 53, 0.35); color: #a3e635; }
-html[data-theme="jarvis"] .feed-tag-10 { border-color: rgba(244, 114, 182, 0.35); color: #f472b6; }
 
 /* News feed filters */
 .news-filter-bar {

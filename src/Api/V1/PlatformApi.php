@@ -136,6 +136,8 @@ final class PlatformApi
         $r->post('/api/v1/health/display', fn () => $this->run(function (int $u): array {
             return (new \Dashboard\Health\HealthDisplay($this->svc->db))->save($u, $this->runner->body());
         }, 200, true));
+        $r->get('/api/v1/health/water', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\WaterLog($this->svc))->today($u)));
+        $r->post('/api/v1/health/water', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\WaterLog($this->svc))->add($u, $this->runner->body()), 200, true));
         $r->get('/api/v1/health/trends', fn () => $this->run(function (int $u): array {
             $days = (int) (self::str('days') ?? '30');
 

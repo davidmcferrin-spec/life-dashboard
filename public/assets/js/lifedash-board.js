@@ -69,7 +69,7 @@
             ? `<div id="broadcast-week-line" class="broadcast-week-line" aria-live="polite"><p class="broadcast-week-primary"></p><p class="broadcast-week-detail"></p></div>`
             : '';
         ctx.body.innerHTML = `<div id="timezone-bar" class="ld-clock" data-clock-format="${format}">${cells}${week}</div>`;
-        if (ctx.tools) ctx.tools.innerHTML = '<a class="ld-tool-link" href="/clock">Focus clock</a>';
+        if (ctx.tools) ctx.tools.innerHTML = '<a class="ld-tool-link" href="/clock">Clock</a>';
         if (typeof updateClocks === 'function') updateClocks();
     }
 

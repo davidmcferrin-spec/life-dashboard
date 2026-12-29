@@ -327,7 +327,7 @@ final class HomeBriefing
     }
 
     /**
-     * @return array{open: int, items: list<array{id: int, text: string, list: string}>}|null
+     * @return array{open: int, items: list<array{id: int, text: string, amount: string, list: string}>}|null
      */
     private function shopping(int $userId): ?array
     {
@@ -339,10 +339,11 @@ final class HomeBriefing
                 $open += (int) $list['open_count'];
             }
             $items = [];
-            foreach (array_slice($this->svc->shopping->items($userId, null, false, 24), 0, 5) as $item) {
+            foreach (array_slice($this->svc->shopping->items($userId, null, false, 24, ['include_deferred' => false]), 0, 5) as $item) {
                 $items[] = [
                     'id' => (int) $item['id'],
                     'text' => (string) ($item['text'] ?? $item['name'] ?? ''),
+                    'amount' => self::amount((float) $item['quantity'], $item['unit'] ?? null),
                     'list' => $names[(int) ($item['list_id'] ?? 0)] ?? '',
                 ];
             }
@@ -351,6 +352,14 @@ final class HomeBriefing
         }
 
         return $names === [] ? null : ['open' => $open, 'items' => $items];
+    }
+
+    /** "2 lb", or nothing for a plain single item. */
+    private static function amount(float $quantity, ?string $unit): string
+    {
+        $number = rtrim(rtrim(number_format($quantity, 3, '.', ''), '0'), '.');
+
+        return $quantity === 1.0 && ($unit === null || $unit === '') ? '' : trim($number . ' ' . $unit);
     }
 
     /**

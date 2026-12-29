@@ -1,5 +1,5 @@
 /**
- * clock.css — focus clock page (/clock)
+ * clock.css — Clock page (/clock)
  */
 
 @font-face {
@@ -89,15 +89,119 @@
     display: block;
 }
 
-.focus-clock-main {
+.clock-main { display: flex; flex-direction: column; gap: 16px; }
+
+/* The panel behind the clock. Black and stars stay dark in the light theme. */
+.clock-stage {
+    position: relative;
+    isolation: isolate;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    min-height: calc(100vh - 72px);
-    padding: var(--sp-8) var(--sp-6);
-    box-sizing: border-box;
+    gap: 28px;
+    min-height: min(56vh, 520px);
+    padding: 48px 20px;
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-panel);
+    background: var(--glass-fill);
+    overflow: hidden;
+    --stage-ink: var(--text);
+    --stage-dim: var(--text-2);
+    --stage-line: var(--border);
 }
+.clock-stage[data-background="black"],
+.clock-stage[data-background="stars"] {
+    background: #000;
+    --stage-ink: #eef3ff;
+    --stage-dim: rgba(226, 233, 248, .72);
+    --stage-line: rgba(255, 255, 255, .16);
+}
+.clock-stage .sky-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; }
+.clock-stage.is-full {
+    position: fixed;
+    inset: 0;
+    z-index: 95;
+    width: 100%;
+    min-height: 100%;
+    border: 0;
+    border-radius: 0;
+}
+.clock-stage.is-full[data-background="theme"] { background: var(--backdrop); }
+.clock-stage.is-idle { cursor: none; }
+.clock-stage.is-idle .clock-full { opacity: 0; }
+body.clock-is-full { overflow: hidden; }
+.clock-full {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 38px;
+    height: 38px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--stage-line);
+    border-radius: var(--radius-ctl);
+    background: transparent;
+    color: var(--stage-dim);
+    cursor: pointer;
+    transition: opacity .3s;
+}
+.clock-full:hover, .clock-full:focus-visible { color: var(--stage-ink); }
+.clock-full span { display: grid; }
+.clock-full svg { width: 17px; height: 17px; }
+.clock-full-off, .is-full .clock-full-on { display: none !important; }
+.is-full .clock-full-off { display: grid !important; }
+
+.clock-running { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 14px; }
+.clock-running[hidden] { display: none; }
+.clock-run {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 128px;
+    max-width: 240px;
+    padding: 10px 18px;
+    border: 1px solid var(--stage-line);
+    border-radius: var(--radius-card);
+    color: var(--stage-ink);
+}
+.clock-run small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--stage-dim); }
+.clock-run b { font-size: 26px; font-weight: 300; font-variant-numeric: tabular-nums; }
+.is-full .clock-run b { font-size: 34px; }
+.clock-run.is-done { border-color: var(--warn); }
+
+.clock-timers { display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 80px; }
+.clock-timers-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; }
+.clock-timers-head h2 { margin: 0; font-size: 20px; font-weight: 400; }
+.clock-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.clock-note { margin: 0; font-size: 13px; color: var(--text-2); }
+.clock-note .g-linkbtn { font-size: 13px; }
+
+.timer-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px;
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-card);
+    background: var(--glass-fill);
+}
+.timer-card.is-running { border-color: var(--accent-border); }
+.timer-card.is-done { border-color: var(--warn); }
+.timer-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.timer-card-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
+.timer-card-time { font-size: 38px; font-weight: 300; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.timer-card.is-idle .timer-card-time { color: var(--text-2); }
+.timer-card.is-done .timer-card-time { color: var(--warn); }
+.timer-card small { font-size: 12px; color: var(--text-3); }
+.timer-card .g-bar { margin: 0; }
+.timer-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+
+.clock-length { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.clock-length legend { padding: 0 0 5px; font-size: 12px; color: var(--text-2); }
+.clock-length[hidden], #timer-form label[hidden] { display: none !important; }
+.clock-sound { display: flex; gap: 8px; }
+.clock-delete { margin-right: auto; }
 
 .focus-clock-stack {
     display: flex;
@@ -139,8 +243,7 @@
     line-height: 1.4;
     color: var(--fc-date-color);
     font-weight: 400;
-    letter-spacing: 0.02em;
-}
+    }
 
 .focus-clock-date {
     opacity: 0.95;
@@ -277,3 +380,6 @@
 .focus-clock-autoplay-hint.hidden {
     display: none;
 }
+
+.is-full .focus-clock-time { font-size: clamp(3rem, 17vw, 20rem); }
+#timer-list > .g-empty { grid-column: 1 / -1; }

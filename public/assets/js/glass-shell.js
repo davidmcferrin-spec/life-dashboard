@@ -85,9 +85,19 @@
         return null;
     }
 
+    // Homelab keeps one form per app, so the drawer follows the tab that is open.
+    function toolUrl() {
+        const part = app ? app.getAttribute('data-part') || '' : '';
+        return '/api/v1/settings/tool/' + encodeURIComponent(tool) + (part ? '?part=' + encodeURIComponent(part) : '');
+    }
+
     function openDrawer() {
         const node = drawer();
         if (!node) return;
+        if (tool === 'homelab' && app && !app.getAttribute('data-part')) {
+            window.location.href = app.getAttribute('data-settings') || '/settings/homelab';
+            return;
+        }
         rememberFocus();
         node.hidden = false;
         if (node === toolDrawer) loadToolSettings();
@@ -379,13 +389,36 @@
         if (field.type === 'textarea') {
             return '<label class="g-fld">' + escapeHtml(field.label) + '<textarea name="' + name + '" rows="5" maxlength="2000">' + escapeHtml(value == null ? '' : value) + '</textarea></label>';
         }
+        if (field.type === 'note') {
+            return '<p class="g-drawer-note"><span class="g-chip ' + (field.tone === 'ok' ? 'ok' : 'warn') + '">' + (field.tone === 'ok' ? 'Set up' : 'Not finished') + '</span> ' + escapeHtml(field.label) + '</p>';
+        }
+        if (field.type === 'help') {
+            return '<details class="g-drawer-help"><summary>Where to find these</summary><p>' + escapeHtml(field.label) + '</p></details>';
+        }
+        if (field.type === 'password') {
+            return '<label class="g-fld">' + escapeHtml(field.label) + '<input name="' + name + '" type="password" autocomplete="new-password" spellcheck="false" placeholder="' + escapeHtml(field.placeholder || '') + '" value=""></label>';
+        }
         const type = field.type === 'number' ? 'number' : 'text';
         return '<label class="g-fld">' + escapeHtml(field.label) + '<input name="' + name + '" type="' + type + '" value="' + escapeHtml(value == null ? '' : value) + '"></label>';
     }
 
+    // A field with a condition shows only while the select it depends on holds that value.
+    function paintConditions(root, list) {
+        list.forEach(function (field) {
+            if (!field.when) return;
+            const input = root.querySelector('[name="' + field.name + '"]');
+            const label = input ? input.closest('label') : null;
+            if (!label) return;
+            label.hidden = !Object.keys(field.when).every(function (key) {
+                const source = root.querySelector('[name="' + key + '"]');
+                return source && source.value === field.when[key];
+            });
+        });
+    }
+
     function loadToolSettings() {
         if (!toolDrawer) return;
-        fetch('/api/v1/settings/tool/' + encodeURIComponent(tool), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        fetch(toolUrl(), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
             .then(function (res) { return res.ok ? res.json() : null; })
             .then(function (data) {
                 if (!data) return;
@@ -400,6 +433,8 @@
                 fields.innerHTML = list.map(function (field) {
                     return fieldHtml(field, data.values ? data.values[field.name] : '');
                 }).join('');
+                paintConditions(fields, list);
+                fields.onchange = function () { paintConditions(fields, list); };
                 if (save) save.hidden = list.length === 0;
                 const node = drawer();
                 if (node && !node.hidden) {
@@ -488,7 +523,7 @@
                 body[input.name] = input.type === 'checkbox' ? input.checked : input.value;
             });
             if (!Object.keys(body).length) return;
-            fetch('/api/v1/settings/tool/' + encodeURIComponent(tool), {
+            fetch(toolUrl(), {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: csrfHeaders(true),
@@ -506,11 +541,23 @@
             }).catch(function (err) { showError(err && err.message ? err.message : 'Those settings did not save.'); });
         });
     }
-    // The theme is also cached in this browser, so a save has to update both.
     function applyToolSettings(values) {
-        if (tool !== 'home' || !values.theme) return;
-        try { localStorage.setItem('dashboard_theme', values.theme); } catch (err) { return; }
-        window.setTimeout(function () { window.location.reload(); }, 400);
+        if (tool === 'homelab') {
+            window.setTimeout(function () { window.location.reload(); }, 400);
+            return;
+        }
+        if (tool === 'spotify' && 'player_enabled' in values) {
+            document.dispatchEvent(new CustomEvent('ld-spotify-player', { detail: { on: !!values.player_enabled } }));
+            return;
+        }
+        if (tool === 'clock') {
+            window.setTimeout(function () { window.location.reload(); }, 400);
+            return;
+        }
+        if (tool !== 'home' || !window.DashboardTheme) return;
+        if (values.color_scheme) window.DashboardTheme.applyScheme(values.color_scheme);
+        if ('starfield_background' in values && window.DashboardStarfield) window.DashboardStarfield.setStarfieldPref(!!values.starfield_background);
+        if (values.theme) window.DashboardTheme.apply(values.theme);
     }
     if (/[?&]settings=1\b/.test(location.search)) openDrawer();
     if (moreBtn) moreBtn.addEventListener('click', function () { openMore(morePanel && morePanel.hidden); });
@@ -541,13 +588,27 @@
         });
     }
 
+    // The colors menu closes like any other menu.
+    const look = document.querySelector('.g-look');
+    if (look) {
+        document.addEventListener('click', function (event) {
+            if (look.open && !look.contains(event.target)) look.open = false;
+        });
+        look.addEventListener('keydown', function (event) {
+            if (event.key !== 'Escape' || !look.open) return;
+            event.stopPropagation();
+            look.open = false;
+            look.querySelector('summary').focus();
+        });
+    }
+
     const clockEl = document.getElementById('live-clock');
     function paintClock() {
         if (!clockEl) return;
         const now = window.DashboardTime && typeof window.DashboardTime.now === 'function'
             ? window.DashboardTime.now()
             : new Date();
-        // The same clock as Focus clock: this device's zone when that is on, else the saved zone.
+        // The same zone as the Clock page: this device's zone when that is on, else the saved zone.
         const auto = clockEl.dataset.auto === '1';
         clockEl.textContent = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: auto ? undefined : (clockEl.dataset.zone || undefined) });
         const greeting = document.getElementById('home-greeting');

@@ -449,6 +449,10 @@
 .wake-dot { border-radius: 999px; flex: 0 0 auto; height: 0.5rem; width: 0.5rem; }
 .wake-dot.is-up { background: var(--ok); }
 .wake-dot.is-down { background: var(--danger, #c4494a); }
+.wake-dot.is-warn { background: var(--warn, #c98a1b); }
+.wake-hub-reach { display: flex; flex-direction: column; min-width: 5.5rem; }
+.wake-hub-detail { color: var(--text-faint, var(--text-secondary)); max-width: 16rem; overflow-wrap: anywhere; }
+.wake-hub-detail[hidden] { display: none; }
 .wake-dot.is-unknown { background: var(--text-faint, var(--text-secondary)); }
 
 .wake-hub-meter { display: flex; flex-direction: column; min-width: 4.5rem; }

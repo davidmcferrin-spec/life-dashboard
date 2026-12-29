@@ -1,10 +1,11 @@
 /**
- * theme.js — JARVIS / light / dark / system appearance, plus the HUD accent.
+ * theme.js — light / dark / system mode, the color scheme, and the accent.
  */
 'use strict';
 
 const THEME_STORAGE_KEY = 'dashboard_theme';
-const VALID_PREFS = ['jarvis', 'light', 'dark', 'system'];
+const SCHEME_STORAGE_KEY = 'dashboard_scheme';
+const VALID_PREFS = ['light', 'dark', 'system'];
 const ACCENT_DEFAULT = '#2f7bf0';
 const ACCENT_LEGACY = ['#00e5ff', '#1aa6a6'];
 
@@ -12,20 +13,14 @@ function isLocalOnly() {
     return document.documentElement.getAttribute('data-theme-local') === '1';
 }
 
+/** The head script already settled which preference applies: the account's, or this browser's on sign-in. */
 function getThemePref() {
-    try {
-        const stored = localStorage.getItem(THEME_STORAGE_KEY);
-        if (stored && VALID_PREFS.includes(stored)) {
-            return stored;
-        }
-    } catch (_) { /* ignore */ }
-
     const fromHtml = document.documentElement.getAttribute('data-theme-pref');
-    return fromHtml && VALID_PREFS.includes(fromHtml) ? fromHtml : 'jarvis';
+    return fromHtml && VALID_PREFS.includes(fromHtml) ? fromHtml : 'dark';
 }
 
 function resolveEffective(pref) {
-    if (pref === 'light' || pref === 'dark' || pref === 'jarvis') {
+    if (pref === 'light' || pref === 'dark') {
         return pref;
     }
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -42,7 +37,7 @@ function syncStarfieldWithTheme() {
 
 function applyTheme(pref, persistLocal = true) {
     if (!VALID_PREFS.includes(pref)) {
-        pref = 'jarvis';
+        pref = 'dark';
     }
 
     const effective = resolveEffective(pref);
@@ -56,7 +51,9 @@ function applyTheme(pref, persistLocal = true) {
     }
 
     document.querySelectorAll('[data-theme-pick]').forEach(btn => {
-        btn.classList.toggle('is-active', btn.getAttribute('data-theme-pick') === pref);
+        const on = btn.getAttribute('data-theme-pick') === pref;
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
 
     document.querySelectorAll('input[name="theme"][type="radio"]').forEach(input => {
@@ -70,7 +67,7 @@ function applyTheme(pref, persistLocal = true) {
     }));
 }
 
-function persistThemeToServer(pref) {
+function saveLook(body) {
     if (isLocalOnly() || !document.querySelector('meta[name="csrf-token"]')) {
         return;
     }
@@ -82,15 +79,41 @@ function persistThemeToServer(pref) {
             'Content-Type': 'application/json',
             'X-CSRF-Token': getCsrfToken(),
         },
-        body: JSON.stringify({ theme: pref }),
-    }).catch(() => {});
+        body: JSON.stringify(body),
+        keepalive: true,
+    }).then((res) => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+    }).catch(() => {
+        window.GlassShell?.error?.('That look was not saved. It applies to this page only.');
+    });
 }
 
 function setThemePref(pref, syncServer = true) {
     applyTheme(pref, true);
     if (syncServer) {
-        persistThemeToServer(pref);
+        saveLook({ theme: pref });
     }
+}
+
+function applyScheme(scheme) {
+    if (!/^[a-z]+$/.test(String(scheme || ''))) {
+        return;
+    }
+    document.documentElement.setAttribute('data-scheme', scheme);
+    try {
+        localStorage.setItem(SCHEME_STORAGE_KEY, scheme);
+    } catch (_) { /* ignore */ }
+    document.querySelectorAll('[data-scheme-pick]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.getAttribute('data-scheme-pick') === scheme ? 'true' : 'false');
+    });
+    document.querySelectorAll('input[name="color_scheme"][type="radio"]').forEach((input) => {
+        input.checked = input.value === scheme;
+    });
+}
+
+function setScheme(scheme) {
+    applyScheme(scheme);
+    saveLook({ color_scheme: scheme });
 }
 
 function bindThemeButtons() {
@@ -113,6 +136,11 @@ function initThemeBindings() {
     bindThemeButtons();
 
     document.addEventListener('click', (e) => {
+        const swatch = e.target.closest('[data-scheme-pick]');
+        if (swatch) {
+            setScheme(swatch.getAttribute('data-scheme-pick'));
+            return;
+        }
         const btn = e.target.closest('[data-theme-pick]');
         if (!btn || btn.dataset.themeBound === '1') {
             return;
@@ -128,6 +156,10 @@ function initThemeBindings() {
         if (!(input instanceof HTMLInputElement)) {
             return;
         }
+        if (input.name === 'color_scheme' && input.type === 'radio' && input.checked) {
+            setScheme(input.value);
+            return;
+        }
         if (input.name !== 'theme' || input.type !== 'radio' || !input.checked) {
             return;
         }
@@ -137,25 +169,12 @@ function initThemeBindings() {
     });
 }
 
-function seedThemeFromServer() {
-    if (isLocalOnly()) {
-        return;
-    }
-    const htmlPref = document.documentElement.getAttribute('data-theme-pref');
-    if (!htmlPref || !VALID_PREFS.includes(htmlPref)) {
-        return;
-    }
-    try {
-        if (!localStorage.getItem(THEME_STORAGE_KEY)) {
-            localStorage.setItem(THEME_STORAGE_KEY, htmlPref);
-        }
-    } catch (_) { /* ignore */ }
-}
+window.DashboardTheme = { apply: applyTheme, applyScheme: applyScheme };
 
 function initTheme() {
-    seedThemeFromServer();
     initThemeBindings();
     applyTheme(getThemePref(), true);
+    applyScheme(document.documentElement.getAttribute('data-scheme'));
 
     document.addEventListener('DOMContentLoaded', () => {
         bindThemeButtons();

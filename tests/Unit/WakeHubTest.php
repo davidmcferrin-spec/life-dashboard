@@ -749,4 +749,19 @@ final class WakePrefMemory extends Database
 
         throw new \RuntimeException($sql);
     }
+
+    public function testEveryKindOfTargetHasAReadableState(): void
+    {
+        $of = static fn (string $kind, array $result): array => array_values(array_slice(\Dashboard\WakeHub\WakeHubState::of($kind, $result), 0, 2));
+        self::assertSame(['up', 'Up'], $of('device', ['reachable' => true]));
+        self::assertSame(['unknown', 'Not checked'], $of('device', ['reachable' => null]));
+        self::assertSame(['down', 'Off'], $of('plug', ['on' => false]));
+        self::assertSame(['unknown', 'Unknown'], $of('plug', []));
+        self::assertSame(['down', 'Standby'], $of('roku', ['on' => true, 'power_state' => 'Standby']));
+        self::assertSame(['down', 'Off'], $of('amt', ['power_name' => 'off_soft']));
+        self::assertSame(['up', 'On'], $of('jetkvm', ['reachable' => true, 'atx' => ['power_led' => true]]));
+        self::assertSame(['warn', 'On battery'], $of('ups', ['output_status' => 'on_battery']));
+        $pdu = \Dashboard\WakeHub\WakeHubState::of('pdu', ['outlets' => [['on' => true], ['on' => false]], 'bank_amps' => [1.25, 0.5]]);
+        self::assertSame('1 of 2 outlets on · 1.8 A', $pdu['detail']);
+    }
 }

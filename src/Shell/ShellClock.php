@@ -7,7 +7,7 @@ namespace Dashboard\Shell;
 use Dashboard\DB\Database;
 use Dashboard\Settings\PreferenceService;
 
-/** The time zone the top bar shows, taken from the Focus clock settings. */
+/** The time zone the top bar shows, taken from the Clock settings. */
 final class ShellClock
 {
     /**

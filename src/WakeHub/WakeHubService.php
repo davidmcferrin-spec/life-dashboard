@@ -177,7 +177,22 @@ final class WakeHubService
         $parsed = WakeHubTarget::parse($target);
         $status = $this->client($userId)->statusOf($parsed);
 
-        return $this->outcome($parsed, 'status', $status);
+        $out = $this->outcome($parsed, 'status', $status);
+        $out['state'] = WakeHubState::of($parsed->kind, $status);
+        if ($parsed->kind === 'pdu') {
+            // One PDU read answers for every outlet, so the page does not ask per outlet.
+            $out['outlets'] = [];
+            foreach (is_array($status['outlets'] ?? null) ? $status['outlets'] : [] as $row) {
+                if (is_array($row) && (int) ($row['number'] ?? 0) > 0) {
+                    $out['outlets'][] = [
+                        'device_id' => $parsed->ref . ':' . (int) $row['number'],
+                        'state' => WakeHubState::of('outlet', $row),
+                    ];
+                }
+            }
+        }
+
+        return $out;
     }
 
     /**

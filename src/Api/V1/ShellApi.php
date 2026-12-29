@@ -7,6 +7,7 @@ namespace Dashboard\Api\V1;
 use Dashboard\Assist\FactAccess;
 use Dashboard\Clock\AlarmSoundService;
 use Dashboard\Home\HomeBriefing;
+use Dashboard\Home\HomeView;
 use Dashboard\Router\Router;
 use Dashboard\Settings\PreferenceService;
 use Dashboard\Settings\ToolSettings;
@@ -28,6 +29,10 @@ final class ShellApi
             if (isset($_GET['take']) && (string) $_GET['take'] === '1') {
                 $brief['take'] = HomeBriefing::fromDatabase($this->svc->db)->take($u, $brief, $access);
             }
+            // The Home page asks for its own panels. A bearer client reads the fields instead.
+            if (isset($_GET['view']) && (string) $_GET['view'] === '1' && !$access->isToken()) {
+                return ['html' => HomeView::html($brief)];
+            }
 
             return $brief;
         }));
@@ -40,10 +45,10 @@ final class ShellApi
             return Palette::fromDatabase($this->svc->db)->act($u, $this->runner->body(), $this->runner->grantedScopes());
         }, 200, true));
         $r->get('/api/v1/settings/tool/{tool}', fn (array $p) => $this->run(function (int $u) use ($p): array {
-            return (new ToolSettings($this->svc->db))->get($u, (string) ($p['tool'] ?? ''), $this->runner->grantedScopes());
+            return (new ToolSettings($this->svc->db))->get($u, (string) ($p['tool'] ?? ''), $this->runner->grantedScopes(), (string) ($_GET['part'] ?? ''));
         }));
         $r->post('/api/v1/settings/tool/{tool}', fn (array $p) => $this->run(function (int $u) use ($p): array {
-            return (new ToolSettings($this->svc->db))->save($u, (string) ($p['tool'] ?? ''), $this->runner->body(), $this->runner->grantedScopes());
+            return (new ToolSettings($this->svc->db))->save($u, (string) ($p['tool'] ?? ''), $this->runner->body(), $this->runner->grantedScopes(), (string) ($_GET['part'] ?? ''));
         }, 200, true));
         $r->get('/api/v1/clock', fn () => $this->run(fn (int $u) => [
             'clock' => (new PreferenceService($this->svc->db))->getFocusClock($u),
@@ -52,7 +57,7 @@ final class ShellApi
             $prefs = new PreferenceService($this->svc->db);
             $clock = $prefs->getFocusClock($u);
             $body = $this->runner->body();
-            foreach (['timezone', 'format', 'font', 'date_position', 'time_color', 'date_color'] as $key) {
+            foreach (['timezone', 'format', 'font', 'date_position', 'background', 'time_color', 'date_color'] as $key) {
                 if (isset($body[$key])) {
                     $clock[$key] = (string) $body[$key];
                 }

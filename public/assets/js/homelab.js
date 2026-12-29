@@ -491,10 +491,18 @@
         }
     }
 
+    // The settings drawer reads this to open the form for the visible app.
+    function markPart(name) {
+        var shell = document.getElementById('glass-app');
+        if (shell) shell.setAttribute('data-part', name);
+    }
+
     function wirePage(page) {
         page.querySelectorAll('[data-tab]').forEach(function (tab) {
             tab.addEventListener('click', function () {
                 var name = tab.getAttribute('data-tab');
+                markPart(name);
+                history.replaceState(null, '', '#' + name);
                 page.querySelectorAll('[data-tab]').forEach(function (other) {
                     var on = other === tab;
                     other.classList.toggle('is-active', on);
@@ -523,6 +531,7 @@
         if (!openHash()) {
             var first = page.querySelector('[data-panel]');
             if (first) {
+                markPart(first.getAttribute('data-panel'));
                 first.dataset.loaded = '1';
                 loadPanel(first);
             }

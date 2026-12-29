@@ -1,130 +1,149 @@
+/**
+ * home-briefing.js — the Home panels.
+ *
+ * The page reads /api/v1/home/briefing?view=1 in the background: a moment after something
+ * changes, every 30 seconds while the page is on screen, and when it comes back into view.
+ * Only the panels whose content changed are swapped, so nothing jumps.
+ */
 (function () {
     'use strict';
     const root = document.getElementById('home-briefing');
     if (!root) return;
+    const POLL_MS = 30000;
+    // Long enough to undo a wrong tap before a bought item leaves.
+    const SETTLE_MS = 3000;
+    const EVENT_MS = 1000;
     const text = document.getElementById('home-take-text');
     const sources = document.getElementById('home-take-sources');
-    const needs = document.getElementById('home-needs');
-    const needsLine = document.getElementById('home-needs-line');
+    let saving = 0;
+    let holdUntil = 0;
+    let timer = 0;
+    let dueAt = 0;
+    let turn = 0;
+    let lastRead = Date.now();
 
-    function paintTake(data) {
-        if (!data || !text) return;
-        const take = data.take || {};
-        if (take.text) {
-            text.textContent = take.text;
-        } else {
-            text.textContent = take.empty || 'No sources have data for a summary yet.';
-        }
-        if (sources) {
-            const names = Array.isArray(take.sources) ? take.sources : (data.sources || []);
-            sources.textContent = names.length ? 'From ' + names.join(', ') : '';
-        }
+    /* Live panels */
+    function live(box) {
+        const out = new Map();
+        box.querySelectorAll('[data-live]').forEach(function (node) { out.set(node.getAttribute('data-live'), node); });
+        return out;
     }
 
-    function paintNeeds(data) {
-        if (!data) return;
-        root.setAttribute('data-needs', String(data.needs_count || 0));
-        if (needsLine) needsLine.textContent = data.needs_line || '';
-        if (!needs) return;
-        const rows = Array.isArray(data.needs) ? data.needs : [];
-        if (!rows.length) {
-            needs.innerHTML = '<p class="g-empty">Nothing needs you right now.</p>';
-            return;
-        }
-        needs.innerHTML = rows.map(function (row) {
-            const title = escapeHtml(row.title || '');
-            const detail = escapeHtml(row.detail || '');
-            const action = escapeHtml(row.action || 'Open');
-            let control;
-            if (row.kind === 'call' && Number(row.id) > 0) {
-                control = '<button type="button" class="g-btn" data-call-returned="' + escapeHtml(String(row.id)) + '">' + action + '</button>';
-            } else {
-                control = '<a class="g-btn" href="' + escapeHtml(row.href || '/') + '">' + action + '</a>';
+    // What the server last sent for each panel. A tap paints ahead of it.
+    const sent = new Map();
+    live(root).forEach(function (node, key) { sent.set(key, node.outerHTML); });
+
+    function swap(old, fresh) {
+        const buttons = Array.from(old.querySelectorAll('button, a'));
+        const at = buttons.indexOf(document.activeElement);
+        old.replaceWith(fresh);
+        if (at < 0) return;
+        const next = fresh.querySelectorAll('button, a');
+        if (next.length) next[Math.min(at, next.length - 1)].focus({ preventScroll: true });
+    }
+
+    function paint(html) {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const next = doc.getElementById('home-briefing');
+        if (!next) return;
+        const now = live(root);
+        const fresh = live(next);
+        fresh.forEach(function (node, key) {
+            const old = now.get(key);
+            const markup = node.outerHTML;
+            if (old && sent.get(key) === markup && !old.hasAttribute('data-touched')) return;
+            sent.set(key, markup);
+            const node2 = document.importNode(node, true);
+            if (old) {
+                swap(old, node2);
+                return;
             }
-            return '<div class="g-row g-home-need ' + escapeHtml(row.tone || '') + '">' + icon(row.icon || 'circle-alert') + '<div><b>' + title + '</b><small>' + detail + '</small></div>' + control + '</div>';
-        }).join('');
-        bindReturned();
-    }
-
-    function icon(name) {
-        return '<span class="g-ic" style="--g-icon:url(/assets/vendor/lucide/' + String(name).replace(/[^a-z0-9-]/g, '') + '.svg)" aria-hidden="true"></span>';
-    }
-
-    // The page shows the last known server state. This repaints it once they answered.
-    function paintServers(data) {
-        const box = document.getElementById('home-server-list');
-        const rows = data && Array.isArray(data.servers) ? data.servers : [];
-        if (!box || !rows.length) return;
-        box.innerHTML = rows.map(function (row) {
-            return '<div class="g-row g-home-server"><i class="dot ' + escapeHtml(row.tone || 'ok') + '"></i><div><b>'
-                + escapeHtml(row.name || '') + '</b></div><small>' + escapeHtml(row.detail || '') + '</small></div>';
-        }).join('');
-    }
-
-    function escapeHtml(value) {
-        return String(value).replace(/[&<>"']/g, function (ch) {
-            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
+            // A panel that was not there, such as Now playing, goes where the server put it.
+            const grid = document.getElementById('home-grid');
+            if (!node.parentNode || node.parentNode.id !== 'home-grid') return;
+            let after = node.nextElementSibling;
+            let anchor = null;
+            while (after && !anchor) {
+                const mark = after.getAttribute('data-live');
+                anchor = mark ? live(grid).get(mark) || null : document.getElementById(after.id);
+                after = after.nextElementSibling;
+            }
+            grid.insertBefore(node2, anchor);
         });
+        now.forEach(function (node, key) {
+            if (fresh.has(key)) return;
+            node.remove();
+            sent.delete(key);
+        });
+        root.setAttribute('data-needs', next.getAttribute('data-needs') || '0');
     }
 
-    function loadBriefing(withTake) {
-        return fetch('/api/v1/home/briefing' + (withTake ? '?take=1' : ''), { credentials: 'same-origin', headers: { Accept: 'application/json' } })
-            .then(function (res) { return res.ok ? res.json() : null; });
+    function read() {
+        timer = 0;
+        dueAt = 0;
+        const mine = ++turn;
+        lastRead = Date.now();
+        return fetch('/api/v1/home/briefing?view=1', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+            .then(function (res) {
+                if (res.status === 401) window.location.href = '/login';
+                return res.ok ? res.json() : null;
+            })
+            .then(function (data) {
+                // A tap that is still being saved, or a newer read, paints on its own.
+                if (!data || mine !== turn) return;
+                if (saving || Date.now() < holdUntil) soon(EVENT_MS);
+                else paint(data.html);
+            })
+            .catch(function () { /* offline: the next read tries again */ });
     }
 
-    function refresh() {
-        return loadBriefing(false).then(function (data) {
-            paintNeeds(data);
-            paintServers(data);
-        }).catch(function () {});
+    /** Read once, wait ms from now or until the current hold ends, whichever is later. */
+    function soon(ms) {
+        const at = Math.max(Date.now() + ms, holdUntil);
+        if (timer && dueAt >= at) return;
+        clearTimeout(timer);
+        dueAt = at;
+        timer = setTimeout(read, at - Date.now());
     }
-    refresh();
-    document.addEventListener('lifedash:todos-changed', refresh);
 
-    loadBriefing(true)
-        .then(paintTake)
+    document.addEventListener('lifedash:todos-changed', function () { soon(0); });
+    window.addEventListener('lifedash:event', function () {
+        // A sync writes many rows. One read a few seconds later covers them.
+        if (!timer && !document.hidden) soon(Math.max(EVENT_MS, 5000 - (Date.now() - lastRead)));
+    });
+    window.addEventListener('lifedash:resync', function () { soon(0); });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) soon(0); });
+    setInterval(function () {
+        if (!document.hidden && !timer && Date.now() - lastRead >= POLL_MS - 500) read();
+    }, 5000);
+    // The page came with the last known server state. This asks the servers now.
+    soon(0);
+
+    /* The assistant's take is written once per visit. */
+    fetch('/api/v1/home/briefing?take=1', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) {
+            if (!data || !text) return;
+            const take = data.take || {};
+            text.textContent = take.text || take.empty || 'No sources have data for a summary yet.';
+            const names = Array.isArray(take.sources) ? take.sources : (data.sources || []);
+            if (sources) sources.textContent = names.length ? 'From ' + names.join(', ') : '';
+        })
         .catch(function () {
             if (text) text.textContent = 'The assistant could not write a summary from the current sources.';
         });
 
-    function csrfHeaders() {
-        return {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': window.getCsrfToken ? window.getCsrfToken() : ''
-        };
-    }
-    const pause = document.getElementById('home-playing-pause');
-    if (pause) {
-        pause.addEventListener('click', function () {
-            fetch('/api/v1/spotify/playback/pause', { method: 'POST', credentials: 'same-origin', headers: csrfHeaders(), body: '{}' })
-                .then(function (res) { if (res.ok) pause.textContent = 'Paused'; })
-                .catch(function () {});
-        });
-    }
-    function bindReturned() {
-        document.querySelectorAll('[data-call-returned]').forEach(function (button) {
-            if (button.getAttribute('data-bound') === '1') return;
-            button.setAttribute('data-bound', '1');
-            button.addEventListener('click', function () {
-                const id = button.getAttribute('data-call-returned');
-                fetch('/api/v1/calls/' + encodeURIComponent(id) + '/status', {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: csrfHeaders(),
-                    body: JSON.stringify({ status: 'returned', return_needed: false })
-                }).then(function (res) {
-                    if (!res.ok) return;
-                    return loadBriefing(false).then(paintNeeds);
-                }).catch(function () {});
-            });
-        });
-    }
-    bindReturned();
-
+    /* Taps */
     function send(path, body) {
         return fetch('/api/v1' + path, {
-            method: 'POST', credentials: 'same-origin', headers: csrfHeaders(), body: JSON.stringify(body || {})
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': window.getCsrfToken ? window.getCsrfToken() : ''
+            },
+            body: JSON.stringify(body || {})
         }).then(function (res) {
             return res.json().catch(function () { return {}; }).then(function (data) {
                 if (!res.ok) throw new Error(data.error || 'That did not save.');
@@ -133,104 +152,59 @@
         });
     }
 
-    function failed(err) {
-        if (window.GlassShell) window.GlassShell.error(err && err.message ? err.message : 'That did not save.');
-    }
-
-    function paintHabitRing() {
-        const ring = document.getElementById('home-ring-habits');
-        if (!ring) return;
-        const total = Number(ring.getAttribute('data-total')) || 0;
-        const done = document.querySelectorAll('#home-habits .g-tick[aria-pressed="true"]').length;
-        ring.querySelector('.g-ring').style.setProperty('--pct', total ? String(Math.round(done / total * 100)) : '0');
-        ring.querySelector('b').textContent = done + '/' + total;
-        ring.querySelector('.dl').textContent = (total - done) + ' left today';
-    }
-
-    function busy(button, work) {
+    /** Save a tap, show it at once, then let the feed bring the rest up to date. */
+    function save(button, path, body, settle, shown) {
         if (button.disabled) return;
         button.disabled = true;
-        work().catch(failed).then(function () { button.disabled = false; });
+        saving += 1;
+        send(path, body).then(function () {
+            const panel = button.closest('[data-live]');
+            if (panel) panel.setAttribute('data-touched', '');
+            if (shown) shown();
+            holdUntil = Date.now() + settle;
+        }).catch(function (err) {
+            if (window.GlassShell) window.GlassShell.error(err && err.message ? err.message : 'That did not save.');
+        }).then(function () {
+            saving -= 1;
+            button.disabled = false;
+            soon(0);
+        });
     }
 
-    const habits = document.getElementById('home-habits');
-    if (habits) {
-        habits.addEventListener('click', function (event) {
-            const tick = event.target.closest('.g-tick');
-            if (!tick) return;
-            const row = tick.closest('[data-habit]');
+    root.addEventListener('click', function (event) {
+        const button = event.target.closest('button');
+        if (!button) return;
+        const pressed = button.getAttribute('aria-pressed') === 'true';
+        const row = button.closest('.g-row');
+
+        if (button.id === 'home-playing-pause') {
+            save(button, '/spotify/playback/pause', {}, 0, function () { button.textContent = 'Paused'; });
+        } else if (button.hasAttribute('data-call-returned')) {
+            save(button, '/calls/' + encodeURIComponent(button.getAttribute('data-call-returned')) + '/status', { status: 'returned', return_needed: false }, 0);
+        } else if (button.matches('.g-tick') && row.hasAttribute('data-habit')) {
             const id = row.getAttribute('data-habit');
-            const counting = tick.getAttribute('data-count') === '1' && tick.getAttribute('aria-pressed') !== 'true';
-            busy(tick, function () {
-                const call = counting
-                    ? send('/datapoints/increment', { metric_id: Number(id), amount: 1 })
-                    : send('/habits/' + encodeURIComponent(id) + '/toggle');
-                return call.then(function () {
-                    return fetch('/api/v1/habits/today', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
-                }).then(function (res) { return res.json(); }).then(function (data) {
-                    (data.items || []).forEach(function (item) {
-                        if (item.kind !== 'habit' || String(item.metric_id) !== id) return;
-                        tick.setAttribute('aria-pressed', item.done ? 'true' : 'false');
-                        row.classList.toggle('done', !!item.done);
-                        const small = row.querySelector('small');
-                        if (tick.getAttribute('data-count') === '1') small.textContent = item.progress + ' of ' + item.daily_target;
-                        else small.textContent = item.streak > 0 ? item.streak + (item.streak === 1 ? ' day' : ' days') + ' in a row' : '';
-                    });
-                    paintHabitRing();
+            if (button.getAttribute('data-count') === '1' && !pressed) {
+                save(button, '/datapoints/increment', { metric_id: Number(id), amount: 1 }, 0);
+            } else {
+                save(button, '/habits/' + encodeURIComponent(id) + '/toggle', {}, 0, function () {
+                    button.setAttribute('aria-pressed', pressed ? 'false' : 'true');
+                    row.classList.toggle('done', !pressed);
                 });
+            }
+        } else if (button.matches('.g-tick') && row.hasAttribute('data-shop')) {
+            save(button, '/shopping/items/' + row.getAttribute('data-shop') + '/check', { bought: !pressed }, SETTLE_MS, function () {
+                button.setAttribute('aria-pressed', pressed ? 'false' : 'true');
+                row.classList.toggle('done', !pressed);
             });
-        });
-    }
-
-    const mood = root.querySelector('.g-mood');
-    if (mood) {
-        mood.addEventListener('click', function (event) {
-            const button = event.target.closest('button[data-value]');
-            if (!button) return;
-            busy(button, function () {
-                return send('/metrics/' + mood.getAttribute('data-metric') + '/datapoints', { value: Number(button.getAttribute('data-value')), source: 'widget' })
-                    .then(function () {
-                        mood.querySelectorAll('button').forEach(function (other) {
-                            other.setAttribute('aria-pressed', other === button ? 'true' : 'false');
-                        });
-                    });
+        } else if (button.closest('.g-mood')) {
+            const mood = button.closest('.g-mood');
+            save(button, '/metrics/' + mood.getAttribute('data-metric') + '/datapoints', { value: Number(button.getAttribute('data-value')), source: 'widget' }, 0, function () {
+                mood.querySelectorAll('button').forEach(function (other) { other.setAttribute('aria-pressed', other === button ? 'true' : 'false'); });
             });
-        });
-    }
-
-    const water = document.getElementById('home-water');
-    if (water) {
-        water.addEventListener('click', function (event) {
-            const button = event.target.closest('[data-water]');
-            if (!button) return;
-            busy(button, function () {
-                return send('/datapoints/increment', { key: water.getAttribute('data-key'), amount: Number(button.getAttribute('data-water')) })
-                    .then(function (data) {
-                        const goal = Number(water.getAttribute('data-goal')) || 0;
-                        const now = Number(data.progress != null ? data.progress : (data.item || {}).progress);
-                        if (!isFinite(now)) return;
-                        water.querySelector('small').textContent = now + ' of ' + goal + ' ' + water.getAttribute('data-unit');
-                        water.querySelector('.g-bar i').style.width = (goal ? Math.min(100, Math.round(now / goal * 100)) : 0) + '%';
-                    });
-            });
-        });
-    }
-
-    const shop = document.getElementById('home-shopping');
-    if (shop) {
-        shop.addEventListener('click', function (event) {
-            const tick = event.target.closest('.g-tick');
-            if (!tick) return;
-            const row = tick.closest('[data-shop]');
-            const bought = tick.getAttribute('aria-pressed') !== 'true';
-            busy(tick, function () {
-                return send('/shopping/items/' + row.getAttribute('data-shop') + '/check', { bought: bought }).then(function () {
-                    tick.setAttribute('aria-pressed', bought ? 'true' : 'false');
-                    row.classList.toggle('done', bought);
-                });
-            });
-        });
-    }
+        } else if (button.hasAttribute('data-water')) {
+            save(button, '/datapoints/increment', { key: button.closest('#home-water').getAttribute('data-key'), amount: Number(button.getAttribute('data-water')) }, 0);
+        }
+    });
 
     // Widgets repeat some of what is above, so they stay folded until asked for.
     const board = document.getElementById('home-widgets');

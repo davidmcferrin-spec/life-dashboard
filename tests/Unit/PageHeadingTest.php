@@ -12,7 +12,6 @@ final class PageHeadingTest extends TestCase
     {
         $cases = [
             'login.php' => 'Dashboard',
-            'clock.php' => 'Clock',
             'settings/system.php' => 'System health',
             'settings/users.php' => 'Users',
         ];
@@ -39,7 +38,8 @@ final class PageHeadingTest extends TestCase
 
         $clock = file_get_contents(VIEWS_DIR . '/clock.php');
         self::assertIsString($clock);
-        self::assertStringContainsString('page-heading.php', $clock);
-        self::assertStringContainsString('Clock', $clock);
+        self::assertStringContainsString('g-page-head', $clock);
+        self::assertStringContainsString('<h1', $clock);
+        self::assertStringNotContainsString('Focus clock', $clock);
     }
 }

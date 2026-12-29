@@ -2158,13 +2158,14 @@ TOOLS: list[dict[str, Any]] = [
         "name": "update_shopping_item",
         "description": (
             "Change an item's name, quantity, unit, store, category, notes, source, dedupe_key, "
-            "needed_by, order_wave, or trip_id. An empty string clears source, dedupe_key, needed_by, order_wave, "
+            "needed_by, order_wave, or trip_id. list_id moves it to another list. An empty string clears source, dedupe_key, needed_by, order_wave, "
             "notes, store, or unit. needed_by is YYYY-MM-DD. A deferred order_wave stays out of the next cart."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "item_id": {"type": "integer"},
+                "list_id": {"type": "integer"},
                 "name": {"type": "string"},
                 "quantity": {"type": "number"},
                 "unit": {"type": ["string", "null"]},
@@ -4046,7 +4047,7 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         body = {
             key: args[key]
             for key in (
-                "name", "quantity", "unit", "store", "category", "notes",
+                "list_id", "name", "quantity", "unit", "store", "category", "notes",
                 "source", "dedupe_key", "needed_by", "order_wave", "trip_id",
             )
             if key in args
@@ -4460,7 +4461,7 @@ OAUTH_AREAS = (
     "metrics", "widgets", "life", "pages", "money", "invest", "search", "reddit",
     "bookmarks", "todos", "projects", "flights", "packages", "stocks", "clipboards", "audit",
     "shopping", "calls", "pantry", "spotify", "ollama", "digest", "agents", "handoffs", "assist",
-    "trips", "videos", "findings", "wakehub",
+    "trips", "videos", "findings", "wakehub", "timers",
 )
 # Homelab scopes are explicit. read, write, and * do not grant them.
 HOMELAB_AREAS = ("sonarr", "radarr", "prowlarr", "qbittorrent", "unraid", "jellyfin", "plex")

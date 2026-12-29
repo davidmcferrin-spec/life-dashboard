@@ -99,6 +99,7 @@ final class SpotifyApi
 
         $r->post('/api/v1/spotify/playlists', fn () => $this->run(fn (int $u) => $this->svc()->library()->createPlaylist($u, $this->runner->body(), $this->by()), 201, true));
         $r->post('/api/v1/spotify/playlists/{id}/update', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->updatePlaylist($u, $this->id($p), $this->runner->body(), $this->by()), 200, true));
+        $r->post('/api/v1/spotify/playlists/{id}/season', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->setPlaylistSeason($u, $this->id($p), $this->runner->body()['season'] ?? null), 200, true));
         $r->post('/api/v1/spotify/playlists/{id}/privacy', fn (array $p) => $this->run(function (int $u) use ($p): array {
             $body = $this->runner->body();
             if (!array_key_exists('public', $body) || !is_bool($body['public'])) {

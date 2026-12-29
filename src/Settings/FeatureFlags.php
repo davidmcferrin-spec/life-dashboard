@@ -45,8 +45,8 @@ final class FeatureFlags
             'set'    => 'setGridMaxWidth',
         ],
         'starfield_background' => [
-            'label'  => 'Starfield',
-            'detail' => 'Starfield behind the dashboard.',
+            'label'  => 'Star field',
+            'detail' => 'Slow stars and nebula clouds behind every page in dark mode.',
             'icon'   => 'sun',
             'get'    => 'getStarfield',
             'set'    => 'setStarfield',

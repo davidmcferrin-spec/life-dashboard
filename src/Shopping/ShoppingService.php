@@ -76,6 +76,43 @@ final class ShoppingService
         return $this->listById($userId, $id);
     }
 
+    /** @return array<string, mixed> */
+    public function renameList(int $userId, int $listId, string $name): array
+    {
+        $this->requireList($userId, $listId);
+        $name = $this->listName($name);
+        $taken = $this->db->fetchScalar(
+            'SELECT id FROM shopping_lists WHERE user_id = ? AND lower(name) = lower(?) AND id <> ?',
+            [$userId, $name, $listId]
+        );
+        if ($taken !== null && $taken !== false) {
+            throw ValidationException::withFields(['name' => 'You already have a list with that name.']);
+        }
+        $this->db->execute(
+            "UPDATE shopping_lists SET name = ?, updated_at = (now() AT TIME ZONE 'UTC') WHERE id = ? AND user_id = ?",
+            [$name, $listId, $userId]
+        );
+
+        return $this->listById($userId, $listId);
+    }
+
+    /**
+     * Delete a list and what is on it.
+     *
+     * @return array{id: int, name: string, items: int}
+     */
+    public function deleteList(int $userId, int $listId, bool $confirm): array
+    {
+        $list = $this->requireList($userId, $listId);
+        $items = $this->scalar('SELECT COUNT(*) FROM shopping_items WHERE list_id = ? AND bought = 0', [$listId]);
+        if (!$confirm) {
+            throw ValidationException::withFields(['confirm' => 'Deleting ' . $list['name'] . ' also deletes ' . $items . ($items === 1 ? ' item' : ' items') . ' to buy. Confirm to go on.']);
+        }
+        $this->db->execute('DELETE FROM shopping_lists WHERE id = ? AND user_id = ?', [$listId, $userId]);
+
+        return ['id' => $listId, 'name' => (string) $list['name'], 'items' => $items];
+    }
+
     /**
      * @param list<mixed> $rawItems
      * @return list<array<string, mixed>>
@@ -127,18 +164,22 @@ final class ShoppingService
         $tripId = array_key_exists('trip_id', $fields)
             ? $this->ownedTrip($userId, $this->tripId($fields['trip_id']))
             : ($row['trip_id'] !== null && $row['trip_id'] !== '' ? (int) $row['trip_id'] : null);
+        $listId = (int) $row['list_id'];
+        if (array_key_exists('list_id', $fields)) {
+            $listId = (int) $this->requireList($userId, (int) $fields['list_id'])['id'];
+        }
         $nameKey = ShoppingText::nameKey($name);
         $unitKey = $unit ?? '';
         if ((int) $row['bought'] === 0) {
-            $this->assertOpenIdentity((int) $row['list_id'], $itemId, $nameKey, $unitKey, $dedupe);
+            $this->assertOpenIdentity($listId, $itemId, $nameKey, $unitKey, $dedupe);
         }
         $this->db->execute(
             "UPDATE shopping_items
-             SET name = ?, name_key = ?, quantity = ?, unit = ?, unit_key = ?, category = ?, store = ?, notes = ?,
+             SET list_id = ?, name = ?, name_key = ?, quantity = ?, unit = ?, unit_key = ?, category = ?, store = ?, notes = ?,
                  source = ?, dedupe_key = ?, needed_by = ?, order_wave = ?, trip_id = ?,
                  updated_at = (now() AT TIME ZONE 'UTC')
              WHERE id = ? AND user_id = ?",
-            [$name, $nameKey, $quantity, $unit, $unitKey, $category, $store, $notes, $source, $dedupe, $needed, $wave, $tripId, $itemId, $userId]
+            [$listId, $name, $nameKey, $quantity, $unit, $unitKey, $category, $store, $notes, $source, $dedupe, $needed, $wave, $tripId, $itemId, $userId]
         );
         return $this->itemById($userId, $itemId);
     }

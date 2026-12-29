@@ -1,6 +1,6 @@
 <?php
 $pageTitle = 'Forbidden';
-$themePref = 'jarvis';
+$themePref = 'dark';
 $themeLocalOnly = true;
 require dirname(__DIR__) . '/partials/head.php';
 ?>

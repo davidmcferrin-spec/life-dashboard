@@ -92,7 +92,7 @@ require __DIR__ . '/_shell-top.php';
             <section class="settings-block space-y-3">
                 <h2 class="section-title">Player</h2>
                 <p class="text-sm text-muted">
-                    The Player button on the dashboard shows or hides the floating player on this browser.
+                    The music button at the top of every page shows or hides the floating player on this browser.
                     The same button here follows that choice. In-browser audio needs this site on HTTPS
                     or http://127.0.0.1. Otherwise it controls the active Spotify device.
                 </p>

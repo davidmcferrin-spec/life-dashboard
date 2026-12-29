@@ -97,6 +97,21 @@ final class Settings
     }
 
     /**
+     * Apps turned on in settings. The page and the palette show only these.
+     *
+     * @return list<string>
+     */
+    public function enabledIds(int $userId): array
+    {
+        $all = $this->readAll($userId);
+
+        return array_values(array_filter(
+            Catalog::ids(),
+            static fn (string $id): bool => is_array($all[$id] ?? null) && !empty($all[$id]['enabled'])
+        ));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function viewOne(int $userId, string $service): array

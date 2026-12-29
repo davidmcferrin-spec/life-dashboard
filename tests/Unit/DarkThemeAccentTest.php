@@ -8,20 +8,16 @@ use PHPUnit\Framework\TestCase;
 
 final class DarkThemeAccentTest extends TestCase
 {
-    public function testDarkThemeAccentIsDesignGreyAndJarvisAndLightStayTeal(): void
+    public function testDarkThemeFollowsTheSavedAccentAndLightStaysTeal(): void
     {
         $dashboard = file_get_contents(ROOT_DIR . '/public/assets/css/dashboard.css');
         self::assertIsString($dashboard);
 
         $dark = self::themeBlock($dashboard, 'dark');
         $light = self::themeBlock($dashboard, 'light');
-        $jarvis = self::themeBlock($dashboard, 'jarvis');
 
-        self::assertSame('#9ab4b5', self::token($dark, '--accent'));
-        self::assertSame('#bacccd', self::token($dark, '--accent-hover'));
-        self::assertSame('rgba(154, 180, 181, 0.11)', self::token($dark, '--accent-soft'));
-        self::assertStringNotContainsString('--hud-accent', $dark);
-        self::assertStringNotContainsString('#44d7d0', $dark);
+        self::assertSame('var(--hud-accent, #44d7d0)', self::token($dark, '--accent'));
+        self::assertSame('var(--hud-bright, #80e4df)', self::token($dark, '--accent-hover'));
         self::assertStringNotContainsString('#168c88', $dark);
 
         self::assertSame('#168c88', self::token($light, '--accent'));
@@ -29,11 +25,6 @@ final class DarkThemeAccentTest extends TestCase
         self::assertSame('rgba(22, 140, 136, 0.10)', self::token($light, '--accent-soft'));
         self::assertStringNotContainsString('#9ab4b5', $light);
         self::assertStringNotContainsString('--hud-accent', $light);
-
-        self::assertSame('var(--hud-accent, #44d7d0)', self::token($jarvis, '--accent'));
-        self::assertSame('var(--hud-bright, #80e4df)', self::token($jarvis, '--accent-hover'));
-        self::assertStringContainsString('--hud-accent', $jarvis);
-        self::assertStringNotContainsString('#9ab4b5', $jarvis);
 
         $shell = file_get_contents(ROOT_DIR . '/public/assets/css/shell.css');
         self::assertIsString($shell);

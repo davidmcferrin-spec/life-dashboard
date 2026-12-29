@@ -27,7 +27,7 @@ final class Scope
         'metrics', 'widgets', 'life', 'pages', 'money', 'invest', 'search', 'reddit',
         'bookmarks', 'todos', 'projects', 'flights', 'packages', 'stocks', 'clipboards', 'audit', 'shopping', 'calls', 'pantry',
         'spotify', 'ollama', 'digest', 'home', 'mail', 'handoffs', 'assist',
-        'trips', 'videos', 'findings', 'wakehub',
+        'trips', 'videos', 'findings', 'wakehub', 'timers',
     ];
 
     public const MONEY_ENTITIES = [
@@ -131,6 +131,7 @@ final class Scope
         'assist',
         'fs',
         'repos',
+        'timer',
     ];
 
     /**
@@ -476,6 +477,9 @@ final class Scope
         }
         if (self::allows($granted, 'stocks:read')) {
             $allow = array_merge($allow, self::STOCK_ENTITIES);
+        }
+        if (self::allows($granted, 'timers:read')) {
+            $allow[] = 'timer';
         }
         if (self::allows($granted, 'wakehub:read')) {
             $allow = array_merge($allow, ['wake_hub']);

@@ -117,7 +117,26 @@ final class PreferenceService
     }
 
     /** @var list<string> */
-    public const THEMES = ['jarvis', 'light', 'dark', 'system'];
+    public const THEMES = ['light', 'dark', 'system'];
+
+    /**
+     * Background colours. Each one has a dark and a light version, so the mode stays a separate choice.
+     *
+     * @var array<string, string>
+     */
+    public const SCHEMES = [
+        'deep'     => 'Deep blue',
+        'original' => 'Original',
+        'aurora'   => 'Aurora',
+        'ocean'    => 'Ocean',
+        'forest'   => 'Forest',
+        'ember'    => 'Ember',
+        'graphite' => 'Graphite',
+    ];
+
+    public const SCHEME_DEFAULT = 'deep';
+
+    public const KEY_SCHEME = 'color_scheme';
 
     /** @var list<string> */
     public const CLOCK_FORMATS = ['12h', '24h'];
@@ -175,18 +194,38 @@ final class PreferenceService
 
     public function getTheme(int $userId): string
     {
-        $theme = $this->get($userId, self::KEY_THEME, 'jarvis') ?? 'jarvis';
+        // "jarvis" was a theme of its own before modes and colours were split. It is dark.
+        $theme = $this->get($userId, self::KEY_THEME, 'dark') ?? 'dark';
 
-        return in_array($theme, self::THEMES, true) ? $theme : 'jarvis';
+        return in_array($theme, self::THEMES, true) ? $theme : 'dark';
     }
 
     public function setTheme(int $userId, string $theme): void
     {
+        if ($theme === 'jarvis') {
+            $theme = 'dark';
+        }
         if (!in_array($theme, self::THEMES, true)) {
             throw new \InvalidArgumentException('Invalid theme.');
         }
 
         $this->set($userId, self::KEY_THEME, $theme);
+    }
+
+    public function getColorScheme(int $userId): string
+    {
+        $scheme = $this->get($userId, self::KEY_SCHEME, self::SCHEME_DEFAULT) ?? self::SCHEME_DEFAULT;
+
+        return isset(self::SCHEMES[$scheme]) ? $scheme : self::SCHEME_DEFAULT;
+    }
+
+    public function setColorScheme(int $userId, string $scheme): void
+    {
+        if (!isset(self::SCHEMES[$scheme])) {
+            throw new \InvalidArgumentException('Invalid color scheme.');
+        }
+
+        $this->set($userId, self::KEY_SCHEME, $scheme);
     }
 
     public function getJarvisAccent(int $userId): string

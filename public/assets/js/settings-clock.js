@@ -1,5 +1,5 @@
 /**
- * settings-clock.js — focus clock settings helpers
+ * settings-clock.js — Clock settings helpers
  */
 'use strict';
 

@@ -281,10 +281,10 @@ GAP_TOOLS: list[dict[str, Any]] = [
         {"ping_id": {"type": "integer"}},
         ["ping_id"],
     ),
-    _tool("get_clock", "Focus clock settings, including the alarm. Requires widgets:read."),
+    _tool("get_clock", "Clock page settings, including the alarm. Requires widgets:read."),
     _tool(
         "save_clock",
-        "Save focus clock settings and the alarm. Omitted fields stay. Requires widgets:write.",
+        "Save Clock page settings and the alarm. Omitted fields stay. Requires widgets:write.",
         {
             "timezone_auto": {"type": "boolean"},
             "timezone": {"type": "string"},
@@ -293,6 +293,7 @@ GAP_TOOLS: list[dict[str, Any]] = [
             "font": {"type": "string"},
             "colon_blink": {"type": "boolean"},
             "date_position": {"type": "string"},
+            "background": {"type": "string", "enum": ["theme", "black", "stars"]},
             "show_broadcast_week": {"type": "boolean"},
             "time_color": {"type": "string"},
             "date_color": {"type": "string"},
@@ -300,7 +301,7 @@ GAP_TOOLS: list[dict[str, Any]] = [
             "alarm": {"type": "object"},
         },
     ),
-    _tool("list_clock_alarm_sounds", "Alarm sounds available for the focus clock. Requires widgets:read."),
+    _tool("list_clock_alarm_sounds", "Alarm sounds available for the Clock page. Requires widgets:read."),
     _tool("get_time", "Server time used by the clock page. Requires widgets:read."),
 ]
 

@@ -3,7 +3,7 @@
  * Missing URL. Same centered shell as login, with the shared empty panel.
  */
 $pageTitle = $pageTitle ?? 'Page not found';
-$themePref = $themePref ?? 'jarvis';
+$themePref = $themePref ?? 'dark';
 $themeLocalOnly = $themeLocalOnly ?? true;
 require dirname(__DIR__) . '/partials/head.php';
 ?>

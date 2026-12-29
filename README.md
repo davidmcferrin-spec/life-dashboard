@@ -63,20 +63,21 @@ These frames use a fictional demo account. Nothing in them is from a live server
 - **Cloud Files** — local file storage + optional Dropbox / S3 on clipboards **Files** tab
 - **CloudPad** — Excalidraw infinite canvas on clipboards **CloudPad** tab + full-screen editor; sharing, PNG export
 - **Todo Lists** — dashboard widget, full page at `/todos`, sharing and assignment
-- **Focus Clock** — `/clock` full-viewport clock with alarm (`Alt+Shift+C` from dashboard)
+- **Clock and timers** — `/clock` has a full-screen clock (`F` to open, `Esc` to leave) on the theme, plain black, or a slow star field. Timers count down, count up, or run until a time of day. Each one has its own sound, ring time, snooze, and places to ring. The nearest one shows in the top bar of every page. `Alt+Shift+C` opens the clock from the dashboard
+- **Shopping** — `/shopping` groups what to buy by aisle, across one list or all of them. A checked item can be undone for 3 seconds, then moves to Bought
 - **Auth** — session login + auto-login tokens (`/auto/{64-char token}`) with per-token expiry and revoke/regenerate. The database stores SHA-256 of the token.
 - **Multi-user ready** — per-user preferences, feed toggles, bookmarks
-- **Appearance** — JARVIS is the default. Light, Dark, and Auto stay available. The accent color is per user under Settings → Dashboard → Appearance (synced across devices)
+- **Appearance** — the palette button in the top bar picks light, dark, or system, and one of seven background colors. The accent color and the star field are under Settings → Dashboard → Appearance. All of it is per user and follows you to other devices
 
 ### Layout
 
-Every signed-in page uses one glass layout. The sidebar groups tools into spaces. Tabs join pages that belong together (Investing and Stocks, News and its feeds, the Homelab apps). `Ctrl+K` opens the bar at the top: type to find a page or a note, ask a question, or add a todo. The slider button beside the page name opens that tool's own settings. Everything else is on `/settings`.
+Every signed-in page uses one glass layout. The sidebar groups tools into spaces. Tabs join pages that belong together (Investing and Stocks, News and its feeds, the Homelab apps that are turned on). `Ctrl+K` opens the bar at the top: type to find a page or a note, ask a question, or add a todo. The slider button beside the page name opens that tool's own settings. Everything else is on `/settings`.
 
 The bar answers plain questions about your own data from the database, without a model: net worth, cash, debts, bills, the food week, sinking funds, the next trip, the packing list, health, habits, and shopping. For anything else the local model gets the few facts the question is about. Those facts are never sent to Grok or another outside provider.
 
 Anything you can see or do on a page also has an MCP tool. A test fails when a new API route has none. Files and storage, notifications, saved preferences, the tunnel, feeds, and bookmark icons still work only in the browser.
 
-- **Home** shows what needs you today, then habits, quick log, money, shopping, and servers. Your widgets are below.
+- **Home** shows what needs you today, then habits, quick log, money, shopping, and servers. Your widgets are below. Home reads itself again every 30 seconds and a moment after something changes, and swaps only the panels that changed. Widgets refresh every minute.
 - **Travel** (`/trips`) shows the next trip, its flights, and a packing list. The list is the `# Packing` section of the trip's vault page. The last copy of the page opens offline and is removed when you sign out.
 - **Money** has Overview, Transactions, Bills and debt, and Setup. One **Add** menu holds every form.
 
@@ -502,7 +503,7 @@ The in-browser player also needs the page itself on HTTPS or `http://127.0.0.1`.
 
 **Settings → Setup → Spotify.** Client id, client secret (Replace), redirect URI, and sync interval in minutes. The redirect field suggests `https://<dashboard host>/settings/spotify/callback` from the Dashboard URL and has a copy button. Save. The playback key is generated on first use and stored outside the web root. Then **Settings → Spotify → Connect**.
 
-The **Player** button in the dashboard header shows or hides the floating player on this browser immediately. Drag the grip in the player header. **Reset** returns it to the corner. It stays on other pages until you turn it off. The same button on Settings → Spotify follows that choice.
+The **Player** button in the dashboard header shows or hides the floating player on this browser immediately. Drag the grip in the player header. **Reset** returns it to the corner. It is on by default while a Spotify account is connected, and it stays on other pages until you turn it off. On a phone it starts as the small bar. The same button on Settings → Spotify follows that choice.
 
 ## API Keys
 
@@ -551,7 +552,7 @@ Grid dashboard widget + full page at `/todos`. Default lists: Work, Personal, Ho
 
 ## Roadmap
 
-life-dashboard phases use an **L** prefix to avoid confusion with personal-dashboard's Phases 1–8 (all complete: foundation, widgets, RSS, clipboards/flights/pings/stocks, settings, packages/focus clock/files, todos, CloudPad).
+life-dashboard phases use an **L** prefix to avoid confusion with personal-dashboard's Phases 1–8 (all complete: foundation, widgets, RSS, clipboards/flights/pings/stocks, settings, packages/clock/files, todos, CloudPad).
 
 - [x] **L0 — Foundation:** PostgreSQL driver + baseline schema, SQLite importer, SQL lint, Ubuntu 26.04 deploy kit (Apache/PHP-FPM/PostgreSQL/systemd timers), encrypted secrets, backups, LAN HTTPS + Cloudflare Tunnel, Python services foundation, CI
 - [x] **L1 — Core platform:** metrics/datapoints, versioned widget grid (drag/resize/add/configure/rollback), native renderers, habits + mood, `/api/v1`, realtime push (LISTEN/NOTIFY → WebSocket), existing widgets ported onto the grid

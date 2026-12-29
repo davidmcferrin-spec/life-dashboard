@@ -95,4 +95,22 @@ final class HomeBriefingTest extends PgsqlTestCase
         $titles = array_column($listed, 'title');
         self::assertContains('Pack for tomorrow', $titles);
     }
+
+    public function testTheFeedRendersTheSamePanelsAsThePage(): void
+    {
+        $svc = \Dashboard\Tracking\Services::fromDatabase($this->db);
+        $list = (int) $svc->shopping->lists($this->user)[0]['id'];
+        $item = (int) $svc->shopping->addItems($this->user, $list, ['2 lb <b>rice</b>'], 'user')[0]['id'];
+        $render = fn (): string => \Dashboard\Home\HomeView::html(HomeBriefing::fromDatabase($this->db)->assemble($this->user, true));
+
+        $html = $render();
+        foreach (['hero', 'needs', 'coming', 'notes', 'shopping'] as $key) {
+            self::assertStringContainsString('data-live="' . $key . '"', $html);
+        }
+        self::assertStringContainsString('data-shop="' . $item . '"', $html);
+        self::assertStringNotContainsString('<b>rice</b>', $html);
+
+        $svc->shopping->checkItem($this->user, $item, true);
+        self::assertStringNotContainsString('data-shop="' . $item . '"', $render());
+    }
 }

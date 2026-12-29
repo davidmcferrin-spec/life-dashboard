@@ -76,4 +76,14 @@ final class NavMapTest extends TestCase
             self::assertStringContainsString('>' . $tab . '<', $shell);
         }
     }
+
+    public function testShoppingHasAPageAndHomelabTabsFollowTheEnabledApps(): void
+    {
+        self::assertContains('/shopping', NavMap::routes());
+        self::assertSame('shopping', NavMap::toolId('/shopping'));
+        $labels = static fn (?array $ids): array => array_column(NavMap::tabs($ids)['/homelab'] ?? [], 'label');
+        self::assertContains('Sonarr', $labels(null));
+        self::assertSame(['Jellyfin'], $labels(['jellyfin']));
+        self::assertSame([], $labels([]));
+    }
 }

@@ -316,4 +316,25 @@ final class ShoppingTest extends PgsqlTestCase
         }
         self::fail('missing list ' . $name);
     }
+
+    public function testAListIsRenamedAndDeletedAndAnItemMoves(): void
+    {
+        $shopping = $this->svc->shopping;
+        $home = (int) $shopping->lists($this->user)[0]['id'];
+        $list = (int) $shopping->createList($this->user, 'Hardwre')['id'];
+        self::assertSame('Hardware', $shopping->renameList($this->user, $list, ' Hardware ')['name']);
+        $tape = (int) $shopping->addItems($this->user, $home, ['tape'], 'user')[0]['id'];
+        self::assertSame($list, (int) $shopping->updateItem($this->user, $tape, ['list_id' => $list])['list_id']);
+
+        try {
+            $shopping->deleteList($this->user, $list, false);
+            self::fail('The list was deleted without a confirm.');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('1 item', $e->fields()['confirm']);
+        }
+        self::assertSame(1, $shopping->deleteList($this->user, $list, true)['items']);
+        self::assertNotContains('Hardware', array_column($shopping->lists($this->user), 'name'));
+        $this->expectException(NotFoundException::class);
+        $shopping->renameList($this->user, $list, 'Gone');
+    }
 }

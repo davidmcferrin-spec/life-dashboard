@@ -7,7 +7,7 @@
  */
 http_response_code($status);
 $pageTitle = 'Connection failed';
-$themePref = 'jarvis';
+$themePref = 'dark';
 $themeLocalOnly = true;
 require dirname(__DIR__) . '/partials/head.php';
 ?>

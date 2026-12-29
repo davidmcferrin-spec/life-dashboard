@@ -1,6 +1,6 @@
 <?php
 /**
- * settings/clock.php — focus clock and alarm preferences
+ * settings/clock.php — Clock page and alarm preferences
  *
  * @var array<string, mixed> $user
  */
@@ -24,7 +24,7 @@ $fcFonts        = [
     'source_code_pro' => 'Source Code Pro',
 ];
 $fcDayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-$pageTitle   = 'Focus Clock';
+$pageTitle   = 'Clock';
 $active      = 'clock';
 $flash       = $_SESSION['settings_flash'] ?? null;
 unset($_SESSION['settings_flash']);
@@ -34,11 +34,11 @@ $settingsSubmitLabel = 'Save';
 require __DIR__ . '/_shell-top.php';
 ?>
 
-                <?php $pageEyebrow = ''; $pageHeading = 'Focus Clock'; require __DIR__ . '/../partials/page-heading.php'; ?>
+                <?php $pageEyebrow = ''; $pageHeading = 'Clock'; require __DIR__ . '/../partials/page-heading.php'; ?>
                 <p class="text-muted text-sm mb-4">
                     Style and alarm for the large clock at
                     <a href="/clock" class="text-accent hover:underline">/clock</a>.
-                    Press <kbd class="mono">Alt+Shift+C</kbd> on the dashboard to open it (not while typing in the search box).
+                    Press <kbd class="mono">Alt+Shift+C</kbd> on the dashboard to open it, and <kbd class="mono">F</kbd> there for full screen. Timers and their sounds are set on that page.
                     Clock widget options are under <a href="/settings" class="text-accent hover:underline">Dashboard</a> settings.
                 </p>
 
@@ -92,6 +92,16 @@ require __DIR__ . '/_shell-top.php';
                             </label>
                             <?php endforeach; ?>
                         </div>
+                    </div>
+
+                    <div class="max-w-md">
+                        <label for="focus-clock-background" class="text-sm text-muted block mb-1">Background</label>
+                        <select id="focus-clock-background" name="focus_clock_background" class="input w-full text-sm">
+                            <?php foreach (FocusClockPreference::BACKGROUNDS as $key => $label): ?>
+                            <option value="<?= e($key) ?>" <?= ($focusClock['background'] ?? '') === $key ? 'selected' : '' ?>><?= e($label) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <p class="text-faint text-xs mt-1">The stars and clouds drift slowly. They hold still when your device asks for reduced motion.</p>
                     </div>
 
                     <div class="flex flex-wrap gap-6">
@@ -151,7 +161,7 @@ require __DIR__ . '/_shell-top.php';
                     <div class="border-t border-chrome pt-4">
                         <h2 class="text-muted text-sm font-medium mb-2">Alarm</h2>
                         <p class="text-faint text-xs mono mb-3">
-                            Rings only on the <a href="/clock" class="text-accent hover:underline">focus clock</a> page while that tab is visible.
+                            Rings only on the <a href="/clock" class="text-accent hover:underline">Clock</a> page while that tab is visible.
                             Missed alarms are not played later.
                         </p>
                         <label class="flex items-center gap-2 cursor-pointer text-sm text-muted mb-3">
@@ -210,6 +220,7 @@ require __DIR__ . '/_shell-top.php';
 
             <link rel="stylesheet" href="/assets/css/clock.css?v=<?= e($assetVer ?? '20260604a') ?>">
             <script src="/assets/js/focus-clock-tz.js?v=<?= e($assetVer ?? '20260605a') ?>"></script>
+            <script src="/assets/js/alarm-sound.js?v=<?= e($assetVer ?? '20260605a') ?>"></script>
             <script src="/assets/js/clock-alarm.js?v=<?= e($assetVer ?? '20260605a') ?>"></script>
             <script src="/assets/js/settings-clock.js?v=<?= e($assetVer ?? '20260605a') ?>"></script>
 

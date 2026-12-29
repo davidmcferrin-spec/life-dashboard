@@ -215,4 +215,22 @@ final class SpotifyPlaylistFiltersTest extends PgsqlTestCase
             new Clock('America/Chicago', new DateTimeImmutable($utc, new DateTimeZone('UTC')))
         );
     }
+
+    public function testAPlaylistSeasonOverridesItsTracksUntilItIsCleared(): void
+    {
+        $library = $this->library('2026-07-04 18:00:00');
+        $library->mixtape()->saveMany($this->user, [['uri' => 'spotify:track:carol01', 'season_tags' => 'christmas', 'source' => 'manual']]);
+        $id = (int) $library->createPlaylist($this->user, ['name' => 'Holiday'], 'david')['playlist']['id'];
+        $this->place($id, 'carol01', 'Carol');
+        self::assertSame('christmas', $library->playlistFacets($this->user)['facets'][(string) $id]['season']);
+
+        $none = $library->setPlaylistSeason($this->user, $id, 'none');
+        self::assertSame('none', $none['own_season']);
+        self::assertNotSame('christmas', $none['season']);
+        self::assertSame('christmas', $library->setPlaylistSeason($this->user, $id, 'Christmas')['own_season']);
+        self::assertSame('christmas', $library->setPlaylistSeason($this->user, $id, '')['season']);
+
+        $this->expectException(ValidationException::class);
+        $library->setPlaylistSeason($this->user, $id, 'not-a-season');
+    }
 }
