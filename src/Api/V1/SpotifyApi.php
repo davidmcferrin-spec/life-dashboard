@@ -69,7 +69,9 @@ final class SpotifyApi
         $r->get('/api/v1/spotify/top', fn () => $this->run(fn (int $u) => [
             'items' => $this->svc()->library()->top($u, $this->query('kind'), $this->query('time_range')),
         ]));
-        $r->get('/api/v1/spotify/player', fn () => $this->run(fn (int $u) => $this->svc()->playback()->now($u)));
+        $r->get('/api/v1/spotify/player', fn () => $this->run(fn (int $u) => [
+            'now' => $this->svc()->library()->withRating($u, $this->svc()->playback()->now($u)['now']),
+        ]));
         $r->get('/api/v1/spotify/devices', fn () => $this->run(fn (int $u) => $this->svc()->playback()->devices($u)));
         $r->get('/api/v1/spotify/queue', fn () => $this->run(fn (int $u) => $this->svc()->playback()->queue($u)));
         $r->get('/api/v1/spotify/taste', fn () => $this->run(fn (int $u) => $this->svc()->library()->taste($u)));
@@ -146,6 +148,13 @@ final class SpotifyApi
             return $this->svc()->library()->addTracks($u, $this->id($p), $body['uris'] ?? null, $body['position'] ?? null, $this->by(), $this->trackMeta($body));
         }, 200, true));
         $r->post('/api/v1/spotify/playlists/{id}/tracks/remove', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->removeTracks($u, $this->id($p), $this->runner->body()['uris'] ?? null, $this->by()), 200, true));
+        $r->post('/api/v1/spotify/rate', fn () => $this->run(function (int $u): array {
+            $id = $this->runner->body()['playlist_id'] ?? null;
+            if ($id !== null && (!is_int($id) || $id < 1)) {
+                throw ValidationException::withFields(['playlist_id' => 'Expected a playlist id.']);
+            }
+            return $this->rate($u, $id);
+        }, 200, true));
         $r->post('/api/v1/spotify/playlists/{id}/rate', fn (array $p) => $this->run(fn (int $u) => $this->rate($u, $this->id($p)), 200, true));
         $r->get('/api/v1/spotify/ratings', fn () => $this->run(function (int $u): array {
             $playlistId = null;
@@ -342,7 +351,7 @@ final class SpotifyApi
     /**
      * @return array<string, mixed>
      */
-    private function rate(int $userId, int $playlistId): array
+    private function rate(int $userId, ?int $playlistId): array
     {
         $body = $this->runner->body();
         $requested = null;
@@ -363,7 +372,7 @@ final class SpotifyApi
                 'artists' => $body['artists'] ?? null,
             ]
         );
-        if (!empty($result['should_push'])) {
+        if ($playlistId !== null && !empty($result['should_push'])) {
             try {
                 $result['push'] = $this->svc()->sync()->push($userId, $playlistId);
             } catch (SpotifyException $e) {

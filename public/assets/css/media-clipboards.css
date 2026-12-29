@@ -128,11 +128,6 @@
         height: 56px;
         width: 56px;
     }
-
-    .ld-mk-transport {
-        grid-column: 2;
-        justify-self: start;
-    }
 }
 
 @media (prefers-reduced-motion: reduce) {

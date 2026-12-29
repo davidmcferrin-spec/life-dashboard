@@ -515,6 +515,8 @@ The in-browser player also needs the page itself on HTTPS or `http://127.0.0.1`.
 
 The **Player** button in the dashboard header shows or hides the floating player on this browser immediately. Drag the grip in the player header. **Reset** returns it to the corner. It is on by default while a Spotify account is connected, and it stays on other pages until you turn it off. On a phone it starts as the small bar. The same button on Settings → Spotify follows that choice.
 
+The player, the Now playing panel on Home, the Spotify widget, and the Music page all show the same song and take the same buttons: previous, play or pause, next, and thumbs up or down. The song is read every 5 seconds, right after a command, when a song ends, and when you come back to the tab. The next page opens on the song the last one showed. If Spotify does not answer, the last song known stays. A thumbs down means the same as on a playlist: the song goes on the do-not-use list, and it is taken off the playlist it is playing from when that playlist is yours. It does not skip the song. Music that plays in the dashboard's own tab stops when you change page, since each page loads fresh. Music on any other device keeps playing.
+
 ## API Keys
 
 | Service | URL | Free Tier |

@@ -40,6 +40,8 @@ vm.runInNewContext(
         extract(js, 'spotifyRecordHtml'),
         extract(js, 'spotifyEqualizerHtml'),
         extract(js, 'spotifyChangeDevice'),
+        extract(js, 'spotifyMoved'),
+        extract(js, 'spotifySameSong'),
     ].join('\n'),
     sandbox
 );
@@ -242,7 +244,7 @@ test('a device choice stays until play instead of snapping back to the active de
     const list = js.indexOf('button.dataset.playList');
     assert.ok(js.indexOf("notePick('device', '')", transport) > transport);
     assert.ok(js.indexOf("notePick('device', '')", list) > list);
-    assert.match(js, /pickerOpen\(deviceSelect\)/);
+    assert.match(js, /if \(pickerOpen\(select\)\) return;/);
     assert.match(js, /spotifySyncSelect\(select, false, deviceKey, options, chosenId\)/);
 });
 
@@ -298,4 +300,35 @@ test('a command with no active device asks for one and goes there', async () => 
     assert.deepEqual(await run('play', 'phone', null), { sent: [['play', '']], asked: 0, done: true });
     await assert.rejects(run('pause', 'phone'), /Nothing is playing/);
     await assert.rejects(run('play', 'phone', new Error('Spotify refused')), /refused/);
+});
+
+test('the clock runs between reads and stops at the end of the song', () => {
+    const now = { uri: 'a', is_playing: true, progress_ms: 1000, duration_ms: 5000 };
+    assert.equal(sandbox.spotifyMoved(now, 100, 2100).progress_ms, 3000);
+    assert.equal(sandbox.spotifyMoved(now, 100, 99999).progress_ms, 5000);
+    assert.equal(sandbox.spotifyMoved(Object.assign({}, now, { is_playing: false }), 100, 2100).progress_ms, 1000);
+    assert.equal(sandbox.spotifyMoved(null, 0, 1), null);
+    assert.equal(sandbox.spotifySameSong(now, { uri: 'a' }), true);
+    assert.equal(sandbox.spotifySameSong(now, null), false);
+});
+
+test('a control that only has the focus does not freeze the player', () => {
+    assert.equal(/document\.activeElement\.matches\('input, select'\)/.test(js), false);
+    assert.equal(/document\.activeElement !== seek/.test(js), false);
+    assert.match(js, /touched\.volume < SPOTIFY_TOUCH_MS/);
+    // A failed or late read keeps the song that is shown.
+    assert.match(js, /if \(mine !== turn\) return;/);
+    assert.match(js, /if \(answer\) setNow\(answer\.now\)/);
+});
+
+test('both thumbs are on the player and on every tile', () => {
+    assert.match(js, /thumbHtml\('down', now\)/);
+    assert.match(js, /thumbHtml\('up', now\)/);
+    const home = fs.readFileSync(path.join(root, 'templates/partials/home-briefing.php'), 'utf8');
+    const widget = fs.readFileSync(path.join(root, 'public/assets/js/lifedash-renderers.js'), 'utf8');
+    for (const source of [home, widget]) {
+        for (const part of ['data-np-art', 'data-np-title', 'data-np-cmd="previous"', 'data-np-cmd="toggle"', 'data-np-cmd="next"', "'down'", "'up'"]) {
+            assert.ok(source.includes(part), part);
+        }
+    }
 });

@@ -346,6 +346,12 @@
         return id && /^[A-Za-z0-9]+$/.test(id) ? 'https://open.spotify.com/track/' + id : 'https://open.spotify.com';
     }
 
+    /** Run by spotify-player.js, as on Home. */
+    function thumb(now, rating, label) {
+        const on = !!(now && now.rating === rating);
+        return `<button type="button" class="music-icon-btn${on ? ' is-on' : ''}" data-np-rate="${rating}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${label}" title="${label}"${now && now.uri ? '' : ' disabled'}>${icon('thumbs-' + rating)}</button>`;
+    }
+
     function transport(now) {
         const playing = !!(now && now.is_playing);
         const shuffle = !!(now && now.shuffle);
@@ -357,8 +363,33 @@
             <button type="button" class="music-play" data-transport="toggle" data-playing="${playing ? '1' : '0'}" aria-label="${playing ? 'Pause' : 'Play'}">${icon(playing ? 'pause' : 'play')}</button>
             <button type="button" class="music-icon-btn" data-transport="next" aria-label="Next">${icon('skip-forward')}</button>
             <button type="button" class="music-icon-btn${repeatOn ? ' is-on' : ''}" data-transport="repeat" data-mode="${esc(repeat)}" aria-pressed="${repeatOn ? 'true' : 'false'}" aria-label="Repeat ${esc(repeat)}">${icon('repeat')}</button>
+            ${thumb(now, 'down', 'Thumbs down, not for my playlists')}
+            ${thumb(now, 'up', 'Thumbs up')}
         </div>`;
     }
+
+    let heroDevices = null;
+
+    function heroHtml(now, devices) {
+        const playing = !!(now && now.is_playing);
+        return `<div class="music-hero" data-np>
+            <div class="music-hero-art">${now && safeUrl(now.image_url) ? '<img src="' + esc(safeUrl(now.image_url)) + '" alt="">' : icon('music-2')}${equalizer(playing)}</div>
+            <div class="music-hero-copy">
+                <p class="music-kicker">${now && now.name ? (playing ? 'Now playing' : 'Paused') : 'Player'}</p>
+                <h2>${esc(now && now.name ? now.name : 'Nothing is playing')}</h2>
+                <p class="music-muted">${esc(now && now.name ? (artistsOf(now) + (now.album ? ' · ' + now.album : '')) : 'Playback uses the Spotify account already connected.')}</p>
+                ${now && now.duration_ms ? progressBar(now) : ''}
+                ${transport(now)}
+            </div>
+            <div>${deviceBlock(devices, now)}</div>
+        </div>`;
+    }
+
+    // The player reads the song every few seconds. This keeps the top of the page on the same one.
+    document.addEventListener('ld-spotify-now', function (event) {
+        const hero = tab === 'overview' ? panel.querySelector('.music-hero') : null;
+        if (hero) hero.outerHTML = heroHtml(event.detail.now, heroDevices);
+    });
 
     async function renderOverview() {
         const [listRes, seasonRes, activeRes, nowRes, deviceRes, facetRes, catalogRes] = await Promise.all([
@@ -387,19 +418,10 @@
         const staleLine = catalogStale > 0
             ? catalogStale + ' stored tracks are older than a day'
             : 'Names, art, and length from Spotify';
+        heroDevices = devices;
         const listen = spotifyTrackUrl(now && now.id);
         panel.innerHTML = `
-            <div class="music-hero">
-                <div class="music-hero-art">${now && safeUrl(now.image_url) ? '<img src="' + esc(safeUrl(now.image_url)) + '" alt="">' : icon('music-2')}${equalizer(playing)}</div>
-                <div class="music-hero-copy">
-                    <p class="music-kicker">${now && now.name ? (playing ? 'Now playing' : 'Paused') : 'Player'}</p>
-                    <h2>${esc(now && now.name ? now.name : 'Nothing is playing')}</h2>
-                    <p class="music-muted">${esc(now && now.name ? (artistsOf(now) + (now.album ? ' · ' + now.album : '')) : 'Playback uses the Spotify account already connected.')}</p>
-                    ${now && now.duration_ms ? progressBar(now) : ''}
-                    ${transport(now)}
-                </div>
-                <div>${deviceBlock(devices, now)}</div>
-            </div>
+            ${heroHtml(now, devices)}
             <div class="music-overview">
                 <section class="music-card music-span">
                     <header class="music-card-head">

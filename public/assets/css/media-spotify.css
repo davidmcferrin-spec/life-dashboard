@@ -3,7 +3,7 @@
     align-items: center;
     column-gap: var(--sp-3, 12px);
     display: grid;
-    grid-template-columns: 64px minmax(0, 1fr) auto;
+    grid-template-columns: 64px minmax(0, 1fr);
     row-gap: var(--sp-2, 8px);
 }
 
@@ -57,24 +57,7 @@
     margin: var(--sp-1, 4px) 0 0;
 }
 
-.ld-mk-transport {
-    align-items: center;
-    background: var(--accent);
-    border-radius: 50%;
-    color: var(--accent-ink);
-    display: grid;
-    height: 32px;
-    justify-content: center;
-    width: 32px;
-}
-
-.ld-mk-transport .ld-mk-ico,
-.ld-mk-transport .ld-mk-ico svg {
-    color: inherit;
-    height: 14px;
-    width: 14px;
-}
-
+.ld-mk-spotify .np-controls,
 .ld-mk-spotify footer,
 .ld-mk-open {
     grid-column: 1 / -1;

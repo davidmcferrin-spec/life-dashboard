@@ -853,7 +853,8 @@ final class HomeBriefing
     private function playing(int $userId): ?array
     {
         try {
-            $cached = SpotifyService::fromDatabase($this->db)->playback()->cachedNow($userId, false);
+            $spotify = SpotifyService::fromDatabase($this->db);
+            $cached = $spotify->library()->withRating($userId, $spotify->playback()->cachedNow($userId, false));
         } catch (\Throwable) {
             return null;
         }
@@ -871,6 +872,8 @@ final class HomeBriefing
             'title' => $name,
             'artist' => is_array($cached['artists'] ?? null) ? implode(', ', $cached['artists']) : (string) ($cached['artist'] ?? ''),
             'playing' => !empty($cached['is_playing']),
+            'image_url' => str_starts_with((string) ($cached['image_url'] ?? ''), 'https://') ? (string) $cached['image_url'] : null,
+            'rating' => $cached['rating'] ?? null,
         ];
     }
 

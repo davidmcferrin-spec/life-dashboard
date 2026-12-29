@@ -368,6 +368,7 @@ final class SpotifyPlayback
                 'device' => is_array($data['device'] ?? null) ? (string) ($data['device']['name'] ?? '') : null,
                 'shuffle' => !empty($data['shuffle_state']),
                 'repeat' => self::repeatMode($data['repeat_state'] ?? null),
+                'playlist_spotify_id' => null,
             ];
         }
         $tracks = self::tracks([$item]);
@@ -380,6 +381,8 @@ final class SpotifyPlayback
         $track['device'] = is_array($data['device'] ?? null) ? (string) ($data['device']['name'] ?? '') : null;
         $track['shuffle'] = !empty($data['shuffle_state']);
         $track['repeat'] = self::repeatMode($data['repeat_state'] ?? null);
+        $context = is_array($data['context'] ?? null) ? (string) ($data['context']['uri'] ?? '') : '';
+        $track['playlist_spotify_id'] = preg_match('/^spotify:playlist:([A-Za-z0-9]+)$/', $context, $m) === 1 ? $m[1] : null;
         return $track;
     }
 
