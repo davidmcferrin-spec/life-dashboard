@@ -1905,6 +1905,7 @@ $router->get('/settings/health', function () use ($auth, $db): void {
     $callbackBase = \Dashboard\Health\StravaService::callbackBase();
     $bridgePlain = $_SESSION['health_bridge_token'] ?? null;
     unset($_SESSION['health_bridge_token']);
+    $display = (new \Dashboard\Health\HealthBoard($db, \Dashboard\Support\Clock::fromConfig()))->display($userId);
     require VIEWS_DIR . '/settings/health.php';
 });
 
@@ -1914,7 +1915,17 @@ $router->post('/settings/health', function () use ($auth, $db): void {
     $userId = (int) $user['id'];
     $action = (string) ($_POST['action'] ?? 'wearables');
     try {
-        if ($action === 'wearables') {
+        if ($action === 'display') {
+            (new \Dashboard\Health\HealthDisplay($db))->save($userId, [
+                'units' => (string) ($_POST['units'] ?? 'imperial'),
+                'ranges_source' => (string) ($_POST['ranges_source'] ?? 'cited'),
+                'goal_steps' => (int) ($_POST['goal_steps'] ?? 10000),
+                'goal_sleep_hours' => (float) ($_POST['goal_sleep_hours'] ?? 7),
+                'goal_water_l' => (float) ($_POST['goal_water_l'] ?? 2.5),
+                'show_stale' => isset($_POST['show_stale']),
+            ]);
+            \Dashboard\Support\SettingsFlash::ok('Health display settings saved.');
+        } elseif ($action === 'wearables') {
             (new \Dashboard\Health\HealthSettings($db))->save([
                 'api_url'    => (string) ($_POST['api_url'] ?? ''),
                 'user_id'    => (string) ($_POST['user_id'] ?? ''),

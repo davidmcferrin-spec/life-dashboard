@@ -166,19 +166,18 @@ final class HealthDays
     }
 
     /**
-     * @return array{distance: string, weight: string}
+     * @return array{distance: string, weight: string, speed: string, system: string}
      */
     public function units(int $userId): array
     {
-        $units = 'lb';
-        $row = $this->db->fetchOne('SELECT units FROM fitness_profiles WHERE user_id = ?', [$userId]);
-        if (is_array($row) && ($row['units'] ?? '') === 'kg') {
-            $units = 'kg';
-        }
+        $display = (new HealthBoard($this->db, $this->clock))->display($userId);
+        $pack = HealthUnits::pack($display['units']);
 
         return [
-            'weight' => $units,
-            'distance' => $units === 'kg' ? 'km' : 'mi',
+            'weight' => $pack['weight'],
+            'distance' => $pack['distance'],
+            'speed' => $pack['speed'],
+            'system' => $pack['system'],
         ];
     }
 
@@ -250,7 +249,7 @@ final class HealthDays
      * @param list<string> $days
      * @return array<string, list<array<string, mixed>>>
      */
-    private function recordedForDays(int $userId, array $days): array
+    public function recordedForDays(int $userId, array $days): array
     {
         if ($days === []) {
             return [];
@@ -306,6 +305,42 @@ final class HealthDays
                 ];
             }
             $out[$day] = $recorded;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Days in the list that have a workout or an exercise session.
+     *
+     * @param list<string> $days
+     * @return array<string, true>
+     */
+    public function activityOnDays(int $userId, array $days): array
+    {
+        if ($days === []) {
+            return [];
+        }
+        $from = min($days);
+        $to = max($days);
+        $workoutDay = $this->localDaySql('started_at', 'zone_offset_minutes');
+        $sampleDay = $this->localDaySql('started_at', 'zone_offset_minutes');
+        $rows = $this->db->fetchAll(
+            'SELECT DISTINCT day FROM (
+                SELECT ' . $workoutDay . ' AS day FROM health_workouts WHERE user_id = ?
+                UNION
+                SELECT ' . $sampleDay . ' AS day FROM health_samples WHERE user_id = ? AND kind = \'exercise\'
+             ) activity
+             WHERE day >= ?::date AND day <= ?::date',
+            [$userId, $userId, $from, $to]
+        );
+        $want = array_fill_keys($days, true);
+        $out = [];
+        foreach ($rows as $row) {
+            $day = (string) $row['day'];
+            if (isset($want[$day])) {
+                $out[$day] = true;
+            }
         }
 
         return $out;

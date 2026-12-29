@@ -439,6 +439,42 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "health_status_summary",
+        "description": (
+            "Latest value, status, cited range source, and as-of day for each Health page metric. "
+            "Speed is converted to mph or km/h from the saved units. Uses health:read."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
+        "name": "health_display_get",
+        "description": (
+            "Health page units, ranges source, step/sleep/water goals, and whether stale readings stay visible. "
+            "Uses health:read."
+        ),
+        "inputSchema": _EMPTY,
+    },
+    {
+        "name": "health_display_set",
+        "description": (
+            "Save Health page units, ranges source, goals, and show_stale. Uses health:write. "
+            "health:write is not granted by read, write, or *."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "units": {"type": "string"},
+                "ranges_source": {"type": "string"},
+                "goal_steps": {"type": "integer"},
+                "goal_sleep_hours": {"type": "number"},
+                "goal_water_ml": {"type": "integer"},
+                "goal_water_l": {"type": "number"},
+                "show_stale": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "health_ingest_status",
         "description": (
             "Last Health Connect ingest time and per-type counts. Values are not included. Uses health:read."
@@ -706,6 +742,19 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
             query["before"] = _day(args["before"], "before")
         suffix = ("?" + urlencode(query)) if query else ""
         return "GET", "/api/v1/health/days" + suffix, None
+    if name == "health_status_summary":
+        _empty(name, args)
+        return "GET", "/api/v1/health/status-summary", None
+    if name == "health_display_get":
+        _empty(name, args)
+        return "GET", "/api/v1/health/display", None
+    if name == "health_display_set":
+        _only(name, args, {"units", "ranges_source", "goal_steps", "goal_sleep_hours", "goal_water_ml", "goal_water_l", "show_stale"})
+        body = {}
+        for key in ("units", "ranges_source", "goal_steps", "goal_sleep_hours", "goal_water_ml", "goal_water_l", "show_stale"):
+            if key in args and args[key] is not None:
+                body[key] = args[key]
+        return "POST", "/api/v1/health/display", body
     if name == "health_day":
         _only(name, args, {"date", "as_of"})
         if "date" not in args:

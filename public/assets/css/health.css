@@ -1,14 +1,89 @@
-.health-latest { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); margin-top: 0.6rem; }
-.health-stat { border: 1px solid var(--border); border-radius: 10px; padding: 0.65rem 0.75rem; }
-.health-stat strong { display: block; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
-.health-stat span { color: var(--text-secondary); font-size: 12px; }
-.health-group { margin-top: 0.9rem; }
-.health-day { cursor: pointer; width: 100%; background: none; border: 0; color: inherit; font: inherit; text-align: left; }
-.health-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.health-asof { display: flex; align-items: center; gap: 0.4rem; margin: 0.6rem 0; }
-.health-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.6rem; }
-.health-more { margin-top: 0.75rem; }
-#health-day-modal .app-modal-panel { max-width: 36rem; max-height: min(90vh, 42rem); overflow: auto; }
-@media (max-width: 40rem) {
-    .health-latest { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body.glass-shell .health-page { display: flex; flex-direction: column; gap: 16px; }
+body.glass-shell .health-hero { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(0, 1.15fr); gap: 14px; }
+body.glass-shell .health-verdict { padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 10px; }
+body.glass-shell .health-verdict .when { display: flex; gap: 10px; align-items: center; color: var(--text-2); font-size: 12px; }
+body.glass-shell .health-verdict h2 { margin: 0; font-size: 44px; font-weight: 300; letter-spacing: -.02em; line-height: 1.05; }
+body.glass-shell .health-verdict p { margin: 0; font-size: 15px; line-height: 1.45; color: var(--text-2); font-weight: 300; }
+body.glass-shell .health-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+body.glass-shell .health-rings { display: grid; grid-template-columns: repeat(3, 1fr); align-items: center; padding: 12px 8px 14px; gap: 4px; }
+body.glass-shell .health-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+body.glass-shell .health-reminders { grid-column: span 2; }
+body.glass-shell .g-ring-stat .dl.warn { color: var(--warn); }
+body.glass-shell .bp-ticks { display: flex; justify-content: space-between; font-size: 10px; color: var(--text-3); padding-left: 62px; }
+body.glass-shell .habit-legend { margin-top: 10px; }
+body.glass-shell .habit-legend .hdot { width: 10px; height: 10px; }
+body.glass-shell .health-mid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 1.1fr); gap: 12px; }
+body.glass-shell .health-bottom { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+body.glass-shell .chart-stats { display: flex; gap: 18px; align-items: flex-end; margin-bottom: 6px; }
+body.glass-shell .chart-stats div { display: flex; flex-direction: column; }
+body.glass-shell .chart-stats b { font-size: 22px; font-weight: 300; }
+body.glass-shell .chart-stats small { font-size: 11px; color: var(--text-3); }
+body.glass-shell .sleep-bars { display: flex; align-items: flex-end; gap: 3px; height: 120px; }
+body.glass-shell .sleep-bars span { flex: 1; display: flex; flex-direction: column-reverse; min-width: 0; height: 100%; }
+body.glass-shell .sleep-bars i { display: block; width: 100%; }
+body.glass-shell .legend { display: flex; gap: 12px; font-size: 11px; color: var(--text-2); align-items: center; flex-wrap: wrap; }
+body.glass-shell .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+body.glass-shell .bp-read { display: flex; align-items: baseline; gap: 8px; }
+body.glass-shell .bp-read b { font-size: 32px; font-weight: 300; }
+body.glass-shell .bp-scale { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; }
+body.glass-shell .bp-line { display: grid; grid-template-columns: 30px 1fr; gap: 8px; align-items: center; font-size: 11px; color: var(--text-3); }
+body.glass-shell .bp-track { position: relative; height: 8px; border-radius: 5px; display: flex; background: rgba(255, 255, 255, .05); }
+body.glass-shell .bp-track i { height: 8px; display: block; opacity: .75; }
+body.glass-shell .habit { width: 100%; border-collapse: separate; border-spacing: 0 4px; font-size: 12px; }
+body.glass-shell .habit th { font-weight: 500; color: var(--text-3); font-size: 11px; text-align: center; }
+body.glass-shell .habit th:first-child, body.glass-shell .habit td:first-child { text-align: left; color: var(--text-2); }
+body.glass-shell .habit td { text-align: center; padding: 3px 0; }
+body.glass-shell .hdot { display: inline-block; width: 16px; height: 16px; border-radius: 50%; }
+body.glass-shell .hdot.met { background: var(--ok); }
+body.glass-shell .hdot.miss { background: rgba(245, 196, 81, .18); box-shadow: inset 0 0 0 1.5px rgba(245, 196, 81, .8); }
+body.glass-shell .hdot.none { background: rgba(255, 255, 255, .04); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+body.glass-shell .hdot.logged { background: var(--accent); }
+body.glass-shell .rem-row { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--glass-border-soft); }
+body.glass-shell .chk { width: 18px; height: 18px; border-radius: 6px; border: 1.5px solid rgba(255, 255, 255, .3); display: grid; place-items: center; }
+body.glass-shell .chk.done { background: var(--ok); border-color: var(--ok); color: #06101f; }
+body.glass-shell .health-log { margin-top: 4px; }
+body.glass-shell .health-log summary { cursor: pointer; list-style: none; }
+body.glass-shell .health-log-stack { display: flex; flex-direction: column; gap: 12px; }
+body.glass-shell .health-log-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+body.glass-shell .health-log-form { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+body.glass-shell .health-log-form select,
+body.glass-shell .health-log-form input { height: 36px; padding: 0 10px; border-radius: 8px; color: var(--text); background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .10); }
+body.glass-shell .health-log-actions { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+body.glass-shell .health-log .g-row { grid-template-columns: 1fr auto; padding: 8px 0; }
+body.glass-shell .g-modal .health-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+body.glass-shell .modal-split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+body.glass-shell .m-day { display: none; }
+
+@media (max-width: 1100px) {
+  body.glass-shell .health-hero, body.glass-shell .health-mid { grid-template-columns: 1fr; }
+  body.glass-shell .health-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  body.glass-shell .health-verdict h2 { font-size: 32px; }
+  body.glass-shell .health-metrics, body.glass-shell .g-modal .health-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  body.glass-shell .health-reminders { grid-column: 1 / -1; }
+  body.glass-shell .bp-ticks { padding-left: 0; }
+  body.glass-shell .g-metric { padding: 10px; }
+  body.glass-shell .mc-label { white-space: normal; }
+  body.glass-shell .mc-top { flex-wrap: wrap; }
+  body.glass-shell .mc-top .g-chip { max-width: 100%; white-space: normal; height: auto; min-height: 20px; }
+  body.glass-shell .mc-val b { font-size: 25px; white-space: normal; }
+  body.glass-shell .g-modal .mc-val b { font-size: 22px; }
+  body.glass-shell .mc-mid { flex-direction: column; align-items: stretch; }
+  body.glass-shell .mc-mid .left { flex: 1 1 auto; min-width: 0; width: 100%; align-items: stretch; }
+  body.glass-shell .mc-note, body.glass-shell .mc-foot { text-align: left; width: 100%; }
+  body.glass-shell .health-page { gap: 12px; }
+  body.glass-shell .spark { width: 100%; height: 22px; }
+  body.glass-shell .mc-foot { flex-direction: column; gap: 2px; align-items: flex-start; }
+  body.glass-shell .g-section-label { flex-wrap: wrap; }
+  body.glass-shell .chart-stats { flex-wrap: wrap; gap: 10px 16px; }
+  body.glass-shell .chart-stats b { white-space: nowrap; font-size: 18px; }
+  body.glass-shell .g-days { display: none; }
+  body.glass-shell .m-day {
+    display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; padding: 10px 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, .05); cursor: pointer;
+  }
+  body.glass-shell .m-day .vals { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--text-2); }
+  body.glass-shell .health-log-grid, body.glass-shell .modal-split { grid-template-columns: 1fr; }
+  body.glass-shell .g-modal { width: 100%; max-width: 100%; }
 }
