@@ -27,8 +27,8 @@
     <string name="new_timer">New timer</string>
     <string name="no_timers">No timers. Start one here, on the dashboard, or on the pod.</string>
     <string name="start_a_timer">Start a timer</string>
-    <string name="focus">Focus</string>
-    <string name="short_break">Break</string>
+    <string name="focus">Focus 25 min</string>
+    <string name="short_break">Break 5 min</string>
     <string name="ten_minutes">10 min</string>
     <string name="stopwatch">Stopwatch</string>
     <string name="minutes_short">%1$d min</string>
@@ -82,4 +82,6 @@
         <item quantity="one">Snooze %1$d minute</item>
         <item quantity="other">Snooze %1$d minutes</item>
     </plurals>
+    <string name="focus_name">Focus</string>
+    <string name="break_name">Break</string>
 </resources>

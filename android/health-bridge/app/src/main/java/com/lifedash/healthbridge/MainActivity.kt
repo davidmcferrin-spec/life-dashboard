@@ -45,9 +45,9 @@ class MainActivity : AppCompatActivity() {
         click(R.id.sync) { sync() }
         click(R.id.water_custom) { askWater() }
         click(R.id.new_timer) { askTimer() }
-        listOf(R.id.quick_focus to 25L, R.id.quick_break to 5L, R.id.quick_ten to 10L).forEach { (id, minutes) ->
-            click(id) { startTimer((findViewById<Button>(id)).text.toString(), minutes * 60) }
-        }
+        click(R.id.quick_focus) { startTimer(getString(R.string.focus_name), 25 * 60) }
+        click(R.id.quick_break) { startTimer(getString(R.string.break_name), 5 * 60) }
+        click(R.id.quick_ten) { startTimer(getString(R.string.minute_timer, 10), 10 * 60) }
         click(R.id.quick_stopwatch) { startTimer(getString(R.string.stopwatch), null) }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {

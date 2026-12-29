@@ -11,7 +11,8 @@
         <item name="colorSurfaceContainerHigh">@color/card</item>
         <item name="colorOnSurface">@color/text</item>
         <item name="colorOnSurfaceVariant">@color/soft</item>
-        <item name="colorOutline">@color/line</item>
+        <item name="colorOutline">@color/soft</item>
+        <item name="colorOutlineVariant">@color/line</item>
         <item name="android:colorBackground">@color/page</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@color/page</item>
@@ -27,7 +28,7 @@
 
     <style name="WidgetButton" parent="">
         <item name="android:layout_width">0dp</item>
-        <item name="android:layout_height">48dp</item>
+        <item name="android:layout_height">match_parent</item>
         <item name="android:layout_weight">1</item>
         <item name="android:background">@drawable/widget_button</item>
         <item name="android:gravity">center</item>
