@@ -253,7 +253,7 @@ final class Scope
         if (str_contains($path, '/api/v1/brief')) {
             return 'digest:' . ($write ? 'write' : 'read');
         }
-        if ($path === '/api/weather' || $path === '/api/time' || $path === '/api/pings' || str_starts_with($path, '/api/pings/') || str_starts_with($path, '/api/v1/clock')) {
+        if ($path === '/api/weather' || $path === '/api/time' || $path === '/api/pings' || str_starts_with($path, '/api/pings/') || str_starts_with($path, '/api/v1/clock') || $path === '/api/clock' || str_starts_with($path, '/api/clock/')) {
             return 'widgets:' . ($write ? 'write' : 'read');
         }
         if ($path === '/api/cloudpad' || str_starts_with($path, '/api/cloudpad/')) {

@@ -335,6 +335,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "name": "openclaw_status",
         "description": (
+            "Deprecated. Use hermes_status. "
             "OpenClaw CLI install: binary path, version, and the loopback Ollama model. "
             "The gateway daemon is not started. Channels are not enabled."
         ),
@@ -343,6 +344,7 @@ AGENT_TOOLS: list[dict[str, Any]] = [
     {
         "name": "openclaw_ask",
         "description": (
+            "Deprecated. Use assist_ask. "
             "Ask the local lifedash-coder model through the OpenClaw CLI. "
             "prompt is text. This does not take a shell command, a model override, or extra flags."
         ),

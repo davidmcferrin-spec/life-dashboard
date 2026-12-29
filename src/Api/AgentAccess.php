@@ -17,7 +17,7 @@ use Dashboard\DB\Database;
 final class AgentAccess
 {
     /** @var list<string> */
-    private const OPEN = ['bookmarks', 'todos', 'flights', 'packages', 'stocks', 'clipboards', 'cloudpad', 'weather', 'pings', 'clock', 'time'];
+    private const OPEN = ['bookmarks', 'todos', 'flights', 'packages', 'stocks', 'clipboards', 'cloudpad', 'weather', 'pings', 'time'];
 
     /** @var list<string> */
     private const CLOSED = ['files', 'storage'];

@@ -34,10 +34,10 @@ from . import __version__
 from .config import Config
 from .log import setup as setup_logging
 from .agent_tools import AGENT_TOOLS, resolve_agent
-from .board_tools import BOARD_TOOLS, resolve_board
+from .board_tools import BOARD_TOOLS, resolve_board, _contact
 from .handoff_tools import HANDOFF_TOOLS, resolve_handoff
 from .project_tools import PROJECT_TOOLS, resolve_project
-from .platform_tools import PLATFORM_TOOLS, resolve_platform
+from .platform_tools import PLATFORM_TOOLS, resolve_platform, _day, _meal_log_body
 from .stock_sheet_tools import STOCK_SHEET_TOOLS, resolve_stock_sheet
 from .host_tools import HOST_TOOLS, resolve_host
 from .homelab_tools import HOMELAB_TOOLS, resolve_homelab
@@ -221,7 +221,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "log_metric",
         "description": (
             "Record a metric value. dedupe_key upserts that point instead of inserting another. "
-            "When a point is replaced, previous is the prior value and point. source is set to ai."
+            "When a point is replaced, previous is the prior value and point. source is set to ai. "
+            "delta true adds amount (default 1) to a count habit or a number goal. Pass metric_id or key."
         ),
         "inputSchema": {
             "type": "object",
@@ -232,8 +233,10 @@ TOOLS: list[dict[str, Any]] = [
                 "ts": {"type": "string"},
                 "note": {"type": "string"},
                 "dedupe_key": {"type": "string"},
+                "delta": {"type": "boolean"},
+                "key": {"type": "string"},
+                "amount": {"type": "number"},
             },
-            "required": ["metric_id", "value"],
             "additionalProperties": False,
         },
     },
@@ -263,6 +266,21 @@ TOOLS: list[dict[str, Any]] = [
             "A habit linked to a number metric shows that metric's value as progress."
         ),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "get_daily_briefing",
+        "description": (
+            "One daily briefing read. shape is today, context, dashboard, or brief. "
+            "today is every active habit and number goal. context adds today's metric points and the overview agenda. "
+            "dashboard is net worth, Baby Step, debts, food, budget, bills, and credit. "
+            "brief writes the morning brief. Each shape returns that section's own fields."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"shape": {"type": "string"}},
+            "required": ["shape"],
+            "additionalProperties": False,
+        },
     },
     {
         "name": "get_today_status",
@@ -313,7 +331,8 @@ TOOLS: list[dict[str, Any]] = [
             "Set a habit to done or not done for a local date (default today). "
             "Repeating the same done value is a no-op: unchanged is true and no second point or count is written. "
             "A count habit that is marked done is set to its daily_target. "
-            "Prefer this when the desired state is already known. toggle_habit still flips."
+            "state toggle flips the day and returns the resulting state. "
+            "Prefer done when the desired state is already known."
         ),
         "inputSchema": {
             "type": "object",
@@ -322,8 +341,8 @@ TOOLS: list[dict[str, Any]] = [
                 "habit": {"type": "integer"},
                 "date": {"type": "string"},
                 "done": {"type": "boolean"},
+                "state": {"type": "string"},
             },
-            "required": ["done"],
             "additionalProperties": False,
         },
     },
@@ -547,7 +566,8 @@ TOOLS: list[dict[str, Any]] = [
             "Pass page_id, title, or slug. A former title still resolves after a rename. "
             "heading returns that one markdown section (a duplicate heading is an error). "
             "tail_lines returns the last N lines, after heading when both are set. "
-            "revisions, links, and backlinks default to true. Set one to false to omit it. The body is still included."
+            "revisions, links, and backlinks default to true. Set one to false to omit it. The body is still included. "
+            "include_body false returns version, updated_at, title, folder, url, and last_editor with no body."
         ),
         "inputSchema": {
             "type": "object",
@@ -560,6 +580,7 @@ TOOLS: list[dict[str, Any]] = [
                 "revisions": {"type": "boolean"},
                 "links": {"type": "boolean"},
                 "backlinks": {"type": "boolean"},
+                "include_body": {"type": "boolean"},
             },
             "additionalProperties": False,
         },
@@ -1026,9 +1047,18 @@ TOOLS: list[dict[str, Any]] = [
             "One money read: net worth from account balances (credit balances subtract), cash, debts, "
             "credit utilization, upcoming scheduled or pending payments, expected inflows, benefit pots, "
             "and the Sunday–Saturday food week. Accounts, debts, pots, and cards include last_synced_at and stale. "
+            "range true, or from and to, returns spending and net worth for that date range. "
             "Requires money:read."
         ),
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "from": {"type": "string"},
+                "to": {"type": "string"},
+                "range": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
     },
     {
         "name": "refresh_accounts",
@@ -1372,11 +1402,25 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "add_transactions",
-        "description": "Upsert transactions. Same date, amount to the cent, account, and description update one row. Do not send full account numbers.",
+        "description": (
+            "Upsert transactions. Same date, amount to the cent, account, and description update one row. "
+            "Pass transactions for a batch, or account_id and amount for one row. "
+            "A single row accepts date, payee, category, note, dedupe_key, and eaten_on. "
+            "Do not send full account numbers."
+        ),
         "inputSchema": {
             "type": "object",
-            "properties": {"transactions": {"type": "array"}},
-            "required": ["transactions"],
+            "properties": {
+                "transactions": {"type": "array"},
+                "account_id": {"type": "integer"},
+                "amount": {"type": "number"},
+                "date": {"type": "string"},
+                "payee": {"type": "string"},
+                "category": {"type": "string"},
+                "note": {"type": "string"},
+                "dedupe_key": {"type": "string"},
+                "eaten_on": {"type": "string"},
+            },
             "additionalProperties": False,
         },
     },
@@ -2246,7 +2290,10 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "list_calls",
-        "description": "Calls, open returns first. Filter by status, category, urgency, return_needed, from, to, phone, handled_by, placed_by, outcome, or contact_id.",
+        "description": (
+            "Calls, open returns first. Filter by status, category, urgency, return_needed, from, to, phone, "
+            "handled_by, placed_by, outcome, or contact_id. q searches name, phone, company, reason, summary, notes, or transcript."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2262,6 +2309,8 @@ TOOLS: list[dict[str, Any]] = [
                 "outcome": {"type": "string"},
                 "contact_id": {"type": "integer"},
                 "limit": {"type": "integer"},
+                "q": {"type": "string"},
+                "search": {"type": "boolean"},
             },
             "additionalProperties": False,
         },
@@ -2308,7 +2357,10 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "upsert_contact",
-        "description": "Create or update a contact. Matches an id, then a phone, then a unique name. contact_id is the same as id.",
+        "description": (
+            "Create or update a contact. Matches an id, then a phone, then a unique name. contact_id is the same as id. "
+            "insert_only true always inserts a new row and does not match an existing contact."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2316,6 +2368,7 @@ TOOLS: list[dict[str, Any]] = [
                 "contact_id": {"type": "integer"},
                 "org": {"type": ["string", "null"]},
                 "notes": {"type": ["string", "null"]},
+                "insert_only": {"type": "boolean"},
             },
             "additionalProperties": False,
         },
@@ -2588,16 +2641,18 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "Mark many lots tossed or eaten. status is tossed or eaten. reason is required. "
             "Each lot is its own result: a missing or closed lot does not undo the others. "
-            "Repeating the same status leaves that lot unchanged. Requires pantry:write."
+            "Repeating the same status leaves that lot unchanged. "
+            "disposition tossed with no reason tosses one lot or purges lot_ids. Requires pantry:write."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
+                "lot_id": {"type": "integer"},
                 "lot_ids": {"type": "array", "items": {"type": "integer"}},
                 "status": {"type": "string"},
+                "disposition": {"type": "string"},
                 "reason": {"type": "string"},
             },
-            "required": ["lot_ids", "status", "reason"],
             "additionalProperties": False,
         },
     },
@@ -2694,13 +2749,13 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "upsert_recipe",
-        "description": "Create a recipe, or replace it when recipe_id is set. ingredients is a list of {product_id or category, quantity, unit}. servings is 1 to 30 or null. keeps_days is 1 to 30 (default 3). meal_prep marks a make-ahead recipe. protein_g is grams per serving, or null.",
+        "description": "Create a recipe, or replace it when recipe_id is set. ingredients is a list of {product_id or category, quantity, unit}. servings is 1 to 30 or null. keeps_days is 1 to 30 (default 3). meal_prep marks a make-ahead recipe. protein_g is grams per serving, or null. notes may be null to clear.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "recipe_id": {"type": "integer"},
                 "name": {"type": "string"},
-                "notes": {"type": "string"},
+                "notes": {"type": ["string", "null"]},
                 "ingredients": {"type": "array", "items": {"type": "object"}},
                 "servings": {"type": ["integer", "null"]},
                 "keeps_days": {"type": "integer"},
@@ -3133,6 +3188,89 @@ def _read_page_query(args: dict[str, Any], *, identity: bool) -> dict[str, Any]:
     return query
 
 
+def _page_meta(args: dict[str, Any]) -> tuple[str, str, None]:
+    query: dict[str, Any] = {}
+    if args.get("page_id") not in (None, ""):
+        page_id = args["page_id"]
+        if isinstance(page_id, bool) or not isinstance(page_id, int) or page_id < 1:
+            raise ValueError("page_id must be a positive id.")
+        query["page_id"] = page_id
+    if isinstance(args.get("title"), str) and args["title"].strip() != "":
+        query["title"] = args["title"]
+    if isinstance(args.get("slug"), str) and args["slug"].strip() != "":
+        query["slug"] = args["slug"]
+    if not query:
+        raise ValueError("page_id, title, or slug is required.")
+    return "GET", "/api/v1/pages/meta?" + urlencode(query), None
+
+
+def _increment_datapoint(args: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+    unknown = set(args) - {"metric_id", "key", "amount", "date", "delta"}
+    if unknown:
+        raise ValueError("increment_datapoint accepts only metric_id, key, amount, and date.")
+    body: dict[str, Any] = {}
+    if args.get("metric_id") not in (None, ""):
+        metric_id = args["metric_id"]
+        if isinstance(metric_id, bool) or not isinstance(metric_id, int) or metric_id < 1:
+            raise ValueError("metric_id must be a positive id.")
+        body["metric_id"] = metric_id
+    if args.get("key") not in (None, ""):
+        if not isinstance(args["key"], str) or args["key"].strip() == "":
+            raise ValueError("key must be text.")
+        body["key"] = args["key"].strip()
+    if "metric_id" not in body and "key" not in body:
+        raise ValueError("Pass metric_id or key.")
+    if args.get("amount") not in (None, ""):
+        body["amount"] = _plain_number(args["amount"], "amount", nonzero=True)
+    if args.get("date") not in (None, ""):
+        body["date"] = _ymd(args["date"], "date")
+    return "POST", "/api/v1/datapoints/increment", body
+
+
+def _daily_briefing(args: dict[str, Any]) -> tuple[str, str, dict[str, Any] | None]:
+    unknown = set(args) - {"shape"}
+    if unknown:
+        raise ValueError("get_daily_briefing accepts only shape.")
+    shape = args.get("shape")
+    if shape == "today":
+        return "GET", "/api/v1/habits/today", None
+    if shape == "context":
+        return "GET", "/api/v1/habits/today-context", None
+    if shape == "dashboard":
+        return "GET", "/api/v1/money/dashboard", None
+    if shape == "brief":
+        return "POST", "/api/v1/brief", {}
+    raise ValueError("shape must be today, context, dashboard, or brief.")
+
+
+def _log_meal(args: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+    kind = args.get("kind") or "eaten"
+    if kind == "health":
+        body_args = {key: args[key] for key in args if key != "kind"}
+        unknown = set(body_args) - {"note", "calories", "day"}
+        if unknown:
+            raise ValueError("health_log_meal does not accept " + ", ".join(sorted(unknown)) + ".")
+        note = body_args.get("note")
+        if not isinstance(note, str) or note.strip() == "":
+            raise ValueError("note is required.")
+        body: dict[str, Any] = {"note": note}
+        if body_args.get("calories") not in (None, ""):
+            calories = body_args["calories"]
+            if isinstance(calories, bool) or not isinstance(calories, (int, float)) or calories < 0 or calories > 20000:
+                raise ValueError("calories must be from 0 to 20000.")
+            body["calories"] = calories
+        if body_args.get("day") not in (None, ""):
+            body["day"] = _day(body_args["day"], "day")
+        return "POST", "/api/v1/health/meals", body
+    if kind == "prep":
+        body_args = {key: args[key] for key in args if key != "kind"}
+        return "POST", "/api/v1/pantry/meals/prep", _prep_body(body_args)
+    if kind != "eaten":
+        raise ValueError("kind must be eaten, prep, or health.")
+    body_args = {key: args[key] for key in args if key != "kind"}
+    return "POST", "/api/v1/health/meal-log", _meal_log_body(body_args)
+
+
 def _read_page(args: dict[str, Any]) -> tuple[str, str, None]:
     if args.get("page_id") not in (None, ""):
         query = _read_page_query(args, identity=False)
@@ -3430,8 +3568,14 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         body = {k: args[k] for k in ("name", "kind", "unit", "key") if k in args}
         return "POST", "/api/v1/metrics", body
     if name == "log_metric":
+        if args.get("delta") is True:
+            return _increment_datapoint(args)
         body = {k: args[k] for k in ("value", "date", "ts", "note", "dedupe_key") if k in args}
         return "POST", f"/api/v1/metrics/{int(args['metric_id'])}/datapoints", body
+    if name == "get_daily_briefing":
+        return _daily_briefing(args)
+    if name == "log_meal":
+        return _log_meal(args)
     if name == "query_series":
         query = {k: args[k] for k in ("bucket", "agg", "from", "to") if k in args}
         suffix = ("?" + urlencode(query)) if query else ""
@@ -3446,31 +3590,24 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         if args:
             raise ValueError("today_context takes no arguments.")
         return "GET", "/api/v1/habits/today-context", None
-    if name == "increment_datapoint":
-        unknown = set(args) - {"metric_id", "key", "amount", "date"}
-        if unknown:
-            raise ValueError("increment_datapoint accepts only metric_id, key, amount, and date.")
-        body: dict[str, Any] = {}
-        if args.get("metric_id") not in (None, ""):
-            metric_id = args["metric_id"]
-            if isinstance(metric_id, bool) or not isinstance(metric_id, int) or metric_id < 1:
-                raise ValueError("metric_id must be a positive id.")
-            body["metric_id"] = metric_id
-        if args.get("key") not in (None, ""):
-            if not isinstance(args["key"], str) or args["key"].strip() == "":
-                raise ValueError("key must be text.")
-            body["key"] = args["key"].strip()
-        if "metric_id" not in body and "key" not in body:
-            raise ValueError("Pass metric_id or key.")
-        if args.get("amount") not in (None, ""):
-            body["amount"] = _plain_number(args["amount"], "amount", nonzero=True)
-        if args.get("date") not in (None, ""):
-            body["date"] = _ymd(args["date"], "date")
-        return "POST", "/api/v1/datapoints/increment", body
     if name == "set_habit_state":
-        unknown = set(args) - {"metric_id", "habit", "date", "done"}
+        if args.get("state") == "toggle":
+            unknown = set(args) - {"metric_id", "habit", "date", "state"}
+            if unknown:
+                raise ValueError("toggle_habit accepts only metric_id and date.")
+            if "metric_id" in args:
+                habit_id = args["metric_id"]
+            elif "habit" in args:
+                habit_id = args["habit"]
+            else:
+                raise KeyError("metric_id")
+            body = {"date": args["date"]} if args.get("date") else {}
+            return "POST", f"/api/v1/habits/{int(habit_id)}/toggle", body
+        unknown = set(args) - {"metric_id", "habit", "date", "done", "state"}
         if unknown:
             raise ValueError("set_habit_state accepts only metric_id, habit, date, and done.")
+        if args.get("state") not in (None, "", "set"):
+            raise ValueError("state must be set or toggle.")
         if not isinstance(args.get("done"), bool):
             raise ValueError("done must be true or false.")
         habit_id = args.get("metric_id", args.get("habit"))
@@ -3482,9 +3619,6 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         if args.get("date") not in (None, ""):
             body["date"] = _ymd(args["date"], "date")
         return "POST", f"/api/v1/habits/{habit_id}/state", body
-    if name == "toggle_habit":
-        body = {"date": args["date"]} if args.get("date") else {}
-        return "POST", f"/api/v1/habits/{int(args['metric_id'])}/toggle", body
     if name == "create_habit":
         body = _pick(args, ("name", "key", "slug", "icon", "color", "frequency", "target", "sort_order", "goal_metric_id", "goal_threshold", "daily_target"))
         return "POST", "/api/v1/habits", body
@@ -3528,21 +3662,9 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         listed["updated_since"] = since
         return "GET", "/api/v1/pages" + _page_list_query(listed, since_key="updated_since"), None
     if name == "get_page":
+        if args.get("include_body") is False:
+            return _page_meta(args)
         return _read_page(args)
-    if name == "get_page_meta":
-        query: dict[str, Any] = {}
-        if args.get("page_id") not in (None, ""):
-            page_id = args["page_id"]
-            if isinstance(page_id, bool) or not isinstance(page_id, int) or page_id < 1:
-                raise ValueError("page_id must be a positive id.")
-            query["page_id"] = page_id
-        if isinstance(args.get("title"), str) and args["title"].strip() != "":
-            query["title"] = args["title"]
-        if isinstance(args.get("slug"), str) and args["slug"].strip() != "":
-            query["slug"] = args["slug"]
-        if not query:
-            raise ValueError("page_id, title, or slug is required.")
-        return "GET", "/api/v1/pages/meta?" + urlencode(query), None
     if name == "page_version_diff":
         return "GET", f"/api/v1/pages/{int(args['page_id'])}/revisions/{int(args['version'])}", None
     if name == "write_page":
@@ -3674,9 +3796,11 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         if not isinstance(link, str) or link.strip() == "":
             raise ValueError("link is required, for example [[Page title]].")
         return "GET", "/api/v1/pages/resolve?" + urlencode({"q": link}), None
-    if name == "money_summary":
-        return "GET", "/api/v1/money/summary" + _query(args, ("from", "to")), None
     if name == "get_money_summary":
+        if args.get("range") is True or args.get("from") not in (None, "") or args.get("to") not in (None, ""):
+            return "GET", "/api/v1/money/summary" + _query(args, ("from", "to")), None
+        if args:
+            raise ValueError("get_money_summary accepts from, to, and range.")
         return "GET", "/api/v1/money/overview", None
     if name == "refresh_accounts":
         if args.get("account_id"):
@@ -3757,7 +3881,9 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if name == "archive_account":
         return "POST", f"/api/v1/money/accounts/{int(args['account_id'])}/archive", {}
     if name == "add_transactions":
-        return "POST", "/api/v1/money/transactions/bulk", {"transactions": args["transactions"]}
+        if "transactions" in args:
+            return "POST", "/api/v1/money/transactions/bulk", {"transactions": args["transactions"]}
+        return "POST", "/api/v1/money/transactions", _pick(args, ("account_id", "amount", "date", "payee", "category", "note", "dedupe_key", "eaten_on"))
     if name == "list_transactions":
         query = {key: args[key] for key in ("from", "to", "category", "account", "limit") if args.get(key) not in (None, "")}
         if args.get("include_replaced"):
@@ -3768,8 +3894,6 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         return "POST", f"/api/v1/money/transactions/{int(args['pending_id'])}/replace", {"posted_id": int(args["posted_id"])}
     if name == "restore_pending_transaction":
         return "POST", f"/api/v1/money/transactions/{int(args['pending_id'])}/restore", {}
-    if name == "add_transaction":
-        return "POST", "/api/v1/money/transactions", _pick(args, ("account_id", "amount", "date", "payee", "category", "note", "dedupe_key", "eaten_on"))
     if name == "import_money":
         return "POST", "/api/v1/money/import", {"csv": args["csv"]}
     if name == "get_budget":
@@ -3945,9 +4069,9 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         todo = args.get("todo_id")
         return "POST", f"/api/v1/calls/{int(args['call_id'])}/todo", {"todo_id": todo}
     if name == "list_calls":
+        if args.get("search") is True or args.get("q") not in (None, ""):
+            return "GET", "/api/v1/calls/query" + _query(args, ("q", "limit")), None
         return "GET", "/api/v1/calls" + _query(args, ("status", "category", "urgency", "return_needed", "from", "to", "phone", "handled_by", "placed_by", "outcome", "contact_id", "limit")), None
-    if name == "search_calls":
-        return "GET", "/api/v1/calls/query" + _query(args, ("q", "limit")), None
     if name == "call_stats":
         return "GET", "/api/v1/calls/stats", None
     if name == "lookup_caller":
@@ -3960,6 +4084,9 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
             return "GET", "/api/v1/calls/contacts/find?" + urlencode({"q": q.strip()}), None
         return "GET", "/api/v1/calls/contacts", None
     if name == "upsert_contact":
+        if args.get("insert_only") is True:
+            insert = {key: args[key] for key in args if key != "insert_only"}
+            return "POST", "/api/v1/calls/contacts/add", _contact(insert, creating=True)
         keys = tuple(_CONTACT_PROPS) + ("contact_id",)
         body = {key: args[key] for key in keys if key in args}
         if "contact_id" in body and "id" not in body:
@@ -4040,13 +4167,13 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         return "POST", f"/api/v1/pantry/lots/{int(args['lot_id'])}/split", body
     if name == "open_lot":
         return "POST", f"/api/v1/pantry/lots/{int(args['lot_id'])}/open", {}
-    if name == "toss_lot":
-        if args.get("lot_id") and not args.get("lot_ids"):
-            return "POST", f"/api/v1/pantry/lots/{int(args['lot_id'])}/toss", {}
-        ids = args.get("lot_ids") or ([int(args["lot_id"])] if args.get("lot_id") else [])
-        return "POST", "/api/v1/pantry/purge", {"lot_ids": ids}
     if name == "dispose_lots":
-        status = args.get("status")
+        if args.get("disposition") == "tossed" and args.get("reason") in (None, "") and args.get("status") in (None, ""):
+            if args.get("lot_id") and not args.get("lot_ids"):
+                return "POST", f"/api/v1/pantry/lots/{int(args['lot_id'])}/toss", {}
+            ids = args.get("lot_ids") or ([int(args["lot_id"])] if args.get("lot_id") else [])
+            return "POST", "/api/v1/pantry/purge", {"lot_ids": ids}
+        status = args.get("status") or args.get("disposition")
         if status not in ("tossed", "eaten"):
             raise ValueError("status must be tossed or eaten.")
         reason = args.get("reason")
@@ -4090,10 +4217,10 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         suffix = ("?" + urlencode(query)) if query else ""
         return "GET", "/api/v1/pantry/recipes" + suffix, None
     if name == "upsert_recipe":
+        if args.get("recipe_id") not in (None, "") and args.get("_replace") is True:
+            body = _recipe_body(args, ("name", "notes", "ingredients", "servings", "keeps_days", "meal_prep", "protein_g"))
+            return "POST", f"/api/v1/pantry/recipes/{int(args['recipe_id'])}", body
         return "POST", "/api/v1/pantry/recipes", _recipe_body(args, ("recipe_id", "name", "notes", "ingredients", "servings", "keeps_days", "meal_prep", "protein_g"))
-    if name == "update_recipe":
-        body = _recipe_body(args, ("name", "notes", "ingredients", "servings", "keeps_days", "meal_prep", "protein_g"))
-        return "POST", f"/api/v1/pantry/recipes/{int(args['recipe_id'])}", body
     if name == "update_pantry_category":
         body = {key: args[key] for key in ("category", "pantry_days", "fridge_days", "freezer_days", "opened_days") if key in args}
         return "POST", "/api/v1/pantry/categories", body
@@ -4148,19 +4275,17 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
             query["on_hand_only"] = "1" if args["on_hand_only"] else "0"
         suffix = ("?" + urlencode(query)) if query else ""
         return "GET", "/api/v1/pantry/meals" + suffix, None
-    if name in ("plan_meal_prep", "log_meal_prep"):
+    if name == "plan_meal_prep":
         body = _prep_body(args)
-        if name == "plan_meal_prep":
-            query = {}
-            query["servings"] = body["servings"]
-            if body.get("recipe_id"):
-                query["recipe_id"] = body["recipe_id"]
-            if body.get("picks"):
-                query["picks"] = ",".join(str(pick) for pick in body["picks"])
-            if body.get("name"):
-                query["name"] = body["name"]
-            return "GET", "/api/v1/pantry/meals/prep?" + urlencode(query), None
-        return "POST", "/api/v1/pantry/meals/prep", body
+        query = {}
+        query["servings"] = body["servings"]
+        if body.get("recipe_id"):
+            query["recipe_id"] = body["recipe_id"]
+        if body.get("picks"):
+            query["picks"] = ",".join(str(pick) for pick in body["picks"])
+        if body.get("name"):
+            query["name"] = body["name"]
+        return "GET", "/api/v1/pantry/meals/prep?" + urlencode(query), None
     if name == "deploy_status":
         if args:
             raise ValueError("deploy_status takes no arguments.")

@@ -1,7 +1,8 @@
 """Deprecated MCP names that still call a canonical tool.
 
 Old bots keep the alias. The alias maps its arguments onto the canonical
-tool and returns that tool's result.
+tool and returns that tool's result. Each alias keeps the old input,
+the old REST path, and a scope no looser than the old tool.
 """
 from __future__ import annotations
 
@@ -10,13 +11,30 @@ from typing import Any
 # alias -> canonical. Canonical names follow the existing snake_case registry.
 ALIASES: dict[str, str] = {
     "record_datapoint": "log_metric",
+    "increment_datapoint": "log_metric",
     "read_page": "get_page",
+    "get_page_meta": "get_page",
     "create_call": "log_call",
     "list_devices": "list_spotify_devices",
     "health_trends": "health_summary",
     "find_contacts": "list_contacts",
     "update_contact": "upsert_contact",
+    "add_contact": "upsert_contact",
     "resume": "play",
+    "health_log_meal": "log_meal",
+    "log_meal_prep": "log_meal",
+    "get_today_status": "get_daily_briefing",
+    "today_context": "get_daily_briefing",
+    "get_dashboard_summary": "get_daily_briefing",
+    "brief_me": "get_daily_briefing",
+    "add_transaction": "add_transactions",
+    "toggle_habit": "set_habit_state",
+    "toss_lot": "dispose_lots",
+    "money_summary": "get_money_summary",
+    "update_recipe": "upsert_recipe",
+    "search_calls": "list_calls",
+    "save_clipboard": "update_clipboard",
+    "save_cloudpad": "update_cloudpad",
 }
 
 
@@ -47,10 +65,63 @@ def prepare_alias(name: str, args: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("contact_id is required.")
         mapped["id"] = mapped.pop("contact_id")
         return mapped
+    if name == "add_contact":
+        mapped["insert_only"] = True
+        return mapped
     if name == "resume":
         unknown = set(mapped) - {"device_id"}
         if unknown:
             raise ValueError("resume accepts only device_id.")
+        return mapped
+    if name == "increment_datapoint":
+        unknown = set(mapped) - {"metric_id", "key", "amount", "date"}
+        if unknown:
+            raise ValueError("increment_datapoint accepts only metric_id, key, amount, and date.")
+        mapped["delta"] = True
+        return mapped
+    if name == "get_page_meta":
+        unknown = set(mapped) - {"page_id", "title", "slug"}
+        if unknown:
+            raise ValueError("get_page_meta accepts only page_id, title, and slug.")
+        mapped["include_body"] = False
+        return mapped
+    if name == "health_log_meal":
+        unknown = set(mapped) - {"note", "calories", "day"}
+        if unknown:
+            raise ValueError("health_log_meal does not accept " + ", ".join(sorted(unknown)) + ".")
+        mapped["kind"] = "health"
+        return mapped
+    if name == "log_meal_prep":
+        mapped["kind"] = "prep"
+        return mapped
+    if name == "get_today_status":
+        if mapped:
+            raise ValueError("get_today_status takes no arguments.")
+        return {"shape": "today"}
+    if name == "today_context":
+        if mapped:
+            raise ValueError("today_context takes no arguments.")
+        return {"shape": "context"}
+    if name == "get_dashboard_summary":
+        return {"shape": "dashboard"}
+    if name == "brief_me":
+        if mapped:
+            raise ValueError("brief_me takes no arguments.")
+        return {"shape": "brief"}
+    if name == "toggle_habit":
+        mapped["state"] = "toggle"
+        return mapped
+    if name == "toss_lot":
+        mapped["disposition"] = "tossed"
+        return mapped
+    if name == "money_summary":
+        mapped["range"] = True
+        return mapped
+    if name == "search_calls":
+        mapped["search"] = True
+        return mapped
+    if name == "update_recipe":
+        mapped["_replace"] = True
         return mapped
     return mapped
 

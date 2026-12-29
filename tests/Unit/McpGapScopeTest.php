@@ -17,6 +17,12 @@ final class McpGapScopeTest extends TestCase
         self::assertSame('widgets:write', Scope::forPath('/api/pings/3/update', true));
         self::assertSame('widgets:read', Scope::forPath('/api/v1/clock', false));
         self::assertSame('widgets:write', Scope::forPath('/api/v1/clock', true));
+        self::assertSame('widgets:write', Scope::forPath('/api/clock/alarm-sound/delete', true));
+        self::assertFalse(Scope::allows(['metrics:write'], 'widgets:write'));
+        $access = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Api/AgentAccess.php');
+        self::assertMatchesRegularExpression("/private const OPEN = \\[[^\\]]+\\];/", $access);
+        preg_match("/private const OPEN = \\[([^\\]]+)\\];/", $access, $open);
+        self::assertStringNotContainsString("'clock'", $open[1]);
         self::assertSame('widgets:read', Scope::forPath('/api/time', false));
         self::assertSame('clipboards:read', Scope::forPath('/api/cloudpad', false));
         self::assertSame('clipboards:write', Scope::forPath('/api/cloudpad/2/save', true));
@@ -37,7 +43,7 @@ final class McpGapScopeTest extends TestCase
         self::assertStringContainsString('get_weather', $prompt);
         self::assertStringContainsString('get_clock', $prompt);
         self::assertLessThan(
-            strpos($prompt, 'record_datapoint is log_metric'),
+            strpos($prompt, 'increment_datapoint are log_metric'),
             strpos($prompt, 'Use a named canonical tool'),
         );
     }

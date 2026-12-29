@@ -22,6 +22,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "log_metric": {"metric_id": 1, "value": 1},
     "query_series": {"metric_id": 1},
     "increment_datapoint": {"metric_id": 1},
+    "get_daily_briefing": {"shape": "today"},
     "set_habit_state": {"done": True, "metric_id": 1},
     "toggle_habit": {"metric_id": 1},
     "create_habit": {"name": "Walk"},
@@ -358,7 +359,7 @@ def scope_for_path(path: str, write: bool) -> str | list[str]:
         return "pages:" + ("write" if write else "read")
     if "/api/v1/brief" in full:
         return "digest:" + ("write" if write else "read")
-    if full in ("/api/weather", "/api/time", "/api/pings") or full.startswith("/api/pings/") or full.startswith("/api/v1/clock"):
+    if full in ("/api/weather", "/api/time", "/api/pings", "/api/clock") or full.startswith("/api/pings/") or full.startswith("/api/v1/clock") or full.startswith("/api/clock/"):
         return "widgets:" + ("write" if write else "read")
     if full == "/api/cloudpad" or full.startswith("/api/cloudpad/"):
         return "clipboards:" + ("write" if write else "read")

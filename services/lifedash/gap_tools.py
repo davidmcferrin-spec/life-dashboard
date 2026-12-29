@@ -202,12 +202,16 @@ GAP_TOOLS: list[dict[str, Any]] = [
     ),
     _tool(
         "update_clipboard",
-        "Change a clipboard name, pin, or auto-save. Requires clipboards:write.",
+        "Change a clipboard name, pin, or auto-save, or save its text. "
+        "content and version save the text. name, pin_to_dashboard, and auto_save change settings. "
+        "Requires clipboards:write.",
         {
             "clipboard_id": {"type": "integer"},
             "name": {"type": "string"},
             "pin_to_dashboard": {"type": "boolean"},
             "auto_save": {"type": "boolean"},
+            "content": {"type": "string"},
+            "version": {"type": "integer"},
         },
         ["clipboard_id"],
     ),
@@ -237,9 +241,14 @@ GAP_TOOLS: list[dict[str, Any]] = [
     ),
     _tool(
         "update_cloudpad",
-        "Rename a CloudPad canvas. Requires clipboards:write.",
-        {"canvas_id": {"type": "integer"}, "name": {"type": "string"}},
-        ["canvas_id", "name"],
+        "Rename a CloudPad canvas, or save its content. content and version save the canvas. name renames it. Requires clipboards:write.",
+        {
+            "canvas_id": {"type": "integer"},
+            "name": {"type": "string"},
+            "content": {"type": "string"},
+            "version": {"type": "integer"},
+        },
+        ["canvas_id"],
     ),
     _tool(
         "delete_cloudpad",
@@ -361,6 +370,8 @@ def resolve_gap(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, An
     if name == "save_clipboard":
         return "POST", f"/api/clipboards/{_id(args, 'clipboard_id')}/save", _pick(args, ("content", "version"))
     if name == "update_clipboard":
+        if "content" in args or "version" in args:
+            return "POST", f"/api/clipboards/{_id(args, 'clipboard_id')}/save", _pick(args, ("content", "version"))
         return "POST", f"/api/clipboards/{_id(args, 'clipboard_id')}/settings", _pick(args, ("name", "pin_to_dashboard", "auto_save"))
     if name == "delete_clipboard":
         return "POST", f"/api/clipboards/{_id(args, 'clipboard_id')}/delete", {}
@@ -377,10 +388,14 @@ def resolve_gap(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, An
     if name == "save_cloudpad":
         return "POST", f"/api/cloudpad/{_id(args, 'canvas_id')}/save", _pick(args, ("content", "version"))
     if name == "update_cloudpad":
+        if "content" in args or "version" in args:
+            return "POST", f"/api/cloudpad/{_id(args, 'canvas_id')}/save", _pick(args, ("content", "version"))
         return "POST", f"/api/cloudpad/{_id(args, 'canvas_id')}/update", _pick(args, ("name",))
     if name == "delete_cloudpad":
         return "POST", f"/api/cloudpad/{_id(args, 'canvas_id')}/delete", {}
     if name == "get_weather":
+        if args.get("lat") in (None, "") or args.get("lon") in (None, ""):
+            raise ValueError("lat and lon are required.")
         return "GET", "/api/weather?" + urlencode({"lat": args["lat"], "lon": args["lon"]}), None
     if name == "list_pings":
         _empty(name, args)
