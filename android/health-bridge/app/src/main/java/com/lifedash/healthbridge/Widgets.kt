@@ -18,6 +18,9 @@ object Widgets {
     const val TIMER_ACT = "com.lifedash.healthbridge.TIMER_ACT"
     const val AMOUNT = "amount"
 
+    /** A chronometer drops the part second. The app and the dashboard round a countdown up. */
+    private const val ROUND_UP = 999L
+
     fun update(context: Context) {
         val manager = AppWidgetManager.getInstance(context)
         manager.getAppWidgetIds(ComponentName(context, WaterWidget::class.java)).takeIf { it.isNotEmpty() }
@@ -29,14 +32,14 @@ object Widgets {
     fun water(context: Context): RemoteViews {
         val state = PhoneState(context)
         val total = state.waterToday()
-        val ounces = state.ounces
-        val quick = Water.quick(ounces)
+        val unit = state.waterUnit
+        val quick = Water.quick(unit)
         return RemoteViews(context.packageName, R.layout.widget_water).apply {
-            setTextViewText(R.id.water_total, Water.amount(total, ounces))
-            setTextViewText(R.id.water_goal, if (state.waterGoal > 0) context.getString(R.string.of_goal, Water.amount(state.waterGoal, ounces)) else "")
+            setTextViewText(R.id.water_total, Water.amount(total, unit))
+            setTextViewText(R.id.water_goal, if (state.waterGoal > 0) context.getString(R.string.of_goal, Water.amount(state.waterGoal, unit)) else "")
             setProgressBar(R.id.water_bar, 100, Water.percent(total, state.waterGoal), false)
-            setTextViewText(R.id.water_small, "+" + Water.amount(quick[0], ounces))
-            setTextViewText(R.id.water_large, "+" + Water.amount(quick[1], ounces))
+            setTextViewText(R.id.water_small, "+" + Water.amount(quick[0], unit))
+            setTextViewText(R.id.water_large, "+" + Water.amount(quick[1], unit))
             setOnClickPendingIntent(R.id.water_small, tap(context, WaterWidget::class.java, ADD_WATER, quick[0].toLong()))
             setOnClickPendingIntent(R.id.water_large, tap(context, WaterWidget::class.java, ADD_WATER, quick[1].toLong()))
             setOnClickPendingIntent(R.id.widget_root, open(context))
@@ -64,7 +67,7 @@ object Widgets {
             setTextViewText(R.id.timer_name, if (current == DashTimer.DONE) context.getString(R.string.timer_finished, first.name) else first.name)
             val up = first.mode == "up"
             val base = SystemClock.elapsedRealtime() +
-                (if (up) (first.startedAt ?: now) - now else (first.endsAt ?: now) - now)
+                (if (up) (first.startedAt ?: now) - now else (first.endsAt ?: now) - now + ROUND_UP)
             setChronometerCountDown(R.id.timer_clock, !up)
             // A stopped chronometer still draws its base, so a paused timer shows its text instead.
             setChronometer(R.id.timer_clock, if (running) base else SystemClock.elapsedRealtime(), null, running)

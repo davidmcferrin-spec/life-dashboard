@@ -20,7 +20,7 @@ final class WaterLog
 
     public function __construct(private readonly Services $svc) {}
 
-    /** @return array{date: string, total_ml: int, goal_ml: int} */
+    /** @return array{date: string, total_ml: int, goal_ml: int, water_unit: string} */
     public function today(int $userId): array
     {
         $date = $this->svc->clock->today();
@@ -30,14 +30,19 @@ final class WaterLog
             $total = (float) ($this->svc->points->valuesByDate($userId, (int) $metric['id'], $date, $date)[$date] ?? 0);
         }
 
-        return ['date' => $date, 'total_ml' => (int) round($total), 'goal_ml' => $this->goal($userId, $metric)];
+        return [
+            'date' => $date,
+            'total_ml' => (int) round($total),
+            'goal_ml' => $this->goal($userId, $metric),
+            'water_unit' => WaterUnit::forUser($this->svc->db, $userId),
+        ];
     }
 
     /**
      * Add water, or take some back with a negative amount. A total never goes below zero.
      *
      * @param array<string, mixed> $input ml, and optional client_id and date
-     * @return array{date: string, total_ml: int, goal_ml: int, added_ml: int, repeated: bool}
+     * @return array{date: string, total_ml: int, goal_ml: int, water_unit: string, added_ml: int, repeated: bool}
      */
     public function add(int $userId, array $input): array
     {

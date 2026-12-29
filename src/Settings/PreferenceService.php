@@ -6,6 +6,7 @@ namespace Dashboard\Settings;
 
 use Dashboard\Clock\AlarmSoundService;
 use Dashboard\DB\Database;
+use Dashboard\Home\Privacy;
 use Dashboard\Support\JarvisAccent;
 
 final class PreferenceService
@@ -43,6 +44,7 @@ final class PreferenceService
     public const KEY_SHOW_BOOKMARK_ICONS      = 'show_bookmark_icons';
     public const KEY_AI_PRESENCE              = 'ai_presence';
     public const KEY_GRID_MAX_WIDTH           = 'grid_max_width';
+    public const KEY_PRIVACY_ITEMS            = 'privacy_items';
 
     /** @var array<string, string> widget id => user_preferences.pref_key */
     public const WIDGET_DEFAULTS_SEEDED_KEYS = [
@@ -369,6 +371,23 @@ final class PreferenceService
     public function setStarfield(int $userId, bool $enabled): void
     {
         $this->set($userId, self::KEY_STARFIELD, $enabled ? '1' : '0');
+    }
+
+    /** @return list<string> what the Privacy button on Home covers, as keys of Privacy::ITEMS */
+    public function getPrivacyItems(int $userId): array
+    {
+        $raw = $this->get($userId, self::KEY_PRIVACY_ITEMS);
+        if ($raw === null) {
+            return Privacy::DEFAULTS;
+        }
+
+        return array_values(array_intersect(array_keys(Privacy::ITEMS), explode(',', $raw)));
+    }
+
+    /** @param list<string> $items */
+    public function setPrivacyItems(int $userId, array $items): void
+    {
+        $this->set($userId, self::KEY_PRIVACY_ITEMS, implode(',', array_intersect(array_keys(Privacy::ITEMS), $items)));
     }
 
     public function getWidgetHeight(int $userId): int

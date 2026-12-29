@@ -332,6 +332,7 @@ body.glass-shell .g-btn {
 }
 body.glass-shell .g-btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-fill-ink); font-weight: 500; }
 body.glass-shell .g-btn[hidden] { display: none !important; }
+body.glass-shell .g-panel[hidden] { display: none; }
 body.glass-shell .g-chip {
   display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px;
   border-radius: 999px; font-size: 11px; font-weight: 500; white-space: nowrap;
@@ -510,6 +511,9 @@ body.glass-shell .g-timer-chip {
   display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; white-space: nowrap;
   background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--link); font-size: 13px; text-decoration: none; font-variant-numeric: tabular-nums;
 }
+body.glass-shell .g-privacy { white-space: nowrap; }
+body.glass-shell .g-privacy[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--link); }
+body.glass-shell .g-privacy[aria-pressed="false"] .g-ic + .g-ic, body.glass-shell .g-privacy[aria-pressed="true"] .g-ic:first-child { display: none; }
 body.glass-shell .g-timer-chip.is-done { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn); }
 
 /* A finished timer, on any page */
@@ -546,6 +550,7 @@ body.glass-shell .g-notify { position: absolute; right: 22px; top: 52px; }
   /* A timer and the player button both fit once the name makes room. */
   body.glass-shell .g-topbar:has(.g-timer-chip:not([hidden])) .g-mobile-brand span:not(.g-ic) { display: none; }
   body.glass-shell .g-timer-chip span:not(.g-ic) { overflow: hidden; text-overflow: ellipsis; max-width: 26vw; }
+  body.glass-shell .g-privacy span:not(.g-ic) { display: none; }
   .g-alarm { right: 16px; top: 108px; }
   body.glass-shell .g-settings-mobile { display: grid; }
   body.glass-shell .g-ask { grid-area: ask; display: flex; }

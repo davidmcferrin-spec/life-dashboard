@@ -12,8 +12,16 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.ListenableWorker
+import androidx.work.WorkManager
+import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -30,7 +38,6 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.time.LocalDate
 
 /** The app on a pretend phone, with a pretend dashboard on this machine. */
 @RunWith(RobolectricTestRunner::class)
@@ -44,6 +51,9 @@ class PhoneTest {
     private var status = 200
     private var timers = JSONArray()
     private var total = 0
+    private var unit = "oz"
+    private var waterDelay = 0L
+    private val started = mutableListOf<JSONObject>()
     private val server = MockWebServer()
 
     @Before
@@ -57,10 +67,14 @@ class PhoneTest {
                 calls += "${request.method} $path"
                 val answer = when {
                     path == "/health/water" -> {
+                        Thread.sleep(waterDelay)
                         if (status == 200 && request.method == "POST") total += JSONObject(request.body.readUtf8()).getInt("ml")
-                        JSONObject().put("date", LocalDate.now().toString()).put("total_ml", total).put("goal_ml", 2500)
+                        JSONObject().put("date", LocalDate.now().toString()).put("total_ml", total).put("goal_ml", 2500).put("water_unit", unit)
                     }
-                    request.method == "POST" && path == "/timers" -> JSONObject().put("timer", JSONObject().put("id", 31))
+                    request.method == "POST" && path == "/timers" -> {
+                        started += JSONObject(request.body.readUtf8())
+                        JSONObject().put("timer", JSONObject().put("id", 31))
+                    }
                     else -> JSONObject().put("server_now", System.currentTimeMillis()).put("timers", timers)
                 }
                 return MockResponse().setResponseCode(status).setBody(answer.toString())
@@ -99,6 +113,36 @@ class PhoneTest {
         assertEquals(250, total)
         assertEquals(250, state.waterToday())
         assertEquals(0, state.outbox.size)
+    }
+
+    @Test
+    fun theUnitComesFromTheDashboard() = runBlocking {
+        unit = "l"
+        Dash.addWater(app, 500)
+        Dash.refresh(app)
+        val water = Widgets.water(app).apply(app, FrameLayout(app))
+        assertEquals("0.5 L", water.findViewById<TextView>(R.id.water_total).text.toString())
+        unit = "" // An older dashboard does not say.
+        Dash.refresh(app)
+        assertEquals("l", state.waterUnit)
+    }
+
+    @Test
+    fun slowWaterDoesNotMoveATimer() = runBlocking {
+        waterDelay = 1_500
+        val ends = System.currentTimeMillis() + 60_000
+        timers.put(remote(7, "running", endsAt = ends))
+        Dash.refresh(app)
+        assertTrue(kotlin.math.abs(state.timers.single().endsAt!! - ends) < 500)
+    }
+
+    @Test
+    fun aTimerGoesToThePodUnlessItIsLeftOut() = runBlocking {
+        Dash.newTimer(app, "Eggs", 420, "chime", 5, false)
+        Dash.newTimer(app, "Quiet", 60, "chime", 5, false, ringPod = false)
+        Dash.refresh(app)
+        assertEquals(listOf(true, false), started.map { it.getBoolean("ring_pod") })
+        assertEquals(listOf(420, 60), started.map { it.getInt("remaining_seconds") })
     }
 
     @Test
@@ -143,6 +187,22 @@ class PhoneTest {
     }
 
     @Test
+    fun aRingFollowsTheDashboardUntilAnotherDeviceDismissesIt() = runBlocking {
+        timers.put(remote(7, "done", finishedAt = System.currentTimeMillis() - 5_000))
+        Dash.refresh(app)
+        assertEquals(1, notes.size)
+        val waiting = WorkManager.getInstance(app).getWorkInfosForUniqueWork("dash-ring").get()
+        assertEquals("A ring starts the check", 1, waiting.size)
+        val follow = async(Dispatchers.IO) { TestListenableWorkerBuilder<RingWorker>(app).build().doWork() }
+        delay(1_000)
+        assertEquals("Still ringing", 1, notes.size)
+        // Removed, as a quick timer is when the page or the pod dismisses it.
+        timers = JSONArray()
+        assertEquals(ListenableWorker.Result.success(), withTimeout(10_000) { follow.await() })
+        assertEquals(0, notes.size)
+    }
+
+    @Test
     fun theSoundStopsAndTheNotificationStays() = runBlocking {
         timers.put(remote(7, "done", finishedAt = System.currentTimeMillis() - 5_000))
         Dash.refresh(app)
@@ -164,7 +224,7 @@ class PhoneTest {
     @Test
     fun widgetsShowTheStateAndTheirButtonsWork() {
         Dash.addWater(app, 500)
-        state.ounces = false
+        state.saveWater(JSONObject().put("date", LocalDate.now().toString()).put("total_ml", 0).put("goal_ml", 2500).put("water_unit", "ml"))
         val water = Widgets.water(app).apply(app, FrameLayout(app))
         assertEquals("500 ml", water.findViewById<TextView>(R.id.water_total).text.toString())
         WaterWidget().onReceive(app, Intent(Widgets.ADD_WATER).putExtra(Widgets.AMOUNT, 250L))

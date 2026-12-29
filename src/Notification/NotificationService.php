@@ -100,6 +100,17 @@ final class NotificationService
         return $row === null ? null : $this->present($row);
     }
 
+    /** Mark one read and add what became of it, such as "Dismissed at 9:05 AM." */
+    public function close(int $userId, int $id, string $outcome): void
+    {
+        $this->db->execute(
+            "UPDATE notifications
+             SET read_at = COALESCE(read_at, now() AT TIME ZONE 'UTC'), body = btrim(body || ' ' || ?)
+             WHERE user_id = ? AND id = ?",
+            [$outcome, $userId, $id]
+        );
+    }
+
     /**
      * @return array{unread: int}
      */

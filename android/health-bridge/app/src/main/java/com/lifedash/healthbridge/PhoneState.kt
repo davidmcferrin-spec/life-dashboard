@@ -2,6 +2,7 @@ package com.lifedash.healthbridge
 
 import android.content.Context
 import org.json.JSONArray
+import org.json.JSONObject
 import org.json.JSONException
 import java.time.LocalDate
 
@@ -30,11 +31,18 @@ class PhoneState(context: Context) {
         get() = prefs.getString("problem", "").orEmpty()
         set(value) = prefs.edit().putString("problem", value).apply()
 
-    var ounces: Boolean
-        get() = prefs.getBoolean("ounces", java.util.Locale.getDefault().country == "US")
-        set(value) = prefs.edit().putBoolean("ounces", value).apply()
+    /** Set on the dashboard. Until the first answer arrives this is a guess from the phone's region. */
+    val waterUnit: String
+        get() = prefs.getString("water_unit", null) ?: if (java.util.Locale.getDefault().country == "US") Water.OZ else Water.ML
 
-    fun saveWater(date: String, total: Int, goal: Int) {
+    /** Takes the dashboard's answer. One older than the unit setting leaves the unit as it was. */
+    fun saveWater(answer: JSONObject) {
+        val unit = answer.optString("water_unit")
+        if (Water.known(unit)) prefs.edit().putString("water_unit", unit).apply()
+        saveWater(answer.getString("date"), answer.getInt("total_ml"), answer.getInt("goal_ml"))
+    }
+
+    private fun saveWater(date: String, total: Int, goal: Int) {
         prefs.edit().putString("water_date", date).putInt("water_total", total).putInt("water_goal", goal)
             .putString("water_seen", LocalDate.now().toString()).apply()
     }

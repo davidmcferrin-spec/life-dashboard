@@ -458,7 +458,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     {
         "name": "health_display_get",
         "description": (
-            "Health page units, ranges source, step/sleep/water goals, and whether stale readings stay visible. "
+            "Health page units, the unit water shows in everywhere (water_unit), ranges source, step/sleep/water goals, and whether stale readings stay visible. "
             "Uses health:read."
         ),
         "inputSchema": _EMPTY,
@@ -466,7 +466,9 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     {
         "name": "health_display_set",
         "description": (
-            "Save Health page units, ranges source, goals, and show_stale. Uses health:write. "
+            "Save Health page units, water_unit, ranges source, goals, and show_stale. "
+            "water_unit (oz, ml, or l) is how water shows on the dashboard, its widgets, and the phone app; "
+            "water is always stored in ml. Uses health:write. "
             "health:write is not granted by read, write, or *."
         ),
         "inputSchema": {
@@ -478,6 +480,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
                 "goal_sleep_hours": {"type": "number"},
                 "goal_water_ml": {"type": "integer"},
                 "goal_water_l": {"type": "number"},
+                "water_unit": {"type": "string", "enum": ["oz", "ml", "l"]},
                 "show_stale": {"type": "boolean"},
             },
             "additionalProperties": False,

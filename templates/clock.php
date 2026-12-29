@@ -105,7 +105,7 @@ $clockIcon     = static function (string $name): void {
             <label>Ring for, seconds<input class="input" name="ring_seconds" type="number" min="5" max="600" value="60" inputmode="numeric"></label>
             <label>Snooze, minutes<input class="input" name="snooze_minutes" type="number" min="1" max="60" value="5" inputmode="numeric"></label>
             <label class="check full"><input type="checkbox" name="notify" checked> Send a dashboard notification</label>
-            <label class="check full"><input type="checkbox" name="ring_pod" checked> Ring on the voice pod</label>
+            <label class="check full"><input type="checkbox" name="ring_pod" checked> Send to the voice pod</label>
             <label class="check full"><input type="checkbox" name="ring_phone" checked> Ring on my phone</label>
             <label class="check full"><input type="checkbox" name="keep" checked> Keep it after it finishes, so I can start it again</label>
             <p class="g-form-error" role="alert" hidden></p>
@@ -127,5 +127,7 @@ $clockIcon     = static function (string $name): void {
 <script src="/assets/js/clock-alarm.js?v=<?= e($assetVer) ?>" defer></script>
 <script src="/assets/js/clock-page.js?v=<?= e($assetVer) ?>" defer></script>
 <script src="/assets/js/clock-timers.js?v=<?= e($assetVer) ?>" defer></script>
+<script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>" defer></script>
+<script src="/assets/js/lifedash-realtime.js?v=<?= e($assetVer) ?>" defer></script>
 </body>
 </html>

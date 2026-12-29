@@ -1,16 +1,20 @@
 package com.lifedash.healthbridge
 
 import android.content.Context
+import android.os.Build
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -74,12 +78,12 @@ object Dash {
                     "/health/water",
                     JSONObject().put("ml", row.getInt("ml")).put("client_id", row.getString("uid")).put("date", row.getString("date")),
                 )
-                synchronized(lock) { state.saveWater(answer.getString("date"), answer.getInt("total_ml"), answer.getInt("goal_ml")) }
+                synchronized(lock) { state.saveWater(answer) }
             }
             Outbox.NEW_TIMER -> {
                 val body = JSONObject(row.getJSONObject("body").toString())
                 if (!body.isNull("ends_at")) {
-                    val left = (body.getLong("ends_at") - System.currentTimeMillis()) / 1000
+                    val left = (body.getLong("ends_at") - System.currentTimeMillis() + 500) / 1000
                     // It already rang here. There is nothing left to share.
                     if (left < 1) return
                     body.put("remaining_seconds", left)
@@ -96,13 +100,16 @@ object Dash {
     }
 
     private fun read(api: DashboardApi, state: PhoneState) {
-        val timers = api.get("/timers")
+        // Water goes first so the timers answer comes over an open connection, with no set-up time in it.
         val water = api.get("/health/water")
+        val asked = System.currentTimeMillis()
+        val timers = api.get("/timers")
+        val answered = System.currentTimeMillis()
         synchronized(lock) {
-            state.saveWater(water.getString("date"), water.getInt("total_ml"), water.getInt("goal_ml"))
+            state.saveWater(water)
             // A tap made while this read was on its way is newer than the answer.
             if (state.outbox.items().none { it.getString("kind") != Outbox.WATER }) {
-                state.timers = DashTimer.fromAnswer(timers, System.currentTimeMillis())
+                state.timers = DashTimer.fromAnswer(timers, DashTimer.middle(asked, answered))
             }
         }
     }
@@ -127,14 +134,14 @@ object Dash {
     }
 
     /** Start a countdown, or a stopwatch when seconds is null. It rings here even with no connection. */
-    fun newTimer(context: Context, name: String, seconds: Long?, sound: String, snoozeMinutes: Int, keep: Boolean) {
+    fun newTimer(context: Context, name: String, seconds: Long?, sound: String, snoozeMinutes: Int, keep: Boolean, ringPod: Boolean = true) {
         val state = PhoneState(context)
         val external = DashTimer.PHONE_PREFIX + UUID.randomUUID()
         val now = System.currentTimeMillis()
         val ends = seconds?.let { now + it * 1000 }
         val body = JSONObject().put("name", name).put("mode", if (seconds == null) "up" else "down")
             .put("duration_seconds", seconds ?: JSONObject.NULL).put("sound", sound).put("snooze_minutes", snoozeMinutes)
-            .put("keep", keep).put("origin", "phone").put("external_id", external).put("start", true)
+            .put("keep", keep).put("ring_pod", ringPod).put("origin", "phone").put("external_id", external).put("start", true)
             .put("ends_at", ends ?: JSONObject.NULL)
         push(context, state, JSONObject().put("kind", Outbox.NEW_TIMER).put("key", external).put("body", body)) {
             state.timers = state.timers + DashTimer(
@@ -156,9 +163,20 @@ object Dash {
     }
 
     fun sendSoon(context: Context) {
-        val request = OneTimeWorkRequestBuilder<DashWorker>().setConstraints(online()).build()
         // A new tap should not wait behind an earlier try that is backing off. Every tap is safe to send twice.
-        WorkManager.getInstance(context).enqueueUniqueWork("dash-send", ExistingWorkPolicy.REPLACE, request)
+        WorkManager.getInstance(context).enqueueUniqueWork("dash-send", ExistingWorkPolicy.REPLACE, soon<DashWorker>())
+    }
+
+    /** While this phone rings, ask the dashboard every few seconds whether another device dismissed it. */
+    fun followRing(context: Context) {
+        WorkManager.getInstance(context).enqueueUniqueWork("dash-ring", ExistingWorkPolicy.REPLACE, soon<RingWorker>())
+    }
+
+    private inline fun <reified W : CoroutineWorker> soon(): OneTimeWorkRequest {
+        val request = OneTimeWorkRequestBuilder<W>().setConstraints(online())
+        // Android 12 and newer run this at once, also with the screen off. Older ones need a notification for that.
+        if (Build.VERSION.SDK_INT >= 31) request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+        return request.build()
     }
 
     /** Picks up timers started on another device. Android allows no less than 15 minutes. */
@@ -175,5 +193,21 @@ class DashWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val problem = Dash.refresh(applicationContext)
         val waiting = PhoneState(applicationContext).outbox.size > 0
         return if (problem.isNotEmpty() && waiting && runAttemptCount < 8) Result.retry() else Result.success()
+    }
+}
+
+/** Each read quiets a timer that is no longer finished. The last one is made when the ring time is over. */
+class RingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        do {
+            Dash.refresh(applicationContext)
+            val ringing = DashTimer.anyRinging(PhoneState(applicationContext).timers, System.currentTimeMillis())
+            if (ringing) delay(EVERY_MS)
+        } while (ringing)
+        return Result.success()
+    }
+
+    private companion object {
+        const val EVERY_MS = 3_000L
     }
 }

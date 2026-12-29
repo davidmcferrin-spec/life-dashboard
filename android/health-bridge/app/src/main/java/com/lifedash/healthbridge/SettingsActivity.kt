@@ -12,7 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.materialswitch.MaterialSwitch
 import kotlinx.coroutines.launch
 
 /** The address, the token, and what the phone may do. */
@@ -31,19 +30,12 @@ class SettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
         Insets.pad(findViewById(R.id.scroll))
-        val state = PhoneState(this)
-        val ounces = findViewById<MaterialSwitch>(R.id.ounces)
         if (savedInstanceState == null) {
             field(R.id.base_url).setText(store.baseUrl)
             field(R.id.token).setText(store.token)
             field(R.id.access_client_id).setText(store.accessClientId)
             field(R.id.access_client_secret).setText(store.accessClientSecret)
             field(R.id.interval).setText(store.intervalMinutes.toString())
-        }
-        ounces.isChecked = state.ounces
-        ounces.setOnCheckedChangeListener { _, checked ->
-            state.ounces = checked
-            Widgets.update(this)
         }
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         findViewById<View>(R.id.permissions).setOnClickListener { healthRequest.launch(BridgeSync.permissions(this)) }

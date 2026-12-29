@@ -237,7 +237,13 @@
         document.getElementById('health-set-ranges').value = display.ranges_source || 'cited';
         document.getElementById('health-set-steps').value = display.goal_steps || 10000;
         document.getElementById('health-set-sleep').value = display.goal_sleep_hours || 7;
-        document.getElementById('health-set-water').value = ((display.goal_water_ml || 2500) / 1000).toFixed(1);
+        const goalUnit = display.water_unit || 'oz';
+        const goal = document.getElementById('health-set-water');
+        goal.value = window.LD.water.amount(display.goal_water_ml || 2500, goalUnit);
+        // The number stays in this unit even if another one is picked before saving.
+        goal.dataset.unit = goalUnit;
+        document.getElementById('health-set-water-name').textContent = window.LD.water.label(goalUnit);
+        document.getElementById('health-set-water-unit').value = goalUnit;
         document.getElementById('health-set-stale').checked = !!display.show_stale;
         const box = document.getElementById('health-bridge-status');
         const connected = bridge && bridge.connected;
@@ -566,7 +572,9 @@
             ranges_source: document.getElementById('health-set-ranges').value,
             goal_steps: Number(document.getElementById('health-set-steps').value),
             goal_sleep_hours: Number(document.getElementById('health-set-sleep').value),
-            goal_water_l: Number(document.getElementById('health-set-water').value),
+            water_unit: document.getElementById('health-set-water-unit').value,
+            goal_water: Number(document.getElementById('health-set-water').value),
+            goal_water_unit: document.getElementById('health-set-water').dataset.unit,
             show_stale: document.getElementById('health-set-stale').checked,
         }).then(function () {
             document.getElementById('health-settings').hidden = true;

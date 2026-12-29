@@ -52,3 +52,11 @@ test('built-in tones are real sound inside the range', () => {
         assert.ok(peak > 0.05 && peak <= 1, name + ' ' + peak);
     }
 });
+
+test('a ring is checked often, so a dismissal elsewhere is heard', () => {
+    assert.equal(math.pace(true, false, true, true), 2000);
+    assert.equal(math.pace(false, false, false, false), 5000);
+    assert.equal(math.pace(false, true, false, true), 30000);
+    // A hidden tab still hears about a timer started on the phone.
+    assert.equal(math.pace(false, false, true, false), 30000);
+});

@@ -129,6 +129,9 @@ final class MetricService
             $params[] = self::cleanName($input['name']);
         }
         if (array_key_exists('unit', $input)) {
+            if ($metric['key'] === 'water_ml' && self::cleanUnit($input['unit']) !== $metric['unit']) {
+                throw ValidationException::withFields(['unit' => 'Water is stored in ml. Pick the unit it shows in on Settings, Health.']);
+            }
             $sets[]   = 'unit = ?';
             $params[] = self::cleanUnit($input['unit']);
         }
@@ -158,6 +161,12 @@ final class MetricService
                 'INSERT INTO health_display (user_id, goal_steps) VALUES (?, ?)
                  ON CONFLICT (user_id) DO UPDATE SET goal_steps = EXCLUDED.goal_steps, updated_at = NOW()',
                 [$userId, (int) $goal]
+            );
+        }
+        if ($metric['key'] === 'water_ml' && is_numeric($goal) && $goal >= 250 && $goal <= 10000) {
+            $this->db->execute(
+                'UPDATE health_display SET goal_water_ml = ?, updated_at = NOW() WHERE user_id = ?',
+                [(int) round((float) $goal), $userId]
             );
         }
 

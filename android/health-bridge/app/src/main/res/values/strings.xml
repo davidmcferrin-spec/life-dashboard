@@ -19,8 +19,6 @@
     <string name="other_amount">Other</string>
     <string name="log_water">Log water</string>
     <string name="add">Add</string>
-    <string name="ounces">Ounces</string>
-    <string name="milliliters">Milliliters</string>
     <string name="water_range">Enter an amount up to 3,000 ml. A minus sign takes water off.</string>
     <string name="water_waiting">%1$s is waiting to be sent.</string>
     <string name="of_goal">of %1$s</string>
@@ -72,7 +70,8 @@
     <string name="saved_connected">Saved. Water and timers are connected.</string>
     <string name="saved_no_token">Saved. Add a token to connect.</string>
     <string name="phone">This phone</string>
-    <string name="use_ounces">Show water in ounces</string>
+    <string name="water_unit_note">Water shows in the unit picked on the dashboard, under Settings, Health.</string>
+    <string name="send_to_pod">Send to the voice pod</string>
     <string name="allow_health">Health Connect access</string>
     <string name="allow_notifications">Timer notifications</string>
     <string name="health_granted">Health Connect access: %1$d of %2$d.</string>

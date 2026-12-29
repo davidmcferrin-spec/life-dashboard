@@ -14,7 +14,7 @@
 'use strict';
 
 (function () {
-    const { api, esc, fmt, status } = window.LD;
+    const { api, esc, fmt, status, water } = window.LD;
 
     const PALETTE = ['var(--accent)', 'var(--ok)', 'var(--warn)', '#a855f7'];
     const AGG_LABEL = { last: 'Latest', avg: 'Average', sum: 'Total', min: 'Min', max: 'Max', count: 'Count' };
@@ -297,6 +297,15 @@
         return `${widgetId}:${metricId}`;
     }
 
+    /** The unit a goal shows in. Water follows the setting; its amounts stay in ml underneath. */
+    function goalUnit(metric) {
+        return water.is(metric) ? water.label(water.unit()) : (metric.unit || '');
+    }
+
+    function goalNumber(metric, n) {
+        return water.is(metric) ? water.amount(n, water.unit()) : n;
+    }
+
     function goalAmount(n, unit) {
         const text = fmt.number(n, Number.isInteger(Number(n)) ? 0 : 1);
         return unit ? `${text} ${unit}` : text;
@@ -328,25 +337,32 @@
     function goalControls(goal, single) {
         const metric = goal.metric || {};
         const id = metric.id;
-        const unit = metric.unit || '';
-        const incs = Array.isArray(goal.increments) && goal.increments.length ? goal.increments : [250, 500];
+        const unit = goalUnit(metric);
+        const stored = Array.isArray(goal.increments) && goal.increments.length ? goal.increments : [250, 500];
+        const isWater = water.is(metric);
+        const incs = isWater ? water.quick(stored, water.unit()) : stored;
+        const show = (n) => goalAmount(goalNumber(metric, n), unit);
         if (goal.mode === 'count') {
             const step = Number(incs[0]) || 1;
             return `<div class="ld-goal-ctl" data-metric="${esc(id)}">
-                <button type="button" class="btn text-xs ld-goal-step" data-delta="${-step}" aria-label="Subtract ${esc(goalAmount(step, unit))}">−</button>
-                <button type="button" class="btn text-xs ld-goal-step" data-delta="${step}" aria-label="Add ${esc(goalAmount(step, unit))}">+</button>
+                <button type="button" class="btn text-xs ld-goal-step" data-delta="${-step}" aria-label="Subtract ${esc(show(step))}">−</button>
+                <button type="button" class="btn text-xs ld-goal-step" data-delta="${step}" aria-label="Add ${esc(show(step))}">+</button>
             </div>`;
         }
         const first = Number(incs[0]) || 250;
-        const label = single ? `+${goalAmount(first, unit)}` : `+${fmt.number(first, Number.isInteger(first) ? 0 : 1)}`;
-        return `<div class="ld-goal-ctl" data-metric="${esc(id)}" data-incs="${esc(incs.join(','))}" data-unit="${esc(unit)}">
-            <button type="button" class="btn text-xs ld-goal-tap" data-delta="${first}" aria-label="Add ${esc(goalAmount(first, unit))}">${esc(label)}</button>
+        const label = single || isWater ? `+${show(first)}` : `+${fmt.number(first, Number.isInteger(first) ? 0 : 1)}`;
+        return `<div class="ld-goal-ctl" data-metric="${esc(id)}" data-incs="${esc(incs.join(','))}" data-unit="${esc(unit)}"${isWater ? ' data-water="1"' : ''}>
+            <button type="button" class="btn text-xs ld-goal-tap" data-delta="${first}" aria-label="Add ${esc(show(first))}">${esc(label)}</button>
             <button type="button" class="btn text-xs ld-goal-more" aria-expanded="false" aria-label="Other amounts and undo">More</button>
         </div>`;
     }
 
     function goalReadout(goal) {
         const metric = goal.metric || {};
+        if (water.is(metric)) {
+            const shown = goal.value === null || goal.value === undefined ? '—' : fmt.number(goalNumber(metric, goal.value), 2);
+            return `${shown} / ${fmt.number(goalNumber(metric, goal.goal), 2)} ${goalUnit(metric)} · ${goal.percent}%`;
+        }
         const unit = metric.unit ? ` ${metric.unit}` : '';
         const value = goal.value === null || goal.value === undefined ? '—' : fmt.number(goal.value, metric.kind === 'number' && Number.isInteger(Number(goal.goal)) ? 0 : 1);
         const target = fmt.number(goal.goal, 0);
@@ -418,13 +434,15 @@
         closeGoalPop();
         const metricId = Number(ctl.dataset.metric);
         const unit = ctl.dataset.unit || '';
+        const waterUnit = ctl.dataset.water ? water.unit() : '';
+        const show = (n) => goalAmount(waterUnit ? water.amount(n, waterUnit) : n, unit);
         const incs = String(ctl.dataset.incs || '').split(',').map(Number).filter((n) => n > 0);
         const primary = Number(ctl.querySelector('.ld-goal-tap')?.dataset.delta);
         const extras = incs.filter((n) => n !== primary);
         const more = ctl.querySelector('.ld-goal-more');
         if (more) more.setAttribute('aria-expanded', 'true');
         const buttons = extras.map((n) =>
-            `<button type="button" class="btn text-xs ld-goal-pop-add" data-delta="${n}">+${esc(goalAmount(n, unit))}</button>`
+            `<button type="button" class="btn text-xs ld-goal-pop-add" data-delta="${n}">+${esc(show(n))}</button>`
         ).join('');
         const pop = document.createElement('div');
         pop.className = 'ld-goal-pop';
@@ -468,7 +486,7 @@
                 status('Enter an amount.', 'error');
                 return;
             }
-            logGoal(ctx, metricId, raw, pop.querySelector('[type=submit]'));
+            logGoal(ctx, metricId, waterUnit ? water.toMl(raw, waterUnit) : raw, pop.querySelector('[type=submit]'));
         });
         pop.querySelector('input')?.focus();
     }
@@ -698,7 +716,8 @@
             let shown = '—';
             if (v !== null) {
                 shown = m.kind === 'duration' ? fmt.duration(v) : (m.kind === 'habit' ? (v >= 1 ? 'Yes' : 'No') : fmt.number(v, m.unit === 'steps' ? 0 : 1));
-                if (m.unit && m.kind === 'number') shown += ' ' + m.unit;
+                if (water.is(m)) shown = fmt.value(m, v);
+                else if (m.unit && m.kind === 'number') shown += ' ' + m.unit;
             }
             return `<div class="ld-today-cell"><span>${esc(m.name)}<strong>${esc(shown)}</strong></span></div>`;
         }).join('');

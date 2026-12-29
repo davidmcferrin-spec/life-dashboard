@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Dashboard\Widgets;
 
 use Dashboard\DB\Database;
+use Dashboard\Health\WaterLog;
+use Dashboard\Health\WaterUnit;
 use Dashboard\Support\Clock;
 use Dashboard\Tracking\DatapointService;
 use Dashboard\Tracking\HabitService;
@@ -151,7 +153,10 @@ final class OverviewCards
                     : (abs($value - round($value)) < 0.001 ? 0 : 1);
                 $unit = is_string($metric['unit'] ?? null) ? trim((string) $metric['unit']) : '';
                 $detail = self::formatNum($value, $decimals) . ' of ' . self::formatNum($goal, $decimals);
-                if ($unit !== '') {
+                if ($metric['key'] === WaterLog::KEY) {
+                    $shown = WaterUnit::forUser($this->db, $userId);
+                    $detail = WaterUnit::number($value, $shown) . ' of ' . WaterUnit::text($goal, $shown);
+                } elseif ($unit !== '') {
                     $detail .= ' ' . $unit;
                 }
                 $vitals[] = [

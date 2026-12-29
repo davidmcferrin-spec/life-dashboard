@@ -1,7 +1,7 @@
 /**
  * lifedash-api.js — /api/v1 client + shared formatting helpers.
  *
- * Exposes window.LD = { api, esc, fmt, status, debounce }.
+ * Exposes window.LD = { api, esc, fmt, water, status, debounce }.
  * All mutating calls send the CSRF header (csrf.js). Errors are thrown as
  * LD.ApiError with .status and .fields (422 field map) so callers can show them.
  */
@@ -103,6 +103,28 @@
 
     const MOOD_FACES = ['😞', '😕', '😐', '🙂', '😄'];
 
+    // Water is stored in ml and shows in the unit picked on Settings → Health. The page shell carries it.
+    const ML_PER = { oz: 29.5735, ml: 1, l: 1000 };
+    const water = {
+        unit() {
+            const shell = document.querySelector('[data-water-unit]');
+            const unit = shell ? shell.getAttribute('data-water-unit') : '';
+            return ML_PER[unit] ? unit : 'oz';
+        },
+        is(metric) { return Boolean(metric) && metric.key === 'water_ml'; },
+        label(unit) { return unit === 'l' ? 'L' : unit; },
+        /** ml as a number in the unit: whole oz or ml, or liters to two places. */
+        amount(ml, unit) {
+            const places = unit === 'l' ? 100 : 1;
+            return Math.round(Number(ml) / ML_PER[unit] * places) / places;
+        },
+        toMl(amount, unit) { return Math.round(Number(amount) * ML_PER[unit]); },
+        /** The standard quick amounts read as round ounces. Amounts a person chose are left alone. */
+        quick(list, unit) {
+            return unit === 'oz' && list.map(Number).join() === '250,500' ? [water.toMl(8, 'oz'), water.toMl(16, 'oz')] : list;
+        },
+    };
+
     const fmt = {
         number(v, decimals) {
             if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
@@ -127,6 +149,10 @@
         /** Display a value in the metric's own terms. */
         value(metric, v, decimals) {
             if (v === null || v === undefined) return '—';
+            if (water.is(metric)) {
+                const unit = water.unit();
+                return `${fmt.number(water.amount(v, unit), 2)} ${water.label(unit)}`;
+            }
             const cfg = (metric && metric.config) || {};
             switch (metric && metric.kind) {
                 case 'habit':
@@ -206,5 +232,5 @@
         return wrapped;
     }
 
-    window.LD = Object.assign(window.LD || {}, { api, ApiError, esc, fmt, status, debounce });
+    window.LD = Object.assign(window.LD || {}, { api, ApiError, esc, fmt, water, status, debounce });
 })();

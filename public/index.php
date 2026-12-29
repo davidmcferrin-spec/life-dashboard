@@ -771,6 +771,7 @@ $router->post('/settings/preferences', function () use ($auth, $prefService): vo
         $prefService->setShowBookmarkIcons($userId, isset($_POST['show_bookmark_icons']));
         $prefService->setAiPresence($userId, isset($_POST['ai_presence']));
         $prefService->setGridMaxWidth($userId, isset($_POST['grid_max_width']));
+        $prefService->setPrivacyItems($userId, array_values(array_filter((array) ($_POST['privacy_items'] ?? []), 'is_string')));
     } catch (\InvalidArgumentException $e) {
         \Dashboard\Support\SettingsFlash::error($e->getMessage());
         redirect('/settings/appearance');
@@ -1965,7 +1966,9 @@ $router->post('/settings/health', function () use ($auth, $db): void {
                 'ranges_source' => (string) ($_POST['ranges_source'] ?? 'cited'),
                 'goal_steps' => (int) ($_POST['goal_steps'] ?? 10000),
                 'goal_sleep_hours' => (float) ($_POST['goal_sleep_hours'] ?? 7),
-                'goal_water_l' => (float) ($_POST['goal_water_l'] ?? 2.5),
+                'water_unit' => (string) ($_POST['water_unit'] ?? 'oz'),
+                'goal_water' => (float) ($_POST['goal_water'] ?? 0),
+                'goal_water_unit' => (string) ($_POST['goal_water_unit'] ?? 'oz'),
                 'show_stale' => isset($_POST['show_stale']),
             ]);
             \Dashboard\Support\SettingsFlash::ok('Health display settings saved.');

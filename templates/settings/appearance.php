@@ -181,6 +181,19 @@ require __DIR__ . '/_shell-top.php';
                             </span>
                         </label>
                     </div>
+
+                    <h2 class="settings-section">Privacy</h2>
+                    <fieldset class="settings-field">
+                        <legend class="settings-label">What the Privacy button covers</legend>
+                        <?php $privacyItems = $prefs->getPrivacyItems($userId); ?>
+                        <?php foreach (\Dashboard\Home\Privacy::ITEMS as $key => $label): ?>
+                        <label class="settings-check">
+                            <input type="checkbox" name="privacy_items[]" value="<?= e($key) ?>" <?= in_array($key, $privacyItems, true) ? 'checked' : '' ?>>
+                            <span><?= e($label) ?></span>
+                        </label>
+                        <?php endforeach; ?>
+                        <p class="settings-help">The button is at the top of Home. <kbd class="mono">Alt+P</kbd> does the same. Each browser remembers whether it is on.</p>
+                    </fieldset>
                 </form>
 
 <?php require __DIR__ . '/_shell-bottom.php'; ?>

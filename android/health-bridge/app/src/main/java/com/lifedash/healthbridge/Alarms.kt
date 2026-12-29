@@ -65,6 +65,7 @@ object Alarms {
         val state = PhoneState(context)
         if (!state.claimRing(timer.key, finish) || !allowed(context)) return
         show(context, timer, finish, loud = true)
+        Dash.followRing(context)
         val manager = context.getSystemService(AlarmManager::class.java)
         manager.setAndAllowWhileIdle(
             AlarmManager.RTC_WAKEUP,
@@ -158,7 +159,7 @@ class TimerReceiver : BroadcastReceiver() {
                 }
                 Alarms.sync(context)
                 Widgets.update(context)
-                // Tells the dashboard to settle it, and catches a stop made elsewhere.
+                // Tells the dashboard to settle it, and catches a dismissal made elsewhere.
                 Dash.sendSoon(context)
             }
             Alarms.SETTLE -> if (key != null) Alarms.settle(context, key)

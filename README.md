@@ -63,7 +63,8 @@ These frames use a fictional demo account. Nothing in them is from a live server
 - **Cloud Files** — local file storage + optional Dropbox / S3 on clipboards **Files** tab
 - **CloudPad** — Excalidraw infinite canvas on clipboards **CloudPad** tab + full-screen editor; sharing, PNG export
 - **Todo Lists** — dashboard widget, full page at `/todos`, sharing and assignment
-- **Clock and timers** — `/clock` has a full-screen clock (`F` to open, `Esc` to leave) on the theme, plain black, or a slow star field. Timers count down, count up, or run until a time of day. Each one has its own sound, ring time, snooze, and places to ring. The nearest one shows in the top bar of every page. `Alt+Shift+C` opens the clock from the dashboard
+- **Clock and timers** — `/clock` has a full-screen clock (`F` to open, `Esc` to leave) on the theme, plain black, or a slow star field. Timers count down, count up, or run until a time of day. Each one has its own sound, ring time, snooze, and places to ring. The nearest one shows in the top bar of every page. `Alt+Shift+C` opens the clock from the dashboard Dismissing one on any device silences it on the rest and closes its notification. Running timers also show on Home, and open pages pick up a timer started elsewhere without a refresh.
+- **Privacy** — the Privacy button on Home (`Alt+P`) covers money and anything else picked under Settings → Appearance and home. Each browser remembers whether it is on. It hides the screen; it does not lock the data.
 - **Shopping** — `/shopping` groups what to buy by aisle, across one list or all of them. A checked item can be undone for 3 seconds, then moves to Bought
 - **Auth** — session login + auto-login tokens (`/auto/{64-char token}`) with per-token expiry and revoke/regenerate. The database stores SHA-256 of the token.
 - **Multi-user ready** — per-user preferences, feed toggles, bookmarks
@@ -565,7 +566,7 @@ life-dashboard phases use an **L** prefix to avoid confusion with personal-dashb
 
 ## Phone app and Strava
 
-Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. It also logs water, starts and rings timers, and has a widget for each. Behind Cloudflare Access it needs `/api/v1/health/ingest`, `/api/v1/health/water`, and `/api/v1/timers` with the paths under it. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
+Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. Water shows in the unit picked on Settings → Health (oz, ml, or L), on every page, the phone app, and its widget. It also logs water, starts and rings timers, and has a widget for each. Behind Cloudflare Access it needs `/api/v1/health/ingest`, `/api/v1/health/water`, and `/api/v1/timers` with the paths under it. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
 
 ## Platform API (`/api/v1`)
 

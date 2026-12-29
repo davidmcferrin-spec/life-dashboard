@@ -9,6 +9,8 @@ use Dashboard\Assist\FactAccess;
 use Dashboard\DB\Database;
 use Dashboard\Health\HealthDays;
 use Dashboard\Health\HealthDisplay;
+use Dashboard\Health\WaterLog;
+use Dashboard\Health\WaterUnit;
 use Dashboard\Homelab\Catalog;
 use Dashboard\Homelab\HomelabService;
 use Dashboard\Homelab\Reach;
@@ -290,7 +292,7 @@ final class HomeBriefing
     /**
      * Mood and water, the two things worth logging from Home.
      *
-     * @return array{mood: array{id: int, min: int, max: int, value: int|null, labels: array<int|string, string>}|null, water: array{key: string, value: float, goal: float, unit: string}|null}|null
+     * @return array{mood: array{id: int, min: int, max: int, value: int|null, labels: array<int|string, string>}|null, water: array{key: string, value: float, goal: float, unit: string, text: string, buttons: list<array{amount: int, label: string}>}|null}|null
      */
     private function quickLog(int $userId, string $today): ?array
     {
@@ -310,13 +312,10 @@ final class HomeBriefing
             }
             foreach ($this->svc->habits->todayStatus($userId)['items'] as $item) {
                 if (($item['kind'] ?? '') === 'goal' && str_starts_with((string) $item['key'], 'water')) {
-                    $water = [
-                        'key' => (string) $item['key'],
-                        'value' => (float) $item['progress'],
-                        'goal' => (float) $item['target'],
-                        'unit' => (string) ($item['unit'] ?? 'oz'),
-                    ];
-                    break;
+                    // The phone and the Health page read water_ml, so it wins over another water tracker.
+                    if ($water === null || $item['key'] === WaterLog::KEY) {
+                        $water = $this->water($userId, $item);
+                    }
                 }
             }
         } catch (\Throwable) {
@@ -324,6 +323,30 @@ final class HomeBriefing
         }
 
         return $mood === null && $water === null ? null : ['mood' => $mood, 'water' => $water];
+    }
+
+    /**
+     * Value, goal, and button amounts are in the tracker's own unit. text and label are what to show.
+     *
+     * @param array<string, mixed> $item
+     * @return array{key: string, value: float, goal: float, unit: string, text: string, buttons: list<array{amount: int, label: string}>}
+     */
+    private function water(int $userId, array $item): array
+    {
+        $value = (float) $item['progress'];
+        $goal = (float) $item['target'];
+        $unit = (string) ($item['unit'] ?? 'oz');
+        if ($item['key'] === WaterLog::KEY) {
+            $shown = WaterUnit::forUser($this->svc->db, $userId);
+            $text = WaterUnit::number($value, $shown) . ' of ' . WaterUnit::text($goal, $shown);
+            $buttons = array_map(static fn (int $ml): array => ['amount' => $ml, 'label' => WaterUnit::text($ml, $shown)], WaterUnit::quick($shown));
+        } else {
+            $plain = static fn (float $number): string => (string) round($number, 1);
+            $text = $plain($value) . ' of ' . $plain($goal) . ' ' . $unit;
+            $buttons = array_map(static fn (int $amount): array => ['amount' => $amount, 'label' => $amount . ' ' . $unit], $unit === 'ml' ? [250, 500] : [8, 16]);
+        }
+
+        return ['key' => (string) $item['key'], 'value' => $value, 'goal' => $goal, 'unit' => $unit, 'text' => $text, 'buttons' => $buttons];
     }
 
     /**

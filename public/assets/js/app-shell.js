@@ -497,6 +497,7 @@
         });
     }
 
+    document.addEventListener('lifedash:notifications-changed', loadNotifications);
     if (notifyList) {
         notifyList.addEventListener('click', function (event) {
             var item = event.target.closest('[data-id]');

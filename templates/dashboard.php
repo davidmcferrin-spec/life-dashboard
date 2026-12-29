@@ -33,6 +33,7 @@ $homeBrief = \Dashboard\Home\HomeBriefing::fromDatabase($db)->assemble($userId, 
 
 $searchEngines  = PreferenceService::searchEnginesForUi();
 $starfieldPref  = $prefService->getStarfield($userId);
+$privacyItems   = $prefService->getPrivacyItems($userId);
 
 // -------------------------------------------------------
 // Widget grid (first visit converts the legacy layout prefs)
@@ -94,6 +95,13 @@ $ldMenuItem = static function (string $action, string $icon, string $label, bool
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
 <body class="page glass-shell min-h-screen" data-ai-presence="<?= $showAiPresence ? '1' : '0' ?>">
+<style><?= \Dashboard\Home\Privacy::css() ?></style>
+<script>
+// Cover what was covered before anything below is drawn.
+try {
+    if (localStorage.getItem('home_privacy') === '1') document.documentElement.setAttribute('data-hide', <?= json_encode(implode(' ', $privacyItems), JSON_HEX_TAG | JSON_THROW_ON_ERROR) ?>);
+} catch (e) { /* private window: starts uncovered */ }
+</script>
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 
@@ -299,6 +307,7 @@ $ldMenuItem = static function (string $action, string $icon, string $label, bool
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
 <script src="/assets/js/dashboard.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/home-briefing.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/privacy.js?v=<?= e($assetVer) ?>"></script>
 <script>
 // dashboard.js writes "Search..." into the placeholder when the engine changes.
 (function () {

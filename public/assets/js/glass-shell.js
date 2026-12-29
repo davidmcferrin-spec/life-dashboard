@@ -8,7 +8,8 @@
     const paletteResults = document.getElementById('glass-palette-results');
     const paletteMic = document.getElementById('glass-palette-mic');
     const toolDrawer = document.getElementById('tool-settings');
-    const healthDrawer = document.getElementById('health-settings');
+    // The Health page puts its drawer after this script, so it is looked up when it is needed.
+    function healthDrawer() { return document.getElementById('health-settings'); }
     const moreBtn = document.getElementById('glass-more');
     const morePanel = document.getElementById('glass-more-panel');
     const banner = document.getElementById('glass-banner');
@@ -32,7 +33,7 @@
     }
 
     function drawer() {
-        return healthDrawer || toolDrawer;
+        return healthDrawer() || toolDrawer;
     }
 
     function rememberFocus(fallback) {
@@ -106,8 +107,8 @@
     }
 
     function closeDrawer() {
-        const wasOpen = (healthDrawer && !healthDrawer.hidden) || (toolDrawer && !toolDrawer.hidden);
-        if (healthDrawer) healthDrawer.hidden = true;
+        const wasOpen = (healthDrawer() && !healthDrawer().hidden) || (toolDrawer && !toolDrawer.hidden);
+        if (healthDrawer()) healthDrawer().hidden = true;
         if (toolDrawer) toolDrawer.hidden = true;
         if (wasOpen) restoreFocus();
     }
@@ -453,7 +454,7 @@
         }
         if (event.key === 'Escape') {
             const layerOpen = (errorModal && !errorModal.hidden)
-                || (healthDrawer && !healthDrawer.hidden)
+                || (healthDrawer() && !healthDrawer().hidden)
                 || (toolDrawer && !toolDrawer.hidden)
                 || (palette && !palette.hidden);
             if (layerOpen) {
@@ -461,7 +462,7 @@
                 event.stopImmediatePropagation();
             }
             if (errorModal && !errorModal.hidden) closeError();
-            else if ((healthDrawer && !healthDrawer.hidden) || (toolDrawer && !toolDrawer.hidden)) closeDrawer();
+            else if ((healthDrawer() && !healthDrawer().hidden) || (toolDrawer && !toolDrawer.hidden)) closeDrawer();
             else closePalette();
             openMore(false);
         }
@@ -511,8 +512,9 @@
     });
     const toolClose = document.getElementById('tool-settings-close');
     if (toolClose) toolClose.addEventListener('click', closeDrawer);
-    const healthClose = document.getElementById('health-settings-close');
-    if (healthClose) healthClose.addEventListener('click', closeDrawer);
+    document.addEventListener('click', function (event) {
+        if (event.target.closest && event.target.closest('#health-settings-close')) closeDrawer();
+    });
     const toolForm = document.getElementById('tool-settings-form');
     if (toolForm) {
         toolForm.addEventListener('submit', function (event) {

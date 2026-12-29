@@ -37,14 +37,14 @@ final class HealthBoard
         $days = in_array($days, [1, 7, 30, 90], true) ? $days : 30;
         $today = $this->clock->today();
         $display = $this->display($userId);
-        $units = HealthUnits::pack($display['units']);
+        $units = HealthUnits::pack($display['units'], $display['water_unit']);
         $latest = $this->latestMap($userId);
         $summaryDays = $days === 1 ? 7 : $days;
         $summary = (new HealthSummary($this->db, $this->clock))->summary($userId, $summaryDays);
         $sleepSummary = $summaryDays === 30
             ? $summary
             : (new HealthSummary($this->db, $this->clock))->summary($userId, 30);
-        $series = $this->seriesFromSummary($summary, $display['units']);
+        $series = $this->seriesFromSummary($summary, $display);
         $allCards = [];
         foreach (self::LATEST as $metric) {
             $card = $this->card($metric, $latest, $series, $display, $units, $today, false);
@@ -134,7 +134,7 @@ final class HealthBoard
     {
         $today = $this->clock->today();
         $display = $this->display($userId);
-        $units = HealthUnits::pack($display['units']);
+        $units = HealthUnits::pack($display['units'], $display['water_unit']);
         $healthDays = new HealthDays($this->db, $this->clock);
         $listed = $healthDays->listDays($userId, $limit, $before);
         $dayKeys = [];
@@ -163,7 +163,7 @@ final class HealthBoard
     {
         $today = $this->clock->today();
         $display = $this->display($userId);
-        $units = HealthUnits::pack($display['units']);
+        $units = HealthUnits::pack($display['units'], $display['water_unit']);
         $payload = (new HealthDays($this->db, $this->clock))->oneDay($userId, $day, true);
         $recorded = $this->index($payload['recorded']);
         $asOfMap = $recorded;
@@ -251,17 +251,7 @@ final class HealthBoard
      */
     public function display(int $userId): array
     {
-        $row = $this->db->fetchOne('SELECT user_id FROM health_display WHERE user_id = ?', [$userId]);
-        if ($row !== null) {
-            return (new HealthDisplay($this->db))->get($userId);
-        }
-        $defaults = HealthDisplay::defaults();
-        $fit = (new \Dashboard\Settings\SettingsRegistry($this->db))->getUserJson($userId, 'fitness.profile');
-        if (is_array($fit) && ($fit['units'] ?? '') === 'kg') {
-            $defaults['units'] = 'metric';
-        }
-
-        return $defaults;
+        return (new HealthDisplay($this->db))->get($userId);
     }
 
     /**
@@ -408,7 +398,7 @@ final class HealthBoard
         }
         $raw = (float) $row['value'];
         $asOf = (string) $row['day'];
-        $converted = $this->convert($metric, $raw, (string) ($row['unit'] ?? ''), $display['units']);
+        $converted = $this->convert($metric, $raw, (string) ($row['unit'] ?? ''), $display);
         $rangeMetric = $metric === 'body' ? 'weight' : $metric;
         $rangeValue = $metric === 'sleep' ? $raw : $converted['value'];
         if ($metric === 'sleep') {
@@ -469,12 +459,9 @@ final class HealthBoard
             $bar = ['kind' => 'goal', 'value' => $raw, 'goal' => $goal];
         } elseif ($metric === 'hydration') {
             $goalMl = (int) $display['goal_water_ml'];
-            $liters = HealthUnits::hydrationLiters($raw);
-            $goalL = HealthUnits::hydrationLiters((float) $goalMl);
             $pct = $goalMl > 0 ? (int) round(($raw / $goalMl) * 100) : 0;
-            $note = $pct . '% of ' . number_format($goalL, 1) . ' L goal when logged';
+            $note = $pct . '% of ' . WaterUnit::text((float) $goalMl, $display['water_unit']) . ' goal when logged';
             $bar = ['kind' => 'goal', 'value' => $raw, 'goal' => $goalMl];
-            $converted = ['value' => $liters, 'unit' => 'L', 'display' => number_format($liters, 2)];
         } elseif ($metric === 'body') {
             $note = 'No goal set';
         } elseif ($metric === 'speed') {
@@ -513,10 +500,12 @@ final class HealthBoard
     }
 
     /**
+     * @param array<string, mixed> $display
      * @return array{value: float, unit: string, display: string}
      */
-    private function convert(string $metric, float $raw, string $unit, string $system): array
+    private function convert(string $metric, float $raw, string $unit, array $display): array
     {
+        $system = $display['units'];
         if ($metric === 'steps') {
             return ['value' => $raw, 'unit' => '', 'display' => number_format((int) round($raw))];
         }
@@ -543,9 +532,9 @@ final class HealthBoard
             return ['value' => $shown, 'unit' => $u, 'display' => number_format($shown, 1)];
         }
         if ($metric === 'hydration') {
-            $shown = HealthUnits::hydrationLiters($raw);
+            $water = $display['water_unit'];
 
-            return ['value' => $shown, 'unit' => 'L', 'display' => number_format($shown, 2)];
+            return ['value' => WaterUnit::value($raw, $water), 'unit' => WaterUnit::label($water), 'display' => WaterUnit::number($raw, $water)];
         }
         if ($metric === 'resting_hr') {
             return ['value' => $raw, 'unit' => 'bpm', 'display' => (string) (int) round($raw)];
@@ -567,10 +556,12 @@ final class HealthBoard
 
     /**
      * @param array<string, mixed> $summary
+     * @param array<string, mixed> $display
      * @return array<string, list<array{day: string, value: float}>>
      */
-    private function seriesFromSummary(array $summary, string $system): array
+    private function seriesFromSummary(array $summary, array $display): array
     {
+        $system = $display['units'];
         $out = [];
         foreach ($summary['steps'] ?? [] as $row) {
             $out['steps'][] = ['day' => (string) $row['day'], 'value' => (float) $row['value']];
@@ -591,7 +582,7 @@ final class HealthBoard
             }
             foreach ($rows as $row) {
                 $raw = (float) $row['value'];
-                $converted = $this->convert((string) $metric, $raw, (string) ($row['unit'] ?? ''), $system);
+                $converted = $this->convert((string) $metric, $raw, (string) ($row['unit'] ?? ''), $display);
                 $out[(string) $metric][] = ['day' => (string) $row['day'], 'value' => $converted['value']];
             }
         }
@@ -787,11 +778,11 @@ final class HealthBoard
             ],
             [
                 'key' => 'water',
-                'title' => 'Drink ' . number_format(HealthUnits::hydrationLiters((float) $waterGoal), 1) . ' L water',
+                'title' => 'Drink ' . WaterUnit::text((float) $waterGoal, $display['water_unit']) . ' of water',
                 'detail' => $water > 0
-                    ? number_format(HealthUnits::hydrationLiters($water), 2) . ' L logged today'
+                    ? WaterUnit::text($water, $display['water_unit']) . ' logged today'
                     : (isset($latest['hydration'])
-                        ? 'Last logged ' . number_format(HealthUnits::hydrationLiters((float) $latest['hydration']['value']), 2) . ' L on ' . $this->shortDay((string) $latest['hydration']['day'])
+                        ? 'Last logged ' . WaterUnit::text((float) $latest['hydration']['value'], $display['water_unit']) . ' on ' . $this->shortDay((string) $latest['hydration']['day'])
                         : 'No water logged'),
                 'done' => $water >= $waterGoal,
                 'tone' => $water >= $waterGoal ? 'ok' : ($waterStale ? 'stale' : 'warn'),
@@ -944,10 +935,10 @@ final class HealthBoard
      */
     private function dayRow(string $day, string $today, array $map, array $display, array $units): array
     {
-        $steps = isset($map['steps']) ? $this->convert('steps', (float) $map['steps']['value'], '', $display['units']) : null;
-        $sleep = isset($map['sleep']) ? $this->convert('sleep', (float) $map['sleep']['value'], 'min', $display['units']) : null;
-        $body = isset($map['body']) ? $this->convert('body', (float) $map['body']['value'], (string) $map['body']['unit'], $display['units']) : null;
-        $glucose = isset($map['glucose']) ? $this->convert('glucose', (float) $map['glucose']['value'], 'mg/dL', $display['units']) : null;
+        $steps = isset($map['steps']) ? $this->convert('steps', (float) $map['steps']['value'], '', $display) : null;
+        $sleep = isset($map['sleep']) ? $this->convert('sleep', (float) $map['sleep']['value'], 'min', $display) : null;
+        $body = isset($map['body']) ? $this->convert('body', (float) $map['body']['value'], (string) $map['body']['unit'], $display) : null;
+        $glucose = isset($map['glucose']) ? $this->convert('glucose', (float) $map['glucose']['value'], 'mg/dL', $display) : null;
         $bp = null;
         if (isset($map['bp_sys'], $map['bp_dia'])) {
             $bp = ((int) round((float) $map['bp_sys']['value'])) . '/' . ((int) round((float) $map['bp_dia']['value']));
@@ -1011,13 +1002,16 @@ final class HealthBoard
             'body' => ' ' . ($units['weight'] ?? ''),
             'distance' => ' ' . ($units['distance'] ?? ''),
             'speed' => ' ' . ($units['speed'] ?? ''),
-            'hydration' => ' L',
+            'hydration' => ' ' . ($units['water'] ?? ''),
             'resting_hr' => '',
             default => '',
         };
-        $digits = in_array($metric, ['body', 'distance', 'speed', 'hydration', 'body_fat'], true) ? 1 : 0;
+        $digits = in_array($metric, ['body', 'distance', 'speed', 'body_fat'], true) ? 1 : 0;
         if ($metric === 'distance' || $metric === 'speed') {
             $digits = $metric === 'distance' ? 2 : 1;
+        }
+        if ($metric === 'hydration') {
+            $digits = ($units['water'] ?? '') === 'L' ? 2 : 0;
         }
 
         return $sign . number_format($diff, $digits) . $unit . ' vs ' . $when;

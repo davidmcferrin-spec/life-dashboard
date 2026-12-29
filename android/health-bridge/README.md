@@ -7,7 +7,7 @@ The dashboard address and the token are typed into the app. Neither is in this r
 ## What is where
 
 - The main screen has water, timers, the last health sync, and **Sync now**.
-- The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, water unit, Health Connect access, and timer notifications.
+- The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, Health Connect access, and timer notifications.
 - There are two widgets. **Water** shows today's total and has two quick add buttons. **Timers** shows the next timer to finish with pause and stop, or three quick starts. Add them from the Home screen's widget list, under Life dashboard.
 
 ## Sideload
@@ -25,9 +25,11 @@ Sync runs about once an hour. Sync now posts immediately. The first run reads 30
 
 ## Water and timers
 
+Water shows in the unit picked on the dashboard under Settings → Health. The app has no unit setting of its own and picks up a change at its next read. A new timer has a **Send to the voice pod** box, on by default. The quick timers always go to the pod.
+
 Every tap shows at once and waits on the phone until the dashboard confirms it, so it works with no signal. A water tap carries its own id, and a retry is counted once. A start, pause, or stop that could not be sent for 10 minutes is dropped, because the timer may have changed since.
 
-A timer started on the phone, or one the phone has already read, rings on time with the app closed. A timer started on the dashboard or the pod reaches the phone when the app is open (every 15 seconds) or at the background read, which Android allows every 15 minutes at most. A short timer started elsewhere can finish before the phone hears of it. It still rings if the phone reads it within that timer's ring time.
+A timer started on the phone, or one the phone has already read, rings on time with the app closed. A timer started on the dashboard or the pod reaches the phone when the app is open (every 5 seconds) or at the background read, which Android allows every 15 minutes at most. While the phone rings, it asks the dashboard every 3 seconds, so a dismissal on the page or the pod silences it and removes the notification. That needs a connection, and Android 11 and older can hold the check back while the phone is idle. A short timer started elsewhere can finish before the phone hears of it. It still rings if the phone reads it within that timer's ring time.
 
 The phone plays its own chime, bell, or beep. A sound uploaded to the dashboard plays as the chime. Samsung can put the app to sleep: set its battery use to **Unrestricted** if background reads stop.
 

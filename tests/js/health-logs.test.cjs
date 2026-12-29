@@ -7,6 +7,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const root = path.join(__dirname, '..', '..');
+const { water } = require('./ld-water.cjs');
 const script = fs.readFileSync(path.join(root, 'public/assets/js/health.js'), 'utf8');
 
 function node(extra) {
@@ -16,6 +17,7 @@ function node(extra) {
         innerHTML: '',
         hidden: false,
         value: '',
+        dataset: {},
         checked: false,
         max: '',
         placeholder: '',
@@ -48,7 +50,7 @@ function boot(options) {
         'health-day-when', 'health-day-body', 'health-day-mode', 'health-error-modal',
         'health-error-copy', 'health-error-dismiss', 'health-error-retry', 'health-settings',
         'health-settings-form', 'health-set-units', 'health-set-ranges', 'health-set-steps',
-        'health-set-sleep', 'health-set-water', 'health-set-stale', 'health-bridge-status',
+        'health-set-sleep', 'health-set-water', 'health-set-water-unit', 'health-set-water-name', 'health-set-stale', 'health-bridge-status',
         'health-bp-form', 'health-body-form', 'health-workout-form', 'health-meal-form',
         'health-med-form', 'health-appt-form', 'health-sync', 'health-setup',
         'health-mindfulness', 'health-strava', 'health-workouts', 'health-meals',
@@ -79,6 +81,7 @@ function boot(options) {
         },
         window: {
             LD: {
+                water,
                 esc: (value) => String(value == null ? '' : value),
                 api: {
                     get(path) {

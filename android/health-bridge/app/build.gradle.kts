@@ -14,8 +14,8 @@ android {
         applicationId = "com.lifedash.healthbridge"
         minSdk = 28
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.0.0"
+        versionCode = 4
+        versionName = "2.1.0"
     }
 
     signingConfigs {
@@ -47,6 +47,11 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Maven Central limits downloads of these large jars per address, and build runners share addresses.
+            it.systemProperty("robolectric.dependency.repo.id", "google-maven-central")
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+        }
     }
 
     kotlinOptions {

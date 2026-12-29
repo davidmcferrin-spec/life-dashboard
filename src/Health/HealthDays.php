@@ -166,18 +166,19 @@ final class HealthDays
     }
 
     /**
-     * @return array{distance: string, weight: string, speed: string, system: string}
+     * @return array{distance: string, weight: string, speed: string, system: string, water: string}
      */
     public function units(int $userId): array
     {
         $display = (new HealthBoard($this->db, $this->clock))->display($userId);
-        $pack = HealthUnits::pack($display['units']);
+        $pack = HealthUnits::pack($display['units'], $display['water_unit']);
 
         return [
             'weight' => $pack['weight'],
             'distance' => $pack['distance'],
             'speed' => $pack['speed'],
             'system' => $pack['system'],
+            'water' => $pack['water'],
         ];
     }
 

@@ -95,18 +95,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun paintWater() {
-        val ounces = state.ounces
+        val unit = state.waterUnit
         val total = state.waterToday()
-        text(R.id.water_total, Water.progress(total, state.waterGoal, ounces))
+        text(R.id.water_total, Water.progress(total, state.waterGoal, unit))
         findViewById<ProgressBar>(R.id.water_bar).progress = Water.percent(total, state.waterGoal)
-        val quick = Water.quick(ounces)
+        val quick = Water.quick(unit)
         listOf(R.id.water_small to quick[0], R.id.water_large to quick[1]).forEach { (id, ml) ->
-            text(id, "+" + Water.amount(ml, ounces))
+            text(id, "+" + Water.amount(ml, unit))
             click(id) { addWater(ml) }
         }
         val waiting = state.outbox.waterFor(state.today())
         show(R.id.water_note, waiting != 0)
-        text(R.id.water_note, getString(R.string.water_waiting, Water.amount(waiting, ounces)))
+        text(R.id.water_note, getString(R.string.water_waiting, Water.amount(waiting, unit)))
     }
 
     private fun addWater(ml: Int) {
@@ -164,18 +164,19 @@ class MainActivity : AppCompatActivity() {
         paintTimers()
     }
 
-    private fun startTimer(name: String, seconds: Long?, sound: String = "chime", snooze: Int = 5, keep: Boolean = false) {
+    private fun startTimer(name: String, seconds: Long?, sound: String = "chime", snooze: Int = 5, keep: Boolean = false, pod: Boolean = true) {
         if (Build.VERSION.SDK_INT >= 33 && !Alarms.allowed(this)) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-        Dash.newTimer(this, name, seconds, sound, snooze, keep)
+        Dash.newTimer(this, name, seconds, sound, snooze, keep, pod)
         paintTimers()
     }
 
     private fun askWater() {
         val view = layoutInflater.inflate(R.layout.dialog_water, null)
         val amount = view.findViewById<EditText>(R.id.amount)
-        amount.hint = getString(if (state.ounces) R.string.ounces else R.string.milliliters)
+        val unit = state.waterUnit
+        amount.hint = Water.label(unit)
         form(R.string.log_water, R.string.add, view) {
-            val ml = amount.text.toString().toDoubleOrNull()?.let { Water.toMl(it, state.ounces) } ?: 0
+            val ml = amount.text.toString().toDoubleOrNull()?.let { Water.toMl(it, unit) } ?: 0
             if (ml !in -3000..3000 || ml == 0) {
                 amount.error = getString(R.string.water_range)
                 return@form false
@@ -206,7 +207,10 @@ class MainActivity : AppCompatActivity() {
                 return@form false
             }
             val name = view.findViewById<EditText>(R.id.name).text.toString().trim().ifBlank { getString(R.string.timer) }
-            startTimer(name, seconds, sounds[sound.selectedItemPosition], snooze.toInt(), view.findViewById<CheckBox>(R.id.keep).isChecked)
+            startTimer(
+                name, seconds, sounds[sound.selectedItemPosition], snooze.toInt(),
+                keep = view.findViewById<CheckBox>(R.id.keep).isChecked, pod = view.findViewById<CheckBox>(R.id.ring_pod).isChecked,
+            )
             true
         }
     }
@@ -262,6 +266,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
-        const val READ_MS = 15_000L
+        const val READ_MS = 5_000L
     }
 }

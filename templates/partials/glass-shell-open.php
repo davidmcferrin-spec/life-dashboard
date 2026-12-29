@@ -62,7 +62,7 @@ $glassSettingsButton = static function (string $class) use ($glassHasDrawer, $gl
 };
 ?>
 <div class="g-bg" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i><i class="b5"></i></div>
-<div class="g-app" id="glass-app" data-tool="<?= e($glassTool) ?>" data-settings="<?= e($glassSettingsHref) ?>">
+<div class="g-app" id="glass-app" data-water-unit="<?= e(\Dashboard\Health\WaterUnit::forShell((int) ($user['id'] ?? 0))) ?>" data-tool="<?= e($glassTool) ?>" data-settings="<?= e($glassSettingsHref) ?>">
     <aside class="g-sidebar" id="app-sidebar">
         <a class="g-brand" href="/"><?php $glassIcon('command'); ?><span>lifedash</span></a>
         <a class="g-nav<?= $glassPath === '/' ? ' active' : '' ?>" href="/"><?php $glassIcon('house'); ?><span>Home</span></a>
@@ -113,6 +113,9 @@ $glassSettingsButton = static function (string $class) use ($glassHasDrawer, $gl
             </button>
             <div class="g-top-right">
                 <?php $glassSettingsButton('g-settings-mobile'); ?>
+                <?php if (isset($privacyItems)): ?>
+                <button type="button" class="g-btn g-privacy" id="glass-privacy" aria-pressed="false" aria-label="Privacy" aria-keyshortcuts="Alt+P" data-items="<?= e(implode(' ', $privacyItems)) ?>"><?php $glassIcon('eye', 's14'); ?><?php $glassIcon('eye-off', 's14'); ?><span>Privacy</span></button>
+                <?php endif; ?>
                 <a class="g-timer-chip" id="glass-timer" href="/clock#timers" hidden><?php $glassIcon('timer', 's14'); ?><span id="glass-timer-text"></span></a>
                 <span class="g-clock" id="live-clock" data-zone="<?= e($glassClock['zone']) ?>" data-auto="<?= $glassClock['auto'] ? '1' : '0' ?>"></span>
                 <button type="button" class="g-iconbtn" data-player-toggle data-player-icon aria-pressed="false" aria-label="Spotify player" title="Spotify player" hidden><?php $glassIcon('music'); ?></button>
