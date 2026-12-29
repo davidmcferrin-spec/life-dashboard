@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Dashboard\Api\V1;
 
 use Dashboard\Assist\FactAccess;
+use Dashboard\Clock\AlarmSoundService;
 use Dashboard\Home\HomeBriefing;
 use Dashboard\Router\Router;
+use Dashboard\Settings\PreferenceService;
 use Dashboard\Settings\ToolSettings;
 use Dashboard\Shell\Palette;
 use Dashboard\Tracking\Services;
@@ -43,6 +45,38 @@ final class ShellApi
         $r->post('/api/v1/settings/tool/{tool}', fn (array $p) => $this->run(function (int $u) use ($p): array {
             return (new ToolSettings($this->svc->db))->save($u, (string) ($p['tool'] ?? ''), $this->runner->body(), $this->runner->grantedScopes());
         }, 200, true));
+        $r->get('/api/v1/clock', fn () => $this->run(fn (int $u) => [
+            'clock' => (new PreferenceService($this->svc->db))->getFocusClock($u),
+        ]));
+        $r->post('/api/v1/clock', fn () => $this->run(function (int $u): array {
+            $prefs = new PreferenceService($this->svc->db);
+            $clock = $prefs->getFocusClock($u);
+            $body = $this->runner->body();
+            foreach (['timezone', 'format', 'font', 'date_position', 'time_color', 'date_color'] as $key) {
+                if (isset($body[$key])) {
+                    $clock[$key] = (string) $body[$key];
+                }
+            }
+            foreach (['timezone_auto', 'show_seconds', 'colon_blink', 'show_broadcast_week'] as $key) {
+                if (array_key_exists($key, $body)) {
+                    $clock[$key] = (bool) $body[$key];
+                }
+            }
+            if (isset($body['scale_percent'])) {
+                $clock['scale_percent'] = (int) $body['scale_percent'];
+            }
+            if (isset($body['alarm']) && is_array($body['alarm'])) {
+                $alarm = is_array($clock['alarm'] ?? null) ? $clock['alarm'] : [];
+                $clock['alarm'] = array_merge($alarm, $body['alarm']);
+            }
+            $prefs->setFocusClock($u, $clock);
+
+            return ['clock' => $prefs->getFocusClock($u)];
+        }, 200, true));
+        $r->get('/api/v1/clock/alarm-sounds', fn () => $this->run(fn (int $u) => [
+            'sounds' => (new AlarmSoundService($this->svc->db))->listOptions($u),
+            'has_mine' => (new AlarmSoundService($this->svc->db))->hasPersonal($u),
+        ]));
     }
 
     private function access(int $userId): FactAccess

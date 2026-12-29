@@ -180,11 +180,14 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
             "Store what was eaten. meal_type is breakfast, lunch, dinner, snack, or other. "
             "items is an optional list of names or {name, quantity}. eaten_out defaults to false. "
             "place and cost are optional. A matching meal habit is checked, and an eat-at-home habit "
-            "is checked only when eaten_out is false. Does not change the pantry. Uses health:write."
+            "is checked only when eaten_out is false. Does not change the pantry. Uses health:write. "
+            "kind is eaten (default), health, or prep. health stores a manual meal note and uses health:write. "
+            "prep logs a make-ahead pantry prep and uses pantry:write."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
+                "kind": {"type": "string"},
                 "date": _DAY,
                 "meal_type": {"type": "string"},
                 "description": {"type": "string"},
@@ -192,8 +195,14 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
                 "eaten_out": {"type": "boolean"},
                 "place": {"type": "string"},
                 "cost": {"type": "number"},
+                "note": {"type": "string"},
+                "calories": {"type": "number"},
+                "day": _DAY,
+                "servings": {"type": "integer"},
+                "recipe_id": {"type": "integer"},
+                "picks": {"type": "array", "items": {"type": "integer"}},
+                "name": {"type": "string"},
             },
-            "required": ["meal_type", "description"],
             "additionalProperties": False,
         },
     },
@@ -738,8 +747,6 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
     if name == "health_setup":
         _empty(name, args)
         return "GET", "/api/v1/health/setup", None
-    if name == "health_trends":
-        return _health_range(args, "trends")
     if name == "health_latest":
         _empty(name, args)
         return "GET", "/api/v1/health/latest", None

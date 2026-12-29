@@ -274,16 +274,6 @@ def resolve_board(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, 
         return "GET", f"/api/v1/trips/{_id(args.get('trip_id'), 'trip_id')}", None
     if name == "add_contact":
         return "POST", "/api/v1/calls/contacts/add", _contact(args, creating=True)
-    if name == "update_contact":
-        contact_id = _id(args.get("contact_id"), "contact_id")
-        return "POST", f"/api/v1/calls/contacts/{contact_id}", _contact(args, creating=False)
-    if name == "find_contacts":
-        if set(args) != {"q"}:
-            raise ValueError("find_contacts accepts q.")
-        q = args.get("q")
-        if not isinstance(q, str) or len(q.strip()) < 2:
-            raise ValueError("q must be text.")
-        return "GET", "/api/v1/calls/contacts/find?" + urlencode({"q": q.strip()}), None
     if name == "add_video":
         return "POST", "/api/v1/videos", _video(args, creating=True)
     if name == "update_video":
