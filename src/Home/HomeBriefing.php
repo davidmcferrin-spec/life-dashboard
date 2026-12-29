@@ -37,22 +37,23 @@ final class HomeBriefing
     /**
      * @return array<string, mixed>
      */
-    public function assemble(int $userId, bool $admin = false): array
+    public function assemble(int $userId, bool $admin = false, ?FactAccess $access = null): array
     {
+        $access ??= FactAccess::session($admin);
         $now = $this->clock->now()->setTimezone($this->clock->timezone());
         $hour = (int) $now->format('G');
         $greeting = $hour < 12 ? 'Good morning' : ($hour < 17 ? 'Good afternoon' : 'Good evening');
         $today = $this->clock->today();
 
-        $habits = $this->habits($userId);
-        $todos = $this->todos($userId);
-        $steps = $this->steps($userId);
-        $needs = $this->needs($userId, $todos, $admin);
-        $coming = $this->coming($userId, $todos);
-        $trip = $this->trip($userId, $today);
-        $money = $this->money($userId);
-        $servers = $this->servers($userId, $admin);
-        $playing = $this->playing($userId);
+        $habits = $this->tokenAllows($access, 'metrics:read') ? $this->habits($userId) : null;
+        $todos = $this->tokenAllows($access, 'todos:read') ? $this->todos($userId) : ['open' => 0, 'done' => 0, 'overdue' => [], 'today' => [], 'ring' => null];
+        $steps = $this->tokenAllows($access, 'health:read') ? $this->steps($userId) : null;
+        $needs = $this->needs($userId, $todos, $access);
+        $coming = $this->coming($userId, $todos, $access);
+        $trip = $this->tokenAllows($access, 'trips:read') ? $this->trip($userId, $today) : null;
+        $money = $this->tokenAllows($access, 'money:read') ? $this->money($userId) : null;
+        $servers = $this->servers($userId, $access);
+        $playing = $this->tokenAllows($access, 'spotify:read') ? $this->playing($userId) : null;
         $showOverdue = ((new PreferenceService($this->db))->get($userId, 'todo_show_overdue_home', '1') ?? '1') !== '0';
         if (!$showOverdue) {
             $needs = array_values(array_filter($needs, static fn (array $row): bool => ($row['kind'] ?? '') !== 'todos'));
@@ -84,8 +85,9 @@ final class HomeBriefing
      * @param array<string, mixed> $brief
      * @return array<string, mixed>
      */
-    public function take(int $userId, array $brief, bool $admin = false): array
+    public function take(int $userId, array $brief, bool|FactAccess $access = false): array
     {
+        $access = $access instanceof FactAccess ? $access : FactAccess::session($access);
         $sources = is_array($brief['sources'] ?? null) ? $brief['sources'] : [];
         if ($sources === []) {
             return [
@@ -98,7 +100,7 @@ final class HomeBriefing
         $facts = $this->factLines($brief);
         $prompt = "Write two short sentences for a home briefing. Use only these facts. Do not invent numbers.\n" . implode("\n", $facts);
         try {
-            $answer = (new AssistService($this->db))->ask($userId, $prompt, 'command', FactAccess::session($admin));
+            $answer = (new AssistService($this->db))->ask($userId, $prompt, 'command', $access);
             $text = trim((string) ($answer['text'] ?? ''));
             if ($text === '' || empty($answer['ok'])) {
                 return [
@@ -236,7 +238,7 @@ final class HomeBriefing
      * @param array{overdue: list<array<string, mixed>>} $todos
      * @return list<array<string, mixed>>
      */
-    private function needs(int $userId, array $todos, bool $admin): array
+    private function needs(int $userId, array $todos, FactAccess $access): array
     {
         $rows = [];
         $overdue = $todos['overdue'];
@@ -263,10 +265,13 @@ final class HomeBriefing
             ];
         }
 
-        if ($admin) {
+        if ($this->homelabVisible($access)) {
             try {
                 $view = HomelabService::fromDatabase($this->db)->view($userId);
                 foreach (Catalog::ids() as $id) {
+                    if ($access->isToken() && !$access->allows($id . ':read')) {
+                        continue;
+                    }
                     if (!empty($view[$id]['configured']) && empty($view[$id]['ready'])) {
                         $rows[] = [
                             'kind' => 'homelab',
@@ -283,6 +288,9 @@ final class HomeBriefing
             }
         }
 
+        if (!$this->tokenAllows($access, 'calls:read')) {
+            return $rows;
+        }
         try {
             $calls = $this->svc->calls->listCalls($userId, ['status' => 'needs_return'], false);
             foreach (array_slice($calls['calls'] ?? $calls, 0, 3) as $call) {
@@ -310,7 +318,7 @@ final class HomeBriefing
      * @param array{today: list<array<string, mixed>>} $todos
      * @return list<array{when: string, title: string}>
      */
-    private function coming(int $userId, array $todos): array
+    private function coming(int $userId, array $todos, FactAccess $access): array
     {
         $rows = [];
         foreach ($todos['today'] as $item) {
@@ -320,6 +328,7 @@ final class HomeBriefing
                 'title' => (string) ($item['title'] ?? $item['text'] ?? 'Todo'),
             ];
         }
+        if ($this->tokenAllows($access, 'trips:read')) {
         try {
             foreach ($this->svc->trips->list($userId, ['upcoming' => true])['trips'] ?? [] as $trip) {
                 $start = (string) ($trip['start_date'] ?? '');
@@ -333,6 +342,8 @@ final class HomeBriefing
             }
         } catch (\Throwable) {
         }
+        }
+        if ($this->tokenAllows($access, 'flights:read')) {
         try {
             $flights = \Dashboard\Flight\FlightWatchService::fromDatabase($this->db)->listForDashboard($userId);
             foreach ($flights as $flight) {
@@ -346,6 +357,7 @@ final class HomeBriefing
                 ];
             }
         } catch (\Throwable) {
+        }
         }
 
         return array_slice($rows, 0, 8);
@@ -460,10 +472,12 @@ final class HomeBriefing
     /**
      * @return list<array{name: string, detail: string, tone: string}>
      */
-    private function servers(int $userId, bool $admin): array
+    private function servers(int $userId, FactAccess $access): array
     {
         $rows = [];
-        if ($admin) {
+        $hostOk = $access->isToken() ? $access->allows('system:read') : $access->sessionAdmin();
+        $ollamaOk = $access->isToken() ? $access->allows('ollama:read') : $access->sessionAdmin();
+        if ($hostOk) {
             try {
                 $live = (new HostMonitor($this->db))->live(false);
                 $uptime = $live['host']['uptime_seconds'] ?? $live['uptime_seconds'] ?? null;
@@ -476,6 +490,8 @@ final class HomeBriefing
                 }
             } catch (\Throwable) {
             }
+        }
+        if ($ollamaOk) {
             try {
                 $ollama = (new OllamaService($this->db))->view();
                 $rows[] = [
@@ -489,6 +505,9 @@ final class HomeBriefing
         try {
             $view = HomelabService::fromDatabase($this->db)->view($userId);
             foreach (['jellyfin' => 'Media server', 'plex' => 'Plex', 'unraid' => 'Unraid'] as $id => $label) {
+                if ($access->isToken() && !$access->allows($id . ':read')) {
+                    continue;
+                }
                 if (empty($view[$id]['configured'])) {
                     continue;
                 }
@@ -503,6 +522,25 @@ final class HomeBriefing
         }
 
         return $rows;
+    }
+
+    private function tokenAllows(FactAccess $access, string $scope): bool
+    {
+        return !$access->isToken() || $access->allows($scope);
+    }
+
+    private function homelabVisible(FactAccess $access): bool
+    {
+        if (!$access->isToken()) {
+            return $access->sessionAdmin();
+        }
+        foreach (Catalog::ids() as $id) {
+            if ($access->allows($id . ':read')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -19,6 +19,9 @@
     let paletteRows = [];
     let paletteIndex = 0;
     let paletteTimer = 0;
+    let paletteSeq = 0;
+    let paletteAbort = null;
+    let lastFocus = null;
 
     function csrfHeaders(json) {
         const headers = { Accept: 'application/json' };
@@ -31,20 +34,76 @@
         return healthDrawer || toolDrawer;
     }
 
+    function rememberFocus(fallback) {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) {
+            lastFocus = active;
+            return;
+        }
+        lastFocus = fallback || lastFocus;
+    }
+
+    function restoreFocus() {
+        const target = lastFocus && document.contains(lastFocus) ? lastFocus : ask;
+        if (target && typeof target.focus === 'function') target.focus();
+        lastFocus = null;
+    }
+
+    function focusables(root) {
+        if (!root) return [];
+        return Array.prototype.filter.call(
+            root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+            function (el) { return !el.hidden && el.getClientRects().length > 0; }
+        );
+    }
+
+    function trapTab(event, root) {
+        if (event.key !== 'Tab' || !root || root.hidden) return;
+        const list = focusables(root);
+        if (!list.length) {
+            event.preventDefault();
+            root.focus();
+            return;
+        }
+        const first = list[0];
+        const last = list[list.length - 1];
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === root)) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    }
+
+    function openLayer() {
+        if (errorModal && !errorModal.hidden) return errorModal.querySelector('.g-dialog') || errorModal;
+        const node = drawer();
+        if (node && !node.hidden) return node;
+        if (palette && !palette.hidden) return palette.querySelector('.g-palette-card') || palette;
+        return null;
+    }
+
     function openDrawer() {
         const node = drawer();
         if (!node) return;
+        rememberFocus();
         node.hidden = false;
         if (node === toolDrawer) loadToolSettings();
+        const first = focusables(node)[0] || node;
+        first.focus();
     }
 
     function closeDrawer() {
+        const wasOpen = (healthDrawer && !healthDrawer.hidden) || (toolDrawer && !toolDrawer.hidden);
         if (healthDrawer) healthDrawer.hidden = true;
         if (toolDrawer) toolDrawer.hidden = true;
+        if (wasOpen) restoreFocus();
     }
 
     function openPalette(seed) {
         if (!palette || !paletteInput) return;
+        rememberFocus(ask);
         palette.hidden = false;
         paletteInput.value = seed || '';
         paletteInput.focus();
@@ -52,7 +111,9 @@
     }
 
     function closePalette() {
-        if (palette) palette.hidden = true;
+        if (!palette || palette.hidden) return;
+        palette.hidden = true;
+        restoreFocus();
     }
 
     function openMore(on) {
@@ -74,7 +135,17 @@
             return;
         }
         errorCopy.textContent = text;
+        if (errorModal.hidden) rememberFocus();
         errorModal.hidden = false;
+        const dialog = errorModal.querySelector('.g-dialog') || errorModal;
+        const first = focusables(dialog)[0] || dialog;
+        first.focus();
+    }
+
+    function closeError() {
+        if (!errorModal || errorModal.hidden) return;
+        errorModal.hidden = true;
+        restoreFocus();
     }
 
     function promoteAlerts() {
@@ -151,10 +222,13 @@
     }
 
     function runPalette(q, askNow) {
+        const seq = ++paletteSeq;
+        if (paletteAbort) paletteAbort.abort();
+        paletteAbort = typeof AbortController === 'function' ? new AbortController() : null;
         const url = '/api/v1/search/palette?q=' + encodeURIComponent(q || '') + (askNow ? '&ask=1' : '');
-        fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: paletteAbort ? paletteAbort.signal : undefined })
             .then(function (res) { return res.ok ? res.json() : null; })
-            .then(function (data) { if (data) renderPalette(data); })
+            .then(function (data) { if (seq === paletteSeq && data) renderPalette(data); })
             .catch(function () {});
     }
 
@@ -164,11 +238,17 @@
             credentials: 'same-origin',
             headers: csrfHeaders(true),
             body: JSON.stringify({ id: id, q: paletteInput ? paletteInput.value : '' })
-        }).then(function (res) { return res.json(); })
-            .then(function (data) {
-                if (data && data.href) window.location.href = data.href;
-            })
-            .catch(function () { showError('That action did not finish.'); });
+        }).then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (data) {
+                return { ok: res.ok, data: data };
+            });
+        }).then(function (result) {
+            if (!result.ok) {
+                showBanner((result.data && result.data.error) || 'That action did not finish.');
+                return;
+            }
+            if (result.data && result.data.href) window.location.href = result.data.href;
+        }).catch(function () { showBanner('That action did not finish.'); });
     }
 
     function activatePalette() {
@@ -186,7 +266,7 @@
     }
 
     function fieldHtml(field, value) {
-        const name = field.name;
+        const name = escapeHtml(field.name);
         if (field.type === 'checkbox') {
             return '<label class="g-check"><input type="checkbox" name="' + name + '"' + (value ? ' checked' : '') + '> ' + escapeHtml(field.label) + '</label>';
         }
@@ -210,12 +290,20 @@
                 const title = document.getElementById('tool-settings-title');
                 const fields = document.getElementById('tool-settings-fields');
                 const all = document.getElementById('tool-settings-all');
+                const save = document.getElementById('tool-settings-save');
                 if (title) title.textContent = data.title || 'Settings';
                 if (all && data.href) all.href = data.href;
                 if (!fields) return;
-                fields.innerHTML = (data.fields || []).map(function (field) {
+                const list = data.fields || [];
+                fields.innerHTML = list.map(function (field) {
                     return fieldHtml(field, data.values ? data.values[field.name] : '');
                 }).join('');
+                if (save) save.hidden = list.length === 0;
+                const node = drawer();
+                if (node && !node.hidden) {
+                    const first = focusables(node)[0] || node;
+                    first.focus();
+                }
             })
             .catch(function () {});
     }
@@ -227,11 +315,20 @@
             openPalette('');
         }
         if (event.key === 'Escape') {
-            closePalette();
-            closeDrawer();
+            const layerOpen = (errorModal && !errorModal.hidden)
+                || (healthDrawer && !healthDrawer.hidden)
+                || (toolDrawer && !toolDrawer.hidden)
+                || (palette && !palette.hidden);
+            if (layerOpen) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+            if (errorModal && !errorModal.hidden) closeError();
+            else if ((healthDrawer && !healthDrawer.hidden) || (toolDrawer && !toolDrawer.hidden)) closeDrawer();
+            else closePalette();
             openMore(false);
-            if (errorModal) errorModal.hidden = true;
         }
+        trapTab(event, openLayer());
         if (!palette || palette.hidden) return;
         if (event.key === 'ArrowDown') {
             event.preventDefault();
@@ -285,6 +382,7 @@
                 if (!input.name) return;
                 body[input.name] = input.type === 'checkbox' ? input.checked : input.value;
             });
+            if (!Object.keys(body).length) return;
             fetch('/api/v1/settings/tool/' + encodeURIComponent(tool), {
                 method: 'POST',
                 credentials: 'same-origin',
@@ -304,7 +402,7 @@
         });
     }
     const errorDismiss = document.getElementById('glass-error-dismiss');
-    if (errorDismiss) errorDismiss.addEventListener('click', function () { if (errorModal) errorModal.hidden = true; });
+    if (errorDismiss) errorDismiss.addEventListener('click', closeError);
 
     const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (Speech && paletteMic) {

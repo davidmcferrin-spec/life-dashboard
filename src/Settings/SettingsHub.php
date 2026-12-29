@@ -66,7 +66,7 @@ final class SettingsHub
         $travel = [
             ['key' => 'flights', 'label' => 'Flight data', 'hint' => 'Provider and key', 'href' => '/settings/flight-provider', 'admin' => true],
             ['key' => 'weather', 'label' => 'Weather', 'hint' => 'Location and units', 'href' => '/settings/weather'],
-            ['key' => 'packages', 'label' => 'Packages', 'hint' => 'Carriers', 'href' => '/settings/packages'],
+            ['key' => 'packages', 'label' => 'Packages', 'hint' => 'Carriers', 'href' => '/packages'],
             ['key' => 'feeds', 'label' => 'News feeds', 'hint' => 'Sources', 'href' => '/settings/feeds'],
             ['key' => 'reddit', 'label' => 'Reddit', 'hint' => 'Subreddits', 'href' => '/settings/reddit'],
             ['key' => 'spotify', 'label' => 'Spotify', 'hint' => 'Account connection', 'href' => '/settings/spotify'],

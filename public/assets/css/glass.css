@@ -175,6 +175,7 @@ body.glass-shell .g-btn {
   background: rgba(255, 255, 255, .07); color: var(--text); cursor: pointer;
 }
 body.glass-shell .g-btn.primary { background: #2f7bf0; border-color: #2f7bf0; color: #fff; font-weight: 500; }
+body.glass-shell .g-btn[hidden] { display: none !important; }
 body.glass-shell .g-chip {
   display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px;
   border-radius: 999px; font-size: 11px; font-weight: 500; white-space: nowrap;

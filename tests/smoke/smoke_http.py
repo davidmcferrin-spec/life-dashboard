@@ -30,7 +30,7 @@ from typing import Any
 PAGES = [
     "/", "/news", "/todos", "/clock", "/flights",
     "/settings", "/settings/bookmarks", "/clipboards", "/cloudpad", "/settings/clipboards", "/settings/clock",
-    "/settings/cloud-storage", "/settings/feeds", "/settings/flights", "/settings/packages",
+    "/settings/cloud-storage", "/settings/feeds", "/settings/flights", "/packages", "/settings/packages",
     "/settings/pings", "/settings/stocks", "/settings/system", "/settings/todos",
     "/settings/tokens", "/settings/users", "/settings/weather", "/settings/trackers",
 ]

@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Dashboard\Shell;
 
+use Dashboard\Api\V1\Scope;
 use Dashboard\Assist\AssistService;
 use Dashboard\Assist\FactAccess;
 use Dashboard\DB\Database;
 use Dashboard\Search\SearchService;
 use Dashboard\Settings\SettingsHub;
 use Dashboard\Support\Clock;
+use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\ValidationException;
 use Dashboard\Tracking\Services;
 
@@ -31,11 +33,12 @@ final class Palette
     /**
      * @return array<string, mixed>
      */
-    public function query(int $userId, string $q, bool $admin, bool $ask = false): array
+    public function query(int $userId, string $q, bool|FactAccess $access, bool $ask = false): array
     {
+        $access = $access instanceof FactAccess ? $access : FactAccess::session($access);
         $q = trim($q);
-        $goto = $this->goto($q, $admin);
-        $settings = SettingsHub::search($q, $admin);
+        $goto = $this->goto($q, $access->sessionAdmin());
+        $settings = SettingsHub::search($q, $access->sessionAdmin());
         $actions = $this->actions($q);
         $hits = [];
         if ($q !== '') {
@@ -59,7 +62,7 @@ final class Palette
 
         $answer = null;
         if ($ask && $q !== '') {
-            $answer = $this->answer($userId, $q, $admin);
+            $answer = $this->answer($userId, $q, $access);
         }
 
         return [
@@ -76,9 +79,13 @@ final class Palette
      * @param array<string, mixed> $input
      * @return array<string, mixed>
      */
-    public function act(int $userId, array $input): array
+    public function act(int $userId, array $input, ?array $scopes = null): array
     {
         $id = (string) ($input['id'] ?? '');
+        $need = Scope::paletteWrite($id);
+        if ($scopes !== null && $need !== null && !Scope::allows($scopes, $need)) {
+            throw new ForbiddenException('Token is missing the ' . $need . ' scope.');
+        }
         if ($id === 'add_todo') {
             $title = trim((string) ($input['title'] ?? $input['q'] ?? ''));
             if ($title === '') {
@@ -183,10 +190,10 @@ final class Palette
     /**
      * @return array<string, mixed>
      */
-    private function answer(int $userId, string $q, bool $admin): array
+    private function answer(int $userId, string $q, FactAccess $access): array
     {
         try {
-            $result = (new AssistService($this->db))->ask($userId, $q, 'command', FactAccess::session($admin));
+            $result = (new AssistService($this->db))->ask($userId, $q, 'command', $access);
         } catch (\Throwable) {
             return [
                 'text' => 'The assistant could not answer that.',

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dashboard\Api\V1;
 
+use Dashboard\Assist\FactAccess;
 use Dashboard\Home\HomeBriefing;
 use Dashboard\Router\Router;
 use Dashboard\Settings\ToolSettings;
@@ -20,10 +21,10 @@ final class ShellApi
     public function register(Router $r): void
     {
         $r->get('/api/v1/home/briefing', fn () => $this->run(function (int $u): array {
-            $admin = $this->admin($u);
-            $brief = HomeBriefing::fromDatabase($this->svc->db)->assemble($u, $admin);
+            $access = $this->access($u);
+            $brief = HomeBriefing::fromDatabase($this->svc->db)->assemble($u, $access->sessionAdmin(), $access);
             if (isset($_GET['take']) && (string) $_GET['take'] === '1') {
-                $brief['take'] = HomeBriefing::fromDatabase($this->svc->db)->take($u, $brief, $admin);
+                $brief['take'] = HomeBriefing::fromDatabase($this->svc->db)->take($u, $brief, $access);
             }
 
             return $brief;
@@ -31,10 +32,10 @@ final class ShellApi
         $r->get('/api/v1/search/palette', fn () => $this->run(function (int $u): array {
             $ask = isset($_GET['ask']) && (string) $_GET['ask'] === '1';
 
-            return Palette::fromDatabase($this->svc->db)->query($u, (string) ($_GET['q'] ?? ''), $this->admin($u), $ask);
+            return Palette::fromDatabase($this->svc->db)->query($u, (string) ($_GET['q'] ?? ''), $this->access($u), $ask);
         }));
         $r->post('/api/v1/search/palette', fn () => $this->run(function (int $u): array {
-            return Palette::fromDatabase($this->svc->db)->act($u, $this->runner->body());
+            return Palette::fromDatabase($this->svc->db)->act($u, $this->runner->body(), $this->runner->grantedScopes());
         }, 200, true));
         $r->get('/api/v1/settings/tool/{tool}', fn (array $p) => $this->run(function (int $u) use ($p): array {
             return (new ToolSettings($this->svc->db))->get($u, (string) ($p['tool'] ?? ''));
@@ -44,11 +45,15 @@ final class ShellApi
         }, 200, true));
     }
 
-    private function admin(int $userId): bool
+    private function access(int $userId): FactAccess
     {
+        $scopes = $this->runner->grantedScopes();
+        if ($scopes !== null) {
+            return FactAccess::token($scopes);
+        }
         $flag = $this->svc->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]);
 
-        return (int) $flag === 1;
+        return FactAccess::session((int) $flag === 1);
     }
 
     /**

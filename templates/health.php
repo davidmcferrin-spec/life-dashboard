@@ -105,8 +105,8 @@ $glassIcon = static function (string $name, string $class = '') : void {
 </div>
 <?php require __DIR__ . '/partials/glass-shell-close.php'; ?>
 
-<aside class="g-drawer" id="health-settings" hidden>
-    <div class="g-drawer-head"><?php $glassIcon('sliders-horizontal'); ?><span>Health settings</span><button type="button" class="g-iconbtn" id="health-settings-close" aria-label="Close"><?php $glassIcon('x'); ?></button></div>
+<aside class="g-drawer" id="health-settings" hidden role="dialog" aria-modal="true" aria-labelledby="health-settings-title" tabindex="-1">
+    <div class="g-drawer-head"><?php $glassIcon('sliders-horizontal'); ?><span id="health-settings-title">Health settings</span><button type="button" class="g-iconbtn" id="health-settings-close" aria-label="Close"><?php $glassIcon('x'); ?></button></div>
     <form class="g-drawer-body" id="health-settings-form">
         <label class="g-fld">Units
             <select name="units" id="health-set-units">

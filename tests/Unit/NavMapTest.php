@@ -33,10 +33,6 @@ final class NavMapTest extends TestCase
                 self::assertTrue($found, $route);
                 continue;
             }
-            if ($route === '/packages') {
-                self::assertContains('/settings/packages', $paths);
-                continue;
-            }
             self::assertContains($route, $paths, $route . ' is not reachable from the shell or Settings hub');
         }
     }

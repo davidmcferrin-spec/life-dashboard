@@ -34,6 +34,25 @@ final class FactAccess
         return new self(array_values($scopes), false);
     }
 
+    public function isToken(): bool
+    {
+        return $this->scopes !== null;
+    }
+
+    public function sessionAdmin(): bool
+    {
+        return $this->scopes === null && $this->admin;
+    }
+
+    public function allows(string $scope): bool
+    {
+        if ($this->scopes === null) {
+            return true;
+        }
+
+        return Scope::allows($this->scopes, $scope);
+    }
+
     public function denial(string $source): ?string
     {
         return match ($source) {

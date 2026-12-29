@@ -37,7 +37,7 @@ $glassCrumb = $glassCrumb ?? 'Home';
 </div>
 
 <div class="g-palette" id="glass-palette" hidden>
-    <div class="g-palette-card" role="dialog" aria-modal="true" aria-label="Ask, search, or go to">
+    <div class="g-palette-card" role="dialog" aria-modal="true" aria-label="Ask, search, or go to" tabindex="-1">
         <form class="g-palette-form" id="glass-palette-form">
             <?php $glassIcon('sparkles'); ?>
             <input id="glass-palette-input" type="search" placeholder="Ask, search, or go to" autocomplete="off" spellcheck="false" aria-controls="glass-palette-results">
@@ -53,12 +53,12 @@ $glassCrumb = $glassCrumb ?? 'Home';
 </div>
 
 <?php if ($glassTool !== 'health'): ?>
-<aside class="g-drawer" id="tool-settings" hidden>
+<aside class="g-drawer" id="tool-settings" hidden role="dialog" aria-modal="true" aria-labelledby="tool-settings-title" tabindex="-1">
     <div class="g-drawer-head"><?php $glassIcon('sliders-horizontal'); ?><span id="tool-settings-title"><?= e($glassCrumb) ?> settings</span><button type="button" class="g-iconbtn" id="tool-settings-close" aria-label="Close"><?php $glassIcon('x'); ?></button></div>
     <form class="g-drawer-body" id="tool-settings-form">
         <div id="tool-settings-fields"></div>
         <div class="g-drawer-actions">
-            <button class="g-btn primary" type="submit">Save</button>
+            <button class="g-btn primary" type="submit" id="tool-settings-save" hidden>Save</button>
             <a class="g-link" id="tool-settings-all" href="<?= e($glassSettingsHref) ?>">All settings</a>
         </div>
     </form>
@@ -66,7 +66,7 @@ $glassCrumb = $glassCrumb ?? 'Home';
 <?php endif; ?>
 
 <div class="g-overlay" id="glass-error-modal" hidden>
-    <div class="g-dialog" role="alertdialog" aria-modal="true" aria-labelledby="glass-error-title">
+    <div class="g-dialog" role="alertdialog" aria-modal="true" aria-labelledby="glass-error-title" tabindex="-1">
         <h3 id="glass-error-title"><?php $glassIcon('circle-alert'); ?> Something went wrong</h3>
         <p id="glass-error-copy"></p>
         <div class="row">

@@ -244,6 +244,12 @@ final class Scope
         if (str_contains($path, '/api/v1/graph')) {
             return 'pages:' . ($write ? 'write' : 'read');
         }
+        if (preg_match('#/api/v1/settings/tool/health/?$#', $path) === 1) {
+            return 'health:' . ($write ? 'write' : 'read');
+        }
+        if (preg_match('#/api/v1/settings/tool/fitness/?$#', $path) === 1) {
+            return 'fitness:' . ($write ? 'write' : 'read');
+        }
         if (str_contains($path, '/api/v1/settings/tool')) {
             return 'life:' . ($write ? 'write' : 'read');
         }
@@ -267,6 +273,15 @@ final class Scope
             $area = 'widgets';
         }
         return $area . ($write ? ':write' : ':read');
+    }
+
+    public static function paletteWrite(string $action): ?string
+    {
+        return match ($action) {
+            'add_todo', 'move_overdue_friday' => 'todos:write',
+            'save_note' => 'pages:write',
+            default => null,
+        };
     }
 
     /** Token and OAuth client edits stay on the browser session. */

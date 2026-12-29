@@ -44,6 +44,9 @@ final class SettingsHubTest extends TestCase
         self::assertStringContainsString('HealthDisplay', $src);
         self::assertStringContainsString('KEY_TODO_WIDGET_LIST_ID', $src);
         self::assertStringContainsString('todo_start_view', $src);
+        self::assertContains('search_engine', array_column(ToolSettings::fields('home'), 'name'));
+        self::assertNotSame([], ToolSettings::fields('money'));
+        self::assertNotSame([], ToolSettings::fields('clock'));
         self::assertSame(['Weather'], array_column(SettingsHub::search('weather', true), 'label'));
     }
 }

@@ -103,7 +103,7 @@ if (!window.LD.catalog) {
             portfolio: { href: '/settings/investing', label: 'Open investing' },
             'legacy.stocks': { href: '/settings/stocks', label: 'Add a symbol' },
             'legacy.weather': { href: '/settings/weather', label: 'Open weather' },
-            'legacy.packages': { href: '/settings/packages', label: 'Add a watch' },
+            'legacy.packages': { href: '/packages', label: 'Add a watch' },
             'legacy.pings': { href: '/settings/pings', label: 'Add a target' },
             'legacy.todos': { href: '/settings/todos', label: 'Open todos' },
             'legacy.bookmarks': { href: '/settings/bookmarks', label: 'Open bookmarks' },
@@ -398,7 +398,7 @@ async function loadPackagesWidget() {
                 title: 'Setup required',
                 body: 'Add a tracking number to follow a delivery.',
                 label: 'Add a watch',
-                href: '/settings/packages',
+                href: '/packages',
             });
             return;
         }

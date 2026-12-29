@@ -82,10 +82,10 @@ final class HomeBriefingTest extends PgsqlTestCase
     public function testPaletteSearchFindsPagesAndCanAddATodo(): void
     {
         $palette = Palette::fromDatabase($this->db);
-        $found = $palette->query($this->user, 'todos', false, false);
+        $found = $palette->query($this->user, 'todos', \Dashboard\Assist\FactAccess::session(false), false);
         $labels = array_column($found['goto'], 'label');
         self::assertContains('Todos', $labels);
-        $asked = $palette->query($this->user, "what's overdue in todos", false, false);
+        $asked = $palette->query($this->user, "what's overdue in todos", \Dashboard\Assist\FactAccess::session(false), false);
         self::assertContains('Todos', array_column($asked['goto'], 'label'));
         self::assertNotSame([], $found['actions']);
         $added = $palette->act($this->user, ['id' => 'add_todo', 'title' => 'Pack for tomorrow']);

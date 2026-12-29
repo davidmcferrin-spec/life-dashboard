@@ -196,8 +196,9 @@ $router->get('/flights', function () use ($auth): void {
     require VIEWS_DIR . '/flights.php';
 });
 
-$router->get('/packages', function (): void {
-    redirect('/settings/packages');
+$router->get('/packages', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/settings/packages.php';
 });
 
 $router->get('/news', function () use ($auth): void {
@@ -400,8 +401,9 @@ $router->post('/settings/flight-provider', function () use ($auth, $db): void {
 });
 
 $router->get('/settings/packages', function () use ($auth): void {
-    $user = $auth->requireAuth();
-    require VIEWS_DIR . '/settings/packages.php';
+    $auth->requireAuth();
+    $query = $_SERVER['QUERY_STRING'] ?? '';
+    redirect('/packages' . ($query !== '' ? '?' . $query : ''));
 });
 
 $router->get('/settings/clipboards', function () use ($auth): void {

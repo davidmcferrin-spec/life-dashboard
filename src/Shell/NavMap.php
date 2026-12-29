@@ -87,7 +87,7 @@ final class NavMap
                 'pages' => [
                     ['label' => 'Trips', 'href' => '/trips', 'icon' => 'plane'],
                     ['label' => 'Flights', 'href' => '/flights', 'icon' => 'plane'],
-                    ['label' => 'Packages', 'href' => '/settings/packages', 'icon' => 'package'],
+                    ['label' => 'Packages', 'href' => '/packages', 'icon' => 'package'],
                 ],
             ],
             [
@@ -228,7 +228,6 @@ final class NavMap
             '/settings/bookmarks',
             '/settings/feeds',
             '/settings/flight-provider',
-            '/settings/packages',
             '/settings/weather',
             '/settings/pings',
             '/settings/todos',
@@ -357,7 +356,7 @@ final class NavMap
             'clock' => '/settings/clock',
             'projects' => '/settings/todos',
             'agents', 'hermes', 'repos' => '/settings/agents',
-            'packages' => '/settings/packages',
+            'packages' => '/packages',
             'home' => '/settings/appearance',
             default => '/settings',
         };
