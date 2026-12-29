@@ -184,7 +184,7 @@ require __DIR__ . '/_shell-top.php';
 
                     <h2 class="settings-section">Privacy</h2>
                     <fieldset class="settings-field">
-                        <legend class="settings-label">What the Privacy button covers</legend>
+                        <legend class="settings-label">What the Privacy button hides</legend>
                         <?php $privacyItems = $prefs->getPrivacyItems($userId); ?>
                         <?php foreach (\Dashboard\Home\Privacy::ITEMS as $key => $label): ?>
                         <label class="settings-check">
@@ -192,7 +192,7 @@ require __DIR__ . '/_shell-top.php';
                             <span><?= e($label) ?></span>
                         </label>
                         <?php endforeach; ?>
-                        <p class="settings-help">The button is at the top of Home. <kbd class="mono">Alt+P</kbd> does the same. Each browser remembers whether it is on.</p>
+                        <p class="settings-help">The button is at the top of Home. It takes these off the page and closes the gaps. <kbd class="mono">Alt+P</kbd> does the same. Each browser remembers whether it is on.</p>
                     </fieldset>
                 </form>
 

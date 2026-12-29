@@ -196,6 +196,14 @@ body.glass-shell .hub-list li { display: flex; gap: 10px; align-items: center; j
 body.glass-shell .g-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 body.glass-shell .g-table th { text-align: left; font-weight: 400; font-size: 12px; color: var(--text-muted); text-transform: none; letter-spacing: 0; }
 body.glass-shell .g-table th, body.glass-shell .g-table td { padding: 7px 8px 7px 0; border-bottom: 1px solid rgb(var(--tint) / .07); }
+.usage-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.usage-head h2 { flex: 1 1 8rem; margin: 0; }
+.usage-head select { width: auto; max-width: 100%; }
+body.glass-shell .usage-table .num { text-align: right; padding-right: 20px; font-variant-numeric: tabular-nums; }
+body.glass-shell .usage-table { min-width: 30rem; }
+body.glass-shell .settings-panel #tool-usage { margin: 14px 0; }
+#audit-app .platform-row span:first-child { min-width: 0; overflow-wrap: anywhere; }
+#usage-more { margin-top: 10px; }
 body.glass-shell .g-btn { white-space: nowrap; }
 body.glass-shell .g-home-list details summary, body.glass-shell .g-home-list details p { font-size: 12px; color: var(--text-muted); cursor: pointer; }
 

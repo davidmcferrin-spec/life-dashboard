@@ -50,6 +50,8 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # Counts up with every run, so the app can tell which build is newer.
+          APP_VERSION_CODE: ${{ github.run_number }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/health-bridge.jks"
@@ -64,16 +66,25 @@ jobs:
           name: health-bridge-apk
           path: android/health-bridge/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+      - name: Read the version
+        id: version
+        run: |
+          set -euo pipefail
+          META=android/health-bridge/app/build/outputs/apk/release/output-metadata.json
+          echo "name=$(jq -er '.elements[0].versionName' "$META")" >> "$GITHUB_OUTPUT"
+          echo "code=$(jq -er '.elements[0].versionCode' "$META")" >> "$GITHUB_OUTPUT"
+      # The app reads the version from this tag. Release.kt holds the pattern.
       - name: GitHub Release
         if: github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: health-bridge-${{ github.sha }}
-          name: Health bridge ${{ github.sha }}
+          tag_name: health-bridge-v${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}
+          target_commitish: ${{ github.sha }}
+          name: Life dashboard app ${{ steps.version.outputs.name }} (${{ steps.version.outputs.code }})
           files: android/health-bridge/app/build/outputs/apk/release/*.apk
           fail_on_unmatched_files: true
           body: |
-            Sideload the attached APK. If the workflow log says the debug key was used, this build will not replace an install signed with a different key.
+            Built from ${{ github.sha }}. The app offers this build under Update. To install it by hand, sideload the attached APK. If the workflow log says the debug key was used, this build will not replace an install signed with a different key.
       # Last, so a refused download of the large Android test jars cannot hold back the APK or the release.
       - uses: actions/cache@v4
         with:

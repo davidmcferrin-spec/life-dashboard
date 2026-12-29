@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace Dashboard\Home;
 
 /**
- * The Privacy button on Home covers the kinds of information a person picked.
+ * The Privacy button on Home takes the kinds of information a person picked off the page.
  *
- * What to cover is saved with the account. Whether it is covered right now belongs to
- * one browser, so showing it on a phone does not uncover the screen left on at a desk.
+ * What to take off is saved with the account. Whether it is off right now belongs to
+ * one browser, so showing it on a phone does not show it on the screen left on at a desk.
+ * Nothing is left in its place, since a gap or a label says there was something.
  * This hides what is on screen. It is not an access control.
  */
 final class Privacy
@@ -51,36 +52,39 @@ final class Privacy
     /** The kind of information a row on Home shows, from the page it links to. */
     public static function forRow(string $href): string
     {
-        return match (explode('#', $href)[0]) {
+        return match (strtok($href, '#?')) {
             '/money' => 'money',
             '/todos' => 'todos',
             '/calls' => 'calls',
             '/trips', '/flights' => 'trips',
             '/homelab' => 'homelab',
+            '/health', '/fitness' => 'health',
+            '/shopping', '/pantry' => 'shopping',
+            '/brain' => 'notes',
             default => '',
         };
     }
 
     /**
-     * The rules for each kind. privacy.js puts the covered kinds in html[data-hide].
-     * A widget added later is covered too, because the rules go by its type.
+     * The rules for each kind. privacy.js puts the hidden kinds in html[data-hide] and
+     * closes the gaps. A widget added later is hidden too, because the rules go by its type.
      */
     public static function css(): string
     {
         $areas = [];
+        $leaving = [];
         foreach (array_keys(self::ITEMS) as $key) {
-            $on = 'html[data-hide~="' . $key . '"] ';
-            $areas[] = $on . '[data-private="' . $key . '"]:not(.g-panel)';
-            $areas[] = $on . '.g-panel[data-private="' . $key . '"] > :not(.g-panel-head)';
+            $marks = ['[data-private="' . $key . '"]'];
             foreach (self::WIDGETS[$key] as $type) {
-                $areas[] = $on . '[data-widget-type="' . $type . '"] .ld-w-body';
-                $areas[] = $on . '[data-widget-type="' . $type . '"] .ld-w-scroll';
+                $marks[] = '[data-widget-type="' . $type . '"]';
+            }
+            foreach ($marks as $mark) {
+                $areas[] = 'html[data-hide~="' . $key . '"] ' . $mark;
+                $leaving[] = 'html[data-leaving~="' . $key . '"] ' . $mark;
             }
         }
-        $each = static fn (string $end): string => implode(',', array_map(static fn (string $area): string => $area . $end, $areas));
 
-        return $each('') . '{visibility:hidden;position:relative}'
-            . $each(' *') . '{visibility:hidden !important}'
-            . $each('::after') . '{content:"Hidden";visibility:visible;position:absolute;inset:0;display:grid;place-items:center;font-size:12px;color:var(--text-3)}';
+        return implode(',', $leaving) . '{opacity:0;transition:opacity .16s ease-out}'
+            . implode(',', $areas) . '{display:none !important}';
     }
 }

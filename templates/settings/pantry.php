@@ -20,7 +20,7 @@ require __DIR__ . '/_shell-top.php';
                     <a class="link" href="/pantry">Open pantry</a>
                 </p>
             </header>
-            <p id="pantry-shelf-error" class="ld-error hidden"></p>
+            <p id="pantry-shelf-error" class="ld-error hidden" role="alert"></p>
             <div id="pantry-shelf" class="space-y-3"></div>
 
 <?php

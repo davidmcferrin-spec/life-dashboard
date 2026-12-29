@@ -30,8 +30,10 @@ final class PrivacyTest extends TestCase
 
     public function testRowsAndRules(): void
     {
-        self::assertSame(['money', 'homelab', ''], [Privacy::forRow('/money'), Privacy::forRow('/homelab#plex'), Privacy::forRow('/weather')]);
-        self::assertStringContainsString('html[data-hide~="money"] [data-widget-type="networth"] .ld-w-body', Privacy::css());
+        self::assertSame(['money', 'money', 'homelab', ''], [Privacy::forRow('/money'), Privacy::forRow('/money?payday=1'), Privacy::forRow('/homelab#plex'), Privacy::forRow('/weather')]);
+        self::assertStringContainsString('html[data-hide~="money"] [data-widget-type="networth"]', Privacy::css());
+        self::assertStringEndsWith('{display:none !important}', Privacy::css());
+        self::assertStringNotContainsString('content:', Privacy::css());
     }
 
     public function testEachMarkOnHomeIsAKnownKind(): void

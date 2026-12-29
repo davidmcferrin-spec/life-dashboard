@@ -650,10 +650,28 @@
         const close = event.target.closest('.g-form-modal [data-close]');
         if (close) setModal(close.closest('.g-form-modal'), false);
     });
-    /** Puts an error in the open form, or on the page when no form is open. */
+    /** The error line of the open dialog's form. A dialog built without one gets one above its buttons. */
+    function formErrorLine() {
+        const form = document.querySelector('.app-modal:not(.hidden) form');
+        if (!form) return document.querySelector('.g-form-modal:not(.hidden) .g-form-error');
+        let line = form.querySelector('.g-form-error');
+        if (!line) {
+            line = document.createElement('p');
+            line.className = 'g-form-error';
+            line.setAttribute('role', 'alert');
+            let before = form.querySelector('[type="submit"]');
+            while (before && before.parentElement !== form) before = before.parentElement;
+            form.insertBefore(line, before);
+        }
+        return line;
+    }
+    document.addEventListener('submit', function (event) {
+        event.target.querySelectorAll('.g-form-error').forEach(function (line) { line.hidden = true; });
+    }, true);
+    /** Puts an error in the open form, or else on the page, where it stays in view while the page scrolls. */
     function showFailure(pageLine, err) {
         const text = Object.values((err && err.fields) || {})[0] || (err && err.message) || String(err || 'That did not work.');
-        const line = document.querySelector('.g-form-modal:not(.hidden) .g-form-error');
+        const line = formErrorLine();
         if (line) {
             line.textContent = text;
             line.hidden = false;

@@ -6,6 +6,7 @@ namespace Dashboard\Api\V1;
 
 use Dashboard\Audit\AuditLog;
 use Dashboard\Audit\TokenStamp;
+use Dashboard\Audit\ToolUsage;
 use Dashboard\Auth\ApiTokenService;
 use Dashboard\Auth\Auth;
 use Dashboard\Auth\BearerTokens;
@@ -13,6 +14,7 @@ use Dashboard\Auth\OAuthRules;
 use Dashboard\Auth\OAuthService;
 use Dashboard\Support\PublicUrl;
 use Dashboard\Money\AccountNumberGuard;
+use Dashboard\Support\CapturedResponse;
 use Dashboard\Support\ConflictException;
 use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\NotFoundException;
@@ -50,6 +52,7 @@ final class ApiRunner
         private readonly ApiTokenService $tokens,
         private readonly AuditLog $audit,
         private readonly ?OAuthService $oauth = null,
+        private readonly ?ToolUsage $usage = null,
     ) {}
 
     public function actor(): ApiActor
@@ -119,28 +122,33 @@ final class ApiRunner
             } elseif (($this->actor()->kind === 'ai' && $method === 'GET' && !self::isMetaRead($safePath)) || $deployRead || $fsRead) {
                 $this->auditRead($userId, $payload);
             }
-            jsonResponse($payload, $statusOut);
+            $this->reply($payload, $statusOut);
         } catch (UnauthorizedException $e) {
             header('WWW-Authenticate: ' . OAuthRules::wwwAuthenticate(PublicUrl::mcp()));
             header('Cache-Control: no-store');
-            jsonResponse(['error' => $e->getMessage()], 401);
+            $this->reply(['error' => $e->getMessage()], 401);
         } catch (ForbiddenException $e) {
             $this->auditDeployFailure($e->getMessage());
-            jsonResponse(['error' => $e->getMessage()], 403);
+            $this->reply(['error' => $e->getMessage()], 403);
         } catch (NotFoundException $e) {
             $this->auditDeployFailure($e->getMessage());
-            jsonResponse(['error' => $e->getMessage()], 404);
+            $this->reply(['error' => $e->getMessage()], 404);
         } catch (ValidationException $e) {
             $this->auditDeployFailure($e->getMessage());
-            jsonResponse(['error' => $e->getMessage(), 'fields' => $e->fields()], 422);
+            $this->reply(['error' => $e->getMessage(), 'fields' => $e->fields()], 422);
         } catch (ConflictException $e) {
-            jsonResponse(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, 409);
+            $this->reply(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, 409);
         } catch (WakeHubException $e) {
-            jsonResponse(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
+            $this->reply(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
         } catch (HomelabException $e) {
-            jsonResponse(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
+            $this->reply(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
         } catch (StravaException $e) {
-            jsonResponse(['error' => $e->getMessage()], $e->status >= 400 && $e->status < 600 ? $e->status : 502);
+            $this->reply(['error' => $e->getMessage()], $e->status >= 400 && $e->status < 600 ? $e->status : 502);
+        } catch (CapturedResponse $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            $this->countUse(500);
+            throw $e;
         }
     }
 
@@ -156,24 +164,30 @@ final class ApiRunner
                 $this->auditRead($userId);
             }
             $fn($userId);
+            $this->countUse(200);
         } catch (UnauthorizedException $e) {
             header('WWW-Authenticate: ' . OAuthRules::wwwAuthenticate(PublicUrl::mcp()));
             header('Cache-Control: no-store');
-            jsonResponse(['error' => $e->getMessage()], 401);
+            $this->reply(['error' => $e->getMessage()], 401);
         } catch (ForbiddenException $e) {
-            jsonResponse(['error' => $e->getMessage()], 403);
+            $this->reply(['error' => $e->getMessage()], 403);
         } catch (NotFoundException $e) {
-            jsonResponse(['error' => $e->getMessage()], 404);
+            $this->reply(['error' => $e->getMessage()], 404);
         } catch (ValidationException $e) {
-            jsonResponse(['error' => $e->getMessage(), 'fields' => $e->fields()], 422);
+            $this->reply(['error' => $e->getMessage(), 'fields' => $e->fields()], 422);
         } catch (ConflictException $e) {
-            jsonResponse(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, 409);
+            $this->reply(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, 409);
         } catch (WakeHubException $e) {
-            jsonResponse(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
+            $this->reply(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
         } catch (HomelabException $e) {
-            jsonResponse(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
+            $this->reply(['error' => $e->getMessage(), 'code' => $e->codeName] + $e->extra, $e->status);
         } catch (StravaException $e) {
-            jsonResponse(['error' => $e->getMessage()], $e->status >= 400 && $e->status < 600 ? $e->status : 502);
+            $this->reply(['error' => $e->getMessage()], $e->status >= 400 && $e->status < 600 ? $e->status : 502);
+        } catch (CapturedResponse $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            $this->countUse(500);
+            throw $e;
         }
     }
 
@@ -196,6 +210,38 @@ final class ApiRunner
         }
         $this->jsonBody = $data;
         return $data;
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function reply(array $payload, int $status): never
+    {
+        $this->countUse($status);
+        jsonResponse($payload, $status);
+    }
+
+    /** One call by a key, refused or not. The count never stops the call. */
+    private function countUse(int $status): void
+    {
+        $path = self::safePath();
+        // Every MCP message reads this address first to check its key.
+        if ($this->usage === null || $this->principalKind === null || $this->principalId === null || str_contains($path, '/agent-prompt')) {
+            return;
+        }
+        try {
+            $actor = $this->actor();
+            $this->usage->count(
+                $actor->userId,
+                ToolUsage::label($actor->tool, $path),
+                $this->principalKind,
+                $this->principalId,
+                (string) $this->tokenName,
+                $status >= 400
+            );
+        } catch (\Throwable $e) {
+            error_log('Tool usage was not counted: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -236,9 +282,8 @@ final class ApiRunner
             $kind = (string) ($row['principal_kind'] ?? 'token');
             $this->principalKind = in_array($kind, ['token', 'oauth'], true) ? $kind : 'token';
             $this->principalId = isset($row['principal_id']) ? (int) $row['principal_id'] : (int) $row['id'];
-            $legacyAudit = str_contains($path, '/audit') && !str_contains($path, '/audit/log');
             $mailStatus = str_contains($path, '/api/v1/mail/status');
-            if (!str_contains($path, '/agent-prompt') && !$legacyAudit && !$mailStatus) {
+            if (!str_contains($path, '/agent-prompt') && !$mailStatus) {
                 $required = $scope ?? Scope::forPath($path, $mutating);
                 $allowed = Scope::allowsRequired($row['scopes'], $required);
                 if (!$allowed) {

@@ -13,7 +13,7 @@ The dashboard address and the token are typed into the app. Neither is in this r
 ## Sideload
 
 1. Install Health Connect from the Play Store when the phone is on Android 13 or older. Android 14 and newer include it.
-2. Download `health-bridge-apk` from the Health bridge workflow, or from the GitHub Release created by running that workflow by hand. The release tag is `health-bridge-<commit>`.
+2. Download `health-bridge-apk` from the Health bridge workflow, or from the GitHub Release created by running that workflow by hand. The release tag is `health-bridge-v<version>-<build>`.
 3. Allow install from unknown sources and open the APK.
 4. Grant the Health Connect reads the app asks for. The app syncs every granted type and skips a type that is denied or missing on that phone.
 5. Enter the dashboard base URL (https only) and the bridge token from Settings → Health. A token made before timers were added has `health:write` only. Make a new one, or timers answer "This token cannot use timers".
@@ -22,6 +22,12 @@ The dashboard address and the token are typed into the app. Neither is in this r
 Supported reads: steps, steps cadence, sleep, heart rate, resting heart rate, HRV, weight, body fat, lean mass, bone mass, body water, BMR, height, SpO2, respiratory rate, blood pressure, body temperature, skin temperature, basal body temperature, VO2 max, exercise, planned exercise, speed, power, cycling cadence, active and total calories, distance, floors, elevation, wheelchair pushes, hydration, nutrition, blood glucose, and mindfulness. Cycle records are not requested.
 
 Sync runs about once an hour. Sync now posts immediately. The first run reads 30 days. Later runs use the Health Connect change token and re-read the days that changed. Large batches are posted in chunks of at most 400 records. A replace window for a kind is sent only with the first chunk of that kind.
+
+## Updates
+
+The app reads this repository's public releases page twice a day, and when **Check for updates** is tapped in its settings. A newer build shows a card with an **Update** button and one quiet notification. The button downloads the APK, checks its checksum, version, and signing key, and opens Android's installer. Android always asks before it installs, and the first time it asks to allow this app to install updates.
+
+A build is newer when its number is higher. GitHub Actions sets that number to the workflow's run number, so run the Health bridge workflow by hand to publish an update. Change `versionName` in `app/build.gradle.kts` when the change is worth a new name. A release made before the version was in its tag is ignored. No token is sent to GitHub. A private repository would answer 404, and the app would say that GitHub did not answer.
 
 ## Water and timers
 

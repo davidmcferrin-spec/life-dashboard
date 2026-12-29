@@ -513,6 +513,7 @@ body.glass-shell .g-timer-chip {
 }
 body.glass-shell .g-privacy { white-space: nowrap; }
 body.glass-shell .g-privacy[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--link); }
+body.glass-shell [data-emptied], html[data-hide] body.glass-shell .ld-toolbar-actions { display: none; }
 body.glass-shell .g-privacy[aria-pressed="false"] .g-ic + .g-ic, body.glass-shell .g-privacy[aria-pressed="true"] .g-ic:first-child { display: none; }
 body.glass-shell .g-timer-chip.is-done { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn); }
 
@@ -687,9 +688,13 @@ body.glass-shell .surface, body.glass-shell .platform-card, body.glass-shell .se
   backdrop-filter: var(--glass-blur); border-radius: var(--radius-panel);
 }
 body.glass-shell table { width: 100%; border-collapse: collapse; }
-/* An error stays beside the thing that failed. */
+/* An error on the page stays in view while the page scrolls. An error in a form stays in the form. */
 body.glass-shell .ld-error:not(:empty), body.glass-shell .platform-error:not(:empty), body.glass-shell .settings-error:not(:empty), body.glass-shell .flight-error:not(:empty) {
   margin: 0; padding: 10px 14px; border-radius: var(--radius-card); font-size: 13px; background: var(--bad-bg); color: var(--text); border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
+}
+body.glass-shell .ld-error[role="alert"] {
+  position: sticky; top: 8px; bottom: 8px; z-index: 40;
+  background: linear-gradient(var(--bad-bg), var(--bad-bg)), var(--solid);
 }
 body.glass-shell .ld-error.hidden, body.glass-shell .platform-error.hidden, body.glass-shell .settings-error.hidden, body.glass-shell .flight-error.hidden { display: none; }
 body.glass-shell .ld-field-error { color: var(--bad); font-size: 13px; }

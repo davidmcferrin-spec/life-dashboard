@@ -5,9 +5,7 @@
     const error = document.getElementById('board-error');
 
     function showError(err) {
-        if (!error) return;
-        error.textContent = err && err.message ? err.message : 'That did not save.';
-        error.classList.remove('hidden');
+        if (error) window.GlassShell.fail(error, err);
     }
 
     function clearError() {

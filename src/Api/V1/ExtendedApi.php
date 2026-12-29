@@ -177,6 +177,10 @@ final class ExtendedApi
         $r->get('/api/v1/audit', fn () => $this->run(fn (int $u) => [
             'events' => $this->svc->audit->recent($u, (int) ($_GET['limit'] ?? 40)),
         ]));
+        $r->get('/api/v1/audit/usage', fn () => $this->run(function (int $u): array {
+            $days = filter_var($_GET['days'] ?? 30, FILTER_VALIDATE_INT);
+            return $this->svc->usage->report($u, $days === false ? 0 : $days, self::strParam('tool'));
+        }));
         $r->get('/api/v1/audit/log', fn () => $this->runner->run(function (int $u): array {
             $entity = self::strParam('entity');
             $allow = Scope::auditEntityAllow($this->runner->grantedScopes(), $entity);

@@ -1623,7 +1623,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "create_sinking_fund",
-        "description": "Create a sinking fund. balance defaults to 0. due_on is YYYY-MM-DD.",
+        "description": "Create a sinking fund. balance defaults to 0. due_on is YYYY-MM-DD. A name that belongs to an archived fund brings that fund back with these amounts and answers restored true.",
         "inputSchema": {
             "type": "object",
             "properties": {

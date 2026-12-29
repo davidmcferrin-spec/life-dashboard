@@ -97,10 +97,10 @@ $ldMenuItem = static function (string $action, string $icon, string $label, bool
 <body class="page glass-shell min-h-screen" data-ai-presence="<?= $showAiPresence ? '1' : '0' ?>">
 <style><?= \Dashboard\Home\Privacy::css() ?></style>
 <script>
-// Cover what was covered before anything below is drawn.
+// Take off what was off before anything below is drawn.
 try {
     if (localStorage.getItem('home_privacy') === '1') document.documentElement.setAttribute('data-hide', <?= json_encode(implode(' ', $privacyItems), JSON_HEX_TAG | JSON_THROW_ON_ERROR) ?>);
-} catch (e) { /* private window: starts uncovered */ }
+} catch (e) { /* private window: starts with everything shown */ }
 </script>
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>

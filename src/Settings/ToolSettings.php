@@ -264,7 +264,7 @@ final class ToolSettings
                 ['name' => 'grid_max_width', 'label' => 'Wide dashboard grid', 'type' => 'checkbox'],
                 ['name' => 'starfield_background', 'label' => 'Star field (dark mode)', 'type' => 'checkbox'],
                 ...array_map(
-                    static fn (string $key, string $label): array => ['name' => 'privacy_' . $key, 'label' => 'Privacy covers: ' . $label, 'type' => 'checkbox'],
+                    static fn (string $key, string $label): array => ['name' => 'privacy_' . $key, 'label' => 'Privacy hides: ' . $label, 'type' => 'checkbox'],
                     array_keys(Privacy::ITEMS),
                     Privacy::ITEMS
                 ),

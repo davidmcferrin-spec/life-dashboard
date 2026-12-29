@@ -56,7 +56,7 @@ $digestIcon = static function (string $name): void {
             </div>
         </div>
     </header>
-    <p id="digest-error" class="ld-error hidden"></p>
+    <p id="digest-error" class="ld-error hidden" role="alert"></p>
     <p id="digest-status" class="ld-digest-meta" role="status"></p>
     <p id="digest-health" class="ld-digest-meta" hidden></p>
     <div class="ld-digest-pane is-shown" data-digest-view="history">

@@ -297,7 +297,12 @@ final class MoneyPlanService
                 ? (string) $existing['notes']
                 : null;
         }
+        $restored = false;
         if ($existing === null) {
+            $restored = $this->db->fetchScalar(
+                "SELECT 1 FROM money_envelopes WHERE user_id = ? AND name = ? AND job_type = 'sinking' AND archived_at IS NOT NULL",
+                [$userId, $name]
+            ) !== null;
             $saved = $this->db->fetchScalar(
                 "INSERT INTO money_envelopes (user_id, name, job_type, target_amount, funded_amount, target_on, notes)
                  VALUES (?, ?, 'sinking', ?, ?, ?, ?)
@@ -305,6 +310,7 @@ final class MoneyPlanService
                     target_amount = EXCLUDED.target_amount, funded_amount = EXCLUDED.funded_amount,
                     target_on = COALESCE(EXCLUDED.target_on, money_envelopes.target_on),
                     notes = COALESCE(EXCLUDED.notes, money_envelopes.notes),
+                    archived_at = NULL,
                     updated_at = (now() AT TIME ZONE 'UTC')
                  WHERE money_envelopes.job_type = 'sinking'
                  RETURNING id",
@@ -315,13 +321,23 @@ final class MoneyPlanService
             }
             $id = (int) $saved;
         } else {
+            $taken = $this->db->fetchOne(
+                'SELECT archived_at FROM money_envelopes WHERE user_id = ? AND name = ? AND id <> ?',
+                [$userId, $name, $id]
+            );
+            if ($taken !== null) {
+                throw ValidationException::withFields(['name' => $taken['archived_at'] === null
+                    ? 'An envelope with that name already exists.'
+                    : 'An archived envelope already has that name.']);
+            }
             $this->db->execute(
                 'UPDATE money_envelopes SET name = ?, target_amount = ?, funded_amount = ?, target_on = ?, notes = ?, updated_at = (now() AT TIME ZONE \'UTC\')
                  WHERE id = ? AND user_id = ?',
                 [$name, $target, $balance, $due, $notes, $id, $userId]
             );
         }
-        return $this->formatFund($this->fundRow($userId, (int) $id));
+        $fund = $this->formatFund($this->fundRow($userId, (int) $id));
+        return $existing === null ? $fund + ['restored' => $restored] : $fund;
     }
 
     /**

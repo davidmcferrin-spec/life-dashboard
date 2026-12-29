@@ -85,6 +85,38 @@ final class OneBoardTest extends PgsqlTestCase
         $this->svc->plan->saveSinkingFund($this->user, ['name' => 'Beach', 'target' => 5]);
     }
 
+    public function testASinkingFundCannotTakeANameAlreadyInUse(): void
+    {
+        $fund = $this->svc->plan->saveSinkingFund($this->user, ['name' => 'Tires', 'target' => 400, 'balance' => 100]);
+        self::assertFalse($fund['restored']);
+        $this->svc->bills->saveEnvelope($this->user, ['name' => 'Beach', 'job_type' => 'trip', 'target_amount' => 10]);
+        $old = $this->svc->plan->saveSinkingFund($this->user, ['name' => 'Roof', 'target' => 50]);
+        $this->svc->plan->archiveSinkingFund($this->user, $old['id']);
+        foreach (['Beach' => 'An envelope with that name already exists.', 'Roof' => 'An archived envelope already has that name.'] as $name => $why) {
+            try {
+                $this->svc->plan->updateSinkingFund($this->user, $fund['id'], ['name' => $name]);
+                self::fail($name . ' was taken twice.');
+            } catch (ValidationException $e) {
+                self::assertSame(['name' => $why], $e->fields());
+            }
+        }
+        self::assertSame('Tires', $this->svc->plan->sinkingFunds($this->user)[0]['name']);
+        self::assertSame('Tires', $this->svc->plan->updateSinkingFund($this->user, $fund['id'], ['name' => 'Tires', 'target' => 500])['name']);
+    }
+
+    public function testCreatingAnArchivedSinkingFundAgainBringsItBack(): void
+    {
+        $fund = $this->svc->plan->saveSinkingFund($this->user, ['name' => 'Tires', 'target' => 400, 'balance' => 100, 'notes' => 'winter']);
+        $this->svc->plan->archiveSinkingFund($this->user, $fund['id']);
+        $again = $this->svc->plan->saveSinkingFund($this->user, ['name' => 'Tires', 'target' => 600]);
+        self::assertSame($fund['id'], $again['id']);
+        self::assertTrue($again['restored']);
+        self::assertFalse($again['archived']);
+        self::assertSame(600.0, $again['target_amount']);
+        self::assertSame('winter', $again['notes']);
+        self::assertCount(1, $this->svc->plan->sinkingFunds($this->user));
+    }
+
     public function testTheMigrationCopiesFundsOnceAndKeepsAnExistingEnvelope(): void
     {
         $this->svc->bills->saveEnvelope($this->user, ['name' => 'Taxes', 'job_type' => 'escrow', 'target_amount' => 900]);

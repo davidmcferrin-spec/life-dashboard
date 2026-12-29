@@ -204,10 +204,10 @@ $ringPct = static function (?array $ring): int {
         </section>
 
         <section class="g-panel" id="home-take">
-            <?php $panelHead('sparkles', "Assistant's take"); ?>
+            <div data-private="assistant"><?php $panelHead('sparkles', "Assistant's take"); ?></div>
             <div class="g-panel-body">
                 <p id="home-take-text" class="g-page-sub" data-private="assistant">Reading today’s numbers…</p>
-                <p id="home-take-sources" class="g-sources"></p>
+                <p id="home-take-sources" class="g-sources" data-private="assistant"></p>
                 <div data-live="notes" data-private="notes">
                 <?php if ($notes !== []): ?>
                 <p class="g-cap">Recent notes</p>

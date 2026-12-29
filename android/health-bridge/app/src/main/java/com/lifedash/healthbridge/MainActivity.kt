@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -26,6 +27,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 /** Water, timers, and the health sync. Everything that is set once lives in SettingsActivity. */
 class MainActivity : AppCompatActivity() {
@@ -33,6 +35,7 @@ class MainActivity : AppCompatActivity() {
     private val state by lazy { PhoneState(this) }
     private val rows = mutableMapOf<String, View>()
     private var syncing = false
+    private var updating = false
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { paintProblem() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,6 +46,7 @@ class MainActivity : AppCompatActivity() {
         click(R.id.setup_button) { startActivity(Intent(this, SettingsActivity::class.java)) }
         click(R.id.open_dashboard) { openDashboard() }
         click(R.id.sync) { sync() }
+        click(R.id.update_button) { update() }
         click(R.id.water_custom) { askWater() }
         click(R.id.new_timer) { askTimer() }
         click(R.id.quick_focus) { startTimer(getString(R.string.focus_name), 25 * 60) }
@@ -70,12 +74,17 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         if (ready()) Dash.watch(this)
         paint()
+        lifecycleScope.launch {
+            Updates.check(this@MainActivity)
+            paintUpdate()
+        }
     }
 
     private fun ready() = store.baseUrl.isNotBlank() && store.token.isNotBlank()
 
     private fun paint() {
         val ready = ready()
+        paintUpdate()
         show(R.id.setup_card, !ready)
         show(R.id.water_card, ready)
         show(R.id.timer_card, ready)
@@ -86,6 +95,51 @@ class MainActivity : AppCompatActivity() {
         paintTimers()
         paintProblem()
         if (!syncing) text(R.id.status, store.statusText())
+    }
+
+    private fun paintUpdate() {
+        val release = Updates.waiting(this)
+        show(R.id.update_card, release != null)
+        if (release != null) text(R.id.update_title, getString(R.string.update_ready, release.name))
+    }
+
+    private fun update() {
+        val release = Updates.waiting(this) ?: return
+        if (updating) return
+        if (!Updates.canInstall(this)) {
+            text(R.id.update_note, getString(R.string.update_allow))
+            open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")), R.id.update_note, R.string.update_allow)
+            return
+        }
+        updating = true
+        val button = findViewById<Button>(R.id.update_button)
+        button.isEnabled = false
+        text(R.id.update_note, getString(R.string.update_downloading, 0))
+        lifecycleScope.launch {
+            try {
+                val apk = Updates.download(this@MainActivity, release) { done ->
+                    runOnUiThread { if (updating) text(R.id.update_note, getString(R.string.update_downloading, done)) }
+                }
+                updating = false
+                text(R.id.update_note, getString(R.string.update_help))
+                open(Updates.installer(this@MainActivity, apk), R.id.update_note, R.string.update_no_installer)
+            } catch (error: UpdateRefused) {
+                text(R.id.update_note, error.message.orEmpty())
+            } catch (_: IOException) {
+                text(R.id.update_note, getString(R.string.update_failed))
+            } finally {
+                updating = false
+                button.isEnabled = true
+            }
+        }
+    }
+
+    private fun open(intent: Intent, line: Int, problem: Int) {
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            text(line, getString(problem))
+        }
     }
 
     private fun paintProblem() {
@@ -247,11 +301,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openDashboard() {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(store.baseUrl)))
-        } catch (_: ActivityNotFoundException) {
-            text(R.id.status, getString(R.string.no_browser))
-        }
+        open(Intent(Intent.ACTION_VIEW, Uri.parse(store.baseUrl)), R.id.status, R.string.no_browser)
     }
 
     private fun click(id: Int, run: () -> Unit) = findViewById<View>(id).setOnClickListener { run() }

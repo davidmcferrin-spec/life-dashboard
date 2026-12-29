@@ -1,8 +1,13 @@
 """Parser, dedupe, edit detection, and per-source errors for Grok Digest."""
 
+import io
+import socket
+import ssl
 from pathlib import Path
 
-from lifedash.digest_http import FetchResult, UrlRejected, fetch_with_backoff
+import pytest
+
+from lifedash.digest_http import FetchResult, UrlRejected, assert_public_url, fetch_with_backoff, urllib_transport
 from lifedash.digest_parse import content_hash, discover_feed, interpret, parse_feed, parse_html, peel_trailing_date, plan_changes, read_page, snapshot_text, version_of
 from lifedash.digest_sync import load_seeds, repair_stored, run_source
 
@@ -150,6 +155,88 @@ def test_private_url_is_rejected_without_a_request():
     result = fetch_with_backoff(transport, "https://127.0.0.1/secret", None, None)
     assert isinstance(result, FetchResult)
     assert result.error == "That host is not fetched."
+
+
+class _Socket:
+    """Answers one request with the reply for the address it connected to."""
+
+    def __init__(self, reply: bytes) -> None:
+        self.reply = reply
+
+    def makefile(self, *_args, **_kwargs):
+        return io.BytesIO(self.reply)
+
+    def sendall(self, _data) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def _network(monkeypatch, answers, replies):
+    """answers: host to a list of DNS answers, one per lookup. replies: address to an HTTP reply or an error."""
+    reached, names = [], []
+
+    def lookup(host, port, *_args, **_kwargs):
+        rows = answers[host]
+        found = rows.pop(0) if len(rows) > 1 else rows[0]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port)) for address in found]
+
+    def connect(address, *_args, **_kwargs):
+        reached.append(address[0])
+        reply = replies[address[0]]
+        if isinstance(reply, OSError):
+            raise reply
+        return _Socket(reply)
+
+    def wrap(self, raw, server_hostname=None, **_kwargs):
+        assert self.check_hostname and self.verify_mode == ssl.CERT_REQUIRED
+        names.append(server_hostname)
+        return raw
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(socket, "create_connection", connect)
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", wrap)
+    return reached, names
+
+
+OK = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\r\nhi"
+
+
+def test_the_checked_address_is_the_one_connected_to(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    # The second lookup would point at the home network.
+    reached, names = _network(monkeypatch, {"notes.example.com": [["8.8.8.8"], ["192.168.1.10"]]}, {"8.8.8.8": OK, "192.168.1.10": OK})
+    result = urllib_transport("https://notes.example.com/changelog", {})
+    assert (result.status, result.body) == (200, "hi")
+    assert reached == ["8.8.8.8"]
+    assert names == ["notes.example.com"]
+
+
+def test_the_next_checked_address_is_tried_when_one_is_down(monkeypatch):
+    reached, _names = _network(monkeypatch, {"notes.example.com": [["8.8.8.8", "9.9.9.9"]]}, {"8.8.8.8": OSError("down"), "9.9.9.9": OK})
+    assert urllib_transport("https://notes.example.com/", {}).status == 200
+    assert reached == ["8.8.8.8", "9.9.9.9"]
+
+
+@pytest.mark.parametrize("target", ["https://inside.example.com/", "http://notes.example.com/", "https://127.0.0.1/"])
+def test_a_redirect_to_a_private_or_plain_address_is_refused(monkeypatch, target):
+    moved = f"HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\n\r\n".encode()
+    reached, _names = _network(
+        monkeypatch,
+        {"notes.example.com": [["8.8.8.8"]], "inside.example.com": [["10.0.0.5"]]},
+        {"8.8.8.8": moved, "10.0.0.5": OK, "127.0.0.1": OK},
+    )
+    with pytest.raises(UrlRejected):
+        urllib_transport("https://notes.example.com/", {})
+    assert reached == ["8.8.8.8"]
+
+
+@pytest.mark.parametrize("address", ["10.0.0.5", "100.64.0.1", "169.254.169.254", "::ffff:192.168.1.1", "64:ff9b::a00:1", "2002:7f00:1::", "fd00::1", "224.0.0.1"])
+def test_addresses_that_are_not_public_are_refused(address):
+    host = f"[{address}]" if ":" in address else address
+    with pytest.raises(UrlRejected):
+        assert_public_url(f"https://{host}/")
 
 
 def test_versions_sort_numerically_and_prefer_parentheses():

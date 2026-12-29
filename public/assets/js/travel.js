@@ -54,8 +54,7 @@
     let offline = false;
 
     function showError(err) {
-        error.textContent = (err && err.message) || 'That did not work.';
-        error.classList.remove('hidden');
+        window.GlassShell.fail(error, err);
     }
 
     function clearError() {
