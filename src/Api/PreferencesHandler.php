@@ -167,8 +167,15 @@ final class PreferencesHandler
                 $this->prefs->setShowBookmarkIcons($userId, filter_var($body['value'], FILTER_VALIDATE_BOOLEAN));
             } elseif ($key === PreferenceService::KEY_STARFIELD) {
                 $this->prefs->setStarfield($userId, filter_var($body['value'], FILTER_VALIDATE_BOOLEAN));
+            } elseif ($key === PreferenceService::KEY_SEARCH_ENGINE) {
+                try {
+                    $this->prefs->setSearchEngine($userId, (string) $body['value']);
+                } catch (\InvalidArgumentException $e) {
+                    jsonResponse(['error' => $e->getMessage()], 422);
+                }
             } else {
-                $this->prefs->set($userId, $key, (string) $body['value']);
+                // Other preferences have their own validated routes.
+                jsonResponse(['error' => 'That preference cannot be saved here.'], 422);
             }
         }
 

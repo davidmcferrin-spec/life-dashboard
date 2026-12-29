@@ -22,20 +22,14 @@ $extraStyles   = ['/assets/css/remaining-pages.css'];
 
 <main class="todo-page mx-auto px-4 py-8 space-y-4" id="todo-main" data-start-view="<?= e($todoStartView === 'board' ? 'board' : 'list') ?>">
     <header>
-        <?php $pageEyebrow = 'Schedule'; $pageHeading = 'Todo lists'; require __DIR__ . '/partials/page-heading.php'; ?>
+        <?php $pageEyebrow = 'Schedule'; $pageHeading = 'Todos'; require __DIR__ . '/partials/page-heading.php'; ?>
         <p class="ld-page-lead">
-            Tasks grouped by list. Completed items stay until you archive them.
-            Share a list or assign tasks from the full editor below.
+            Completed items stay until you archive them.
         </p>
     </header>
 
     <section class="surface p-4 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
-            <button type="button" class="g-iconbtn g-settings-open" data-glass-settings aria-label="Todos settings"><?php
-                $glassIconName = 'sliders-horizontal';
-                $glassIconClass = '';
-                require __DIR__ . '/partials/glass-icon.php';
-            ?></button>
             <div class="flex flex-wrap items-center gap-2">
                 <span class="text-faint mono text-xs">List</span>
                 <select id="todo-page-list" class="input mono text-sm min-w-[10rem]" aria-label="Todo list"></select>

@@ -1,6 +1,6 @@
 <?php
 /**
- * Small uppercase eyebrow and the 32px page title.
+ * Small eyebrow and the 32px page title.
  *
  * Set $pageEyebrow and $pageHeading before including.
  * Optional $pageHeadingId when script fills the title.

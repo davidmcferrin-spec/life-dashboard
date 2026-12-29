@@ -16,6 +16,20 @@ $trip = is_array($homeBrief['trip'] ?? null) ? $homeBrief['trip'] : null;
 $money = is_array($homeBrief['money'] ?? null) ? $homeBrief['money'] : null;
 $servers = is_array($homeBrief['servers'] ?? null) ? $homeBrief['servers'] : [];
 $playing = is_array($homeBrief['playing'] ?? null) ? $homeBrief['playing'] : null;
+$habitRows = is_array($homeBrief['habits'] ?? null) ? $homeBrief['habits'] : [];
+$log = is_array($homeBrief['log'] ?? null) ? $homeBrief['log'] : null;
+$shopping = is_array($homeBrief['shopping'] ?? null) ? $homeBrief['shopping'] : null;
+$notes = is_array($homeBrief['notes'] ?? null) ? $homeBrief['notes'] : [];
+$panelHead = static function (string $icon, string $title, string $href = '', string $link = 'Open') use ($glassIcon): void {
+    echo '<div class="g-panel-head">';
+    $glassIcon($icon);
+    echo '<h2 class="g-panel-title">' . e($title) . '</h2>';
+    if ($href !== '') {
+        echo '<a class="g-head-link" href="' . e($href) . '" aria-label="' . e($link . ' ' . $title) . '">' . e($link) . '</a>';
+    }
+    echo '</div>';
+};
+$plain = static fn (float $value): string => rtrim(rtrim(number_format($value, 1, '.', ''), '0'), '.');
 $ringPct = static function (?array $ring): int {
     if ($ring === null) {
         return 0;
@@ -32,7 +46,7 @@ $ringPct = static function (?array $ring): int {
 <section class="g-home" id="home-briefing" data-needs="<?= e((string) ($homeBrief['needs_count'] ?? 0)) ?>">
     <div class="g-home-hero">
         <div>
-            <h1 class="g-page-title"><?= e((string) ($homeBrief['greeting'] ?? 'Hello')) ?></h1>
+            <h1 class="g-page-title" id="home-greeting"><?= e((string) ($homeBrief['greeting'] ?? 'Hello')) ?></h1>
             <p class="g-page-sub" id="home-needs-line"><?= e((string) ($homeBrief['needs_line'] ?? '')) ?></p>
         </div>
         <div class="g-home-rings">
@@ -42,7 +56,7 @@ $ringPct = static function (?array $ring): int {
             $steps = is_array($rings['steps'] ?? null) ? $rings['steps'] : null;
             ?>
             <?php if ($habit !== null): ?>
-            <div class="g-ring-stat">
+            <div class="g-ring-stat" id="home-ring-habits" data-total="<?= e((string) $habit['total']) ?>">
                 <div class="g-ring" style="--pct: <?= e((string) $ringPct($habit)) ?>"><div class="c"><b><?= e((string) $habit['label']) ?></b></div></div>
                 <div class="lbl">Habits</div>
                 <div class="dl"><?= e((string) $habit['left']) ?> left today</div>
@@ -52,7 +66,7 @@ $ringPct = static function (?array $ring): int {
             <div class="g-ring-stat">
                 <div class="g-ring" style="--pct: <?= e((string) $ringPct($todoRing)) ?>"><div class="c"><b><?= e((string) $todoRing['label']) ?></b></div></div>
                 <div class="lbl">Todos</div>
-                <div class="dl">done today</div>
+                <div class="dl"><?= e((string) ($todoRing['left'] ?? 0)) ?> left today</div>
             </div>
             <?php endif; ?>
             <?php if ($steps !== null): ?>
@@ -66,14 +80,14 @@ $ringPct = static function (?array $ring): int {
     </div>
 
     <div class="g-home-grid">
-        <section class="g-panel">
-            <div class="g-panel-head"><?php $glassIcon('bell'); ?><span class="g-panel-title">Needs you</span><button type="button" class="g-iconbtn g-settings-open" data-glass-settings aria-label="Home settings"><?php $glassIcon('sliders-horizontal'); ?></button></div>
-            <div class="g-panel-body g-home-list" id="home-needs">
+        <section class="g-panel w4">
+            <?php $panelHead('bell', 'Needs you'); ?>
+            <div class="g-home-list" id="home-needs">
                 <?php if ($needs === []): ?>
-                <p class="g-page-sub">Nothing needs you right now.</p>
-                <?php else: ?>
+                <p class="g-empty">Nothing needs you right now.</p>
+                <?php endif; ?>
                 <?php foreach ($needs as $row): ?>
-                <div class="g-home-need">
+                <div class="g-row g-home-need <?= e((string) ($row['tone'] ?? '')) ?>">
                     <?php $glassIcon((string) ($row['icon'] ?? 'circle-alert')); ?>
                     <div>
                         <b><?= e((string) ($row['title'] ?? '')) ?></b>
@@ -82,85 +96,145 @@ $ringPct = static function (?array $ring): int {
                     <?php if (($row['kind'] ?? '') === 'call' && (int) ($row['id'] ?? 0) > 0): ?>
                     <button type="button" class="g-btn" data-call-returned="<?= e((string) (int) $row['id']) ?>"><?= e((string) ($row['action'] ?? 'Mark returned')) ?></button>
                     <?php else: ?>
-                    <a class="g-btn<?= (($row['tone'] ?? '') === 'bad') ? ' primary' : '' ?>" href="<?= e((string) ($row['href'] ?? '/')) ?>"><?= e((string) ($row['action'] ?? 'Open')) ?></a>
+                    <a class="g-btn" href="<?= e((string) ($row['href'] ?? '/')) ?>"><?= e((string) ($row['action'] ?? 'Open')) ?></a>
                     <?php endif; ?>
                 </div>
                 <?php endforeach; ?>
-                <?php endif; ?>
             </div>
         </section>
 
         <section class="g-panel">
-            <div class="g-panel-head"><?php $glassIcon('calendar-days'); ?><span class="g-panel-title">Coming up</span><button type="button" class="g-iconbtn g-settings-open" data-glass-settings aria-label="Home settings"><?php $glassIcon('sliders-horizontal'); ?></button></div>
-            <div class="g-panel-body g-home-list" id="home-coming">
+            <?php $panelHead('calendar-days', 'Coming up'); ?>
+            <div class="g-home-list" id="home-coming">
                 <?php if ($coming === []): ?>
-                <p class="g-page-sub">Nothing is scheduled from todos, trips, or flights.</p>
-                <?php else: ?>
-                <?php foreach ($coming as $row): ?>
-                <div class="g-home-coming"><span><?= e((string) ($row['when'] ?? '')) ?></span><b><?= e((string) ($row['title'] ?? '')) ?></b></div>
-                <?php endforeach; ?>
+                <p class="g-empty">Nothing scheduled this week.</p>
                 <?php endif; ?>
+                <?php foreach ($coming as $row): ?>
+                <a class="g-row g-home-coming" href="<?= e((string) ($row['href'] ?? '/')) ?>"><span class="when"><?= e((string) ($row['when'] ?? '')) ?></span><div><b><?= e((string) ($row['title'] ?? '')) ?></b></div></a>
+                <?php endforeach; ?>
             </div>
         </section>
 
         <?php if ($trip !== null): ?>
         <section class="g-panel" id="home-trip">
-            <div class="g-panel-head"><?php $glassIcon('plane'); ?><span class="g-panel-title"><?= e((string) ($trip['name'] ?? 'Trip')) ?></span><button type="button" class="g-iconbtn g-settings-open" data-glass-settings aria-label="Home settings"><?php $glassIcon('sliders-horizontal'); ?></button></div>
+            <?php $panelHead('plane', (string) ($trip['name'] ?? 'Trip'), '/trips'); ?>
             <div class="g-panel-body">
                 <?php if (!empty($trip['leave_label'])): ?>
-                <p class="g-home-trip-when"><?= e((string) $trip['leave_label']) ?> until you leave</p>
+                <p class="g-big"><?= e((string) $trip['leave_label']) ?></p>
+                <p class="g-cap">until you leave</p>
                 <?php else: ?>
-                <p class="g-home-trip-when"><?= ((int) ($trip['days'] ?? 0) === 0) ? 'Today' : (((int) $trip['days'] === 1) ? 'Tomorrow' : 'In ' . (int) $trip['days'] . ' days') ?></p>
+                <p class="g-big"><?= ((int) ($trip['days'] ?? 0) === 0) ? 'Today' : (((int) $trip['days'] === 1) ? 'Tomorrow' : 'In ' . (int) $trip['days'] . ' days') ?></p>
+                <p class="g-cap"><?= e((string) ($trip['destination'] ?? '')) ?></p>
                 <?php endif; ?>
-                <p class="g-page-sub"><?= e((string) ($trip['destination'] ?? '')) ?></p>
                 <?php if (is_array($trip['flight'] ?? null)): ?>
-                <p><?= e(trim((string) ($trip['flight']['ident'] ?? 'Flight') . ' ' . (string) ($trip['flight']['when'] ?? '') . (!empty($trip['flight']['gate']) ? ', gate ' . $trip['flight']['gate'] : ''))) ?></p>
-                <p class="g-page-sub"><?= e((string) ($trip['flight']['status'] ?? '')) ?></p>
+                <p><?= e(trim('Flight ' . (string) ($trip['flight']['ident'] ?? '') . ' at ' . (string) ($trip['flight']['when'] ?? '') . (!empty($trip['flight']['gate']) ? ', gate ' . $trip['flight']['gate'] : ''))) ?></p>
                 <?php endif; ?>
-                <a class="g-btn" href="/trips">Open</a>
             </div>
         </section>
         <?php endif; ?>
 
-        <?php if ($money !== null): ?>
-        <section class="g-panel" id="home-money">
-            <div class="g-panel-head"><?php $glassIcon('wallet'); ?><span class="g-panel-title">Money</span><button type="button" class="g-iconbtn g-settings-open" data-glass-settings aria-label="Home settings"><?php $glassIcon('sliders-horizontal'); ?></button></div>
-            <div class="g-panel-body">
-                <?php if (($money['left'] ?? null) !== null): ?>
-                <p class="g-home-money-left">$<?= e(number_format((float) $money['left'], 0)) ?> left until payday<?= isset($money['days']) && $money['days'] !== null ? ', ' . (int) $money['days'] . ' days' : '' ?></p>
-                <?php else: ?>
-                <p class="g-page-sub">Payday is not set yet.</p>
-                <?php endif; ?>
-                <?php foreach (($money['bars'] ?? []) as $bar): ?>
-                <?php
-                    $planned = (float) ($bar['planned'] ?? 0);
-                    $actual = (float) ($bar['actual'] ?? 0);
-                    $pct = $planned > 0 ? (int) max(0, min(100, round(($actual / $planned) * 100))) : 0;
-                ?>
-                <div class="g-home-bar">
-                    <span><?= e((string) ($bar['label'] ?? '')) ?></span>
-                    <small>$<?= e(number_format($actual, 0)) ?> of $<?= e(number_format($planned, 0)) ?></small>
-                    <i style="width: <?= e((string) $pct) ?>%"></i>
+        <?php if ($habitRows !== []): ?>
+        <section class="g-panel" id="home-habits">
+            <?php $panelHead('list-checks', 'Habits today', '/settings/trackers', 'Edit'); ?>
+            <div class="g-home-list">
+                <?php foreach ($habitRows as $row): ?>
+                <div class="g-row<?= $row['done'] ? ' done' : '' ?>" data-habit="<?= e((string) $row['id']) ?>">
+                    <button type="button" class="g-tick" aria-pressed="<?= $row['done'] ? 'true' : 'false' ?>" aria-label="<?= e($row['name']) ?>"<?= $row['count'] ? ' data-count="1"' : '' ?>><?php $glassIcon($row['count'] && !$row['done'] ? 'plus' : 'check', 's14'); ?></button>
+                    <div><b><?= e(trim($row['name'] . ' ' . $row['emoji'])) ?></b></div>
+                    <small><?= e($row['detail']) ?></small>
                 </div>
                 <?php endforeach; ?>
             </div>
         </section>
         <?php endif; ?>
 
-        <section class="g-panel" id="home-take">
-            <div class="g-panel-head"><?php $glassIcon('sparkles'); ?><span class="g-panel-title">Assistant's take</span><button type="button" class="g-iconbtn g-settings-open" data-glass-settings aria-label="Home settings"><?php $glassIcon('sliders-horizontal'); ?></button></div>
+        <?php if ($log !== null): ?>
+        <section class="g-panel" id="home-log">
+            <?php $panelHead('activity', 'Quick log', '/health', 'Health'); ?>
             <div class="g-panel-body">
-                <p id="home-take-text" class="g-page-sub">Reading the current sources.</p>
-                <p id="home-take-sources" class="g-sources"></p>
+                <?php if (is_array($log['mood'] ?? null)): ?>
+                <p class="g-cap">How is today going?</p>
+                <div class="g-mood" data-metric="<?= e((string) $log['mood']['id']) ?>" role="group" aria-label="Mood">
+                    <?php for ($n = $log['mood']['min']; $n <= $log['mood']['max']; $n++): ?>
+                    <button type="button" data-value="<?= $n ?>" aria-pressed="<?= $log['mood']['value'] === $n ? 'true' : 'false' ?>" title="<?= e((string) ($log['mood']['labels'][$n] ?? $n)) ?>" aria-label="<?= e($n . ' ' . (string) ($log['mood']['labels'][$n] ?? '')) ?>"><?= $n ?></button>
+                    <?php endfor; ?>
+                </div>
+                <?php endif; ?>
+                <?php if (is_array($log['water'] ?? null)): $water = $log['water']; ?>
+                <div id="home-water" data-key="<?= e($water['key']) ?>" data-goal="<?= e((string) $water['goal']) ?>" data-unit="<?= e($water['unit']) ?>">
+                    <div class="g-bar-row">
+                        <div><span>Water</span><small><?= e($plain($water['value']) . ' of ' . $plain($water['goal']) . ' ' . $water['unit']) ?></small></div>
+                        <div class="g-bar"><i style="width: <?= e((string) (int) min(100, $water['goal'] > 0 ? round($water['value'] / $water['goal'] * 100) : 0)) ?>%"></i></div>
+                    </div>
+                    <div class="g-actions">
+                        <?php foreach ($water['unit'] === 'ml' ? [250, 500] : [8, 16] as $amount): ?>
+                        <button type="button" class="g-btn" data-water="<?= $amount ?>">+<?= $amount ?> <?= e($water['unit']) ?></button>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+                <?php endif; ?>
+            </div>
+        </section>
+        <?php endif; ?>
+
+        <section class="g-panel" id="home-money">
+            <?php $panelHead('wallet', 'Money', '/money'); ?>
+            <div class="g-panel-body">
+                <?php if ($money !== null && ($money['left'] ?? null) !== null): ?>
+                <p class="g-big<?= (float) $money['left'] < 0 ? ' neg' : '' ?>"><?= (float) $money['left'] < 0 ? '−' : '' ?>$<?= e(number_format(abs((float) $money['left']), 0)) ?></p>
+                <p class="g-cap">safe to spend<?php if (($money['days'] ?? null) !== null): ?>, payday <?= (int) $money['days'] === 0 ? 'today' : ((int) $money['days'] === 1 ? 'tomorrow' : 'in ' . (int) $money['days'] . ' days') ?><?php endif; ?></p>
+                <?php else: ?>
+                <p class="g-page-sub">Set your payday and paycheck to see what is safe to spend.</p>
+                <p class="g-actions"><a class="g-btn" href="/money?payday=1">Set payday</a></p>
+                <?php endif; ?>
+                <?php foreach (($money['bars'] ?? []) as $bar): ?>
+                <?php $pct = (float) $bar['planned'] > 0 ? (int) max(0, min(100, round(((float) $bar['actual'] / (float) $bar['planned']) * 100))) : 0; ?>
+                <div class="g-bar-row">
+                    <div><span><?= e((string) $bar['label']) ?></span><small>$<?= e(number_format((float) $bar['actual'], 0)) ?> of $<?= e(number_format((float) $bar['planned'], 0)) ?></small></div>
+                    <div class="g-bar<?= (float) $bar['actual'] > (float) $bar['planned'] ? ' over' : '' ?>"><i style="width: <?= e((string) $pct) ?>%"></i></div>
+                </div>
+                <?php endforeach; ?>
             </div>
         </section>
 
+        <section class="g-panel" id="home-take">
+            <?php $panelHead('sparkles', "Assistant's take"); ?>
+            <div class="g-panel-body">
+                <p id="home-take-text" class="g-page-sub">Reading today’s numbers…</p>
+                <p id="home-take-sources" class="g-sources"></p>
+                <?php if ($notes !== []): ?>
+                <p class="g-cap">Recent notes</p>
+                <?php foreach ($notes as $note): ?>
+                <a class="g-row" href="<?= e($note['href']) ?>"><?php $glassIcon('file-text', 's14'); ?><div><b><?= e($note['title']) ?></b></div></a>
+                <?php endforeach; ?>
+                <?php endif; ?>
+            </div>
+        </section>
+
+        <?php if ($shopping !== null): ?>
+        <section class="g-panel" id="home-shopping">
+            <?php $panelHead('shopping-cart', 'Shopping', '/shopping', $shopping['open'] > 0 ? $shopping['open'] . ' to buy' : 'Open'); ?>
+            <div class="g-home-list">
+                <?php if ($shopping['items'] === []): ?>
+                <p class="g-empty">Nothing to buy.</p>
+                <?php endif; ?>
+                <?php foreach ($shopping['items'] as $item): ?>
+                <div class="g-row" data-shop="<?= e((string) $item['id']) ?>">
+                    <button type="button" class="g-tick" aria-pressed="false" aria-label="<?= e('Bought ' . $item['text']) ?>"><?php $glassIcon('check', 's14'); ?></button>
+                    <div><b><?= e($item['text']) ?></b></div>
+                    <small><?= e($item['list']) ?></small>
+                </div>
+                <?php endforeach; ?>
+            </div>
+        </section>
+        <?php endif; ?>
+
         <?php if ($servers !== []): ?>
         <section class="g-panel" id="home-servers">
-            <div class="g-panel-head"><?php $glassIcon('server'); ?><span class="g-panel-title">Servers</span><button type="button" class="g-iconbtn g-settings-open" data-glass-settings aria-label="Home settings"><?php $glassIcon('sliders-horizontal'); ?></button></div>
-            <div class="g-panel-body g-home-list">
+            <?php $panelHead('server', 'Servers', '/homelab'); ?>
+            <div class="g-home-list" id="home-server-list">
                 <?php foreach ($servers as $row): ?>
-                <div class="g-home-server"><i class="dot <?= e((string) ($row['tone'] ?? 'ok')) ?>"></i><span><?= e((string) ($row['name'] ?? '')) ?></span><small><?= e((string) ($row['detail'] ?? '')) ?></small></div>
+                <div class="g-row g-home-server"><i class="dot <?= e((string) ($row['tone'] ?? 'ok')) ?>"></i><div><b><?= e((string) ($row['name'] ?? '')) ?></b></div><small><?= e((string) ($row['detail'] ?? '')) ?></small></div>
                 <?php endforeach; ?>
             </div>
         </section>
@@ -168,17 +242,18 @@ $ringPct = static function (?array $ring): int {
 
         <?php if ($playing !== null): ?>
         <section class="g-panel" id="home-playing">
-            <div class="g-panel-head"><?php $glassIcon('music'); ?><span class="g-panel-title">Now playing</span><button type="button" class="g-iconbtn g-settings-open" data-glass-settings aria-label="Home settings"><?php $glassIcon('sliders-horizontal'); ?></button></div>
+            <?php $panelHead('music', 'Now playing', '/spotify'); ?>
             <div class="g-panel-body">
                 <p><b><?= e((string) ($playing['title'] ?? '')) ?></b></p>
                 <p class="g-page-sub"><?= e((string) ($playing['artist'] ?? '')) ?></p>
                 <?php if (!empty($playing['playing'])): ?>
-                <button type="button" class="g-btn" id="home-playing-pause">Pause</button>
-                <?php else: ?>
-                <a class="g-btn" href="/spotify">Open</a>
+                <p class="g-actions"><button type="button" class="g-btn" id="home-playing-pause">Pause</button></p>
                 <?php endif; ?>
             </div>
         </section>
         <?php endif; ?>
+    </div>
+    <div class="g-home-foot">
+        <button type="button" class="g-btn" id="home-widgets-toggle" aria-expanded="false" aria-controls="home-widgets"><?php $glassIcon('layout-dashboard', 's14'); ?><span>Show my widgets</span></button>
     </div>
 </section>

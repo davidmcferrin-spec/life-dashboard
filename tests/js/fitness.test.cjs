@@ -30,7 +30,8 @@ test('fitness page and widget use css squares and lucide activity, not drawn ico
     const nav = fs.readFileSync(path.join(root, 'src/Shell/NavMap.php'), 'utf8');
     const render = fs.readFileSync(path.join(root, 'public/assets/js/lifedash-renderers.js'), 'utf8');
     assert.match(page, /id="fitness-app"/);
-    assert.match(page, /id="fitness-error-dialog"/);
+    assert.match(page, /id="fitness-error"/);
+    assert.doesNotMatch(page, /fitness-error-dialog/);
     assert.match(page, /lifedash-realtime\.js/);
     assert.match(page, /id="fitness-program-form"/);
     assert.match(page, /id="fitness-cycle-form"/);

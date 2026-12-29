@@ -20,6 +20,16 @@ final class MoneyOptions
 
     public const DEFAULT_EATING_OUT = 125.0;
 
+    /** The option that holds this category's weekly limit, or null when a dated category cap does. */
+    public static function weeklyKey(string $category): ?string
+    {
+        return match (strtolower(trim($category))) {
+            'groceries' => 'groceries_weekly',
+            'eating out' => 'eating_out_weekly',
+            default => null,
+        };
+    }
+
     /**
      * @return array{stale_hours: int, groceries_weekly: float, eating_out_weekly: float}
      */

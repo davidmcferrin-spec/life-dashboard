@@ -10,7 +10,7 @@ $tabParam    = trim((string) ($_GET['tab'] ?? ''));
 $initialTab  = in_array($tabParam, ['files', 'cloudpad'], true) ? $tabParam : 'boards';
 $initialCanvasId = ($initialTab === 'cloudpad') ? max(0, (int) ($_GET['canvas'] ?? 0)) : 0;
 
-$pageTitle            = $initialTab === 'cloudpad' ? 'CloudPad' : 'Cloud clipboards';
+$pageTitle            = $initialTab === 'cloudpad' ? 'CloudPad' : 'Clipboard';
 $extraStyles          = ['/assets/css/remaining-pages.css'];
 $glassCrumb           = $initialTab === 'cloudpad' ? 'CloudPad' : 'Clipboard';
 ?>
@@ -92,7 +92,7 @@ $glassCrumb           = $initialTab === 'cloudpad' ? 'CloudPad' : 'Clipboard';
 
                         <div class="grid lg:grid-cols-2 gap-6">
                             <div>
-                                <h4 class="text-muted text-xs mono uppercase tracking-wider mb-2">Public link</h4>
+                                <h4 class="text-muted text-xs mb-2">Public link</h4>
                                 <form id="clip-share-link-form" class="space-y-2 mb-3">
                                     <select id="clip-link-permission" class="input mono text-sm w-full">
                                         <option value="read">Read only</option>
@@ -112,7 +112,7 @@ $glassCrumb           = $initialTab === 'cloudpad' ? 'CloudPad' : 'Clipboard';
                                 <ul id="clip-share-links" class="space-y-2 text-xs mono"></ul>
                             </div>
                             <div>
-                                <h4 class="text-muted text-xs mono uppercase tracking-wider mb-2">Share with user</h4>
+                                <h4 class="text-muted text-xs mb-2">Share with user</h4>
                                 <form id="clip-share-user-form" class="flex flex-wrap gap-2 mb-3">
                                     <input type="text" id="clip-share-identifier" class="input mono text-sm flex-1 min-w-[10rem]"
                                         placeholder="Username or email" required>
@@ -350,7 +350,7 @@ $glassCrumb           = $initialTab === 'cloudpad' ? 'CloudPad' : 'Clipboard';
 
                         <div class="grid lg:grid-cols-2 gap-6">
                             <div>
-                                <h4 class="text-muted text-xs mono uppercase tracking-wider mb-2">Public link</h4>
+                                <h4 class="text-muted text-xs mb-2">Public link</h4>
                                 <form id="files-share-link-form" class="space-y-2 mb-3">
                                     <select id="files-link-expiry" class="input mono text-sm w-full">
                                         <option value="">No expiry</option>
@@ -366,7 +366,7 @@ $glassCrumb           = $initialTab === 'cloudpad' ? 'CloudPad' : 'Clipboard';
                                 <ul id="files-share-links" class="space-y-2 text-xs mono"></ul>
                             </div>
                             <div>
-                                <h4 class="text-muted text-xs mono uppercase tracking-wider mb-2">Share with user</h4>
+                                <h4 class="text-muted text-xs mb-2">Share with user</h4>
                                 <form id="files-share-user-form" class="flex flex-wrap gap-2 mb-3">
                                     <input type="text" id="files-share-identifier" class="input mono text-sm flex-1 min-w-[10rem]"
                                         placeholder="Username or email" required>
@@ -463,7 +463,7 @@ $glassCrumb           = $initialTab === 'cloudpad' ? 'CloudPad' : 'Clipboard';
                                 <p class="text-faint text-xs mono mb-4">Public links are read-only. Logged-in users can be granted write access and edit control.</p>
                                 <div class="grid lg:grid-cols-2 gap-6">
                                     <div>
-                                        <h4 class="text-muted text-xs mono uppercase tracking-wider mb-2">Public link (read only)</h4>
+                                        <h4 class="text-muted text-xs mb-2">Public link (read only)</h4>
                                         <form id="cloudpad-embed-share-link-form" class="space-y-2 mb-3">
                                             <select id="cloudpad-embed-link-expiry" class="input mono text-sm w-full">
                                                 <option value="">No expiry</option>
@@ -478,7 +478,7 @@ $glassCrumb           = $initialTab === 'cloudpad' ? 'CloudPad' : 'Clipboard';
                                         <ul id="cloudpad-embed-share-links" class="space-y-2 text-xs mono"></ul>
                                     </div>
                                     <div>
-                                        <h4 class="text-muted text-xs mono uppercase tracking-wider mb-2">Share with user</h4>
+                                        <h4 class="text-muted text-xs mb-2">Share with user</h4>
                                         <form id="cloudpad-embed-share-user-form" class="flex flex-wrap gap-2 mb-3">
                                             <input type="text" id="cloudpad-embed-share-identifier" class="input mono text-sm flex-1 min-w-[10rem]"
                                                 placeholder="Username or email" required>

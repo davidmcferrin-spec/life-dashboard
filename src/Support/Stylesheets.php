@@ -59,6 +59,7 @@ final class Stylesheets
             '/assets/css/fitness.css',
             '/assets/css/health.css',
             '/assets/css/glass.css',
+            '/assets/css/glass-pages.css',
         ];
     }
 

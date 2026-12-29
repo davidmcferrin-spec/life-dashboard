@@ -68,8 +68,6 @@
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     font-weight: 500;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
 }
 
 .ld-shell-page .btn,

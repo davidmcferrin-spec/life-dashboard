@@ -161,9 +161,7 @@ html.app-sidebar-rail .app-sidebar-rail-open {
     color: var(--text-label);
     font-family: var(--font-mono);
     font-size: 11px;
-    letter-spacing: 0.14em;
     margin: 0 8px 4px;
-    text-transform: uppercase;
 }
 
 .app-nav-link {
@@ -560,8 +558,6 @@ html.app-shortcut-mac .app-header-kbd-ctrl {
     color: var(--text-dim);
     font-family: var(--font-mono);
     font-size: 11px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
 }
 
 .app-header-hit strong {
@@ -1026,10 +1022,8 @@ html.app-sidebar-rail .app-nav-group {
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 400;
-    letter-spacing: 0.14em;
     line-height: 16px;
     margin: 0;
-    text-transform: uppercase;
 }
 
 .ov-composer {
@@ -1429,11 +1423,9 @@ html[data-theme="dark"] .settings-shell {
     font-family: var(--font-sans);
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.14em;
     list-style: none;
     margin: 16px 0 8px;
     padding-left: 40px;
-    text-transform: uppercase;
 }
 
 .settings-step-item {
@@ -1588,9 +1580,7 @@ html[data-theme="dark"] .settings-shell {
     font-family: var(--font-sans);
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.14em;
     margin: 0 0 8px;
-    text-transform: uppercase;
 }
 
 .settings-section {
@@ -1598,9 +1588,7 @@ html[data-theme="dark"] .settings-shell {
     font-family: var(--font-sans);
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.14em;
     margin: 28px 0 12px;
-    text-transform: uppercase;
 }
 
 .settings-field {
@@ -1613,9 +1601,7 @@ html[data-theme="dark"] .settings-shell {
     font-family: var(--font-sans);
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.14em;
     margin-bottom: 8px;
-    text-transform: uppercase;
 }
 
 .settings-help,
@@ -1779,9 +1765,7 @@ html[data-theme="dark"] .settings-shell {
     font-size: 11px;
     font-weight: 500;
     justify-content: space-between;
-    letter-spacing: 0.08em;
     margin: 0 0 8px;
-    text-transform: uppercase;
 }
 
 .settings-progress-label strong {

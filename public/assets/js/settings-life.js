@@ -57,7 +57,7 @@
         const name = new FormData(e.target).get('name') || 'Home Assistant';
         const res = await api.post('/life/hooks', { name: String(name) });
         const once = document.getElementById('life-hook-once');
-        once.hidden = false;
+        once.classList.remove('hidden');
         once.textContent = location.origin + res.hook.path;
         e.target.reset();
         await load();

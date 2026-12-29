@@ -202,7 +202,7 @@ function escHtml(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function applyEngine(engineKey) {
+function applyEngine(engineKey, save) {
     const btn  = $(`.search-engine-btn[data-engine="${engineKey}"]`);
     if (!btn) return;
 
@@ -232,6 +232,7 @@ function applyEngine(engineKey) {
         b.classList.toggle('seg-btn-active', b.dataset.engine === engineKey);
     });
 
+    if (!save) return;
     localStorage.setItem(STORAGE_KEY_ENGINE, engineKey);
 
     // Persist to server (fire-and-forget)
@@ -245,7 +246,7 @@ function applyEngine(engineKey) {
 document.addEventListener('click', (e) => {
     const btn = e.target.closest('.search-engine-btn');
     if (!btn || !btn.dataset.engine) return;
-    applyEngine(btn.dataset.engine);
+    applyEngine(btn.dataset.engine, true);
 });
 
 applyEngine(getActiveEngine());

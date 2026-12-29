@@ -137,7 +137,7 @@ final class WidgetTypeRegistry
                 ],
             ],
             'digest' => [
-                'label' => 'Grok Digest', 'category' => 'life', 'singleton' => false,
+                'label' => 'Release notes', 'category' => 'life', 'singleton' => false,
                 'description' => 'New changelog entries and the three latest notes.',
                 'size' => ['w' => 4, 'h' => 4], 'min' => ['w' => 3, 'h' => 3],
                 'fields' => [],
@@ -366,7 +366,7 @@ final class WidgetTypeRegistry
             'legacy.homelab'    => self::legacy('Homelab', 'Media apps and the Unraid server.', 6, 5, 'life'),
             'legacy.stocks'     => self::legacy('Stocks', 'Stock watchlist.', 4, 5, 'money'),
             'legacy.todos'      => self::legacy('Todos', 'Todo lists with tabs.', 3, 4, 'life', 2, 2),
-            'legacy.clipboards' => self::legacy('Cloud clipboards', 'Pinned clipboards with Markdown preview.', 12, 6, 'knowledge'),
+            'legacy.clipboards' => self::legacy('Clipboard', 'Pinned clipboards with Markdown preview.', 12, 6, 'knowledge'),
             'legacy.news'       => self::legacy('News feed', 'Merged RSS feed of your pinned sources.', 12, 8, 'media'),
         ];
     }

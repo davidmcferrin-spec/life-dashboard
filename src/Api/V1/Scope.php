@@ -348,7 +348,7 @@ final class Scope
     public static function paletteWrite(string $action): ?string
     {
         return match ($action) {
-            'add_todo', 'move_overdue_friday' => 'todos:write',
+            'add_todo', 'move_overdue_friday', 'undo_move' => 'todos:write',
             'save_note' => 'pages:write',
             default => null,
         };

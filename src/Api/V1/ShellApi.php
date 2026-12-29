@@ -24,7 +24,7 @@ final class ShellApi
     {
         $r->get('/api/v1/home/briefing', fn () => $this->run(function (int $u): array {
             $access = $this->access($u);
-            $brief = HomeBriefing::fromDatabase($this->svc->db)->assemble($u, $access->sessionAdmin(), $access);
+            $brief = HomeBriefing::fromDatabase($this->svc->db)->assemble($u, $access->sessionAdmin(), $access, true);
             if (isset($_GET['take']) && (string) $_GET['take'] === '1') {
                 $brief['take'] = HomeBriefing::fromDatabase($this->svc->db)->take($u, $brief, $access);
             }

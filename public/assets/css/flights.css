@@ -1,10 +1,5 @@
-/* Flights page. Teal stays on this page in every theme, including a custom JARVIS accent. */
+/* Flights page. */
 .flight-page {
-    --accent: #44d7d0;
-    --accent-hover: #80e4df;
-    --accent-ink: #06201f;
-    --accent-soft: rgba(68, 215, 208, 0.11);
-    --accent-border: color-mix(in srgb, #44d7d0 30%, transparent);
     color: var(--text);
     font-family: var(--font-sans);
     font-size: 16px;
@@ -12,14 +7,6 @@
     margin: 0 auto;
     max-width: 1180px;
     padding: 32px 24px 80px;
-}
-
-html[data-theme="light"] .flight-page {
-    --accent: #168c88;
-    --accent-hover: #137975;
-    --accent-ink: #ffffff;
-    --accent-soft: rgba(22, 140, 136, 0.10);
-    --accent-border: color-mix(in srgb, #168c88 30%, transparent);
 }
 
 .flight-page button,
@@ -46,10 +33,8 @@ html[data-theme="light"] .flight-page {
     font-size: 11px;
     font-weight: 500;
     gap: 6px;
-    letter-spacing: 0.14em;
     line-height: 1.2;
     margin: 0;
-    text-transform: uppercase;
 }
 
 .flight-title {
@@ -104,17 +89,11 @@ html[data-theme="light"] .flight-page {
 }
 
 .flight-hero {
-    --accent: #44d7d0;
-    --ok: #62c99a;
-    --warn: #e3b45f;
-    --danger: #e06e75;
     align-items: center;
-    background:
-        radial-gradient(circle at 72% 50%, rgba(68, 215, 208, 0.16), transparent 32%),
-        linear-gradient(135deg, #152123, #0d1314);
-    border: 1px solid rgba(151, 184, 184, 0.18);
+    background: var(--surface);
+    border: 1px solid var(--border);
     border-radius: 14px;
-    color: #e8efef;
+    color: var(--text);
     display: flex;
     gap: 16px;
     justify-content: space-between;
@@ -128,13 +107,13 @@ html[data-theme="light"] .flight-page {
 }
 
 .flight-hero .flight-eyebrow {
-    color: #b7c6c6;
+    color: var(--text-muted);
     flex-wrap: wrap;
     row-gap: 4px;
 }
 
 .flight-hero .flight-icon {
-    color: #44d7d0;
+    color: var(--accent);
 }
 
 .flight-hero-route {
@@ -150,7 +129,7 @@ html[data-theme="light"] .flight-page {
 }
 
 .flight-hero-sub {
-    color: #c5d2d2;
+    color: var(--text-muted);
     font-size: 13px;
     line-height: 1.45;
     margin: 0;
@@ -222,9 +201,7 @@ html[data-theme="light"] .flight-card {
 .flight-date span {
     color: var(--text-muted);
     font-size: 11px;
-    letter-spacing: 0.08em;
     line-height: 1.2;
-    text-transform: uppercase;
 }
 
 .flight-card-copy {
@@ -313,15 +290,15 @@ html[data-theme="light"] .flight-card {
 }
 
 .flight-hero .flight-status {
-    background: rgba(15, 23, 24, 0.8);
+    background: rgb(var(--tint) / .08);
     border-color: rgba(151, 184, 184, 0.2);
-    color: #d5e0e0;
+    color: var(--text-muted);
     flex: 0 0 auto;
     max-width: none;
 }
 
 .flight-hero .flight-status.is-neutral i {
-    background: #9eb0b0;
+    background: var(--text-muted);
 }
 
 .flight-card-chevron {
@@ -417,10 +394,8 @@ html[data-theme="light"] .flight-card {
     display: block;
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.14em;
     line-height: 1.2;
     margin-bottom: 8px;
-    text-transform: uppercase;
 }
 
 .flight-field .input {
@@ -485,9 +460,7 @@ html[data-theme="light"] .flight-card {
     display: block;
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.08em;
     line-height: 1.2;
-    text-transform: uppercase;
 }
 
 .flight-detail-value {

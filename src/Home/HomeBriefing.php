@@ -11,9 +11,11 @@ use Dashboard\Health\HealthDays;
 use Dashboard\Health\HealthDisplay;
 use Dashboard\Homelab\Catalog;
 use Dashboard\Homelab\HomelabService;
+use Dashboard\Homelab\Reach;
 use Dashboard\Host\HostMonitor;
 use Dashboard\Ollama\OllamaService;
 use Dashboard\Settings\PreferenceService;
+use Dashboard\Settings\ToolPrefs;
 use Dashboard\Spotify\SpotifyService;
 use Dashboard\Support\Clock;
 use Dashboard\Tracking\Services;
@@ -23,6 +25,14 @@ use Dashboard\Tracking\Services;
  */
 final class HomeBriefing
 {
+    /** @var array<string, array<string, mixed>>|null */
+    private ?array $labView = null;
+
+    /** @var array<string, bool>|null */
+    private ?array $labUp = null;
+
+    private bool $probe = false;
+
     public function __construct(
         private readonly Database $db,
         private readonly Clock $clock,
@@ -35,10 +45,16 @@ final class HomeBriefing
     }
 
     /**
+     * $probe asks the homelab services whether they answer. A page render leaves it
+     * off and shows the last result. The briefing API turns it on.
+     *
      * @return array<string, mixed>
      */
-    public function assemble(int $userId, bool $admin = false, ?FactAccess $access = null): array
+    public function assemble(int $userId, bool $admin = false, ?FactAccess $access = null, bool $probe = false): array
     {
+        $this->labView = null;
+        $this->labUp = null;
+        $this->probe = $probe;
         $access ??= FactAccess::session($admin);
         $now = $this->clock->now()->setTimezone($this->clock->timezone());
         $hour = (int) $now->format('G');
@@ -63,9 +79,11 @@ final class HomeBriefing
             'today' => $today,
             'greeting' => $greeting,
             'needs_count' => count($needs),
-            'needs_line' => count($needs) === 0
-                ? 'Nothing needs you. The rest can wait.'
-                : count($needs) . ' thing' . (count($needs) === 1 ? '' : 's') . ' need you. The rest can wait.',
+            'needs_line' => match (count($needs)) {
+                0 => 'Nothing needs you right now.',
+                1 => 'One thing needs you.',
+                default => count($needs) . ' things need you.',
+            },
             'rings' => [
                 'habits' => $habits,
                 'todos' => $todos['ring'],
@@ -74,6 +92,10 @@ final class HomeBriefing
             'needs' => $needs,
             'coming' => $coming,
             'trip' => $trip,
+            'habits' => $this->tokenAllows($access, 'metrics:read') ? $this->habitRows($userId) : [],
+            'log' => $this->tokenAllows($access, 'metrics:read') ? $this->quickLog($userId, $today) : null,
+            'shopping' => $this->tokenAllows($access, 'shopping:read') ? $this->shopping($userId) : null,
+            'notes' => $this->tokenAllows($access, 'pages:read') ? $this->notes($userId) : [],
             'money' => $money,
             'servers' => $servers,
             'playing' => $playing,
@@ -190,25 +212,162 @@ final class HomeBriefing
             $due = (string) ($item['due_date'] ?? '');
             if ($due !== '' && $due < $today) {
                 $overdue[] = $item;
-            } elseif ($due === $today || $due === '') {
+            } elseif ($due === $today) {
                 $dueToday[] = $item;
             }
         }
-        $openCount = count($open['items'] ?? []);
-        $doneCount = count($done['items'] ?? []);
-        $total = $openCount + $doneCount;
+        // The ring is about today: what was finished today against that plus what is still due.
+        $doneToday = 0;
+        foreach ($done['items'] ?? [] as $item) {
+            if ($this->localDay((string) ($item['completed_at'] ?? '')) === $today) {
+                $doneToday++;
+            }
+        }
+        $left = count($overdue) + count($dueToday);
+        $total = $doneToday + $left;
 
         return [
-            'open' => $openCount,
-            'done' => $doneCount,
+            'open' => count($open['items'] ?? []),
+            'done' => $doneToday,
             'overdue' => $overdue,
             'today' => $dueToday,
             'ring' => $total === 0 ? null : [
-                'done' => $doneCount,
+                'done' => $doneToday,
                 'total' => $total,
-                'label' => $doneCount . '/' . $total,
+                'left' => $left,
+                'label' => $doneToday . '/' . $total,
             ],
         ];
+    }
+
+    /** Stored stamps are UTC. The day a person means is the local one. */
+    private function localDay(string $stamp): string
+    {
+        if ($stamp === '') {
+            return '';
+        }
+        try {
+            return (new \DateTimeImmutable($stamp, new \DateTimeZone('UTC')))->setTimezone($this->clock->timezone())->format('Y-m-d');
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    /**
+     * @return list<array{id: int, name: string, emoji: string, done: bool, count: bool, detail: string}>
+     */
+    private function habitRows(int $userId): array
+    {
+        try {
+            $items = $this->svc->habits->todayStatus($userId)['items'];
+        } catch (\Throwable) {
+            return [];
+        }
+        $rows = [];
+        foreach ($items as $item) {
+            if (($item['kind'] ?? '') === 'goal') {
+                continue;
+            }
+            $target = $item['daily_target'] ?? null;
+            $streak = (int) ($item['streak'] ?? 0);
+            $detail = $streak > 0 ? $streak . ' day' . ($streak === 1 ? '' : 's') . ' in a row' : '';
+            if ($target !== null && (float) $target > 1) {
+                $detail = rtrim(rtrim(number_format((float) $item['progress'], 1, '.', ''), '0'), '.') . ' of ' . (int) $target;
+            }
+            $rows[] = [
+                'id' => (int) $item['metric_id'],
+                'name' => (string) $item['name'],
+                'emoji' => (string) ($item['emoji'] ?? ''),
+                'done' => !empty($item['done']),
+                'count' => $target !== null && (float) $target > 1,
+                'detail' => $detail,
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Mood and water, the two things worth logging from Home.
+     *
+     * @return array{mood: array{id: int, min: int, max: int, value: int|null, labels: array<int|string, string>}|null, water: array{key: string, value: float, goal: float, unit: string}|null}|null
+     */
+    private function quickLog(int $userId, string $today): ?array
+    {
+        $mood = null;
+        $water = null;
+        try {
+            $scale = $this->svc->metrics->findByKey($userId, 'mood');
+            if ($scale !== null && empty($scale['archived'])) {
+                $points = $this->svc->points->list($userId, (int) $scale['id'], $today, $today, 1);
+                $mood = [
+                    'id' => (int) $scale['id'],
+                    'min' => (int) ($scale['config']['min'] ?? 1),
+                    'max' => (int) ($scale['config']['max'] ?? 5),
+                    'value' => $points === [] ? null : (int) round((float) $points[0]['value']),
+                    'labels' => is_array($scale['config']['labels'] ?? null) ? $scale['config']['labels'] : [],
+                ];
+            }
+            foreach ($this->svc->habits->todayStatus($userId)['items'] as $item) {
+                if (($item['kind'] ?? '') === 'goal' && str_starts_with((string) $item['key'], 'water')) {
+                    $water = [
+                        'key' => (string) $item['key'],
+                        'value' => (float) $item['progress'],
+                        'goal' => (float) $item['target'],
+                        'unit' => (string) ($item['unit'] ?? 'oz'),
+                    ];
+                    break;
+                }
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $mood === null && $water === null ? null : ['mood' => $mood, 'water' => $water];
+    }
+
+    /**
+     * @return array{open: int, items: list<array{id: int, text: string, list: string}>}|null
+     */
+    private function shopping(int $userId): ?array
+    {
+        try {
+            $names = [];
+            $open = 0;
+            foreach ($this->svc->shopping->lists($userId) as $list) {
+                $names[(int) $list['id']] = (string) $list['name'];
+                $open += (int) $list['open_count'];
+            }
+            $items = [];
+            foreach (array_slice($this->svc->shopping->items($userId, null, false, 24), 0, 5) as $item) {
+                $items[] = [
+                    'id' => (int) $item['id'],
+                    'text' => (string) ($item['text'] ?? $item['name'] ?? ''),
+                    'list' => $names[(int) ($item['list_id'] ?? 0)] ?? '',
+                ];
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $names === [] ? null : ['open' => $open, 'items' => $items];
+    }
+
+    /**
+     * @return list<array{title: string, href: string}>
+     */
+    private function notes(int $userId): array
+    {
+        try {
+            $rows = $this->svc->pages->recent($userId, 3);
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return array_map(static fn (array $row): array => [
+            'title' => (string) ($row['title'] ?? 'Untitled'),
+            'href' => '/brain?page=' . (int) ($row['id'] ?? 0),
+        ], $rows);
     }
 
     /**
@@ -275,28 +434,25 @@ final class HomeBriefing
 
         if ($this->homelabVisible($access)) {
             try {
-                $view = HomelabService::fromDatabase($this->db)->view($userId);
-                foreach (Catalog::ids() as $id) {
-                    if ($access->isToken() && !$access->allows($id . ':read')) {
+                foreach ($this->labUp($userId) as $id => $up) {
+                    if ($up || ($access->isToken() && !$access->allows($id . ':read'))) {
                         continue;
                     }
-                    if (!empty($view[$id]['configured']) && empty($view[$id]['ready'])) {
-                        $rows[] = [
-                            'kind' => 'homelab',
-                            'icon' => 'triangle-alert',
-                            'title' => Catalog::label($id) . ' is down',
-                            'detail' => 'Saved, but not enabled or not reachable from settings',
-                            'action' => 'Check',
-                            'href' => '/homelab#' . $id,
-                            'tone' => 'bad',
-                        ];
-                    }
+                    $rows[] = [
+                        'kind' => 'homelab',
+                        'icon' => 'server',
+                        'title' => Catalog::label($id) . ' is not answering',
+                        'detail' => 'No reply at the address saved in Settings',
+                        'action' => 'Check',
+                        'href' => '/homelab#' . $id,
+                        'tone' => 'bad',
+                    ];
                 }
             } catch (\Throwable) {
             }
         }
 
-        if (!$this->tokenAllows($access, 'calls:read')) {
+        if (!$this->tokenAllows($access, 'calls:read') || ToolPrefs::read($this->db, $userId, 'calls')['show_home'] !== true) {
             return $rows;
         }
         try {
@@ -309,8 +465,8 @@ final class HomeBriefing
                     'kind' => 'call',
                     'icon' => 'phone',
                     'id' => (int) ($call['id'] ?? 0),
-                    'title' => (string) ($call['contact_name'] ?? $call['name'] ?? 'Call back'),
-                    'detail' => (string) ($call['call_at_display'] ?? $call['started_at'] ?? $call['call_at'] ?? 'Needs a return'),
+                    'title' => 'Call ' . (string) ($call['contact_name'] ?? $call['name'] ?? $call['phone_display'] ?? 'back'),
+                    'detail' => trim(implode(', ', array_filter([(string) ($call['reason'] ?? ''), (string) ($call['call_at_display'] ?? '')]))),
                     'action' => 'Mark returned',
                     'href' => '/calls',
                     'tone' => 'warn',
@@ -324,51 +480,73 @@ final class HomeBriefing
 
     /**
      * @param array{today: list<array<string, mixed>>} $todos
-     * @return list<array{when: string, title: string}>
+     * @return list<array{when: string, title: string, href: string}>
      */
     private function coming(int $userId, array $todos, FactAccess $access): array
     {
+        $today = $this->clock->today();
         $rows = [];
         foreach ($todos['today'] as $item) {
-            $due = (string) ($item['due_date'] ?? '');
-            $rows[] = [
-                'when' => $this->whenLabel((string) ($item['due_time'] ?? ''), $due),
-                'title' => (string) ($item['title'] ?? $item['text'] ?? 'Todo'),
-            ];
+            $rows[] = ['at' => $today . ' 23:59', 'when' => 'Today', 'title' => (string) ($item['title'] ?? 'Todo'), 'href' => '/todos'];
         }
         if ($this->tokenAllows($access, 'trips:read')) {
-        try {
-            foreach ($this->svc->trips->list($userId, ['upcoming' => true])['trips'] ?? [] as $trip) {
-                $start = (string) ($trip['start_date'] ?? '');
-                if ($start === '') {
-                    continue;
+            try {
+                foreach ($this->svc->trips->list($userId, ['upcoming' => true])['trips'] as $trip) {
+                    $start = (string) ($trip['start_date'] ?? '');
+                    if ($start === '') {
+                        continue;
+                    }
+                    $rows[] = [
+                        'at' => max($start, $today),
+                        'when' => $start < $today ? 'Now' : $this->whenLabel($start),
+                        'title' => (string) $trip['name'],
+                        'href' => '/trips',
+                    ];
                 }
-                $rows[] = [
-                    'when' => $this->whenLabel('', $start),
-                    'title' => (string) ($trip['name'] ?? 'Trip'),
-                ];
+            } catch (\Throwable) {
             }
-        } catch (\Throwable) {
-        }
         }
         if ($this->tokenAllows($access, 'flights:read')) {
+            try {
+                foreach (\Dashboard\Flight\FlightWatchService::fromDatabase($this->db)->listForDashboard($userId) as $flight) {
+                    $dep = (string) ($flight['departure_at'] ?? '');
+                    if ($dep === '' || substr($dep, 0, 10) < $today || $this->exampleFlight($flight)) {
+                        continue;
+                    }
+                    $rows[] = [
+                        'at' => $dep,
+                        'when' => $this->whenLabel($dep),
+                        'title' => trim('Flight ' . (string) $flight['ident'] . ' ' . (string) ($flight['status_label'] ?? '')),
+                        'href' => '/flights',
+                    ];
+                }
+            } catch (\Throwable) {
+            }
+        }
         try {
-            $flights = \Dashboard\Flight\FlightWatchService::fromDatabase($this->db)->listForDashboard($userId);
-            foreach ($flights as $flight) {
-                if ($this->exampleFlight($flight)) {
+            $bills = $this->tokenAllows($access, 'money:read') ? $this->svc->bills->pressure($userId)['bills'] : [];
+            $week = (new \DateTimeImmutable($today))->modify('+7 days')->format('Y-m-d');
+            foreach ($bills as $bill) {
+                $due = (string) $bill['due_on'];
+                if ($due < $today || $due > $week) {
                     continue;
                 }
-                $dep = (string) ($flight['departure_at'] ?? '');
                 $rows[] = [
-                    'when' => $this->whenLabel('', $dep),
-                    'title' => trim((string) ($flight['ident'] ?? 'Flight') . ' ' . (string) ($flight['status_label'] ?? '')),
+                    'at' => $due . ' 12:00',
+                    'when' => $this->whenLabel($due),
+                    'title' => $bill['name'] . ', $' . number_format((float) $bill['amount'], 0) . (!empty($bill['autopay']) ? ' autopay' : ''),
+                    'href' => '/money',
                 ];
             }
         } catch (\Throwable) {
         }
-        }
+        usort($rows, static fn (array $a, array $b): int => $a['at'] <=> $b['at']);
 
-        return array_slice($rows, 0, 8);
+        return array_map(static function (array $row): array {
+            unset($row['at']);
+
+            return $row;
+        }, array_slice($rows, 0, 7));
     }
 
     /**
@@ -490,7 +668,7 @@ final class HomeBriefing
                 $live = (new HostMonitor($this->db))->live(false);
                 $uptime = $live['host']['uptime_seconds'] ?? $live['uptime_seconds'] ?? null;
                 if (is_numeric($uptime) && (float) $uptime > 0) {
-                    $rows[] = ['name' => 'Dashboard', 'detail' => 'Up ' . (int) floor(((float) $uptime) / 86400) . ' days', 'tone' => 'ok'];
+                    $rows[] = ['name' => 'Dashboard', 'detail' => 'Up ' . self::uptime((int) $uptime), 'tone' => 'ok'];
                 }
                 $disk = $live['disk']['used_pct'] ?? $live['storage']['used_pct'] ?? null;
                 if (is_numeric($disk)) {
@@ -511,25 +689,59 @@ final class HomeBriefing
             }
         }
         try {
-            $view = HomelabService::fromDatabase($this->db)->view($userId);
-            foreach (['jellyfin' => 'Media server', 'plex' => 'Plex', 'unraid' => 'Unraid'] as $id => $label) {
-                if ($access->isToken() && !$access->allows($id . ':read')) {
+            $up = $this->labUp($userId);
+            foreach ($this->labView($userId) as $id => $service) {
+                if (empty($service['ready']) || ($access->isToken() && !$access->allows($id . ':read'))) {
                     continue;
                 }
-                if (empty($view[$id]['configured'])) {
+                if (!$access->isToken() && !$access->sessionAdmin()) {
                     continue;
                 }
-                $ready = !empty($view[$id]['ready']);
                 $rows[] = [
-                    'name' => $label,
-                    'detail' => $ready ? 'Ready' : 'Down',
-                    'tone' => $ready ? 'ok' : 'bad',
+                    'name' => Catalog::label($id),
+                    'detail' => !isset($up[$id]) ? 'Not checked yet' : ($up[$id] ? 'Answering' : 'Not answering'),
+                    'tone' => !isset($up[$id]) ? 'idle' : ($up[$id] ? 'ok' : 'bad'),
                 ];
             }
         } catch (\Throwable) {
         }
 
         return $rows;
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function labView(int $userId): array
+    {
+        $view = $this->labView ??= HomelabService::fromDatabase($this->db)->view($userId);
+        $out = [];
+        foreach (Catalog::ids() as $id) {
+            if (is_array($view[$id] ?? null)) {
+                $out[$id] = $view[$id];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return array<string, bool>
+     */
+    private function labUp(int $userId): array
+    {
+        return $this->labUp ??= (new Reach($this->db))->read($userId, $this->labView($userId), $this->probe);
+    }
+
+    private static function uptime(int $seconds): string
+    {
+        [$n, $unit] = match (true) {
+            $seconds >= 86400 => [intdiv($seconds, 86400), 'day'],
+            $seconds >= 3600 => [intdiv($seconds, 3600), 'hour'],
+            default => [max(1, intdiv($seconds, 60)), 'minute'],
+        };
+
+        return $n . ' ' . $unit . ($n === 1 ? '' : 's');
     }
 
     private function tokenAllows(FactAccess $access, string $scope): bool
@@ -654,11 +866,8 @@ final class HomeBriefing
         return in_array($ident, ['AA100', 'UA500', 'DL200'], true) && str_contains($dep, '14:30:00');
     }
 
-    private function whenLabel(string $time, string $stamp): string
+    private function whenLabel(string $stamp): string
     {
-        if ($time !== '') {
-            return $time;
-        }
         if ($stamp === '') {
             return 'Today';
         }

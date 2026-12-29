@@ -438,9 +438,7 @@ html[data-theme="light"] .app-modal-backdrop {
     display: block;
     font-family: var(--font-mono);
     font-size: 11px;
-    letter-spacing: 0.14em;
     margin-bottom: 8px;
-    text-transform: uppercase;
 }
 
 .secret-field-row {
@@ -544,9 +542,7 @@ html[data-theme="light"] .app-modal-backdrop {
     font-family: var(--font-mono);
     font-size: 11px;
     gap: 6px;
-    letter-spacing: 0.08em;
     margin: 8px 0 0;
-    text-transform: uppercase;
 }
 
 .secret-field-hint svg {

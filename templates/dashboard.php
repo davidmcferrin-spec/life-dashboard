@@ -26,7 +26,7 @@ $themePref        = $prefService->getTheme($userId);
 $showBookmarkIcons   = $prefService->getShowBookmarkIcons($userId);
 $gridMaxWidth        = $prefService->getGridMaxWidth($userId);
 $showAiPresence      = $prefService->getAiPresence($userId);
-$pageTitle        = 'Dashboard';
+$pageTitle        = 'Home';
 $extraStyles      = ['/assets/vendor/gridstack-12.6.0/gridstack.min.css', '/assets/css/lifedash.css'];
 $showNewsFeed     = $feedPrefs->hasDashboardPins($userId);
 $homeBrief = \Dashboard\Home\HomeBriefing::fromDatabase($db)->assemble($userId, (int) ($user['is_admin'] ?? 0) === 1);
@@ -104,7 +104,7 @@ $ldMenuItem = static function (string $action, string $icon, string $label, bool
          Search stays fixed and centered. Vitals, agenda, and quick actions
          are ordinary widgets in the grid below.
          ------------------------------------------------------- -->
-    <section class="ld-board g-home-widgets" aria-label="Dashboard widgets">
+    <section class="ld-board g-home-widgets" id="home-widgets" aria-label="Dashboard widgets" data-folded>
         <?php foreach (['ellipsis', 'grip-vertical', 'lock-keyhole', 'lock-keyhole-open', 'maximize-2', 'pencil', 'plus', 'sliders-horizontal', 'trash-2', 'brain', 'shield-check', 'mic', 'arrow-up-right', 'layout-dashboard', 'clock-3', 'bookmark', 'sun', 'calendar-days', 'sparkles', 'command'] as $ldIconName): ?>
         <template id="ld-ico-<?= e($ldIconName) ?>"><?= $ldIconHtml($ldIconName) ?></template>
         <?php endforeach; ?>

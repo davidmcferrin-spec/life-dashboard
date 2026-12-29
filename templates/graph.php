@@ -5,24 +5,30 @@ $pageTitle = 'Links';
 <?php require __DIR__ . '/partials/head.php'; ?>
 <body class="page glass-shell min-h-screen">
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
-<main class="dash-main mx-auto py-6 platform-page" id="graph-app">
-    <?php $pageEyebrow = 'Memory'; $pageHeading = 'Links'; require __DIR__ . '/partials/page-heading.php'; ?>
-    <p class="platform-lead">Pages, bills, envelopes, digests, health days, and briefs. Edges come from wikilinks, mentions, related names, and links you add. Stored in Postgres.</p>
-    <p id="graph-error" class="ld-error hidden"></p>
-    <form id="graph-search" class="platform-actions">
-        <input class="input" name="q" placeholder="Search labels" maxlength="80">
-        <button class="btn" type="submit">Search</button>
-    </form>
-    <div class="platform-actions" id="graph-results"></div>
-    <section class="platform-card" id="graph-neighbors"></section>
-    <form class="platform-card platform-form" id="graph-link">
-        <p class="platform-kicker">Manual link</p>
-        <input class="input" name="from_kind" placeholder="from kind" required>
-        <input class="input" name="from_ref" type="number" min="1" placeholder="from id" required>
-        <input class="input" name="to_kind" placeholder="to kind" required>
-        <input class="input" name="to_ref" type="number" min="1" placeholder="to id" required>
-        <button class="btn-primary" type="submit">Link</button>
-    </form>
+<main class="dash-main platform-page" id="graph-app">
+    <header class="g-page-head">
+        <div><h1 class="g-page-title">Links</h1><p class="g-page-sub">What is connected to what, across notes, money, health, and briefs.</p></div>
+        <div class="g-head-actions"><form id="graph-search" class="g-filter" role="search"><input class="input" name="q" type="search" aria-label="Find" placeholder="Find a page, bill, or day" maxlength="80"></form><button type="button" class="btn-primary" data-modal-open="graph-modal">Link two things</button></div>
+    </header>
+    <p id="graph-error" class="ld-error hidden" role="alert"></p>
+    <div class="g-cols">
+        <section class="g-panel" aria-labelledby="graph-list-title">
+            <div class="g-panel-head"><h2 class="g-panel-title" id="graph-list-title">Everything linked</h2></div>
+            <div class="g-panel-body" id="graph-results"><p class="g-empty">Loading…</p></div>
+        </section>
+        <section class="g-panel" aria-labelledby="graph-near-title">
+            <div class="g-panel-head"><h2 class="g-panel-title" id="graph-near-title">Connections</h2></div>
+            <div class="g-panel-body" id="graph-neighbors"><p class="g-empty">Pick something on the left to see what it connects to.</p></div>
+        </section>
+    </div>
+    <?php $modalId = 'graph-modal'; $modalTitle = 'Link two things'; require __DIR__ . '/partials/modal-open.php'; ?>
+        <form class="g-form" id="graph-link">
+            <label class="full">From<select class="input" name="from" required></select></label>
+            <label class="full">To<select class="input" name="to" required></select></label>
+            <p class="g-form-error" hidden></p>
+            <div class="g-form-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn-primary" type="submit">Link them</button></div>
+        </form>
+    <?php require __DIR__ . '/partials/modal-close.php'; ?>
 </main>
 <?php require __DIR__ . '/partials/app-shell-close.php'; ?>
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>

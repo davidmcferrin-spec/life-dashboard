@@ -9,7 +9,7 @@ use Dashboard\DB\Database;
 use Dashboard\Settings\PreferenceService;
 use Dashboard\Tracking\Services;
 
-$pageTitle = 'Grok Digest';
+$pageTitle = 'Release notes';
 $extraStyles = ['/assets/css/lifedash.css'];
 $digestTz = \Dashboard\Config::get('APP_TIMEZONE', 'America/Chicago');
 $digestDb = Database::getInstance();
@@ -40,7 +40,7 @@ $digestIcon = static function (string $name): void {
 <div id="digest-band">
     <header class="ld-digest-top">
         <div class="ld-digest-heading">
-            <?php $pageEyebrow = 'Curated by Grok'; $pageHeading = 'Grok Digest'; require __DIR__ . '/partials/page-heading.php'; ?>
+            <?php $pageEyebrow = 'Curated by Grok'; $pageHeading = 'Release notes'; require __DIR__ . '/partials/page-heading.php'; ?>
             <p class="ld-digest-lead" id="digest-intro">One feed of Cursor, Grok Bot, Grok, and Grok Build release notes.</p>
         </div>
         <div class="ld-digest-tools">

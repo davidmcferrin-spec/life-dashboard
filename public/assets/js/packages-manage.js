@@ -80,7 +80,7 @@ async function loadList() {
         el.innerHTML = window.DashboardEmpty.html({
             title: 'No watches yet',
             body: 'Add a tracking number to follow a delivery.',
-            actionLabel: 'Package tracking',
+            actionLabel: 'Add package',
             actionHref: '/packages',
         });
         return;

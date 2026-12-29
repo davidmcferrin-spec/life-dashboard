@@ -59,7 +59,7 @@ require __DIR__ . '/_shell-top.php';
                             </label>
                             <?php endforeach; ?>
                         </div>
-                        <p class="settings-help">JARVIS and Dark share the near-black canvas. Light keeps the light canvas. System follows the device and the same teal. Starfield is a Dark-mode extra on the dashboard.</p>
+                        <p class="settings-help">JARVIS is blue and violet glass. Dark is a quieter version, and Light is the daytime one. System follows the device.</p>
 
                         <div id="jarvis-accent" class="jarvis-accent mt-4">
                             <h3 class="section-title mb-2">JARVIS accent</h3>
@@ -87,7 +87,7 @@ require __DIR__ . '/_shell-top.php';
                                 <button type="button" class="btn text-xs" id="jarvis-accent-reset">Reset</button>
                                 <span class="jarvis-swatch" aria-hidden="true"></span>
                             </div>
-                            <p class="text-faint text-xs mono mt-2">JARVIS links and gauges use this color. It starts as the shared teal. Light and Dark keep the teal that reads on their canvas.</p>
+                            <p class="text-faint text-xs mono mt-2">Buttons, links, and gauges use this color in the JARVIS theme. Light and Dark keep their own blue.</p>
                         </div>
                     </div>
 

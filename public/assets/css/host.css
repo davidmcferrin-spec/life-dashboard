@@ -42,7 +42,7 @@ html[data-theme="jarvis"] .host-card { background: rgba(9, 18, 20, 0.72); }
 .host-controls label { display: flex; flex-direction: column; font-size: 12px; gap: 4px; }
 .host-controls select { min-width: 10rem; }
 .host-sensors { display: grid; gap: 6px 16px; margin-top: 8px; }
-.host-flag { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.host-flag { font-size: 12px; font-weight: 600; }
 .host-flag.is-security { color: var(--warn); }
 .host-missing { color: var(--text-muted); }
 

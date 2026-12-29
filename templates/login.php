@@ -28,7 +28,7 @@ $themeLocalOnly = true;
             <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
 
             <div class="mb-5">
-                <label class="block text-muted text-xs mono uppercase tracking-wider mb-2" for="identifier">
+                <label class="block text-muted text-xs mb-2" for="identifier">
                     Username or Email
                 </label>
                 <input type="text" id="identifier" name="identifier" autocomplete="username" autofocus required
@@ -36,7 +36,7 @@ $themeLocalOnly = true;
             </div>
 
             <div class="mb-6">
-                <label class="block text-muted text-xs mono uppercase tracking-wider mb-2" for="password">
+                <label class="block text-muted text-xs mb-2" for="password">
                     Password
                 </label>
                 <input type="password" id="password" name="password" autocomplete="current-password" required

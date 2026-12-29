@@ -605,6 +605,8 @@ final class MoneyLedgerService
             static fn (array $row): bool => in_array($row['status'], ['scheduled', 'pending'], true)
         ));
 
+        $foodWeek = $this->foodWeekTotals($userId, null);
+
         return [
             'as_of'              => $this->clock->today(),
             'net_worth'          => round($net, 2),
@@ -614,7 +616,8 @@ final class MoneyLedgerService
             'upcoming_payments'  => $upcoming,
             'expected_inflows'   => $this->inflows($userId, 'expected'),
             'benefit_pots'       => $pots,
-            'food_week'          => $this->foodWeekTotals($userId, null),
+            'food_week'          => $foodWeek,
+            'weekly_limits'      => $this->weeklyLimits($userId, $foodWeek),
             'accounts'           => $accounts,
             'freshness'          => [
                 'threshold_hours' => $options['stale_hours'],
@@ -622,6 +625,37 @@ final class MoneyLedgerService
                 'sync_errors'     => $syncErrors,
             ],
         ];
+    }
+
+    /**
+     * Every weekly limit in one list: groceries and eating out from the money
+     * settings, then any other category that has a weekly cap.
+     *
+     * @param array<string, mixed> $food
+     * @return list<array{label: string, spent: float, limit: float}>
+     */
+    private function weeklyLimits(int $userId, array $food): array
+    {
+        $rows = [
+            ['label' => 'Groceries', 'spent' => $food['groceries']['spent'], 'limit' => $food['groceries']['target']],
+            ['label' => 'Eating out', 'spent' => $food['eating_out']['spent'], 'limit' => $food['eating_out']['target']],
+        ];
+        $spent = [];
+        foreach ($this->money->summary($userId, $food['week_start'], $food['week_end'])['categories'] as $row) {
+            $spent[mb_strtolower($row['category'])] = $row['total'];
+        }
+        foreach ($this->plan->capsInEffect($userId, $this->clock->today()) as $cap) {
+            if ($cap['weekly_cap'] === null || FoodWeek::bucket($cap['category']) !== null) {
+                continue;
+            }
+            $rows[] = [
+                'label' => $cap['category'],
+                'spent' => round((float) ($spent[mb_strtolower($cap['category'])] ?? 0.0), 2),
+                'limit' => (float) $cap['weekly_cap'],
+            ];
+        }
+
+        return $rows;
     }
 
     /**

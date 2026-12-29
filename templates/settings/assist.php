@@ -18,7 +18,7 @@ $settingsSubmitLabel = 'Save';
 require __DIR__ . '/_shell-top.php';
 
 $pageEyebrow = 'Administration';
-$pageHeading = 'Answer the routine questions first.';
+$pageHeading = 'Assistant';
 require __DIR__ . '/../partials/page-heading.php';
 ?>
 <p class="text-muted text-sm mt-1 mb-6">Shortcuts cover what is playing, the host, Unraid, open and overdue todos, a vault lookup, and a dashboard snapshot. Anything else follows the provider order. Ollama stays on one local call at a time unless you raise the cap. Speech works in the browser with nothing else configured.</p>

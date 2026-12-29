@@ -73,7 +73,7 @@ final class GrokConnectionTest extends TestCase
         self::assertStringNotContainsString('value="' . $secret, $html);
         self::assertStringContainsString('Grok API URL', $html);
         self::assertStringContainsString('API secret', $html);
-        self::assertStringContainsString('Connect your digital world.', $html);
+        self::assertStringContainsString('>Grok</h1>', $html);
         self::assertStringContainsString('secret-field', $html);
         self::assertStringContainsString('Encrypted', $html);
 

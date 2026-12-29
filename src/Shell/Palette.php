@@ -39,7 +39,7 @@ final class Palette
         $q = trim($q);
         $goto = $this->goto($q, $access->sessionAdmin());
         $settings = SettingsHub::search($q, $access->sessionAdmin());
-        $actions = $this->actions($q);
+        $actions = $this->actions($userId, $q, $access);
         $hits = [];
         if ($q !== '') {
             try {
@@ -120,12 +120,19 @@ final class Palette
         if ($id === 'move_overdue_friday') {
             $friday = $this->nextFriday();
             $moved = [];
-            foreach ($this->svc->todos->agentList($userId, ['status' => 'open', 'overdue' => true, 'today' => Clock::fromConfig()->today(), 'limit' => 50]) as $item) {
+            foreach ($this->overdue($userId) as $item) {
                 $updated = $this->svc->todos->agentUpdate($userId, (int) $item['id'], ['due_date' => $friday]);
-                $moved[] = ['id' => $updated['id'] ?? $item['id'], 'title' => $updated['title'] ?? $item['title'] ?? ''];
+                $moved[] = [
+                    'id' => $updated['id'] ?? $item['id'],
+                    'title' => $updated['title'] ?? $item['title'] ?? '',
+                    'from' => substr((string) ($item['due_date'] ?? ''), 0, 10),
+                ];
             }
 
             return ['ok' => true, 'href' => '/todos', 'due_date' => $friday, 'moved' => $moved];
+        }
+        if ($id === 'undo_move') {
+            return $this->undoMove($userId, $input['moved'] ?? []);
         }
         if ($id === 'open_todos') {
             return ['ok' => true, 'href' => '/todos'];
@@ -135,56 +142,104 @@ final class Palette
     }
 
     /**
+     * Pages whose name matches, best match first. The group and the address only
+     * count when no name does, so "money" finds Money and not all of Finance.
+     *
      * @return list<array{label: string, href: string, hint: string}>
      */
     private function goto(string $q, bool $admin): array
     {
-        $q = mb_strtolower($q);
-        $out = [];
+        $ranked = [];
         $seen = [];
-        foreach (NavMap::pages($admin) as $page) {
-            if (str_starts_with((string) $page['href'], '/settings') && $page['href'] !== '/settings') {
+        foreach (NavMap::pages($admin) as $i => $page) {
+            $href = (string) $page['href'];
+            if (str_starts_with($href, '/settings') && $href !== '/settings') {
                 continue;
             }
-            $href = (string) $page['href'];
             if (isset($seen[$href])) {
                 continue;
             }
-            $hay = mb_strtolower($page['label'] . ' ' . $href . ' ' . $page['group']);
-            if ($this->matches($hay, $q)) {
-                $seen[$href] = true;
-                $hint = $href === '/todos' ? 'Today' : $page['group'];
-                $out[] = ['label' => $page['label'], 'href' => $href, 'hint' => $hint];
+            $score = PaletteRank::score((string) $page['label'], $page['group'] . ' ' . $href, $q);
+            if ($score === 0) {
+                continue;
             }
+            $seen[$href] = true;
+            $ranked[] = [
+                'score' => $score,
+                'at' => $i,
+                'row' => ['label' => $page['label'], 'href' => $href, 'hint' => $href === '/todos' ? 'Today' : $page['group']],
+            ];
         }
+        usort($ranked, static fn (array $a, array $b): int => [$b['score'], $a['at']] <=> [$a['score'], $b['at']]);
+        $out = array_column($ranked, 'row');
 
         return array_slice($out, 0, 8);
     }
 
     /**
+     * Things to do with the typed text. Moving overdue todos is offered only when
+     * something is overdue, and the label carries the real count.
+     *
      * @return list<array{id: string, label: string, hint: string, mcp: string}>
      */
-    private function actions(string $q): array
+    private function actions(int $userId, string $q, FactAccess $access): array
     {
-        $all = [
-            ['id' => 'add_todo', 'label' => 'Add a todo', 'hint' => $q !== '' ? $q : 'todo', 'mcp' => 'create_todo'],
-            ['id' => 'save_note', 'label' => 'Save a note to the vault', 'hint' => $q !== '' ? $q : 'note', 'mcp' => 'write_page'],
-            ['id' => 'move_overdue_friday', 'label' => 'Move overdue todos to Friday', 'hint' => 'todos', 'mcp' => 'update_todo'],
-            ['id' => 'open_todos', 'label' => 'Open todos', 'hint' => 'todos', 'mcp' => 'list_todos'],
+        $rows = [
+            ['id' => 'add_todo', 'label' => $q === '' ? 'Add a todo' : 'Add todo: ' . $q, 'hint' => 'Ctrl Enter', 'mcp' => 'create_todo'],
+            ['id' => 'save_note', 'label' => $q === '' ? 'Save a note to the vault' : 'Save note: ' . $q, 'hint' => 'Vault', 'mcp' => 'write_page'],
         ];
-        if ($q === '') {
-            return $all;
-        }
-        $needle = mb_strtolower($q);
-        $hits = [];
-        foreach ($all as $action) {
-            $hay = mb_strtolower($action['label'] . ' ' . $action['hint'] . ' ' . $action['id']);
-            if ($this->matches($hay, $needle) || str_contains($needle, 'todo') || str_contains($needle, 'note') || str_contains($needle, 'vault') || str_contains($needle, 'overdue')) {
-                $hits[] = $action;
+        if (PaletteRank::mentions($q, ['overdue', 'late', 'todo', 'todos', 'friday'])) {
+            foreach ($this->todoActions($userId, $access) as $row) {
+                $rows[] = $row;
             }
         }
 
-        return $hits !== [] ? $hits : $all;
+        return $rows;
+    }
+
+    /**
+     * @return list<array{id: string, label: string, hint: string, mcp: string}>
+     */
+    private function todoActions(int $userId, FactAccess $access): array
+    {
+        $rows = [];
+        $late = $this->overdueCount($userId, $access);
+        if ($late > 0) {
+            $rows[] = [
+                'id' => 'move_overdue_friday',
+                'label' => $late === 1 ? 'Move the overdue todo to Friday' : 'Move ' . $late . ' overdue todos to Friday',
+                'hint' => 'Todos',
+                'mcp' => 'update_todo',
+            ];
+        }
+        $rows[] = ['id' => 'open_todos', 'label' => 'Open todos', 'hint' => 'Todos', 'mcp' => 'list_todos'];
+
+        return $rows;
+    }
+
+    private function overdueCount(int $userId, FactAccess $access): int
+    {
+        if ($access->isToken() && !$access->allows('todos:read')) {
+            return 0;
+        }
+        try {
+            return count($this->overdue($userId));
+        } catch (\Throwable) {
+            return 0;
+        }
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function overdue(int $userId): array
+    {
+        return $this->svc->todos->agentList($userId, [
+            'status' => 'open',
+            'overdue' => true,
+            'today' => Clock::fromConfig()->today(),
+            'limit' => 50,
+        ]);
     }
 
     /**
@@ -211,9 +266,8 @@ final class Palette
         }
         $text = trim((string) ($result['text'] ?? ''));
         $actions = [];
-        if (preg_match('/overdue/i', $q) === 1) {
-            $actions[] = ['id' => 'move_overdue_friday', 'label' => 'Move both to Friday'];
-            $actions[] = ['id' => 'open_todos', 'label' => 'Open todos'];
+        if (PaletteRank::mentions($q, ['overdue', 'late', 'todo', 'todos'])) {
+            $actions = $this->todoActions($userId, $access);
         }
 
         return [
@@ -224,18 +278,34 @@ final class Palette
         ];
     }
 
-    private function matches(string $hay, string $q): bool
+    /**
+     * Puts back the due dates that move_overdue_friday reported. An item the
+     * person has since moved again keeps its newer date.
+     *
+     * @return array<string, mixed>
+     */
+    private function undoMove(int $userId, mixed $moved): array
     {
-        if ($q === '' || str_contains($hay, $q)) {
-            return true;
+        if (!is_array($moved) || $moved === [] || count($moved) > 50) {
+            throw ValidationException::withFields(['moved' => 'Send the todos that were moved.']);
         }
-        foreach (preg_split('/[^a-z0-9]+/', $q) ?: [] as $word) {
-            if (strlen($word) >= 4 && str_contains($hay, $word)) {
-                return true;
+        $friday = $this->nextFriday();
+        $restored = 0;
+        $open = [];
+        foreach ($this->svc->todos->agentList($userId, ['status' => 'open', 'limit' => 200]) as $item) {
+            $open[(int) $item['id']] = substr((string) ($item['due_date'] ?? ''), 0, 10);
+        }
+        foreach ($moved as $row) {
+            $id = is_array($row) ? (int) ($row['id'] ?? 0) : 0;
+            $from = is_array($row) ? (string) ($row['from'] ?? '') : '';
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) !== 1 || ($open[$id] ?? '') !== $friday) {
+                continue;
             }
+            $this->svc->todos->agentUpdate($userId, $id, ['due_date' => $from]);
+            $restored++;
         }
 
-        return false;
+        return ['ok' => true, 'restored' => $restored, 'href' => '/todos'];
     }
 
     private function nextFriday(): string

@@ -219,7 +219,8 @@ test('agents status names the LAN web UI port', async () => {
     };
     vm.runInNewContext(script, { document, window });
     await new Promise((resolve) => setImmediate(resolve));
-    assert.match(ids['agents-opencode'].innerHTML, /Web UI on the LAN, port 4096, with basic auth/);
+    // The card says what is running. How to reach the web UI is in the note under it.
+    assert.match(ids['agents-opencode'].innerHTML, /Running 0 of 1 on this machine/);
     assert.equal(ids['agents-opencode'].innerHTML.includes('4100'), false);
     assert.equal(ids['agents-opencode'].innerHTML.includes('127.0.0.1'), false);
     assert.match(ids['agents-access'].textContent, /port 4096/);

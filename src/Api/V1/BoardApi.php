@@ -8,6 +8,7 @@ use Dashboard\Agents\AgentName;
 use Dashboard\Router\Router;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Tracking\Services;
+use Dashboard\Trips\TravelBoard;
 
 /** Briefs, trips, the video slate, and research findings. Writes are audited by ApiRunner. */
 final class BoardApi
@@ -22,6 +23,18 @@ final class BoardApi
         $r->post('/api/v1/digests', fn () => $this->run(fn (int $u) => $this->svc->briefsDigest->publish($u, $this->runner->body()), 201, true));
         $r->get('/api/v1/trips', fn () => $this->run(fn (int $u) => $this->svc->trips->list($u, $this->tripFilters())));
         $r->post('/api/v1/trips', fn () => $this->run(fn (int $u) => $this->svc->trips->create($u, $this->runner->body(), $this->actor(), $this->ai()), 201, true));
+        $r->get('/api/v1/trips/travel', fn () => $this->run(function (int $u): array {
+            $scopes = $this->runner->grantedScopes();
+
+            return $this->travel()->read($u, $scopes === null || Scope::allows($scopes, 'flights:read'));
+        }));
+        $r->post('/api/v1/trips/{id}/packing', fn (array $p) => $this->run(fn (int $u) => $this->travel()->pack(
+            $u,
+            self::id($p, 'That trip was not found.'),
+            $this->runner->body(),
+            $this->actor(),
+            $this->ai()
+        ), 200, true));
         $r->get('/api/v1/trips/{id}', fn (array $p) => $this->run(fn (int $u) => $this->svc->trips->get($u, self::id($p, 'That trip was not found.'))));
         $r->post('/api/v1/trips/{id}', fn (array $p) => $this->run(fn (int $u) => $this->svc->trips->update($u, self::id($p, 'That trip was not found.'), $this->runner->body(), $this->actor(), $this->ai()), 200, true));
         $r->post('/api/v1/trips/{id}/template', fn (array $p) => $this->run(function (int $u) use ($p): array {
@@ -44,6 +57,11 @@ final class BoardApi
             'since'      => self::str('since'),
         ])));
         $r->post('/api/v1/findings', fn () => $this->run(fn (int $u) => $this->svc->findings->log($u, $this->runner->body(), $this->actor(), $this->ai()), 201, true));
+    }
+
+    private function travel(): TravelBoard
+    {
+        return new TravelBoard($this->svc->db, $this->svc->clock, $this->svc->trips, $this->svc->pages);
     }
 
     /**

@@ -6,7 +6,7 @@ $repoRoot = (string) (($github ?? [])['root'] ?? '/srv/dev/sandbox');
 <body class="page glass-shell min-h-screen">
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main repo-page py-6">
-    <?php $pageEyebrow = 'Code'; $pageHeading = 'Repositories'; require __DIR__ . '/partials/page-heading.php'; ?>
+    <?php $pageEyebrow = 'Code'; $pageHeading = 'Repos'; require __DIR__ . '/partials/page-heading.php'; ?>
     <p class="platform-lead">GitHub checkouts in <?= e($repoRoot) ?>. Push asks first, and it stays off main and master.</p>
     <div class="repo-layout" data-repos data-repo-root="<?= e($repoRoot) ?>">
         <section class="platform-card">

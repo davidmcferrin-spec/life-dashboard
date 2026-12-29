@@ -151,6 +151,15 @@ final class MetricService
         $params[] = $metricId;
         $params[] = $userId;
         $this->db->execute('UPDATE metrics SET ' . implode(', ', $sets) . ' WHERE id = ? AND user_id = ?', $params);
+        $goal = $input['config']['goal'] ?? null;
+        if ($metric['key'] === 'steps' && is_numeric($goal) && $goal >= 1000 && $goal <= 50000) {
+            // The Health page shows the same goal.
+            $this->db->execute(
+                'INSERT INTO health_display (user_id, goal_steps) VALUES (?, ?)
+                 ON CONFLICT (user_id) DO UPDATE SET goal_steps = EXCLUDED.goal_steps, updated_at = NOW()',
+                [$userId, (int) $goal]
+            );
+        }
 
         return $this->get($userId, $metricId);
     }

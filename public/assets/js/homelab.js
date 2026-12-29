@@ -325,10 +325,13 @@
                 data[parts[i]] = await getJson(pathFor(service, parts[i]));
             }
         } catch (err) {
-            statusEl.textContent = err.message || 'Could not load.';
-            body.innerHTML = '';
+            var off = !!err.payload && err.payload.code === 'homelab_unconfigured';
+            panel.classList.toggle('is-off', true);
+            statusEl.textContent = off ? '' : (err.message || 'Could not load.');
+            body.innerHTML = off ? '<div class="g-panel g-empty">This app is not connected yet.<br><a class="g-btn" href="/settings/homelab">Connect it</a></div>' : '';
             return;
         }
+        panel.classList.remove('is-off');
         var status = data.status || {};
         if (service === 'qbittorrent') {
             statusEl.textContent = (status.version || 'connected') + ' · down ' + bytes(status.download_speed) + '/s · up ' + bytes(status.upload_speed) + '/s';

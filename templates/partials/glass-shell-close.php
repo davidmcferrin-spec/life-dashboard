@@ -31,7 +31,7 @@ $glassCrumb = $glassCrumb ?? 'Home';
             <?php endforeach; ?>
             <?php endforeach; ?>
             <a class="g-nav" href="/settings"><?php $glassIcon('settings'); ?><span>Settings</span></a>
-            <a class="g-nav" href="/logout"><?php $glassIcon('ellipsis'); ?><span>Sign out</span></a>
+            <a class="g-nav" href="/logout"><?php $glassIcon('log-out'); ?><span>Sign out</span></a>
         </div>
     </div>
 </div>
@@ -45,7 +45,8 @@ $glassCrumb = $glassCrumb ?? 'Home';
         </form>
         <div id="glass-palette-results" class="g-palette-results"></div>
         <div class="g-palette-foot">
-            <span>Enter to open</span>
+            <span id="glass-palette-enter">Enter to open</span>
+            <span>Ctrl Enter to add a todo</span>
             <span>Arrows to move</span>
             <span>Esc to close</span>
         </div>
@@ -59,7 +60,7 @@ $glassCrumb = $glassCrumb ?? 'Home';
         <div id="tool-settings-fields"></div>
         <div class="g-drawer-actions">
             <button class="g-btn primary" type="submit" id="tool-settings-save" hidden>Save</button>
-            <a class="g-link" id="tool-settings-all" href="<?= e($glassSettingsHref) ?>">All settings</a>
+            <a class="g-link" id="tool-settings-all" href="<?= e($glassSettingsHref !== '' ? $glassSettingsHref : '/settings') ?>">All settings</a>
         </div>
     </form>
 </aside>

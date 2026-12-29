@@ -13,7 +13,7 @@ $systemReady = !empty($systemContext['ready']);
 <section class="system-context" aria-labelledby="system-context-title">
     <header class="feeds-card-head">
         <span class="feeds-card-icon" aria-hidden="true"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/activity.svg'); ?></span>
-        <h2 id="system-context-title">System context</h2>
+        <h2 id="system-context-title">Feed status</h2>
     </header>
     <dl class="context-stats">
         <div>

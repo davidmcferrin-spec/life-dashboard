@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dashboard\Shell;
 
+use Dashboard\Homelab\Catalog;
 use Dashboard\Settings\SettingsHub;
 
 /**
@@ -28,6 +29,7 @@ final class NavMap
                     ['label' => 'Todos', 'href' => '/todos', 'icon' => 'list-checks'],
                     ['label' => 'Projects', 'href' => '/projects', 'icon' => 'folder'],
                     ['label' => 'Handoffs', 'href' => '/handoffs', 'icon' => 'inbox'],
+                    ['label' => 'Calls', 'href' => '/calls', 'icon' => 'phone'],
                     ['label' => 'Focus clock', 'href' => '/clock', 'icon' => 'clock-3'],
                 ],
             ],
@@ -39,7 +41,6 @@ final class NavMap
                 'pages' => [
                     ['label' => 'Money', 'href' => '/money', 'icon' => 'wallet'],
                     ['label' => 'Investing', 'href' => '/investing', 'icon' => 'trending-up'],
-                    ['label' => 'Stocks', 'href' => '/stocks', 'icon' => 'chart-column'],
                 ],
             ],
             [
@@ -53,10 +54,7 @@ final class NavMap
                     ['label' => 'Links', 'href' => '/graph', 'icon' => 'link'],
                     ['label' => 'Clipboard', 'href' => '/clipboards', 'icon' => 'clipboard-list'],
                     ['label' => 'CloudPad', 'href' => '/cloudpad', 'icon' => 'cloud'],
-                    ['label' => 'Feeds', 'href' => '/feeds', 'icon' => 'inbox'],
                     ['label' => 'News', 'href' => '/news', 'icon' => 'newspaper'],
-                    ['label' => 'Reddit', 'href' => '/reddit', 'icon' => 'message-square'],
-                    ['label' => 'Grok Digest', 'href' => '/digest', 'icon' => 'bot'],
                 ],
             ],
             [
@@ -85,7 +83,7 @@ final class NavMap
                 'icon' => 'plane',
                 'href' => '/trips',
                 'pages' => [
-                    ['label' => 'Trips', 'href' => '/trips', 'icon' => 'plane'],
+                    ['label' => 'Trips', 'href' => '/trips', 'icon' => 'map-pin'],
                     ['label' => 'Flights', 'href' => '/flights', 'icon' => 'plane'],
                     ['label' => 'Packages', 'href' => '/packages', 'icon' => 'package'],
                 ],
@@ -108,14 +106,6 @@ final class NavMap
                 'pages' => [
                     ['label' => 'Homelab', 'href' => '/homelab', 'icon' => 'monitor'],
                     ['label' => 'Wake', 'href' => '/wake', 'icon' => 'zap'],
-                    ['label' => 'Unraid', 'href' => '/homelab#unraid', 'icon' => 'server'],
-                    ['label' => 'qBittorrent', 'href' => '/homelab#qbittorrent', 'icon' => 'arrow-down-right'],
-                    ['label' => 'Sonarr', 'href' => '/homelab#sonarr', 'icon' => 'monitor'],
-                    ['label' => 'Radarr', 'href' => '/homelab#radarr', 'icon' => 'disc-3'],
-                    ['label' => 'Jellyfin', 'href' => '/homelab#jellyfin', 'icon' => 'play'],
-                    ['label' => 'Plex', 'href' => '/homelab#plex', 'icon' => 'play-square'],
-                    ['label' => 'Prowlarr', 'href' => '/homelab#prowlarr', 'icon' => 'target'],
-                    ['label' => 'Calls', 'href' => '/calls', 'icon' => 'phone'],
                     ['label' => 'Agents', 'href' => '/agents', 'icon' => 'bot', 'admin' => true],
                     ['label' => 'Hermes', 'href' => '/hermes', 'icon' => 'message-square', 'admin' => true],
                     ['label' => 'Repos', 'href' => '/repos', 'icon' => 'git-compare', 'admin' => true],
@@ -136,6 +126,50 @@ final class NavMap
         unset($space);
 
         return $spaces;
+    }
+
+    /**
+     * Pages that are a tab on another page. They keep their address and the palette
+     * finds them, but the sidebar only lists the page that carries the tabs.
+     *
+     * @return array<string, list<array{label: string, href: string, group: string, tab?: string}>>
+     */
+    public static function tabs(): array
+    {
+        $homelab = [];
+        foreach (Catalog::ids() as $id) {
+            $homelab[] = ['label' => Catalog::label($id), 'href' => '/homelab#' . $id, 'group' => 'Servers and home'];
+        }
+
+        return [
+            '/investing' => [
+                ['label' => 'Investing', 'href' => '/investing', 'group' => 'Finance', 'tab' => 'Portfolio'],
+                ['label' => 'Stocks', 'href' => '/stocks', 'group' => 'Finance'],
+            ],
+            '/news' => [
+                ['label' => 'News', 'href' => '/news', 'group' => 'Knowledge', 'tab' => 'Headlines'],
+                ['label' => 'Feeds', 'href' => '/feeds', 'group' => 'Knowledge'],
+                ['label' => 'Reddit', 'href' => '/reddit', 'group' => 'Knowledge'],
+                ['label' => 'Release notes', 'href' => '/digest', 'group' => 'Knowledge'],
+            ],
+            '/homelab' => $homelab,
+        ];
+    }
+
+    /**
+     * The page whose sidebar entry stands for this path.
+     */
+    public static function parent(string $path): string
+    {
+        foreach (self::tabs() as $owner => $tabs) {
+            foreach ($tabs as $tab) {
+                if ($tab['href'] === $path) {
+                    return $owner;
+                }
+            }
+        }
+
+        return $path;
     }
 
     /**
@@ -162,6 +196,13 @@ final class NavMap
                 ];
             }
         }
+        foreach (self::tabs() as $owner => $tabs) {
+            foreach ($tabs as $tab) {
+                if ($tab['href'] !== $owner) {
+                    $pages[] = ['label' => $tab['label'], 'href' => $tab['href'], 'group' => $tab['group']];
+                }
+            }
+        }
         foreach (SettingsHub::sections($admin) as $section) {
             foreach ($section['rows'] as $row) {
                 $pages[] = [
@@ -172,9 +213,6 @@ final class NavMap
                 ];
             }
         }
-        $pages[] = ['label' => 'CloudPad canvas', 'href' => '/cloudpad/canvas/1', 'group' => 'Knowledge'];
-        $pages[] = ['label' => 'Project', 'href' => '/projects/example', 'group' => 'Today'];
-        $pages[] = ['label' => 'JARVIS', 'href' => '/settings/jarvis', 'group' => 'Settings'];
 
         return $pages;
     }
@@ -281,6 +319,23 @@ final class NavMap
         return 'Home';
     }
 
+    /**
+     * The space a page belongs to, for the breadcrumb. Empty for Home and Settings.
+     */
+    public static function spaceOf(string $path): string
+    {
+        $owner = self::parent($path);
+        foreach (self::spaces(true) as $space) {
+            foreach ($space['pages'] as $page) {
+                if (self::active($page['href'], $owner)) {
+                    return $space['label'];
+                }
+            }
+        }
+
+        return '';
+    }
+
     public static function toolId(string $path, string $query = ''): string
     {
         if ($path === '/' || $path === '') {
@@ -333,31 +388,34 @@ final class NavMap
         return 'home';
     }
 
+    /**
+     * Where a tool's full settings live. Empty when the tool has none, so the shell
+     * shows no settings button instead of one that leads back to the same page.
+     */
     public static function settingsHref(string $tool): string
     {
         return match ($tool) {
             'todos' => '/settings/todos',
-            'money' => '/money',
+            'money' => '/money?view=setup',
             'vault' => '/settings/life',
-            'health' => '/settings/health',
-            'fitness' => '/fitness',
-            'investing' => '/investing',
-            'stocks' => '/settings/stock-sheet',
+            'health', 'fitness' => '/settings/health',
+            'stocks', 'investing' => '/settings/stock-sheet',
             'pantry', 'meals' => '/settings/pantry',
-            'trips' => '/trips',
             'flights' => '/settings/flight-provider',
+            'packages' => '/settings/setup',
             'spotify' => '/settings/spotify',
             'homelab' => '/settings/homelab',
-            'wake' => '/settings/wake-hub',
+            'wake', 'trips' => '/settings/wake-hub',
             'clipboards', 'cloudpad' => '/settings/cloud-storage',
             'feeds' => '/settings/feeds',
             'reddit' => '/settings/reddit',
             'digest' => '/settings/grok',
             'clock' => '/settings/clock',
-            'projects' => '/settings/todos',
-            'agents', 'hermes', 'repos' => '/settings/agents',
-            'packages' => '/packages',
+            'brief' => '/settings/jarvis',
+            'agents', 'hermes', 'handoffs', 'calls' => '/settings/agents',
+            'repos' => '/settings/agents#github-repos',
             'home' => '/settings/appearance',
+            'projects', 'videos' => '',
             default => '/settings',
         };
     }

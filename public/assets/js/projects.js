@@ -15,8 +15,7 @@
         if (!errorEl) {
             return;
         }
-        errorEl.textContent = (err && err.message) || 'Could not save that.';
-        errorEl.classList.remove('hidden');
+        window.GlassShell.fail(errorEl, err);
     }
 
     function clearError() {
@@ -62,13 +61,12 @@
 
     function linkList(title, rows, render) {
         const items = (rows || []).map(render).join('');
-        return '<section class="hub-section"><h2>' + esc(title) + '</h2>'
-            + (items ? '<ul class="hub-list">' + items + '</ul>' : '<p class="mono text-xs text-faint">None yet.</p>')
-            + '</section>';
+        return '<section class="g-panel w2"><div class="g-panel-head"><h2 class="g-panel-title">' + esc(title) + '</h2></div>'
+            + (items ? '<ul class="hub-list g-home-list">' + items + '</ul>' : '<p class="g-empty">None yet.</p>') + '</section>';
     }
 
     function removeButton(id) {
-        return ' <button type="button" class="link text-xs project-link-remove" data-id="' + esc(id) + '">Remove</button>';
+        return ' <button type="button" class="g-linkbtn project-link-remove" data-id="' + esc(id) + '">Remove</button>';
     }
 
     function renderHub(project) {
@@ -79,7 +77,7 @@
             heading.textContent = project.name;
         }
         if (summary) {
-            summary.textContent = project.summary || 'Pointers for this project, plus the tasks that name it.';
+            summary.textContent = project.summary || '';
         }
         if (board) {
             board.href = '/todos?view=board&project_id=' + encodeURIComponent(project.id);
@@ -102,7 +100,7 @@
                 return pointer(row, '');
             }),
             linkList('Dropbox', sections.dropbox, function (row) {
-                return '<li><span>' + esc(row.label) + '</span><p class="mono text-xs text-faint">' + esc(row.target || '') + '</p>' + removeButton(row.id) + '</li>';
+                return '<li><span>' + esc(row.label) + '</span><p class="g-cap">' + esc(row.target || '') + '</p>' + removeButton(row.id) + '</li>';
             }),
             linkList('Links', sections.link, function (row) {
                 return pointer(row, '');
@@ -112,19 +110,19 @@
             }),
             linkList('Todos', project.todos, function (row) {
                 const href = '/todos?view=board&project_id=' + encodeURIComponent(project.id);
-                return '<li><a class="link" href="' + href + '">' + esc(row.title) + '</a> <span class="mono text-xs text-faint">' + esc(row.status) + '</span></li>';
+                return '<li><a class="link" href="' + href + '">' + esc(row.title) + '</a> <span class="g-cap">' + esc(row.status) + '</span></li>';
             }),
         ].join('');
         hub.querySelectorAll('.project-link-remove').forEach(function (button) {
             button.addEventListener('click', function () {
                 const ask = window.AppModal && window.AppModal.confirm
                     ? window.AppModal.confirm({
-                        title: 'Remove pointer',
-                        message: 'This removes the pointer from the hub.',
+                        title: 'Remove link',
+                        message: 'The file or page itself stays where it is.',
                         confirmLabel: 'Remove',
                         danger: true,
                     })
-                    : Promise.resolve(window.confirm('Remove this pointer?'));
+                    : Promise.resolve(window.confirm('Remove this link?'));
                 ask.then(function (ok) {
                     if (!ok) {
                         return;
@@ -159,12 +157,12 @@
                     return;
                 }
                 if (!rows.length) {
-                    list.innerHTML = '<p class="mono text-xs text-faint">No projects yet.</p>';
+                    list.innerHTML = '<p class="g-empty">No projects yet. Start one to keep its repo, notes, and tasks together.</p>';
                     return;
                 }
                 list.innerHTML = rows.map(function (project) {
-                    return '<a class="project-card" href="' + esc(project.href) + '"><h2>' + esc(project.name) + '</h2><p class="mono text-xs text-faint">'
-                        + esc(project.open_todos) + ' open · ' + esc(project.link_count) + ' links</p></a>';
+                    return '<a class="g-panel g-card-link" href="' + esc(project.href) + '"><h2>' + esc(project.name) + '</h2>' + (project.summary ? '<p>' + esc(project.summary) + '</p>' : '')
+                        + '<small>' + esc(project.open_todos) + (Number(project.open_todos) === 1 ? ' open task, ' : ' open tasks, ') + esc(project.link_count) + (Number(project.link_count) === 1 ? ' link' : ' links') + '</small></a>';
                 }).join('');
             })
             .catch(showError);
@@ -173,9 +171,6 @@
     if (root.getAttribute('data-page') === 'hub') {
         document.getElementById('project-link-kind')?.addEventListener('change', syncLinkFields);
         syncLinkFields();
-        document.getElementById('project-edit')?.addEventListener('click', function () {
-            document.getElementById('project-edit-form')?.classList.toggle('hidden');
-        });
         document.getElementById('project-edit-form')?.addEventListener('submit', function (event) {
             event.preventDefault();
             const form = event.currentTarget;
@@ -189,7 +184,7 @@
                     return;
                 }
                 renderHub(data.project);
-                form.classList.add('hidden');
+                window.GlassShell.closeModal('project-edit-modal');
             }).catch(showError);
         });
         document.getElementById('project-delete')?.addEventListener('click', function () {
@@ -234,6 +229,7 @@
                 .then(function (data) {
                     form.reset();
                     syncLinkFields();
+                    window.GlassShell.closeModal('project-link-modal');
                     renderHub(data.project);
                 })
                 .catch(showError);

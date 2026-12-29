@@ -4,7 +4,7 @@
  *
  * @var string $pageTitle
  * @var string $themePref jarvis|light|dark|system
- * @var string $jarvisAccent #rrggbb JARVIS accent (links and gauges; default is the shared teal)
+ * @var string $jarvisAccent #rrggbb JARVIS accent (links and gauges; default is the glass blue)
  * @var bool   $starfieldPref Starfield background in dark mode (per-user)
  * @var bool   $themeLocalOnly Use localStorage instead of server pref (login page)
  * @var list<string> $extraStyles Page-specific stylesheet paths under /assets (optional)

@@ -361,7 +361,7 @@ final class TodoService
         $this->ensureDefaults($userId);
         $category = trim((string) ($body['category'] ?? ''));
         if ($category === '') {
-            $category = 'Personal';
+            $category = $this->fallbackCategory($userId);
         }
         $list = $this->requireOwnedCategory($userId, $category);
         $access = $this->resolveAccess((int) $list['id'], $userId);
@@ -962,6 +962,25 @@ final class TodoService
         }
 
         return $access;
+    }
+
+    /** Personal when that list exists, else the default list. */
+    private function fallbackCategory(int $userId): string
+    {
+        $lists = $this->repo->listOwnedForUser($userId);
+        foreach ($lists as $list) {
+            if (strcasecmp((string) $list['name'], 'Personal') === 0) {
+                return (string) $list['name'];
+            }
+        }
+        $id = $this->defaultListId($lists);
+        foreach ($lists as $list) {
+            if ((int) $list['id'] === $id) {
+                return (string) $list['name'];
+            }
+        }
+
+        return 'Personal';
     }
 
     /**

@@ -112,8 +112,6 @@
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 400;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
 }
 .ld-digest-diff {
     font-family: var(--font-mono);
@@ -174,9 +172,7 @@
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.14em;
     margin: var(--sp-4) 0 0;
-    text-transform: uppercase;
 }
 .ld-digest-item {
     align-items: start;
@@ -194,10 +190,8 @@
     font-family: var(--font-mono);
     font-size: 13px;
     font-weight: 600;
-    letter-spacing: 0.04em;
     max-width: 6.5rem;
     min-width: 4.5rem;
-    text-transform: uppercase;
 }
 .ld-digest-date.is-found { color: var(--text-muted); font-weight: 400; }
 .ld-digest-copy { min-width: 0; }
@@ -210,9 +204,7 @@
     font-size: 11px;
     font-weight: 400;
     gap: var(--sp-2);
-    letter-spacing: 0.08em;
     margin: 0 0 var(--sp-1);
-    text-transform: uppercase;
 }
 .ld-digest-title {
     font-family: var(--font-sans);

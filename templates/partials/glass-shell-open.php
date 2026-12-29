@@ -15,29 +15,50 @@ if (is_string($glassRawQuery) && $glassRawQuery !== '') {
     parse_str($glassRawQuery, $glassQuery);
 }
 $glassQueryString = is_string($glassRawQuery) ? $glassRawQuery : '';
+$glassClock = \Dashboard\Shell\ShellClock::read((int) ($user['id'] ?? 0));
 $glassAdmin = (int) ($user['is_admin'] ?? 0) === 1;
 $glassCrumb = $glassCrumb ?? \Dashboard\Shell\NavMap::crumb($glassPath, $glassQueryString);
 $glassTool = \Dashboard\Shell\NavMap::toolId($glassPath, $glassQueryString);
 $glassSettingsHref = \Dashboard\Shell\NavMap::settingsHref($glassTool);
+$glassHasDrawer = $glassTool === 'health' || \Dashboard\Settings\ToolSettings::hasDrawer($glassTool);
+$glassSpaceName = \Dashboard\Shell\NavMap::spaceOf($glassPath);
+$glassNavPath = \Dashboard\Shell\NavMap::parent($glassPath);
+$glassPinned = in_array($glassPath, ['/', '/todos', '/money', '/brain'], true);
 $glassSpaces = \Dashboard\Shell\NavMap::spaces($glassAdmin);
 $glassIcon = static function (string $name, string $class = '') : void {
     $glassIconName = $name;
     $glassIconClass = $class;
     require __DIR__ . '/glass-icon.php';
 };
-$glassActive = static function (string $href) use ($glassPath, $glassQueryString): bool {
-    return \Dashboard\Shell\NavMap::active($href, $glassPath, $glassQueryString);
+$glassActive = static function (string $href) use ($glassNavPath, $glassQueryString): bool {
+    return \Dashboard\Shell\NavMap::active($href, $glassNavPath, $glassQueryString);
 };
-$glassSpaceOpen = static function (array $space) use ($glassActive, $glassPath): bool {
-    if ($glassActive($space['href'])) {
-        return true;
+// A pinned page is already marked at the top, so its space stays folded.
+$glassSpaceOpen = static function (array $space) use ($glassActive, $glassPinned): bool {
+    if ($glassPinned) {
+        return false;
     }
     foreach ($space['pages'] as $page) {
         if ($glassActive($page['href'])) {
             return true;
         }
     }
-    return $space['id'] === 'servers' && str_starts_with($glassPath, '/homelab');
+
+    return false;
+};
+$glassSettingsButton = static function (string $class) use ($glassHasDrawer, $glassSettingsHref, $glassCrumb, $glassTool, $glassIcon): void {
+    if ($glassTool === 'settings') {
+        return;
+    }
+    if ($glassHasDrawer) {
+        echo '<button type="button" class="g-iconbtn sliders g-settings-open ' . e($class) . '" aria-label="' . e($glassCrumb) . ' settings" title="' . e($glassCrumb) . ' settings">';
+        $glassIcon('sliders-horizontal');
+        echo '</button>';
+    } elseif ($glassSettingsHref !== '') {
+        echo '<a class="g-iconbtn sliders ' . e($class) . '" href="' . e($glassSettingsHref) . '" aria-label="' . e($glassCrumb) . ' settings" title="' . e($glassCrumb) . ' settings">';
+        $glassIcon('sliders-horizontal');
+        echo '</a>';
+    }
 };
 ?>
 <div class="g-bg" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i><i class="b5"></i></div>
@@ -67,14 +88,14 @@ $glassSpaceOpen = static function (array $space) use ($glassActive, $glassPath):
         <?php endforeach; ?>
         <div class="g-side-foot">
             <a class="g-nav<?= str_starts_with($glassPath, '/settings') ? ' active' : '' ?>" href="/settings"><?php $glassIcon('settings'); ?><span>Settings</span></a>
-            <a class="g-nav" href="/logout"><?php $glassIcon('ellipsis'); ?><span>Sign out</span></a>
+            <a class="g-nav" href="/logout"><?php $glassIcon('log-out'); ?><span>Sign out</span></a>
         </div>
     </aside>
     <div class="g-main">
         <header class="g-topbar">
             <div class="g-crumbs">
                 <a class="g-mobile-brand" href="/"><?php $glassIcon('command'); ?><span>lifedash</span></a>
-                <span class="g-crumb-label"><?= e($glassCrumb) ?></span>
+                <span class="g-crumb-label"><?php if ($glassSpaceName !== '' && $glassSpaceName !== $glassCrumb): ?><span class="g-crumb-space"><?= e($glassSpaceName) ?></span><?php $glassIcon('chevron-right', 's14'); ?><?php endif; ?><?= e($glassCrumb) ?></span>
                 <?php if ($glassPath === '/brain'): ?>
                 <button type="button" id="brain-show-map" class="g-btn">Map</button>
                 <?php elseif ($glassPath === '/clock'): ?>
@@ -82,7 +103,7 @@ $glassSpaceOpen = static function (array $space) use ($glassActive, $glassPath):
                 <?php elseif (str_starts_with($glassPath, '/cloudpad/canvas')): ?>
                 <?php require __DIR__ . '/shell-tools-cloudpad.php'; ?>
                 <?php endif; ?>
-                <button type="button" class="g-iconbtn sliders g-settings-open" id="glass-settings-open" aria-label="<?= e($glassCrumb) ?> settings"><?php $glassIcon('sliders-horizontal'); ?></button>
+                <?php $glassSettingsButton('g-settings-desk'); ?>
             </div>
             <button type="button" class="g-ask" id="glass-ask" aria-label="Ask, search, or go to">
                 <?php $glassIcon('sparkles'); ?>
@@ -91,8 +112,8 @@ $glassSpaceOpen = static function (array $space) use ($glassActive, $glassPath):
                 <?php $glassIcon('mic', 'g-ask-mic'); ?>
             </button>
             <div class="g-top-right">
-                <button type="button" class="g-iconbtn sliders g-settings-open g-settings-mobile" aria-label="<?= e($glassCrumb) ?> settings"><?php $glassIcon('sliders-horizontal'); ?></button>
-                <span class="g-clock" id="live-clock"></span>
+                <?php $glassSettingsButton('g-settings-mobile'); ?>
+                <span class="g-clock" id="live-clock" data-zone="<?= e($glassClock['zone']) ?>" data-auto="<?= $glassClock['auto'] ? '1' : '0' ?>"></span>
                 <div class="app-notify">
                     <button type="button" id="app-notify-btn" class="g-iconbtn" aria-expanded="false" aria-controls="app-notify-panel" aria-label="Notifications"><?php $glassIcon('bell'); ?></button>
                     <div id="app-notify-panel" class="app-notify-panel g-notify" role="dialog" aria-label="Notifications" hidden>
@@ -107,3 +128,4 @@ $glassSpaceOpen = static function (array $space) use ($glassActive, $glassPath):
         </header>
         <div class="g-banner-slot" id="glass-banner" hidden></div>
         <div class="g-content" id="glass-content">
+<?php require __DIR__ . '/page-tabs.php'; ?>

@@ -13,6 +13,7 @@ use Dashboard\Knowledge\PageService;
 use Dashboard\Knowledge\PageUrl;
 use Dashboard\Support\Clock;
 use Dashboard\Support\NotFoundException;
+use Dashboard\Settings\ToolPrefs;
 use Dashboard\Support\ValidationException;
 
 /**
@@ -204,7 +205,8 @@ final class TripService
         }
         $folderId = $this->ensureFolder($userId, $actor, $ai);
         $title = $this->pageTitle($row);
-        $body = $this->templateBody($row);
+        $packing = (string) ToolPrefs::read($this->db, $userId, 'trips')['packing'];
+        $body = PackingList::add($this->templateBody($row), explode("\n", $packing));
         $kind = $ai ? 'ai' : 'user';
         try {
             $page = $this->pages->create($userId, [

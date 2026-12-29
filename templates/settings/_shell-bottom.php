@@ -3,24 +3,23 @@
             if (!isset($settingsFooterNote)) {
                 if ($settingsFormId !== '') {
                     $settingsFooterNote = 'Unsaved changes';
-                } elseif (isset($settingsAutosave) && !$settingsAutosave) {
-                    $settingsFooterNote = '';
                 } else {
-                    // Pages without a shell form already save from the page, or have nothing pending.
-                    $settingsFooterNote = 'Saved automatically';
+                    // Only a page that really saves on every change says so.
+                    $settingsFooterNote = !empty($settingsAutosave) ? 'Saved automatically' : '';
                 }
             }
             $settingsFooterNote = (string) $settingsFooterNote;
             $settingsSubmitLabel = (string) ($settingsSubmitLabel ?? 'Save');
             ?>
             </div>
+            <?php if ($settingsFormId !== '' || $settingsFooterNote !== ''): ?>
             <div class="settings-footer">
-                <a class="btn settings-back" href="/settings">All settings</a>
-                <p class="settings-footer-note"><?= e($settingsFooterNote) ?></p>
+                <p class="settings-footer-note"<?= $settingsFormId !== '' && $settingsFooterNote === 'Unsaved changes' ? ' data-dirty-for="' . e($settingsFormId) . '" hidden' : '' ?>><?= e($settingsFooterNote) ?></p>
                 <?php if ($settingsFormId !== ''): ?>
                 <button type="submit" class="btn-primary settings-primary" form="<?= e($settingsFormId) ?>"><?= e($settingsSubmitLabel) ?></button>
                 <?php endif; ?>
             </div>
+            <?php endif; ?>
         </div>
         <?php if (!empty($settingsPreviewView)): ?>
         <aside class="settings-preview" aria-label="Settings preview">

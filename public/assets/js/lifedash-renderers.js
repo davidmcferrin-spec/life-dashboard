@@ -59,7 +59,7 @@
             const strip = h.history.map((done, i) => {
                 const day = d.days[i];
                 const isToday = day === d.today;
-                const letter = String(fmt.shortDate(day) || '').slice(0, 1);
+                const letter = fmt.weekdayLetter(day);
                 return `<button type="button" class="ld-dot${done ? ' is-done' : ''}${isToday ? ' is-today' : ''}"
                     data-habit="${h.id}" data-date="${esc(day)}"
                     title="${esc(fmt.shortDate(day))}: ${done ? 'done' : 'not done'}"
@@ -569,7 +569,7 @@
         tools(ctx, '');
         const dots = h.history.map((done, i) => {
             const day = d.days[i];
-            const letter = String(fmt.shortDate(day) || '').slice(0, 1);
+            const letter = fmt.weekdayLetter(day);
             return `<span class="ld-dot${done ? ' is-done' : ''}${day === d.days[d.days.length - 1] ? ' is-today' : ''}" title="${esc(fmt.shortDate(day))}">${esc(letter)}</span>`;
         }).join('');
         ctx.body.innerHTML = `
@@ -1447,7 +1447,7 @@
         const items = (data.items || []).slice(0, 3);
         const fileIcon = '<svg class="lucide lucide-file-text" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>';
         const chevron = '<svg class="lucide lucide-chevron-right" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
-        const headline = items[0] ? (items[0].product_label || items[0].title || 'Grok Digest') : 'Grok Digest';
+        const headline = items[0] ? (items[0].product_label || items[0].title || 'Release notes') : 'Release notes';
         const rows = items.map((item) => {
             const line = item.summary ? `<small>${esc(item.summary)}</small>` : '';
             return `<a class="ld-digest-row" href="${esc(item.url)}" target="_blank" rel="noopener">${fileIcon}<span><strong>${esc(item.title)}</strong>${line}</span>${chevron}</a>`;
@@ -1457,7 +1457,7 @@
                 <span class="ld-digest-badge">${count} new</span>
                 <h4>${esc(headline)}</h4>
                 ${rows || emptyPanel('Not checked yet', 'Check now to pull the latest release notes.', 'Check now', '/digest')}
-                <a class="ld-digest-all" href="/digest">Grok Digest</a>
+                <a class="ld-digest-all" href="/digest">Release notes</a>
             </div>`;
     }
 

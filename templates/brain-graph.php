@@ -121,7 +121,7 @@ $icon = static function (string $name): void {
         </header>
         <div class="node-mark" id="brain-node-mark"><?php $icon('brain'); ?><i aria-hidden="true"></i></div>
         <h2 id="brain-node-title">Select a page</h2>
-        <p id="brain-node-copy">This neural object is connected across the spatial knowledge mesh and updates as its source context changes.</p>
+        <p id="brain-node-copy">Links to and from this page show as lines on the map.</p>
         <div class="io-readout">
             <span><?php $icon('arrow-down-right'); ?> Reads<strong id="brain-node-reads">—</strong></span>
             <span><?php $icon('arrow-up-right'); ?> Writes<strong id="brain-node-writes">—</strong></span>

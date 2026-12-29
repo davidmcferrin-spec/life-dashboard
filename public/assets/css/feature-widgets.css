@@ -51,9 +51,7 @@
     font-family: var(--font-sans);
     font-size: 12px;
     gap: 8px;
-    letter-spacing: 0.08em;
     margin: 0;
-    text-transform: uppercase;
 }
 
 .ld-assistant-orb {
@@ -113,9 +111,7 @@
     color: var(--text-faint);
     font-family: var(--font-sans);
     font-size: 12px;
-    letter-spacing: 0.08em;
     margin: 0;
-    text-transform: uppercase;
 }
 
 .ld-assistant-engines { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -182,9 +178,7 @@
     display: block;
     font-family: var(--font-sans);
     font-size: 12px;
-    letter-spacing: 0.06em;
     margin-bottom: 8px;
-    text-transform: uppercase;
 }
 
 .ld-state-preview-modes { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -337,9 +331,7 @@
     color: var(--text-muted);
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.06em;
     margin: 0 0 4px;
-    text-transform: uppercase;
 }
 
 .feeds-list a {

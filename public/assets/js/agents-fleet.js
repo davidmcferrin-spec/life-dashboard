@@ -10,12 +10,16 @@
     const POLL_MS = 4000;
 
     function fail(err) {
+        if (window.GlassShell) {
+            window.GlassShell.fail(error, err || { message: 'Agents did not load.' });
+            return;
+        }
         error.textContent = err && err.message ? err.message : 'Agents did not load.';
         error.classList.remove('hidden');
     }
 
     function lines(parts) {
-        return parts.map(function (line) {
+        return parts.filter(Boolean).map(function (line) {
             return '<p>' + esc(line) + '</p>';
         }).join('');
     }
@@ -82,18 +86,17 @@
         const sessions = (hermes.sessions || []).map(function (row) { return row.title || row.id; });
         const cap = data.concurrency || {};
         document.getElementById('agents-opencode').innerHTML = lines([
-            open.installed ? 'Installed' : 'Not installed on this machine yet.',
-            open.version ? 'Version ' + open.version : 'Version not reported.',
-            'Model ' + (open.model || 'ollama/lifedash-coder'),
+            open.installed ? '' : 'Not installed on this machine yet.',
+            open.version ? 'Version ' + open.version : '',
+            open.installed ? 'Model ' + (open.model || 'ollama/lifedash-coder') : '',
             providerLine(open.providers),
-            'Web UI on the LAN, port 4096, with basic auth.',
-            server.detail || open.detail || '',
+            open.installed ? server.detail || '' : '',
             'Running ' + (cap.running || 0) + ' of ' + (cap.limit || 1) + ' on this machine.',
         ]);
         const models = ollama.models || [];
         document.getElementById('agents-ollama').innerHTML = lines([
             ollama.detail || 'No Ollama detail.',
-            models.length ? 'Models: ' + models.join(', ') : 'No models reported.',
+            models.length ? 'Models: ' + models.join(', ') : '',
         ]);
         paintCli('agents-claude', data.claude, 'Claude Code');
         paintCli('agents-grok', data.grok, 'Grok CLI');
@@ -102,8 +105,8 @@
         syncBackend(open);
         document.getElementById('agents-hermes').innerHTML = lines([
             gateway.detail || 'No gateway detail.',
-            hermes.version ? 'Version ' + hermes.version : 'Version not reported.',
-            sessions.length ? 'Sessions: ' + sessions.join(', ') : 'No sessions yet.',
+            hermes.version ? 'Version ' + hermes.version : '',
+            sessions.length ? 'Sessions: ' + sessions.join(', ') : '',
         ]);
         const access = data.access || {};
         document.getElementById('agents-access').textContent = access.detail || open.detail || '';
@@ -138,9 +141,9 @@
         if (!el) return;
         row = row || {};
         el.innerHTML = lines([
-            row.installed ? 'Installed' : 'Not installed on this machine yet.',
-            row.version ? 'Version ' + row.version : 'Version not reported.',
-            row.model ? 'Model ' + row.model : 'Uses its own default model when a job leaves the model blank.',
+            row.installed ? '' : 'Not installed on this machine yet.',
+            row.version ? 'Version ' + row.version : '',
+            row.model ? 'Model ' + row.model : (row.installed ? 'Uses its own default model.' : ''),
         ]);
         if (label) el.dataset.label = label;
     }
@@ -446,6 +449,7 @@
         if (model) body.model = model;
         window.LD.api.post('/agents/opencode/jobs', body).then(function () {
             event.target.reset();
+            if (window.GlassShell) window.GlassShell.closeModal('agents-job-modal');
             return load(true);
         }).catch(fail);
     });

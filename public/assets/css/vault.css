@@ -326,7 +326,7 @@ body.is-drawer-dragging * { cursor: col-resize !important; user-select: none !im
 .brain-crumbs button { color: var(--text-muted); font-size: var(--fs-2xs); }
 .brain-crumbs button:hover { color: var(--accent); }
 .brain-crumb-sep { color: var(--text-muted); }
-.brain-move-label { align-items: center; color: var(--text-muted); display: flex; font-family: var(--font-sans); font-size: var(--fs-2xs); gap: var(--sp-1); letter-spacing: 0.08em; text-transform: uppercase; }
+.brain-move-label { align-items: center; color: var(--text-muted); display: flex; font-family: var(--font-sans); font-size: var(--fs-2xs); gap: var(--sp-1); }
 .brain-folder { min-width: 0; }
 .brain-tree-row {
     align-items: center;
@@ -657,11 +657,9 @@ button.nav-link { background: transparent; border: 0; cursor: pointer; font: inh
     color: var(--accent);
     font-family: var(--font-mono);
     font-size: 0.68rem;
-    letter-spacing: 0.14em;
     margin-top: 0.8rem;
-    text-transform: uppercase;
 }
-.brain-kicker { letter-spacing: 0.16em; text-transform: uppercase; font-size: var(--fs-2xs); color: var(--text-muted); }
+.brain-kicker { font-size: var(--fs-2xs); color: var(--text-muted); }
 
 .km h1, .km h2, .km h3 { color: var(--text-primary); margin: 0.8rem 0 0.35rem; }
 .brain-preview.km h1 { font-size: var(--fs-3xl); margin: 0 0 12px; }
@@ -774,9 +772,7 @@ button.nav-link { background: transparent; border: 0; cursor: pointer; font: inh
 .ai-agent {
     color: var(--accent);
     font-size: 0.68rem;
-    letter-spacing: 0.08em;
     margin: 0;
-    text-transform: uppercase;
 }
 .ai-label { color: var(--text-secondary); font-size: 0.78rem; margin: 0.15rem 0 0; }
 .ai-core { display: block; height: 4.6rem; width: 4.6rem; }
