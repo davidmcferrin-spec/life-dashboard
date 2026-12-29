@@ -26,6 +26,7 @@ final class NavMap
                 'href' => '/brief',
                 'pages' => [
                     ['label' => 'Morning brief', 'href' => '/brief', 'icon' => 'sun'],
+                    ['label' => 'Calendar', 'href' => '/calendar', 'icon' => 'calendar-days'],
                     ['label' => 'Todos', 'href' => '/todos', 'icon' => 'list-checks'],
                     ['label' => 'Projects', 'href' => '/projects', 'icon' => 'folder'],
                     ['label' => 'Handoffs', 'href' => '/handoffs', 'icon' => 'inbox'],
@@ -52,6 +53,7 @@ final class NavMap
                     ['label' => 'Vault', 'href' => '/brain', 'icon' => 'vault'],
                     ['label' => 'Brain', 'href' => '/brain/graph', 'icon' => 'brain'],
                     ['label' => 'Links', 'href' => '/graph', 'icon' => 'link'],
+                    ['label' => 'Documents', 'href' => '/documents', 'icon' => 'file-text'],
                     ['label' => 'Clipboard', 'href' => '/clipboards', 'icon' => 'clipboard-list'],
                     ['label' => 'CloudPad', 'href' => '/cloudpad', 'icon' => 'cloud'],
                     ['label' => 'News', 'href' => '/news', 'icon' => 'newspaper'],
@@ -235,6 +237,8 @@ final class NavMap
             '/money',
             '/brain',
             '/brief',
+            '/calendar',
+            '/documents',
             '/projects',
             '/projects/{slug}',
             '/handoffs',
@@ -368,6 +372,8 @@ final class NavMap
             '/homelab' => 'homelab',
             '/wake' => 'wake',
             '/alerts' => 'alerts',
+            '/calendar' => 'calendar',
+            '/documents' => 'documents',
             '/clipboards' => 'clipboards',
             '/cloudpad' => 'cloudpad',
             '/feeds' => 'feeds',
@@ -425,7 +431,7 @@ final class NavMap
             'agents', 'hermes', 'handoffs', 'calls' => '/settings/agents',
             'repos' => '/settings/agents#github-repos',
             'home' => '/settings/appearance',
-            'projects', 'videos', 'shopping', 'alerts' => '',
+            'projects', 'videos', 'shopping', 'alerts', 'calendar', 'documents' => '',
             default => '/settings',
         };
     }

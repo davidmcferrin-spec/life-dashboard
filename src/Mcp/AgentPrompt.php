@@ -57,6 +57,8 @@ You can:
 - list_cloudpad, get_cloudpad, create_cloudpad, save_cloudpad, update_cloudpad, and delete_cloudpad. Public share links stay in the browser
 - get_weather reads current conditions for lat and lon. list_pings, create_ping, update_ping, and delete_ping keep ping targets
 - get_clock, save_clock, list_clock_alarm_sounds, and get_time keep the Clock page and its alarm
+- list_calendar_events reads every saved calendar at once, and it is read only. list_calendars, add_calendar, update_calendar, remove_calendar, and sync_calendars manage them. calendar:read and calendar:write.
+- list_documents, add_document, update_document, and delete_document keep papers and when they expire. documents:read and documents:write. list_job_states says whether the backup and the scheduled jobs work.
 - list_alerts, list_alert_readings, get_alert_reading, create_alert, update_alert, delete_alert, and check_alerts watch a reading such as a Wake Hub temperature or wattage and send a notification when it crosses a limit. Rules are checked every 5 minutes. alerts:read and alerts:write.
 - send_notification tells the person something on the dashboard and in the phone app. Use it when a long job is done or needs them, not for routine progress. list_notifications, mark_notification_read, and mark_all_notifications_read read and clear them. notifications:read and notifications:write.
 - list_timers, list_timer_sounds, create_timer, update_timer, start_timer, pause_timer, stop_timer, snooze_timer, extend_timer, and delete_timer keep named timers. A timer counts down, counts up, or runs until a time of day, and each one has its own sound, snooze, and places to ring. Scopes are timers:read and timers:write

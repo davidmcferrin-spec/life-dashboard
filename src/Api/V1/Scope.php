@@ -28,6 +28,7 @@ final class Scope
         'bookmarks', 'todos', 'projects', 'flights', 'packages', 'stocks', 'clipboards', 'audit', 'shopping', 'calls', 'pantry',
         'spotify', 'ollama', 'digest', 'home', 'mail', 'handoffs', 'assist',
         'trips', 'videos', 'findings', 'wakehub', 'timers', 'alerts', 'notifications',
+        'calendar', 'documents',
     ];
 
     public const MONEY_ENTITIES = [
@@ -134,6 +135,8 @@ final class Scope
         'timer',
         'alert',
         'notification',
+        'calendar',
+        'document',
     ];
 
     /**
@@ -488,6 +491,12 @@ final class Scope
         }
         if (self::allows($granted, 'notifications:read')) {
             $allow[] = 'notification';
+        }
+        if (self::allows($granted, 'calendar:read')) {
+            $allow[] = 'calendar';
+        }
+        if (self::allows($granted, 'documents:read')) {
+            $allow[] = 'document';
         }
         if (self::allows($granted, 'wakehub:read')) {
             $allow = array_merge($allow, ['wake_hub']);

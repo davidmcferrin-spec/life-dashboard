@@ -18,7 +18,7 @@ final class NotificationService
     public const KEEP = 100;
 
     /** A timer rings on the phone by itself, so its notification stays on the dashboard. */
-    public const PHONE_KINDS = ['alert', 'reminder', 'system', 'message'];
+    public const PHONE_KINDS = ['alert', 'reminder', 'document', 'job', 'system', 'message'];
 
     /** Where a notification can go. Each is a column. */
     public const CHANNELS = ['web', 'phone', 'pod'];

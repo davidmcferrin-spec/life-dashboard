@@ -11,13 +11,15 @@ if (PHP_SAPI !== 'cli') {
 require dirname(__DIR__) . '/bootstrap.php';
 
 use Dashboard\DB\Database;
+use Dashboard\Documents\DocumentService;
 use Dashboard\Jarvis\Wizard;
 use Dashboard\Support\Clock;
 use Dashboard\Todo\TodoReminder;
 
 $counts = (new Wizard(Database::getInstance(), Clock::fromConfig()))->runDue();
 
-$reminded = (new TodoReminder(Database::getInstance(), Clock::fromConfig()))->run();
+$reminded = (new TodoReminder(Database::getInstance(), Clock::fromConfig()))->run()
+    + (new DocumentService(Database::getInstance(), Clock::fromConfig()))->remind();
 
 echo '[' . date('Y-m-d H:i:s') . '] jarvis routines: '
     . $counts['ran'] . ' ran, ' . $counts['waiting'] . ' waiting, ' . $reminded . ' reminded' . PHP_EOL;

@@ -27,6 +27,13 @@ TIMER = {
     "sound": STR, "ring_seconds": INT, "snooze_minutes": INT, "notify": BOOL, "ring_pod": BOOL, "ring_phone": BOOL, "keep": BOOL,
 }
 
+CALENDAR = {
+    "name": STR, "url": STR, "color": {"type": "string", "enum": ["blue", "green", "amber", "red", "purple", "gray"]}, "show_home": BOOL, "enabled": BOOL,
+}
+DOCUMENT = {
+    "name": STR, "owner": STR, "issued_on": STR, "expires_on": STR, "remind_days": INT, "place": STR, "link": STR, "notes": STR,
+    "kind": {"type": "string", "enum": ["id", "license", "insurance", "vehicle", "warranty", "receipt", "contract", "medical", "membership", "other"]},
+}
 ALERT = {
     "name": STR, "reading": STR, "test": {"type": "string", "enum": ["above", "below", "is", "silent"]}, "threshold": NUM, "want": STR, "unit": STR,
     "for_minutes": INT, "repeat_minutes": INT, "urgent": BOOL, "web": BOOL, "phone": BOOL, "pod": BOOL, "tell_clear": BOOL, "enabled": BOOL,
@@ -242,7 +249,7 @@ ENTRIES: tuple[Entry, ...] = (
           "Every alert rule with its condition, its state (new, ok, pending, firing), the reading at the last check, and whether that reading could be read. Requires alerts:read."),
     Entry("list_alert_readings", "GET", "/api/v1/alerts/readings",
           "Everything an alert can watch: Wake Hub watts, volts, amps, temperature, battery, and on or off, plus uptime checks. "
-          "Readings of this server need an admin's key with system:read. Each row has the key create_alert takes, its unit, and its choices when it is a state. Requires alerts:read."),
+          "Readings of this server and of Home Assistant need an admin's key with system:read. Each row has the key create_alert takes, its unit, and its choices when it is a state. Requires alerts:read."),
     Entry("get_alert_reading", "GET", "/api/v1/alerts/reading", "One reading as it is now. key comes from list_alert_readings. Requires alerts:read.",
           {"key": STR}, ("key",), sample={"key": "wake|plug:1|power_w"}),
     Entry("create_alert", "POST", "/api/v1/alerts",
@@ -262,6 +269,31 @@ ENTRIES: tuple[Entry, ...] = (
           "Choose where one thing goes. key comes from list_phone_alerts. Send any of web, pod, and level (the phone: off, notify, or popup). Omitted ones stay. All off means nobody is told. alerts_on turns all alerts on the phone on or off. "
           "Requires alerts:write.",
           {"key": STR, "level": {"type": "string", "enum": ["off", "notify", "popup"]}, "web": BOOL, "pod": BOOL, "alerts_on": BOOL}, sample={"key": "kind:reminder", "level": "off"}),
+    Entry("list_job_states", "GET", "/api/v1/system/jobs",
+          "The nightly backup and every scheduled job: ok, failed, late, local (a backup with no copy off this server), or unknown (never run here), with the last run. Needs an admin's key. Requires system:read."),
+    # Calendar and documents
+    Entry("list_calendar_events", "GET", "/api/v1/calendar/events",
+          "What is on the person's calendars, all of them at once. from and to are YYYY-MM-DD and default to today and 30 days on. starts_at is their local time, and null for an all day event. "
+          "problems names a calendar that could not be read. Read only: events are changed in the calendar itself. Requires calendar:read.", {"from": STR, "to": STR}),
+    Entry("list_calendars", "GET", "/api/v1/calendar/sources", "The saved calendars, when each was last read, and why one was not. The address is never shown. Requires calendar:read."),
+    Entry("add_calendar", "POST", "/api/v1/calendar/sources",
+          "Add a calendar by its iCal (ICS) address, from Google, Outlook, iCloud, or another public https host. Any number up to 20. A secret address is a password, so do not repeat it. Requires calendar:write.",
+          CALENDAR, ("name", "url"), sample={"name": "Work", "url": "https://calendar.example/work.ics"}),
+    Entry("update_calendar", "POST", "/api/v1/calendar/sources/{calendar_id}", "Rename a calendar, change its color or address, hide it from Home, or turn it off with enabled false. Omitted fields stay. Requires calendar:write.",
+          {"calendar_id": INT, **CALENDAR}, sample={"calendar_id": 1, "show_home": False}),
+    Entry("remove_calendar", "POST", "/api/v1/calendar/sources/{calendar_id}/delete", "Remove a calendar from the dashboard. The calendar itself is not changed. confirm must be true. Requires calendar:write.",
+          {"calendar_id": INT}, confirm=True, sample={"calendar_id": 1}),
+    Entry("sync_calendars", "POST", "/api/v1/calendar/sync", "Read every calendar now instead of at the next 15 minute check. Requires calendar:write."),
+    Entry("list_documents", "GET", "/api/v1/documents",
+          "Passports, insurance, warranties, receipts, and other papers with when each expires and where it is kept. state is expired, soon, ok, or none. within_days keeps those that expire within that many days, and the expired ones. Requires documents:read.",
+          {"kind": DOCUMENT["kind"], "within_days": INT}, sample={"within_days": 60}),
+    Entry("add_document", "POST", "/api/v1/documents",
+          "Log a paper and when it expires. Dates are YYYY-MM-DD. remind_days is how many days before to say so first (default 30), then again at 7 days and that day. "
+          "link points at the file where it already is. Never store a document number or a password in it. Requires documents:write.",
+          DOCUMENT, ("name",), sample={"name": "Passport", "kind": "id", "expires_on": "2030-05-01"}),
+    Entry("update_document", "POST", "/api/v1/documents/{document_id}", "Change a logged paper, such as its new expiry date. Omitted fields stay, and a blank date clears it. Requires documents:write.",
+          {"document_id": INT, **DOCUMENT}, sample={"document_id": 1, "expires_on": "2031-05-01"}),
+    Entry("delete_document", "POST", "/api/v1/documents/{document_id}/delete", "Delete a paper from the log. confirm must be true. Requires documents:write.", {"document_id": INT}, confirm=True, sample={"document_id": 1}),
     Entry("list_notifications", "GET", "/api/v1/notifications", "The latest 30 dashboard notifications and how many are unread. Requires notifications:read."),
     Entry("send_notification", "POST", "/api/v1/notifications",
           "Send the person a notification on the dashboard and in the phone app, which reads about every 10 minutes. urgent also pops up on the phone's screen. phone false keeps it on the dashboard. "

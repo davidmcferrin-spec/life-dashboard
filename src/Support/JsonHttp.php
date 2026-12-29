@@ -14,7 +14,7 @@ final class JsonHttp
      * @param array<string, string> $headers
      * @return array{status: int, json: array<string, mixed>|null, error: string}
      */
-    public static function get(string $url, array $headers, int $timeout, string $secret = ''): array
+    public static function get(string $url, array $headers, int $timeout, string $secret = '', int $maxBytes = 500_000): array
     {
         if (!self::allowed($url)) {
             return ['status' => 0, 'json' => null, 'error' => 'URL must be http or https.'];
@@ -35,7 +35,7 @@ final class JsonHttp
                 'ignore_errors'   => true,
             ],
         ]);
-        $raw = @file_get_contents($url, false, $context, 0, 500000);
+        $raw = @file_get_contents($url, false, $context, 0, $maxBytes);
         if ($raw === false) {
             return ['status' => 0, 'json' => null, 'error' => 'The service did not answer.'];
         }

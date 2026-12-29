@@ -12,6 +12,7 @@ AREAS = (
     "bookmarks", "todos", "projects", "flights", "packages", "stocks", "clipboards", "audit",
     "shopping", "calls", "pantry", "spotify", "ollama", "digest", "home", "mail", "handoffs",
     "assist", "trips", "videos", "findings", "wakehub", "timers", "alerts", "notifications",
+    "calendar", "documents",
 )
 HOMELAB = ("sonarr", "radarr", "prowlarr", "qbittorrent", "unraid", "jellyfin", "plex")
 GUARDED = ("health", "strava", "fitness")
@@ -348,6 +349,8 @@ def scope_for_path(path: str, write: bool) -> str | list[str]:
         return "repos" + (":write" if write else ":read")
     if full == "/api/v1/opencode" or full.startswith("/api/v1/opencode/"):
         return "agents" + (":write" if write else ":read")
+    if full.startswith("/api/v1/system/"):
+        return "system:deploy" if write else "system:read"
     if full.startswith("/api/v1/settings/tool"):
         tool = full.rsplit("/", 1)[-1]
         return _tool_settings_scope(tool, write)

@@ -42,7 +42,7 @@ final class HomeStatus
                 'people'     => [],
             ];
         }
-        $states = JsonHttp::get($connection['base'] . '/api/states', $headers, 5, $connection['token']);
+        $states = JsonHttp::get($connection['base'] . '/api/states', $headers, 5, $connection['token'], HomeStates::MAX_BYTES);
         if ($states['json'] === null || !array_is_list($states['json'])) {
             return [
                 'configured' => true,

@@ -307,6 +307,16 @@ $router->get('/clock', function () use ($auth): void {
     require VIEWS_DIR . '/clock.php';
 });
 
+$router->get('/calendar', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/calendar.php';
+});
+
+$router->get('/documents', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/documents.php';
+});
+
 $router->get('/alerts', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/alerts.php';
@@ -653,6 +663,7 @@ $router->get('/settings/system', function () use ($auth, $db): void {
     $user         = $auth->requireAdmin();
     $health       = new SystemHealthService();
     $cronJobs     = $health->getCronJobs();
+    $jobStates    = array_column(\Dashboard\Alerts\JobWatch::fromDatabase($db)->states(), null, 'job');
     $healthChecks = $health->getHealthChecks();
     $logTails     = [];
 

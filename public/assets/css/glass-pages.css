@@ -319,3 +319,42 @@ body.glass-shell .homelab-more-apps { align-self: center; margin-left: auto; fon
   body.glass-shell .shop-add select { flex: 1; max-width: none; }
 }
 body.glass-shell .homelab-status { margin: 12px 0; }
+
+/* Calendar */
+body.glass-shell .cal-dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+body.glass-shell .cal-dot.green { background: var(--ok); }
+body.glass-shell .cal-dot.amber { background: var(--warn); }
+body.glass-shell .cal-dot.red { background: var(--bad); }
+body.glass-shell .cal-dot.purple { background: color-mix(in oklab, var(--accent) 50%, var(--bad)); }
+body.glass-shell .cal-dot.gray { background: var(--text-3); }
+body.glass-shell .cal-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 12px; font-size: 13px; color: var(--text-2); }
+body.glass-shell .cal-legend:empty { display: none; }
+body.glass-shell .cal-legend span { display: inline-flex; align-items: center; gap: 7px; }
+body.glass-shell #cal-sources b .cal-dot { margin-right: 8px; }
+body.glass-shell .cal-day { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 14px; padding: 14px 16px; border-bottom: 1px solid rgb(var(--tint) / .06); }
+body.glass-shell .cal-day:last-child { border-bottom: 0; }
+body.glass-shell .cal-day h2 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--text-2); }
+body.glass-shell .cal-day.today h2 { color: var(--accent); }
+body.glass-shell .cal-day ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+body.glass-shell .cal-day li { display: grid; grid-template-columns: 160px 10px minmax(0, 1fr); gap: 12px; font-size: 14px; line-height: 1.5; }
+body.glass-shell .cal-day li .cal-dot { margin-top: 6px; }
+body.glass-shell .cal-day time { color: var(--text-3); font-variant-numeric: tabular-nums; }
+body.glass-shell .cal-day b { font-weight: 500; overflow-wrap: anywhere; }
+body.glass-shell .cal-day small { display: block; font-size: 13px; color: var(--text-3); overflow-wrap: anywhere; }
+body.glass-shell #cal-form { margin-top: 16px; }
+body.glass-shell #cal-form h3 { margin: 0; font-size: 15px; font-weight: 600; }
+body.glass-shell #cal-form [hidden], body.glass-shell #doc-form [hidden] { display: none; }
+body.glass-shell #cal-delete, body.glass-shell #doc-delete { margin-right: auto; }
+@media (max-width: 700px) {
+  body.glass-shell .cal-day { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  body.glass-shell .cal-day li { grid-template-columns: 10px minmax(0, 1fr); gap: 2px 12px; }
+  body.glass-shell .cal-day time, body.glass-shell .cal-day li > div { grid-column: 2; }
+  body.glass-shell .cal-day li .cal-dot { grid-row: 1; grid-column: 1; }
+}
+
+/* Documents */
+body.glass-shell #doc-groups { display: grid; gap: 14px; margin-bottom: 14px; }
+body.glass-shell .doc-filter select { width: auto; }
+body.glass-shell .doc-date { color: var(--text-3); white-space: nowrap; }
+body.glass-shell .doc-notes { white-space: pre-line; }
+@media (max-width: 700px) { body.glass-shell #doc-groups .g-row { flex-wrap: wrap; } body.glass-shell #doc-groups .alert-end { width: 100%; } }

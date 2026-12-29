@@ -4462,6 +4462,7 @@ OAUTH_AREAS = (
     "bookmarks", "todos", "projects", "flights", "packages", "stocks", "clipboards", "audit",
     "shopping", "calls", "pantry", "spotify", "ollama", "digest", "agents", "handoffs", "assist",
     "trips", "videos", "findings", "wakehub", "timers", "alerts", "notifications",
+    "calendar", "documents",
 )
 # Homelab scopes are explicit. read, write, and * do not grant them.
 HOMELAB_AREAS = ("sonarr", "radarr", "prowlarr", "qbittorrent", "unraid", "jellyfin", "plex")

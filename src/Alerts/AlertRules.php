@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Alerts;
 
 use Dashboard\DB\Database;
+use Dashboard\Home\HomeStates;
 use Dashboard\Notification\NotificationService;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
@@ -26,11 +27,12 @@ final class AlertRules
         private readonly Database $db,
         private readonly WakeHubService $wake,
         private readonly NotificationService $notifications,
+        private readonly ?HomeStates $home = null,
     ) {}
 
     public static function fromDatabase(Database $db): self
     {
-        return new self($db, WakeHubService::fromDatabase($db), new NotificationService($db));
+        return new self($db, WakeHubService::fromDatabase($db), new NotificationService($db), new HomeStates($db));
     }
 
     /** @return array{alerts: list<array<string, mixed>>, firing: int} */
@@ -324,7 +326,8 @@ final class AlertRules
                 }
             }
             if ($found !== null) {
-                $label = $found['subject'] . ' ' . mb_strtolower($found['label']);
+                // Home Assistant names the sensor and what it reads at once.
+                $label = str_starts_with($reading, 'ha|') ? $found['subject'] : $found['subject'] . ' ' . mb_strtolower($found['label']);
                 $choices = $found['choices'];
                 $units = $found['unit'] === '°C' ? ['°C', '°F'] : [$found['unit']];
                 $unit = is_string($input['unit'] ?? null) && $input['unit'] !== '' ? $input['unit'] : ($reading === ($old['reading'] ?? null) ? $unit : $units[0]);
@@ -413,7 +416,7 @@ final class AlertRules
 
     private function readings(int $userId, bool $host): AlertReadings
     {
-        return new AlertReadings($this->db, $this->wake, $userId, $host);
+        return new AlertReadings($this->db, $this->wake, $userId, $host, $this->home);
     }
 
     /**

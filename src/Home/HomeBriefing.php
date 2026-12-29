@@ -6,7 +6,9 @@ namespace Dashboard\Home;
 
 use Dashboard\Assist\AssistService;
 use Dashboard\Assist\FactAccess;
+use Dashboard\Calendar\CalendarService;
 use Dashboard\DB\Database;
+use Dashboard\Documents\DocumentService;
 use Dashboard\Health\HealthDays;
 use Dashboard\Health\HealthDisplay;
 use Dashboard\Health\DrinkLog;
@@ -493,6 +495,18 @@ final class HomeBriefing
             }
         }
 
+        if ($this->tokenAllows($access, 'documents:read')) {
+            try {
+                foreach ((new DocumentService($this->db, $this->clock))->list($userId, '', -1)['documents'] as $paper) {
+                    $rows[] = [
+                        'kind' => 'document', 'icon' => 'file-text', 'title' => $paper['name'] . ' has expired', 'detail' => ucfirst($paper['when']),
+                        'action' => 'Open', 'href' => '/documents', 'tone' => 'warn',
+                    ];
+                }
+            } catch (\Throwable) {
+            }
+        }
+
         if (!$this->tokenAllows($access, 'calls:read') || ToolPrefs::read($this->db, $userId, 'calls')['show_home'] !== true) {
             return $rows;
         }
@@ -529,6 +543,35 @@ final class HomeBriefing
         $rows = [];
         foreach ($todos['today'] as $item) {
             $rows[] = ['at' => $today . ' 23:59', 'when' => 'Today', 'title' => (string) ($item['title'] ?? 'Todo'), 'href' => '/todos'];
+        }
+        if ($this->tokenAllows($access, 'calendar:read')) {
+            try {
+                $now = $this->clock->now();
+                foreach ((new CalendarService($this->db, $this->clock))->events($userId, $today, Clock::shiftDate($today, -7), true)['events'] as $event) {
+                    if ($event['ends_at'] !== null && new \DateTimeImmutable($event['ends_at']) < $now) {
+                        continue;
+                    }
+                    $at = $event['all_day'] ? $event['first_day'] : substr((string) $event['starts_at'], 0, 16);
+                    $began = $event['all_day'] ? $at < $today : new \DateTimeImmutable((string) $event['starts_at']) <= $now;
+                    $rows[] = [
+                        'at' => max(str_replace('T', ' ', $at), $today),
+                        'when' => $began ? 'Now' : $this->whenLabel($at),
+                        'title' => $event['title'],
+                        'href' => '/calendar',
+                    ];
+                }
+            } catch (\Throwable) {
+            }
+        }
+        if ($this->tokenAllows($access, 'documents:read')) {
+            try {
+                foreach ((new DocumentService($this->db, $this->clock))->list($userId, '', 7)['documents'] as $paper) {
+                    if ($paper['days_left'] >= 0) {
+                        $rows[] = ['at' => $paper['expires_on'], 'when' => $this->whenLabel($paper['expires_on']), 'title' => $paper['name'] . ' expires', 'href' => '/documents'];
+                    }
+                }
+            } catch (\Throwable) {
+            }
         }
         if ($this->tokenAllows($access, 'trips:read')) {
             try {
