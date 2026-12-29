@@ -4,11 +4,11 @@
  * Expects `php scripts/seed-demo.php` to have filled lifedash_demo.
  * Points the app at that database for the duration of the run, then
  * restores .env. Requires Playwright (`npm install --no-save playwright`
- * and `npx playwright install chromium`).
+ * and `npx playwright install chromium`) and `cwebp`.
  */
 
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rm, readdir, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
@@ -21,11 +21,10 @@ const base = process.env.DEMO_BASE || 'http://127.0.0.1:8091';
 const user = 'demo';
 const password = 'screenshot-demo';
 const envPath = path.join(root, '.env');
+const keep = new Set();
 
 let server;
 let envBackup;
-
-const shots = [];
 
 try {
     const { chromium } = await import('playwright');
@@ -36,110 +35,98 @@ try {
     await mkdir(outDir, { recursive: true });
 
     const browser = await chromium.launch({ headless: true });
-    const context = await browser.newContext({
+    const desktop = await browser.newContext({
         viewport: { width: 1440, height: 900 },
         deviceScaleFactor: 1,
         colorScheme: 'dark',
     });
-    const page = await context.newPage();
+    const page = await desktop.newPage();
     await login(page);
 
-    await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ld-habit-name');
-    await page.waitForSelector('.ld-shop-name');
-    await page.locator('[data-widget-type="shopping"]').getByText('oat milk').waitFor();
-    await page.locator('[data-widget-type="calls"]').getByText('Avery Quinn').waitFor();
+    await open(page, '/', '#home-briefing');
+    await page.getByText('oat milk').first().waitFor();
+    await save(page, 'home');
+
+    await page.locator('#glass-ask').click();
+    await page.locator('#glass-palette-input').fill('todos');
+    await page.locator('#glass-palette-results').getByText('Todos').first().waitFor();
     await pause(page);
-    await save(page, 'dashboard-jarvis', { fullPage: false });
+    await save(page, 'palette');
+    await page.keyboard.press('Escape');
 
-    await page.setViewportSize({ width: 2560, height: 1080 });
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ld-habit-name');
+    await open(page, '/settings', 'text=Appearance and home');
+    await save(page, 'settings');
+
+    await open(page, '/todos', 'text=Draft the Friday note');
+    await page.locator('.g-settings-desk').click();
+    await page.locator('#tool-settings:not([hidden])').waitFor();
+    await page.locator('#tool-settings-fields').getByText('Start in').waitFor();
     await pause(page);
-    await save(page, 'dashboard-ultrawide', { fullPage: false });
+    await save(page, 'todos-settings');
 
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-widget-type="shopping"] .ld-shop-name');
-    await page.locator('[data-widget-type="shopping"]').scrollIntoViewIfNeeded();
-    await page.locator('[data-widget-type="shopping"]').screenshot({
-        path: path.join(outDir, 'shopping.png'),
-    });
-    shots.push('shopping.png');
-    await page.locator('[data-widget-type="calls"]').scrollIntoViewIfNeeded();
-    await page.locator('[data-widget-type="calls"] [data-call-filter="all"]').click();
-    await page.locator('[data-widget-type="calls"]').getByText('Harbor Clinic').waitFor();
-    await page.locator('[data-widget-type="calls"]').screenshot({
-        path: path.join(outDir, 'calls.png'),
-    });
-    shots.push('calls.png');
+    await open(page, '/health', '#health-metrics');
+    await page.locator('#health-hero').getByText('Today at a glance').waitFor();
+    await page.locator('#health-metrics .g-chip').first().waitFor();
+    await save(page, 'health');
 
-    await theme(page, 'light', '#00e5ff');
-    await save(page, 'dashboard-light', { fullPage: false });
-    await theme(page, 'dark', '#00e5ff');
-    await save(page, 'dashboard-dark', { fullPage: false });
-    await theme(page, 'jarvis', '#f0b429');
-    await save(page, 'dashboard-amber', { fullPage: false });
-    await theme(page, 'jarvis', '#00e5ff');
+    await open(page, '/money', '#money-safe');
+    await page.locator('#money-latest').getByText('Corner market').waitFor();
+    await page.locator('#money-safe .g-empty').waitFor({ state: 'hidden' });
+    await save(page, 'money');
 
-    await page.goto(base + '/todos', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('text=Draft the Friday note');
-    await pause(page);
-    await save(page, 'todos', { fullPage: true });
+    await open(page, '/shopping', '#shop-groups');
+    await page.getByText('oat milk').first().waitFor();
+    await save(page, 'shopping');
 
-    await page.goto(base + '/settings/trackers', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('text=Walk');
-    await pause(page);
-    await save(page, 'trackers', { fullPage: false });
+    await open(page, '/clock', '#timer-list');
+    await page.locator('#timer-list').getByText('Tea').waitFor();
+    await save(page, 'clock');
 
-    await page.goto(base + '/settings/money', { waitUntil: 'domcontentloaded' });
-    await page.locator('#money-accounts').getByText('Harbor card').waitFor();
-    await page.locator('#money-tx').getByText('Corner market').waitFor();
-    await pause(page);
-    await save(page, 'money', { fullPage: true });
+    await open(page, '/trips', '#travel-next');
+    await page.locator('#travel-next').getByText('Cedar Bay weekend').waitFor();
+    await page.locator('#travel-pack').getByText('Passport').waitFor();
+    await page.getByText('CB12').first().waitFor();
+    await save(page, 'trips');
 
-    await page.goto(base + '/brain', { waitUntil: 'domcontentloaded' });
+    await open(page, '/brain', '#brain-tree');
     await page.locator('#brain-tree').getByText('Pantry staples').click();
     await page.waitForFunction(() => document.getElementById('brain-title')?.value === 'Pantry staples');
-    await page.click('[data-brain-tab="preview"]');
     await page.locator('#brain-preview').getByText('freezer').waitFor();
     await pause(page);
-    await save(page, 'vault', { fullPage: false });
+    await save(page, 'vault');
 
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(base + '/pantry', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('text=Sourdough');
-    await pause(page);
-    await save(page, 'pantry-phone', { fullPage: true });
-    await page.goto(base + '/pantry?view=scan', { waitUntil: 'domcontentloaded' });
-    await page.locator('#manual-upc').waitFor();
-    await pause(page);
-    await save(page, 'pantry-scan-phone', { fullPage: false });
+    await open(page, '/settings/audit', '#tool-usage');
+    await page.locator('#usage-rows').getByText('get_page').waitFor();
+    await save(page, 'audit');
 
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(base + '/settings', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('text=JARVIS accent');
-    await pause(page);
-    await save(page, 'settings', { fullPage: false });
+    await open(page, '/alerts', '#alerts-list');
+    await page.locator('#alerts-list').getByText('Studio router down').waitFor();
+    await save(page, 'alerts');
 
-    await page.goto(base + '/settings/agents', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('text=ld_demopantry');
-    await page.waitForSelector('text=ld_demomoney');
-    // The copied prompt names the account owner. The token list is the shot.
-    await page.evaluate(() => {
-        const prompt = document.getElementById('agent-prompt');
-        const block = prompt ? prompt.closest('section') : null;
-        if (block) block.remove();
-        const audit = document.getElementById('agent-audit');
-        const auditBlock = audit ? audit.closest('section') : null;
-        if (auditBlock) auditBlock.remove();
+    await theme(page, 'light');
+    await open(page, '/', '#home-briefing');
+    await save(page, 'home-light');
+    await theme(page, 'dark');
+
+    const phone = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 1,
+        colorScheme: 'dark',
+        isMobile: true,
+        hasTouch: true,
     });
-    await pause(page);
-    await save(page, 'settings-agents', { fullPage: false });
+    const mobile = await phone.newPage();
+    await login(mobile);
+    await open(mobile, '/', '#home-briefing');
+    await save(mobile, 'home-phone');
+    await open(mobile, '/health', '#health-metrics');
+    await mobile.locator('#health-metrics .g-chip').first().waitFor();
+    await save(mobile, 'health-phone');
 
     await browser.close();
     await compress();
-    process.stdout.write('Wrote ' + shots.length + ' screenshots in docs/screenshots\n');
+    await dropUnused();
+    process.stdout.write('Wrote ' + keep.size + ' screenshots in docs/screenshots\n');
 } finally {
     if (server) {
         server.kill('SIGTERM');
@@ -197,21 +184,26 @@ async function login(page) {
     await page.waitForURL((url) => !url.pathname.endsWith('/login'), { timeout: 15000 });
 }
 
-async function theme(page, name, accent) {
-    await page.evaluate(async ({ name, accent }) => {
+async function open(page, pathName, selector) {
+    await page.goto(base + pathName, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector(selector, { timeout: 15000 });
+    await pause(page);
+}
+
+async function theme(page, name) {
+    await page.evaluate(async (name) => {
         localStorage.setItem('dashboard_theme', name);
         const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
         const res = await fetch('/api/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
-            body: JSON.stringify({ theme: name, jarvis_accent: accent }),
+            body: JSON.stringify({ theme: name }),
         });
         if (!res.ok) {
             throw new Error('Could not set theme');
         }
-    }, { name, accent });
+    }, name);
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ld-habit-name');
     await pause(page);
 }
 
@@ -219,21 +211,33 @@ async function pause(page) {
     await page.waitForTimeout(700);
 }
 
-async function save(page, name, options) {
+async function save(page, name) {
     const file = path.join(outDir, name + '.png');
-    await page.screenshot({ path: file, fullPage: options.fullPage });
-    shots.push(name + '.png');
+    await page.screenshot({ path: file, fullPage: false });
+    keep.add(name + '.webp');
 }
 
 async function compress() {
-    for (const name of shots) {
-        const png = path.join(outDir, name);
-        const webp = png.replace(/\.png$/, '.webp');
+    for (const name of keep) {
+        const png = path.join(outDir, name.replace(/\.webp$/, '.png'));
+        const webp = path.join(outDir, name);
         await exec('cwebp', ['-quiet', '-q', '72', png, '-o', webp]);
-        const { size } = await import('node:fs').then((fs) => fs.statSync(webp));
-        if (size > 400 * 1024) {
+        let size = (await stat(webp)).size;
+        if (size > 300 * 1024) {
             await exec('cwebp', ['-quiet', '-q', '58', png, '-o', webp]);
+            size = (await stat(webp)).size;
+        }
+        if (size > 300 * 1024) {
+            await exec('cwebp', ['-quiet', '-q', '46', png, '-o', webp]);
         }
         await rm(png);
+    }
+}
+
+async function dropUnused() {
+    for (const name of await readdir(outDir)) {
+        if (name.endsWith('.webp') && !keep.has(name)) {
+            await rm(path.join(outDir, name));
+        }
     }
 }
