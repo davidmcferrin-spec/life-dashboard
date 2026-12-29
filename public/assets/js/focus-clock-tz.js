@@ -1,5 +1,5 @@
 /**
- * focus-clock-tz.js — resolve focus clock IANA timezone from prefs
+ * focus-clock-tz.js — resolve Clock page IANA timezone from prefs
  */
 'use strict';
 

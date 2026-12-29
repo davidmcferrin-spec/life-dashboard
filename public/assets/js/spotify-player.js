@@ -1,5 +1,6 @@
 /**
- * Floating Spotify player. Position stays on this device.
+ * Floating Spotify player. Position stays on this device, and so does a choice to show or hide it.
+ * A browser with no choice yet follows the saved setting, which is on.
  * The Web Playback SDK is loaded only when the player is on, an account is connected,
  * and the saved grant includes the streaming scopes.
  */
@@ -168,6 +169,8 @@ function spotifyChangeDevice(root, refresh) {
     let volumeLevel = 50;
     let mutedFrom = 50;
     let view = { now: null, devices: [], playlists: [], queue: [] };
+    // A phone has no room for the open player beside the page, so it starts as the small bar.
+    const startSmall = window.innerWidth < 900;
     let state = loadState();
     const lucideMarkup = {};
 
@@ -179,11 +182,12 @@ function spotifyChangeDevice(root, refresh) {
             return {
                 x: Number.isFinite(x) ? x : null,
                 y: Number.isFinite(y) ? y : null,
-                min: raw.min === true,
-                on: raw.on === true ? true : (raw.on === false ? false : null),
+                min: typeof raw.min === 'boolean' ? raw.min : startSmall,
+                // "on" was written while the top bar had no button to undo it, so it is not read.
+                shown: raw.shown === true ? true : (raw.shown === false ? false : null),
             };
         } catch (err) {
-            return { x: null, y: null, min: false, on: null };
+            return { x: null, y: null, min: startSmall, shown: null };
         }
     }
 
@@ -230,10 +234,13 @@ function spotifyChangeDevice(root, refresh) {
         const inset = 18;
         const width = el.offsetWidth || 390;
         const height = el.offsetHeight || 62;
+        // The phone tab bar stays reachable under the player.
+        const tabs = document.querySelector('.g-tabbar');
+        const floor = window.innerHeight - (tabs ? tabs.offsetHeight : 0);
         const maxX = Math.max(margin, window.innerWidth - width - margin);
-        const maxY = Math.max(margin, window.innerHeight - height - margin);
+        const maxY = Math.max(margin, floor - height - margin);
         if (state.x == null) state.x = Math.max(margin, window.innerWidth - width - inset);
-        if (state.y == null) state.y = Math.max(margin, window.innerHeight - height - inset);
+        if (state.y == null) state.y = Math.max(margin, floor - height - (tabs && tabs.offsetHeight ? margin : inset));
         state.x = Math.round(Math.min(maxX, Math.max(margin, state.x)));
         state.y = Math.round(Math.min(maxY, Math.max(margin, state.y)));
         // Inline edges override the narrow-screen dock so a saved position still moves.
@@ -1098,10 +1105,22 @@ function spotifyChangeDevice(root, refresh) {
     let config = null;
     let started = false;
 
+    function isShown() {
+        if (state.shown !== null) return state.shown;
+        return !!(config && config.connected && config.enabled);
+    }
+
     function paintToggles() {
-        const on = state.on === true;
+        const on = isShown();
         document.querySelectorAll('[data-player-toggle]').forEach(function (btn) {
             btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            if (btn.hasAttribute('data-player-icon')) {
+                // The top bar offers it once there is an account to play from.
+                btn.hidden = !(config && config.connected);
+                btn.title = on ? 'Hide the Spotify player' : 'Show the Spotify player';
+                btn.setAttribute('aria-label', btn.title);
+                return;
+            }
             btn.textContent = on ? 'Player on' : 'Player off';
         });
     }
@@ -1135,10 +1154,10 @@ function spotifyChangeDevice(root, refresh) {
     }
 
     function setOn(on) {
-        state.on = !!on;
+        state.shown = !!on;
         saveState();
         paintToggles();
-        if (state.on) showPlayer();
+        if (isShown()) showPlayer();
         else hidePlayer();
     }
 
@@ -1150,9 +1169,8 @@ function spotifyChangeDevice(root, refresh) {
             paintToggles();
             return;
         }
-        if (state.on === null) state.on = !!config.enabled;
         paintToggles();
-        if (state.on) showPlayer();
+        if (isShown()) showPlayer();
     }
 
     document.addEventListener('keydown', function (event) {
@@ -1165,7 +1183,7 @@ function spotifyChangeDevice(root, refresh) {
         const btn = event.target.closest('[data-player-toggle]');
         if (!btn) return;
         event.preventDefault();
-        setOn(state.on !== true);
+        setOn(!isShown());
     });
     document.addEventListener('ld-spotify-player', function (event) {
         setOn(!!(event.detail && event.detail.on));

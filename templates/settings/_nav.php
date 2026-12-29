@@ -32,7 +32,7 @@ if (!function_exists('settings_nav_groups')) {
             'Life' => [
                 'life'     => ['Life', '/settings/life'],
                 'trackers' => ['Habits & trackers', '/settings/trackers'],
-                'clock'    => ['Focus Clock', '/settings/clock'],
+                'clock'    => ['Clock', '/settings/clock'],
                 'todos'    => ['Todo lists', '/settings/todos'],
                 'pantry'   => ['Shelf life', '/settings/pantry'],
             ],

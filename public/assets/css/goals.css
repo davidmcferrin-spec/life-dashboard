@@ -195,7 +195,7 @@
 }
 .ld-goal-log-row span { align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ld-w-tools .ld-sub { margin: 0; white-space: nowrap; }
-html[data-theme="jarvis"] .ld-goal-pop {
+html[data-theme="dark"] .ld-goal-pop {
     background: var(--surface-bg);
 }
 
@@ -257,7 +257,7 @@ html[data-theme="jarvis"] .ld-goal-pop {
 }
 .ld-shop-bought-toggle:hover,
 .ld-shop-deferred-toggle:hover { color: var(--accent); }
-html[data-theme="jarvis"] .ld-shop-tab.is-on {
+html[data-theme="dark"] .ld-shop-tab.is-on {
     background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 

@@ -552,20 +552,26 @@ final class MixtapeLibrary
         );
         $tracks = [];
         $playlists = [];
+        // A season set on the playlist replaces the ones its tracks carry.
+        $own = [];
+        foreach ($this->db->fetchAll('SELECT id, season FROM spotify_playlists WHERE user_id = ? AND season IS NOT NULL', [$userId]) as $row) {
+            $own[(int) $row['id']] = true;
+            $playlists[(string) $row['season']][(int) $row['id']] = true;
+        }
         foreach ($rows as $row) {
             $trackId = (string) $row['spotify_track_id'];
             $playlistId = $row['playlist_id'] !== null && $row['playlist_id'] !== '' ? (int) $row['playlist_id'] : null;
             foreach (self::jsonList($row['season_tags'] ?? '[]') as $tag) {
                 $tracks[$tag][$trackId] = true;
-                if ($playlistId !== null) {
+                if ($playlistId !== null && !isset($own[$playlistId])) {
                     $playlists[$tag][$playlistId] = true;
                 }
             }
         }
         $out = [];
-        foreach ($tracks as $tag => $ids) {
+        foreach (array_keys($tracks + $playlists) as $tag) {
             $out[$tag] = [
-                'track_count' => count($ids),
+                'track_count' => count($tracks[$tag] ?? []),
                 'playlist_count' => count($playlists[$tag] ?? []),
             ];
         }

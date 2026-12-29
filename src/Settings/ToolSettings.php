@@ -28,13 +28,14 @@ final class ToolSettings
 
     /**
      * @param list<string>|null $scopes
-     * @return array{tool: string, title: string, href: string, fields: list<array<string, mixed>>, values: array<string, mixed>}
+     * @return array{tool: string, part: string, title: string, href: string, fields: list<array<string, mixed>>, values: array<string, mixed>}
      */
-    public function get(int $userId, string $tool, ?array $scopes = null): array
+    public function get(int $userId, string $tool, ?array $scopes = null, string $part = ''): array
     {
         $tool = self::normalize($tool);
-        $fields = $this->fieldsFor($userId, $tool);
-        $values = $this->read($userId, $tool);
+        $part = $this->part($tool, $part);
+        $fields = $part !== '' ? $this->homelabFields($userId, $part) : $this->fieldsFor($userId, $tool);
+        $values = $part !== '' ? $this->homelabValues($userId, $part) : $this->read($userId, $tool);
         if ($scopes !== null && $tool === 'homelab') {
             [$fields, $values] = $this->visibleHomelab($fields, $values, $scopes, false);
             if ($fields === []) {
@@ -44,7 +45,8 @@ final class ToolSettings
 
         return [
             'tool' => $tool,
-            'title' => self::title($tool),
+            'part' => $part,
+            'title' => $part !== '' ? Catalog::label($part) . ' settings' : self::title($tool),
             'href' => NavMap::settingsHref($tool),
             'fields' => $fields,
             'values' => $values,
@@ -54,11 +56,12 @@ final class ToolSettings
     /**
      * @param array<string, mixed> $input
      * @param list<string>|null $scopes
-     * @return array{tool: string, title: string, href: string, fields: list<array<string, mixed>>, values: array<string, mixed>}
+     * @return array{tool: string, part: string, title: string, href: string, fields: list<array<string, mixed>>, values: array<string, mixed>}
      */
-    public function save(int $userId, string $tool, array $input, ?array $scopes = null): array
+    public function save(int $userId, string $tool, array $input, ?array $scopes = null, string $part = ''): array
     {
         $tool = self::normalize($tool);
+        $part = $this->part($tool, $part);
         if ($this->fieldsFor($userId, $tool) === []) {
             throw ValidationException::withFields(['tool' => 'This tool has no drawer fields.']);
         }
@@ -80,7 +83,7 @@ final class ToolSettings
             default => ToolPrefs::save($this->db, $userId, $tool, $input),
         };
 
-        return $this->get($userId, $tool, $scopes);
+        return $this->get($userId, $tool, $scopes, $part);
     }
 
     /**
@@ -106,6 +109,7 @@ final class ToolSettings
         if ($tool === 'home') {
             return [
                 'theme' => $prefs->getTheme($userId),
+                'color_scheme' => $prefs->getColorScheme($userId),
                 'clock_format' => $prefs->getClockFormat($userId),
                 'search_engine' => $prefs->getSearchEngine($userId),
                 'jarvis_accent' => $prefs->getJarvisAccent($userId),
@@ -120,6 +124,7 @@ final class ToolSettings
             $clock = $prefs->getFocusClock($userId);
 
             return [
+                'background' => (string) ($clock['background'] ?? 'black'),
                 'timezone_auto' => !empty($clock['timezone_auto']),
                 'timezone' => (string) ($clock['timezone'] ?? 'America/Chicago'),
                 'format' => (string) ($clock['format'] ?? '12h'),
@@ -244,7 +249,8 @@ final class ToolSettings
                 ['name' => 'remind_morning', 'label' => 'Morning reminder at 8:00 AM', 'type' => 'checkbox'],
             ],
             'home' => [
-                ['name' => 'theme', 'label' => 'Theme', 'type' => 'select', 'options' => ['jarvis' => 'JARVIS', 'light' => 'Light', 'dark' => 'Dark', 'system' => 'System']],
+                ['name' => 'theme', 'label' => 'Mode', 'type' => 'select', 'options' => ['light' => 'Light', 'dark' => 'Dark', 'system' => 'System']],
+                ['name' => 'color_scheme', 'label' => 'Colors', 'type' => 'select', 'options' => PreferenceService::SCHEMES],
                 ['name' => 'clock_format', 'label' => 'Clock format', 'type' => 'select', 'options' => ['12h' => '12-hour', '24h' => '24-hour']],
                 ['name' => 'search_engine', 'label' => 'Search engine', 'type' => 'select', 'options' => [
                     'local' => 'This dashboard', 'google' => 'Google', 'ddg' => 'DuckDuckGo', 'bing' => 'Bing', 'grok' => 'Grok', 'claude' => 'Claude',
@@ -254,9 +260,10 @@ final class ToolSettings
                 ['name' => 'show_bookmark_icons', 'label' => 'Show bookmark icons', 'type' => 'checkbox'],
                 ['name' => 'ai_presence', 'label' => 'AI presence', 'type' => 'checkbox'],
                 ['name' => 'grid_max_width', 'label' => 'Wide dashboard grid', 'type' => 'checkbox'],
-                ['name' => 'starfield_background', 'label' => 'Starfield background', 'type' => 'checkbox'],
+                ['name' => 'starfield_background', 'label' => 'Star field (dark mode)', 'type' => 'checkbox'],
             ],
             'clock' => [
+                ['name' => 'background', 'label' => 'Background', 'type' => 'select', 'options' => FocusClockPreference::BACKGROUNDS],
                 ['name' => 'timezone_auto', 'label' => 'Use my device timezone', 'type' => 'checkbox'],
                 ['name' => 'timezone', 'label' => 'Timezone', 'type' => 'select', 'options' => FocusClockPreference::timezoneOptions()],
                 ['name' => 'format', 'label' => 'Time format', 'type' => 'select', 'options' => ['12h' => '12-hour', '24h' => '24-hour']],
@@ -396,6 +403,9 @@ final class ToolSettings
             if (isset($input['theme'])) {
                 $prefs->setTheme($userId, (string) $input['theme']);
             }
+            if (isset($input['color_scheme'])) {
+                $prefs->setColorScheme($userId, (string) $input['color_scheme']);
+            }
             if (isset($input['clock_format'])) {
                 $prefs->setClockFormat($userId, (string) $input['clock_format']);
             }
@@ -434,6 +444,9 @@ final class ToolSettings
         $clock = $prefs->getFocusClock($userId);
         if (array_key_exists('timezone_auto', $input)) {
             $clock['timezone_auto'] = self::flag($input['timezone_auto']);
+        }
+        if (isset($input['background'])) {
+            $clock['background'] = (string) $input['background'];
         }
         if (isset($input['timezone'])) {
             $clock['timezone'] = (string) $input['timezone'];
@@ -510,26 +523,107 @@ final class ToolSettings
     }
 
     /**
+     * The homelab drawer opens for one app. Every other tool has a single form.
+     */
+    private function part(string $tool, string $part): string
+    {
+        $part = strtolower(trim($part));
+        if ($part === '') {
+            return '';
+        }
+        if ($tool !== 'homelab') {
+            throw ValidationException::withFields(['part' => 'Only homelab settings have parts.']);
+        }
+        Catalog::get($part);
+
+        return $part;
+    }
+
+    /**
+     * Everything one app needs to connect. A saved secret is described, never returned.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function homelabFields(int $userId, string $id): array
+    {
+        $meta = Catalog::get($id);
+        $view = HomelabService::fromDatabase($this->db)->view($userId)[$id];
+        $secret = static fn (string $name, string $label, string $hint): array => [
+            'name' => $id . '_' . $name,
+            'label' => $label,
+            'type' => 'password',
+            'placeholder' => $hint !== '' ? 'Saved (' . $hint . '). Blank keeps it.' : 'Not saved yet',
+        ];
+        $fields = [
+            [
+                'name' => $id . '_state',
+                'label' => $view['ready']
+                    ? 'Address and sign-in are saved. The status on the page shows whether it answers.'
+                    : ($view['configured'] ? 'Saved, but turned off.' : 'Not set up yet. It needs every field below.'),
+                'type' => 'note',
+                'tone' => $view['ready'] ? 'ok' : 'warn',
+            ],
+            ['name' => $id . '_enabled', 'label' => 'Show ' . $meta['label'] . ' on this page', 'type' => 'checkbox'],
+            ['name' => $id . '_base_url', 'label' => 'URL', 'type' => 'text'],
+        ];
+        if ($id === 'qbittorrent') {
+            $fields[] = ['name' => $id . '_auth', 'label' => 'Sign-in', 'type' => 'select', 'options' => [
+                'password' => 'Username and password', 'token' => 'API token', 'none' => 'None (whitelisted)',
+            ]];
+            $fields[] = ['name' => $id . '_username', 'label' => 'Username', 'type' => 'text', 'when' => [$id . '_auth' => 'password']];
+            $fields[] = $secret('password', 'Password', (string) $view['secret_hint']) + ['when' => [$id . '_auth' => 'password']];
+            $fields[] = $secret('token', 'API token', (string) $view['token_hint']) + ['when' => [$id . '_auth' => 'token']];
+        } else {
+            $fields[] = $secret($meta['secret'], $meta['secret_label'], (string) $view['secret_hint']);
+        }
+        if ($id === 'jellyfin') {
+            $fields[] = ['name' => $id . '_user', 'label' => 'User (blank uses the first administrator)', 'type' => 'text'];
+        }
+        $fields[] = ['name' => $id . '_where', 'label' => $meta['where'], 'type' => 'help'];
+
+        return $fields;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function homelabValues(int $userId, string $id): array
+    {
+        $view = HomelabService::fromDatabase($this->db)->view($userId)[$id];
+        $values = [
+            $id . '_enabled' => !empty($view['enabled']),
+            $id . '_base_url' => (string) $view['base_url'],
+            $id . '_ready' => !empty($view['ready']),
+        ];
+        foreach (['auth', 'username', 'user'] as $key) {
+            if (array_key_exists($key, $view)) {
+                $values[$id . '_' . $key] = (string) $view[$key];
+            }
+        }
+
+        return $values;
+    }
+
+    /**
      * @param array<string, mixed> $input
      */
     private function saveHomelab(int $userId, array $input): void
     {
         $homelab = HomelabService::fromDatabase($this->db);
         foreach (Catalog::ids() as $id) {
-            $urlKey = $id . '_base_url';
-            $onKey = $id . '_enabled';
-            if (!array_key_exists($urlKey, $input) && !array_key_exists($onKey, $input)) {
+            $payload = [];
+            foreach (['base_url', 'enabled', 'api_key', 'password', 'token', 'auth', 'username', 'user'] as $key) {
+                if (array_key_exists($id . '_' . $key, $input)) {
+                    $payload[$key] = $key === 'enabled' ? self::flag($input[$id . '_' . $key]) : (string) $input[$id . '_' . $key];
+                }
+            }
+            if ($payload === []) {
                 continue;
             }
-            $payload = [];
-            if (array_key_exists($urlKey, $input)) {
-                $payload['base_url'] = (string) $input[$urlKey];
-            }
-            if (array_key_exists($onKey, $input)) {
-                $payload['enabled'] = self::flag($input[$onKey]);
-            }
             $current = $homelab->view($userId)[$id] ?? [];
-            if (trim((string) ($payload['base_url'] ?? $current['base_url'] ?? '')) === '') {
+            $url = trim((string) ($payload['base_url'] ?? $current['base_url'] ?? ''));
+            // An app nobody has set up stays unsaved. One switched on without an address is refused below.
+            if ($url === '' && empty($payload['enabled']) && trim((string) ($current['base_url'] ?? '')) === '') {
                 continue;
             }
             $homelab->save($userId, $id, $payload, 'user', 'tool_settings_save', []);
@@ -585,7 +679,7 @@ final class ToolSettings
     private function assertHomelabWrite(array $input, array $scopes): void
     {
         foreach (Catalog::ids() as $id) {
-            $touched = array_key_exists($id . '_base_url', $input) || array_key_exists($id . '_enabled', $input);
+            $touched = array_filter(array_keys($input), fn ($name): bool => $this->homelabFieldService((string) $name) === $id) !== [];
             if ($touched && !Scope::allows($scopes, $id . ':write')) {
                 throw new ForbiddenException('Token is missing the ' . $id . ':write scope.');
             }
@@ -595,7 +689,7 @@ final class ToolSettings
     private function homelabFieldService(string $name): ?string
     {
         foreach (Catalog::ids() as $id) {
-            if ($name === $id . '_base_url' || $name === $id . '_enabled') {
+            if (str_starts_with($name, $id . '_')) {
                 return $id;
             }
         }

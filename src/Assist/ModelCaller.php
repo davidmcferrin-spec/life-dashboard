@@ -6,6 +6,9 @@ namespace Dashboard\Assist;
 
 final class ModelCaller
 {
+    /** A model on the CPU reads the facts first. Web servers often stop a request at 60 seconds. */
+    private const OLLAMA_SECONDS = 50;
+
     public function __construct(
         private readonly ModelTransport $http,
         private readonly SlotStore $slots,
@@ -16,7 +19,7 @@ final class ModelCaller
      * @param array{id: string, label: string} $provider
      * @return array{ok: bool, text: string, reason: string}
      */
-    public function complete(array $provider, string $prompt): array
+    public function complete(array $provider, string $prompt, string $system = ''): array
     {
         $prompt = mb_substr(trim($prompt), 0, 2000);
         if ($prompt === '') {
@@ -24,7 +27,7 @@ final class ModelCaller
         }
         $id = $provider['id'];
         if ($id === 'ollama') {
-            return $this->ollama($prompt);
+            return $this->ollama($prompt, $system);
         }
         if ($id === 'grok') {
             return $this->chat(
@@ -32,6 +35,7 @@ final class ModelCaller
                 $this->providers->grokModel,
                 $this->providers->grokToken,
                 $prompt,
+                $system,
                 20,
             );
         }
@@ -41,6 +45,7 @@ final class ModelCaller
                 $this->providers->openaiModel,
                 $this->providers->openaiToken,
                 $prompt,
+                $system,
                 20,
             );
         }
@@ -51,7 +56,7 @@ final class ModelCaller
     /**
      * @return array{ok: bool, text: string, reason: string}
      */
-    private function ollama(string $prompt): array
+    private function ollama(string $prompt, string $system): array
     {
         $url = $this->providers->ollamaUrl;
         $model = $this->providers->ollamaModel;
@@ -62,15 +67,15 @@ final class ModelCaller
             return self::fail('busy');
         }
         try {
-            $body = json_encode([
-                'model'  => $model,
-                'prompt' => $prompt,
-                'stream' => false,
-            ], JSON_THROW_ON_ERROR);
+            $payload = ['model' => $model, 'prompt' => $prompt, 'stream' => false];
+            if ($system !== '') {
+                $payload['system'] = $system;
+            }
+            $body = json_encode($payload, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
             $res = $this->http->post(rtrim($url, '/') . '/api/generate', [
                 'Accept'       => 'application/json',
                 'Content-Type' => 'application/json',
-            ], $body, 30, '');
+            ], $body, self::OLLAMA_SECONDS, '');
             $text = is_array($res['json']) && is_string($res['json']['response'] ?? null) ? $res['json']['response'] : '';
 
             return self::outcome($res['status'], $text);
@@ -82,15 +87,19 @@ final class ModelCaller
     /**
      * @return array{ok: bool, text: string, reason: string}
      */
-    private function chat(string $url, string $model, string $token, string $prompt, int $timeout): array
+    private function chat(string $url, string $model, string $token, string $prompt, string $system, int $timeout): array
     {
         if ($url === '' || $model === '') {
             return self::fail('not_configured');
         }
         $endpoint = self::chatUrl($url);
+        $messages = [['role' => 'user', 'content' => $prompt]];
+        if ($system !== '') {
+            array_unshift($messages, ['role' => 'system', 'content' => $system]);
+        }
         $body = json_encode([
             'model'    => $model,
-            'messages' => [['role' => 'user', 'content' => $prompt]],
+            'messages' => $messages,
             'stream'   => false,
         ], JSON_THROW_ON_ERROR);
         $headers = [

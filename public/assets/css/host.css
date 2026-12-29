@@ -27,7 +27,7 @@
     min-width: 0;
     padding: 14px 16px;
 }
-html[data-theme="jarvis"] .host-card { background: rgba(9, 18, 20, 0.72); }
+html[data-theme="dark"] .host-card { background: rgba(9, 18, 20, 0.72); }
 .host-card h2 { align-items: center; display: flex; font-size: 15px; font-weight: 500; gap: 0.45rem; margin: 0 0 8px; }
 .host-card .ld-w-icon svg { display: block; height: 18px; width: 18px; }
 .host-span { grid-column: 1 / -1; }

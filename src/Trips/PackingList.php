@@ -42,6 +42,23 @@ final class PackingList
     }
 
     /**
+     * The one item with this text, upper and lower case alike.
+     * Null when there is none, or when two items share it.
+     *
+     * @return array{line: int, text: string, done: bool}|null
+     */
+    public static function find(string $body, string $text): ?array
+    {
+        $want = mb_strtolower(trim($text));
+        $hits = array_values(array_filter(
+            self::read($body),
+            static fn (array $item): bool => mb_strtolower($item['text']) === $want
+        ));
+
+        return count($hits) === 1 ? $hits[0] : null;
+    }
+
+    /**
      * Adds items at the end of the section, and the section when the page has none.
      *
      * @param list<string> $texts

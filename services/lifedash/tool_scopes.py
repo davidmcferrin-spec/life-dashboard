@@ -4,13 +4,14 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
+from .parity_tools import PARITY_SAMPLES
 from .tool_aliases import ALIASES, canonical_name
 
 AREAS = (
     "metrics", "widgets", "life", "pages", "money", "invest", "search", "reddit",
     "bookmarks", "todos", "projects", "flights", "packages", "stocks", "clipboards", "audit",
     "shopping", "calls", "pantry", "spotify", "ollama", "digest", "home", "mail", "handoffs",
-    "assist", "trips", "videos", "findings", "wakehub",
+    "assist", "trips", "videos", "findings", "wakehub", "timers",
 )
 HOMELAB = ("sonarr", "radarr", "prowlarr", "qbittorrent", "unraid", "jellyfin", "plex")
 GUARDED = ("health", "strava", "fitness")
@@ -331,6 +332,8 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "update_ping": {"ping_id": 1},
     "delete_ping": {"ping_id": 1},
 }
+
+SAMPLES.update(PARITY_SAMPLES)
 
 
 def sample_args(name: str) -> dict[str, Any]:

@@ -520,33 +520,6 @@
         }
     });
 
-    var themeBtn = document.getElementById('app-theme-cycle');
-    var themeOrder = ['jarvis', 'light', 'dark'];
-    var themeNames = { jarvis: 'JARVIS', light: 'Light', dark: 'Dark', system: 'System' };
-
-    function themeLabel(pref) {
-        return themeNames[pref] || 'JARVIS';
-    }
-
-    if (themeBtn) {
-        themeBtn.addEventListener('click', function () {
-            var pref = document.documentElement.getAttribute('data-theme-pref') || 'jarvis';
-            var index = themeOrder.indexOf(pref);
-            var next = themeOrder[(index + 1) % themeOrder.length];
-            var pick = document.querySelector('.app-theme-picks [data-theme-pick="' + next + '"]');
-            if (pick) {
-                pick.click();
-            }
-        });
-        document.addEventListener('dashboard:theme-applied', function (event) {
-            var pref = event.detail && event.detail.pref;
-            if (!pref) {
-                return;
-            }
-            themeBtn.setAttribute('aria-label', 'Theme: ' + themeLabel(pref) + '. Switch theme.');
-        });
-    }
-
     var dateEl = document.getElementById('live-date');
     var clockEl = document.getElementById('live-clock');
     var clockWrap = document.querySelector('.app-header-clock');

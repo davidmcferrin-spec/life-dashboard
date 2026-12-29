@@ -64,6 +64,14 @@ jobs:
           name: health-bridge-apk
           path: android/health-bridge/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+      # After the upload, so a refused download of the large Android test jars cannot hold back the APK.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/health-bridge/app/build.gradle.kts') }}
+      - name: Unit tests
+        working-directory: android/health-bridge
+        run: gradle testDebugUnitTest --no-daemon
       - name: GitHub Release
         if: github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2

@@ -3,18 +3,31 @@
  * Shared document head (theme boot + assets)
  *
  * @var string $pageTitle
- * @var string $themePref jarvis|light|dark|system
+ * @var string $themePref light|dark|system
+ * @var string $colorScheme one of PreferenceService::SCHEMES
  * @var string $jarvisAccent #rrggbb JARVIS accent (links and gauges; default is the glass blue)
  * @var bool   $starfieldPref Starfield background in dark mode (per-user)
  * @var bool   $themeLocalOnly Use localStorage instead of server pref (login page)
  * @var list<string> $extraStyles Page-specific stylesheet paths under /assets (optional)
  */
 $pageTitle = $pageTitle ?? 'Dashboard';
-$themePref = $themePref ?? 'jarvis';
+$themePref = $themePref ?? 'dark';
+$colorScheme = $colorScheme ?? \Dashboard\Settings\PreferenceService::SCHEME_DEFAULT;
 $starfieldPref = $starfieldPref ?? false;
 $themeLocalOnly = $themeLocalOnly ?? false;
-if (!in_array($themePref, ['jarvis', 'light', 'dark', 'system'], true)) {
-    $themePref = 'jarvis';
+if (!$themeLocalOnly && !empty($user['id'])) {
+    try {
+        // Read here so a page that sets none of these still gets the saved look.
+        $lookPrefs = new \Dashboard\Settings\PreferenceService(\Dashboard\DB\Database::getInstance());
+        $themePref = $lookPrefs->getTheme((int) $user['id']);
+        $colorScheme = $lookPrefs->getColorScheme((int) $user['id']);
+        $starfieldPref = $lookPrefs->getStarfield((int) $user['id']);
+    } catch (\Throwable) {
+        // The page still renders in the default look when preferences cannot be read.
+    }
+}
+if (!in_array($themePref, \Dashboard\Settings\PreferenceService::THEMES, true)) {
+    $themePref = 'dark';
 }
 if (!isset($jarvisAccent)) {
     $jarvisAccent = \Dashboard\Support\JarvisAccent::DEFAULT;
@@ -37,7 +50,7 @@ $extraStyles = $extraStyles ?? [];
 $serverTimeMs = $themeLocalOnly ? null : (int) round(microtime(true) * 1000);
 ?>
 <!DOCTYPE html>
-<html lang="en" style="<?= e($jarvisStyle) ?>" data-jarvis-accent="<?= e($jarvisAccent) ?>" data-theme-pref="<?= e($themePref) ?>"<?= $themeLocalOnly ? ' data-theme-local="1"' : '' ?><?= $starfieldPrefAttr ?><?= $serverTimeMs !== null ? ' data-server-time-ms="' . e((string) $serverTimeMs) . '"' : '' ?>>
+<html lang="en" style="<?= e($jarvisStyle) ?>" data-jarvis-accent="<?= e($jarvisAccent) ?>" data-theme-pref="<?= e($themePref) ?>" data-scheme="<?= e($colorScheme) ?>"<?= $themeLocalOnly ? ' data-theme-local="1"' : '' ?><?= $starfieldPrefAttr ?><?= $serverTimeMs !== null ? ' data-server-time-ms="' . e((string) $serverTimeMs) . '"' : '' ?>>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -52,19 +65,26 @@ $serverTimeMs = $themeLocalOnly ? null : (int) round(microtime(true) * 1000);
     <link rel="apple-touch-icon" href="/favicon_512.png">
     <script>
     (function () {
-        var pref = document.documentElement.getAttribute('data-theme-pref') || 'jarvis';
+        var root = document.documentElement;
+        var pref = root.getAttribute('data-theme-pref') || 'dark';
         var localOnly = document.documentElement.getAttribute('data-theme-local') === '1';
         var starfieldOn = <?= $themeLocalOnly ? 'false' : $starfieldBoot ?>;
-        var allowed = { jarvis: 1, light: 1, dark: 1, system: 1 };
+        // Signed in, the account's look wins, so a change made on another device shows here.
+        // The sign-in page has no account yet and uses what this browser last showed.
         try {
-            var stored = localStorage.getItem('dashboard_theme');
-            if (stored && allowed[stored]) pref = stored;
+            if (localOnly) {
+                var stored = localStorage.getItem('dashboard_theme');
+                if (stored === 'light' || stored === 'dark' || stored === 'system') pref = stored;
+                var scheme = localStorage.getItem('dashboard_scheme');
+                if (scheme && /^[a-z]+$/.test(scheme)) root.setAttribute('data-scheme', scheme);
+            } else {
+                localStorage.setItem('dashboard_theme', pref);
+                localStorage.setItem('dashboard_scheme', root.getAttribute('data-scheme') || '');
+            }
         } catch (e) {}
         var effective = pref;
         if (pref === 'system') {
             effective = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-        } else if (pref !== 'light' && pref !== 'dark' && pref !== 'jarvis') {
-            effective = 'jarvis';
         }
         document.documentElement.setAttribute('data-theme', effective);
         document.documentElement.setAttribute('data-theme-pref', pref);
@@ -101,6 +121,8 @@ $serverTimeMs = $themeLocalOnly ? null : (int) round(microtime(true) * 1000);
     <script src="/assets/js/starfield.js?v=<?= e($assetVer) ?>" defer></script>
     <?php endif; ?>
     <?php if (!$themeLocalOnly && !empty($user['id'])): ?>
+    <script src="/assets/js/alarm-sound.js?v=<?= e($assetVer) ?>" defer></script>
+    <script src="/assets/js/timers.js?v=<?= e($assetVer) ?>" defer></script>
     <script src="/assets/js/spotify-player.js?v=<?= e($assetVer) ?>" defer></script>
     <script src="/assets/js/assist-speech.js?v=<?= e($assetVer) ?>" defer></script>
     <script src="/assets/js/assist.js?v=<?= e($assetVer) ?>" defer></script>

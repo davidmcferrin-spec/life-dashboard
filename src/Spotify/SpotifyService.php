@@ -10,6 +10,7 @@ use Dashboard\Support\Clock;
 
 final class SpotifyService
 {
+    /** On until the person turns it off. It shows only while an account is connected. */
     public const PLAYER_PREF = 'spotify_player';
 
     /** Off until the person turns it on. Thumbs up then also saves to Liked Songs. */
@@ -81,7 +82,7 @@ final class SpotifyService
 
     public function playerEnabled(int $userId): bool
     {
-        return $this->prefs->get($userId, self::PLAYER_PREF, '0') === '1';
+        return $this->prefs->get($userId, self::PLAYER_PREF, '1') === '1';
     }
 
     public function setPlayerEnabled(int $userId, bool $enabled): void

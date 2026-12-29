@@ -112,7 +112,7 @@ class Router
         }
         http_response_code(404);
         $pageTitle = 'Page not found';
-        $themePref = 'jarvis';
+        $themePref = 'dark';
         $themeLocalOnly = true;
         require VIEWS_DIR . '/errors/404.php';
     }

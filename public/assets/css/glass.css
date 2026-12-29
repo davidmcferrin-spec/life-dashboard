@@ -4,12 +4,19 @@ body.glass-shell {
      those two, so a theme only has to swap them. */
   --tint: 255 255 255;
   --sink: 6 10 28;
-  --bg-base: #0c1634;
-  --backdrop: linear-gradient(145deg, #1a3f78 0%, #24356e 28%, #3a2a68 52%, #6a2d6a 74%, #1d4f86 100%);
-  --blob-opacity: 1;
-  --glass-fill: linear-gradient(180deg, rgba(14, 20, 46, .78), rgba(10, 16, 38, .70));
-  --glass-solid: linear-gradient(180deg, rgba(20, 27, 56, .97), rgba(12, 17, 40, .97));
-  --solid: #0f1734;
+  --bg-base: #060d1c;
+  --backdrop: linear-gradient(145deg, #081428 0%, #0a1834 38%, #10143a 68%, #071a30 100%);
+  --pane: 16 25 52;
+  --pane-lo: 10 17 38;
+  --b1: #1f4fa3;
+  --b2: #125f7d;
+  --b3: #4a2f86;
+  --b4: #1b4482;
+  --b5: #125f7d;
+  --blob-opacity: .55;
+  --glass-fill: linear-gradient(180deg, rgb(var(--pane) / .80), rgb(var(--pane-lo) / .72));
+  --glass-solid: linear-gradient(180deg, rgb(var(--pane) / .98), rgb(var(--pane-lo) / .98));
+  --solid: rgb(var(--pane));
   --glass-blur: blur(18px) saturate(130%);
   --glass-border: rgb(var(--tint) / .08);
   --glass-border-soft: rgb(var(--tint) / .07);
@@ -101,8 +108,29 @@ body.glass-shell {
   font-size: 14px;
 }
 
-/* A picked JARVIS accent replaces the default blue. The stock value keeps it. */
-html[data-theme="jarvis"]:not([data-jarvis-accent="#2f7bf0"]) body.glass-shell {
+/* Colors. The base tokens above are Deep blue. A scheme only swaps the backdrop,
+   the pane tint, and the soft lights, so text contrast stays the same. */
+/* Original: the near-black the dashboard started with */
+html[data-scheme="original"] body.glass-shell { --bg-base: #080b0c; --pane: 18 25 28; --pane-lo: 12 17 19; --blob-opacity: .42; --b1: #1d4a52; --b2: #12393c; --b3: #1a2f3a; --b4: #163038; --b5: #12393c;
+  --backdrop: linear-gradient(145deg, #080b0c 0%, #0c1214 45%, #0a1013 75%, #080b0c 100%); }
+/* Aurora: blue into violet and rose */
+html[data-scheme="aurora"] body.glass-shell { --bg-base: #0c1634; --pane: 14 20 46; --pane-lo: 10 16 38; --blob-opacity: 1; --b1: #3d6fbf; --b2: #1aa3a0; --b3: #c44b8a; --b4: #2a5ea8; --b5: #1b8f9a;
+  --backdrop: linear-gradient(145deg, #1a3f78 0%, #24356e 28%, #3a2a68 52%, #6a2d6a 74%, #1d4f86 100%); }
+/* Ocean: deep teal */
+html[data-scheme="ocean"] body.glass-shell { --bg-base: #04151c; --pane: 8 30 38; --pane-lo: 5 22 29; --blob-opacity: .55; --b1: #0f6f86; --b2: #128a7c; --b3: #1a5a8c; --b4: #0d5f74; --b5: #128a7c;
+  --backdrop: linear-gradient(145deg, #052029 0%, #062a35 40%, #053038 70%, #04202c 100%); }
+/* Forest: dark green */
+html[data-scheme="forest"] body.glass-shell { --bg-base: #07130d; --pane: 14 30 22; --pane-lo: 9 22 16; --blob-opacity: .5; --b1: #1f6b45; --b2: #2f7a52; --b3: #4b6a2a; --b4: #1c5a44; --b5: #2f7a52;
+  --backdrop: linear-gradient(145deg, #08170f 0%, #0c2116 42%, #0f2419 70%, #0a1a14 100%); }
+/* Ember: dark red and amber */
+html[data-scheme="ember"] body.glass-shell { --bg-base: #160a0a; --pane: 36 18 22; --pane-lo: 26 12 16; --blob-opacity: .5; --b1: #8a3040; --b2: #8a4a1e; --b3: #7a2f5a; --b4: #6a2a2a; --b5: #8a4a1e;
+  --backdrop: linear-gradient(145deg, #1a0c0e 0%, #26101a 42%, #2c1512 70%, #1a0d12 100%); }
+/* Graphite: neutral grey */
+html[data-scheme="graphite"] body.glass-shell { --bg-base: #0b0d12; --pane: 24 27 36; --pane-lo: 17 20 28; --blob-opacity: .22; --b1: #3d6fbf; --b2: #1aa3a0; --b3: #c44b8a; --b4: #2a5ea8; --b5: #1b8f9a;
+  --backdrop: linear-gradient(145deg, #12161f 0%, #10131b 45%, #161522 74%, #0f1620 100%); }
+
+/* A picked accent replaces the default blue in dark mode. The stock value keeps it. */
+html[data-theme="dark"]:not([data-jarvis-accent="#2f7bf0"]) body.glass-shell {
   --accent: var(--hud-bright);
   --accent-hover: var(--hud-bright);
   --accent-ink: var(--hud-ink);
@@ -112,26 +140,12 @@ html[data-theme="jarvis"]:not([data-jarvis-accent="#2f7bf0"]) body.glass-shell {
   --link: var(--hud-bright);
 }
 
-/* Dark: the same glass on graphite, for a quiet room. */
-html[data-theme="dark"] body.glass-shell {
-  --sink: 0 0 0;
-  --bg-base: #0b0d12;
-  --backdrop: linear-gradient(145deg, #12161f 0%, #10131b 45%, #161522 74%, #0f1620 100%);
-  --blob-opacity: .28;
-  --glass-fill: linear-gradient(180deg, rgba(24, 27, 36, .82), rgba(17, 20, 28, .78));
-  --glass-solid: linear-gradient(180deg, rgba(28, 31, 41, .98), rgba(19, 22, 30, .98));
-  --solid: #171a22;
-  --glass-shadow: 0 12px 32px rgba(0, 0, 0, .34);
-  --tabbar-bg: rgba(14, 16, 22, .88);
-}
-
 /* Light: frosted white on a pale sky. Tint darkens here, so borders and hovers still read. */
 html[data-theme="light"] body.glass-shell {
   --tint: 24 44 92;
   --sink: 70 98 160;
-  --bg-base: #dfe8f6;
+  --bg-base: #e6ebf4;
   --backdrop: linear-gradient(145deg, #dbe8fb 0%, #e3e6fa 34%, #efe4f6 62%, #f6e6ee 78%, #dcecf8 100%);
-  --blob-opacity: .34;
   --glass-fill: linear-gradient(180deg, rgba(255, 255, 255, .82), rgba(255, 255, 255, .70));
   --glass-solid: linear-gradient(180deg, rgba(255, 255, 255, .98), rgba(248, 250, 255, .98));
   --solid: #ffffff;
@@ -166,17 +180,25 @@ html[data-theme="light"] body.glass-shell {
   --ok-ink-soft: #0b5a39;
   --ok-ink: #ffffff;
 }
+/* The soft lights stay faint on a pale page whatever the scheme. */
+body.glass-shell .g-bg { --o: var(--blob-opacity); }
+html[data-theme="light"] body.glass-shell .g-bg { --o: .22; }
+html[data-theme="light"][data-scheme="original"] body.glass-shell { --backdrop: linear-gradient(145deg, #eef3f3 0%, #e6eeee 45%, #e9eef1 75%, #eef3f3 100%); }
+html[data-theme="light"][data-scheme="aurora"] body.glass-shell { --backdrop: linear-gradient(145deg, #dbe8fb 0%, #e3e6fa 34%, #efe4f6 62%, #f6e6ee 78%, #dcecf8 100%); }
+html[data-theme="light"][data-scheme="ocean"] body.glass-shell { --backdrop: linear-gradient(145deg, #dcf0f3 0%, #dff2ee 45%, #dcebf5 75%, #dcf0f3 100%); }
+html[data-theme="light"][data-scheme="forest"] body.glass-shell { --backdrop: linear-gradient(145deg, #e2f1e6 0%, #e9f3df 45%, #dff0ea 75%, #e2f1e6 100%); }
+html[data-theme="light"][data-scheme="ember"] body.glass-shell { --backdrop: linear-gradient(145deg, #f9e8e4 0%, #f8ecdd 45%, #f6e4ea 75%, #f9e8e4 100%); }
+html[data-theme="light"][data-scheme="graphite"] body.glass-shell { --backdrop: linear-gradient(145deg, #eceff4 0%, #e8ebf1 45%, #eeecf2 75%, #eceff4 100%); }
 body.glass-shell .g-bg {
   position: fixed; inset: 0; z-index: -1; overflow: hidden;
   background: var(--backdrop);
 }
 body.glass-shell .g-bg i { position: absolute; border-radius: 50%; filter: blur(90px); display: block; }
-body.glass-shell .g-bg { --o: var(--blob-opacity); }
-body.glass-shell .g-bg .b1 { width: 760px; height: 760px; left: -180px; top: -260px; background: radial-gradient(circle, #3d6fbf 0%, rgba(61, 111, 191, 0) 70%); opacity: calc(.7 * var(--o)); }
-body.glass-shell .g-bg .b2 { width: 720px; height: 720px; left: 8%; bottom: -180px; background: radial-gradient(circle, #1aa3a0 0%, rgba(26, 163, 160, 0) 70%); opacity: calc(.55 * var(--o)); }
-body.glass-shell .g-bg .b3 { width: 820px; height: 820px; right: -260px; top: 10%; background: radial-gradient(circle, #c44b8a 0%, rgba(196, 75, 138, 0) 70%); opacity: calc(.55 * var(--o)); }
-body.glass-shell .g-bg .b4 { width: 700px; height: 700px; right: 5%; bottom: -300px; background: radial-gradient(circle, #2a5ea8 0%, rgba(42, 94, 168, 0) 70%); opacity: calc(.55 * var(--o)); }
-body.glass-shell .g-bg .b5 { width: 600px; height: 600px; left: 10%; bottom: -260px; background: radial-gradient(circle, #1b8f9a 0%, rgba(27, 143, 154, 0) 70%); opacity: calc(.45 * var(--o)); }
+body.glass-shell .g-bg .b1 { width: 760px; height: 760px; left: -180px; top: -260px; background: radial-gradient(circle, var(--b1) 0%, transparent 70%); opacity: calc(.7 * var(--o)); }
+body.glass-shell .g-bg .b2 { width: 720px; height: 720px; left: 8%; bottom: -180px; background: radial-gradient(circle, var(--b2) 0%, transparent 70%); opacity: calc(.55 * var(--o)); }
+body.glass-shell .g-bg .b3 { width: 820px; height: 820px; right: -260px; top: 10%; background: radial-gradient(circle, var(--b3) 0%, transparent 70%); opacity: calc(.55 * var(--o)); }
+body.glass-shell .g-bg .b4 { width: 700px; height: 700px; right: 5%; bottom: -300px; background: radial-gradient(circle, var(--b4) 0%, transparent 70%); opacity: calc(.55 * var(--o)); }
+body.glass-shell .g-bg .b5 { width: 600px; height: 600px; left: 10%; bottom: -260px; background: radial-gradient(circle, var(--b5) 0%, transparent 70%); opacity: calc(.45 * var(--o)); }
 
 body.glass-shell .g-ic {
   display: inline-block; width: 16px; height: 16px; flex: none;
@@ -231,7 +253,6 @@ body.glass-shell .g-ask .kbd { margin-left: auto; color: var(--text-3); font-siz
 body.glass-shell .g-ask-mic { color: var(--text-3); }
 body.glass-shell .g-mobile-brand { display: none; align-items: center; gap: 8px; color: var(--text); text-decoration: none; font-weight: 500; }
 body.glass-shell .g-settings-mobile { display: none; }
-body.glass-shell #starfield-canvas { display: none !important; }
 body.glass-shell .g-ask-panel .app-header-search {
   position: relative; display: flex; width: 100%; flex: 1 1 auto; height: auto;
   min-width: 0; padding: 0; background: transparent; border: 0; box-shadow: none;
@@ -243,7 +264,7 @@ body.glass-shell .g-ask-panel .app-header-results {
 }
 body.glass-shell .g-ask-panel .assist-slot { margin-top: 10px; }
 body.glass-shell .g-top-right { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
-body.glass-shell .g-clock { font-size: 13px; color: var(--text); }
+body.glass-shell .g-clock { font-size: 13px; color: var(--text); white-space: nowrap; }
 body.glass-shell .g-ask-panel {
   margin: 0 22px 8px; padding: 12px; border-radius: 12px;
   background: var(--glass-fill); border: 1px solid var(--glass-border);
@@ -451,6 +472,59 @@ body.glass-shell .g-dialog h3 { margin: 0 0 6px; font-size: 17px; font-weight: 5
 body.glass-shell .g-dialog p { margin: 0 0 14px; color: var(--text-2); font-size: 13px; line-height: 1.5; }
 body.glass-shell .g-dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
 
+/* Colors menu, and the same swatches on Settings. */
+body.glass-shell .g-look { position: relative; }
+body.glass-shell .g-look > summary { list-style: none; }
+body.glass-shell .g-look > summary::-webkit-details-marker { display: none; }
+body.glass-shell .g-look-panel {
+  position: absolute; right: 0; top: 40px; z-index: 60; width: 292px; max-width: calc(100vw - 28px); padding: 12px;
+  display: flex; flex-direction: column; gap: 12px; border-radius: 12px;
+  background: var(--glass-solid); border: 1px solid rgb(var(--tint) / .14); box-shadow: 0 18px 48px rgba(0, 0, 0, .38);
+}
+body.glass-shell .g-look-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 9px; background: rgb(var(--sink) / .22); }
+body.glass-shell .g-look-modes button {
+  display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 4px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer;
+}
+body.glass-shell .g-look-modes button[aria-pressed="true"] { background: rgb(var(--tint) / .13); color: var(--text-strong); }
+body.glass-shell .g-schemes { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 6px; }
+body.glass-shell .g-scheme {
+  display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 9px; cursor: pointer; text-align: left;
+  background: transparent; border: 1px solid transparent; color: var(--text-2); font: inherit; font-size: 13px;
+}
+body.glass-shell .g-scheme:hover { background: rgb(var(--tint) / .06); }
+body.glass-shell .g-scheme[aria-pressed="true"], body.glass-shell .g-scheme:has(input:checked) { border-color: var(--accent-border); background: var(--accent-soft); color: var(--text-strong); }
+body.glass-shell .g-scheme:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+body.glass-shell .g-scheme input { position: absolute; opacity: 0; pointer-events: none; }
+body.glass-shell .g-scheme i { width: 22px; height: 22px; border-radius: 50%; flex: none; border: 1px solid rgb(var(--tint) / .22); }
+body.glass-shell [data-swatch="deep"] i { background: linear-gradient(135deg, #0a1834 35%, #24407c); }
+body.glass-shell [data-swatch="original"] i { background: linear-gradient(135deg, #0a0e10 35%, #1d4a52); }
+body.glass-shell [data-swatch="aurora"] i { background: linear-gradient(135deg, #24356e 35%, #6a2d6a); }
+body.glass-shell [data-swatch="ocean"] i { background: linear-gradient(135deg, #062a35 35%, #128a7c); }
+body.glass-shell [data-swatch="forest"] i { background: linear-gradient(135deg, #0c2116 35%, #2f7a52); }
+body.glass-shell [data-swatch="ember"] i { background: linear-gradient(135deg, #26101a 35%, #8a4a1e); }
+body.glass-shell [data-swatch="graphite"] i { background: linear-gradient(135deg, #12161f 35%, #3c4352); }
+body.glass-shell .g-iconbtn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--link); }
+body.glass-shell .g-iconbtn[hidden], body.glass-shell .g-timer-chip[hidden] { display: none; }
+body.glass-shell .g-timer-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; white-space: nowrap;
+  background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--link); font-size: 13px; text-decoration: none; font-variant-numeric: tabular-nums;
+}
+body.glass-shell .g-timer-chip.is-done { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 45%, transparent); color: var(--warn); }
+
+/* A finished timer, on any page */
+.g-alarm {
+  position: fixed; z-index: 110; right: 22px; top: 64px; display: flex; flex-direction: column; gap: 10px; width: min(340px, calc(100vw - 32px));
+}
+.g-alarm-card {
+  display: grid; gap: 2px; padding: 16px; border-radius: 14px; color: var(--text); background: var(--glass-solid);
+  border: 1px solid var(--warn); box-shadow: 0 24px 60px rgba(0, 0, 0, .4); backdrop-filter: blur(24px);
+}
+.g-alarm-card strong { font-size: 18px; font-weight: 500; overflow-wrap: anywhere; }
+.g-alarm-card span { font-size: 13px; color: var(--warn); }
+.g-alarm-actions { display: flex; gap: 8px; margin-top: 12px; }
+.g-alarm-actions button { flex: 1; min-height: 40px; }
+
 body.glass-shell .g-tabbar { display: none; }
 body.glass-shell .g-section-label { display: flex; align-items: baseline; gap: 10px; }
 body.glass-shell .g-section-label h3 { margin: 0; font-size: 12px; color: var(--text-2); font-weight: 500; }
@@ -469,6 +543,10 @@ body.glass-shell .g-notify { position: absolute; right: 22px; top: 52px; }
   body.glass-shell .g-crumbs { grid-area: crumbs; }
   body.glass-shell .g-crumb-label, body.glass-shell .g-clock, body.glass-shell .g-ask .kbd, body.glass-shell .g-crumbs .g-settings-open { display: none; }
   body.glass-shell .g-mobile-brand { display: flex; }
+  /* A timer and the player button both fit once the name makes room. */
+  body.glass-shell .g-topbar:has(.g-timer-chip:not([hidden])) .g-mobile-brand span:not(.g-ic) { display: none; }
+  body.glass-shell .g-timer-chip span:not(.g-ic) { overflow: hidden; text-overflow: ellipsis; max-width: 26vw; }
+  .g-alarm { right: 16px; top: 108px; }
   body.glass-shell .g-settings-mobile { display: grid; }
   body.glass-shell .g-ask { grid-area: ask; display: flex; }
   body.glass-shell .g-top-right { grid-area: right; }
@@ -620,4 +698,8 @@ body.glass-shell .ld-field-error { color: var(--bad); font-size: 13px; }
   body.glass-shell .g-settings-grid { grid-template-columns: 1fr; }
   body.glass-shell .g-home-grid > *, body.glass-shell .g-home-grid > .w3, body.glass-shell .g-home-grid > .w4 { grid-column: 1 / -1; }
   body.glass-shell .g-home-hero .g-page-title { font-size: 32px; }
+}
+@media (max-width: 400px) {
+  body.glass-shell .g-top-right, body.glass-shell .g-crumbs { gap: 6px; }
+  body.glass-shell .g-timer-chip { padding: 0 8px; }
 }

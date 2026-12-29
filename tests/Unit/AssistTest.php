@@ -12,6 +12,7 @@ use Dashboard\Assist\CommandBrief;
 use Dashboard\Assist\CommandRouter;
 use Dashboard\Assist\FactAccess;
 use Dashboard\Assist\FactSource;
+use Dashboard\Assist\FactTopics;
 use Dashboard\Assist\LiveFacts;
 use Dashboard\Assist\ModelCaller;
 use Dashboard\Assist\ModelTransport;
@@ -188,6 +189,62 @@ final class AssistTest extends TestCase
         self::assertSame('Grok', $model['provider']);
         self::assertSame('Ollama: rate_limited', $model['fallback_reason']);
         self::assertSame('from grok', $model['text']);
+    }
+
+    public function testAPlainLookupIsAnsweredFromTheDashboard(): void
+    {
+        foreach ([
+            "what's my net worth? it's in the dashboard" => 'net_worth',
+            'What’s my net worth' => 'net_worth',
+            'net worth' => 'net_worth',
+            'how much do I owe' => 'debts',
+            'how much debt do i have?' => 'debts',
+            'what bills are due this week' => 'bills',
+            'when is my next trip?' => 'trip',
+            'what do I need to pack' => 'packing',
+            "show me the packing list" => 'packing',
+            'list my sinking funds' => 'envelopes',
+            'how many steps today' => 'health',
+            "what's on my shopping list" => 'shopping',
+        ] as $question => $topic) {
+            self::assertSame(['id' => 'facts', 'query' => $topic], CommandRouter::match($question), $question);
+        }
+        foreach (['how do I increase my net worth', 'what is a sinking fund', "what's my net worth? and should I refinance", 'draft a packing list for a beach trip', 'write a note about sleep'] as $question) {
+            self::assertNull(CommandRouter::match($question), $question);
+        }
+    }
+
+    public function testAboutPicksTopicsForAModel(): void
+    {
+        self::assertContains('net_worth', FactTopics::about('How do I increase my net worth?'));
+        self::assertContains('trip', FactTopics::about('Can I fly out earlier for my trip?'));
+        self::assertSame([], FactTopics::about('Tell me a joke about compilers'));
+        self::assertLessThanOrEqual(5, count(FactTopics::about('money debt bills food trip pack sleep habits shopping today')));
+    }
+
+    public function testFactsGoToTheLocalModelAndNotToAnOutsideOne(): void
+    {
+        $this->overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new AssistSettingsDatabase();
+        (new AssistSettings($db))->save(['enabled' => ['ollama' => '1', 'grok' => '1'], 'grok_model' => 'grok-test'], 1);
+        $transport = new AssistFakeTransport();
+        $service = new AssistService($db, new AssistFakeFacts(), $transport, new AssistMemorySlots(true), new AssistMemoryTurns(), $this->providers());
+        $service->ask(4, 'How do I increase my net worth?');
+        self::assertCount(2, $transport->bodies);
+        self::assertStringContainsString('SAMPLE FACT', $transport->bodies[0]);
+        self::assertStringNotContainsString('SAMPLE FACT', $transport->bodies[1]);
+        self::assertStringContainsString('not shared with you', $transport->bodies[1]);
+
+        // Nothing answered, so the facts are shown instead of an empty reply.
+        $reply = $service->ask(4, 'How do I increase my net worth?');
+        self::assertFalse($reply['ok']);
+        self::assertStringContainsString('SAMPLE FACT', $reply['text']);
+
+        // A prompt that already has its facts is sent as it is.
+        $transport->bodies = [];
+        $service->ask(4, 'net worth', 'command', null, false);
+        self::assertStringNotContainsString('SAMPLE FACT', $transport->bodies[0]);
+        self::assertStringNotContainsString('"system"', $transport->bodies[0]);
     }
 
     public function testSettingsKeepTokensEncryptedAndOutOfThePage(): void
@@ -447,12 +504,16 @@ final class AssistFakeTransport implements ModelTransport
     public array $headers = [];
 
     /** @var list<string> */
+    public array $bodies = [];
+
+    /** @var list<string> */
     public array $errors = [];
 
     public function post(string $url, array $headers, string $body, int $timeout, string $secret): array
     {
         $this->urls[] = $url;
         $this->headers[] = $headers;
+        $this->bodies[] = $body;
         $next = array_shift($this->script);
         if ($next === null) {
             $next = ['status' => 0, 'json' => null, 'error' => 'offline', 'raw' => '', 'content_type' => ''];
@@ -539,6 +600,10 @@ final class AssistFakeFacts implements FactSource
 {
     public function load(int $userId, array $match, FactAccess $access): array
     {
+        if ($match['id'] === 'facts') {
+            return ['lines' => ['SAMPLE FACT']];
+        }
+
         return [
             'spotify' => ['connected' => true, 'is_playing' => false, 'name' => null, 'artists' => []],
             'jellyfin' => ['titles' => []],

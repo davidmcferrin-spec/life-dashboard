@@ -64,8 +64,7 @@ a.btn-ghost {
     color: #fff;
 }
 
-html[data-theme="dark"] .btn-danger,
-html[data-theme="jarvis"] .btn-danger {
+html[data-theme="dark"] .btn-danger {
     color: var(--accent-ink);
 }
 
@@ -79,8 +78,7 @@ html[data-theme="light"] .btn-danger:hover {
     color: #fff;
 }
 
-html[data-theme="dark"] .btn-danger:hover,
-html[data-theme="jarvis"] .btn-danger:hover {
+html[data-theme="dark"] .btn-danger:hover {
     color: var(--accent-ink);
 }
 

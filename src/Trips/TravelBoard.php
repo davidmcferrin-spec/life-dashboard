@@ -59,6 +59,35 @@ final class TravelBoard
     }
 
     /**
+     * One trip's packing list. A trip without a vault page has an empty one.
+     *
+     * @return array{trip_id: int, name: string, packing: list<array{line: int, text: string, done: bool}>, left: int, url: string|null}
+     */
+    public function packing(int $userId, int $tripId): array
+    {
+        $trip = $this->trips->get($userId, $tripId)['trip'];
+        $items = [];
+        if ($trip['page_id'] !== null) {
+            try {
+                $items = PackingList::read((string) $this->pages->get($userId, (int) $trip['page_id'])['body']);
+            } catch (NotFoundException) {
+                $trip['url'] = null;
+            }
+        }
+
+        return [
+            'trip_id' => $tripId,
+            'name' => (string) $trip['name'],
+            'packing' => $items,
+            'left' => count(array_filter($items, static fn (array $item): bool => !$item['done'])),
+            'url' => $trip['url'],
+        ];
+    }
+
+    /**
+     * An item can be checked by its text alone. The line is what the page sends, and
+     * it catches an edit in between.
+     *
      * @param array<string, mixed> $input {done, line, text} to check an item, or {add} to add one
      * @return array{packing: list<array{line: int, text: string, done: bool}>, url: string|null}
      */
@@ -78,7 +107,17 @@ final class TravelBoard
             }
             $next = PackingList::add($body, explode("\n", $text));
         } else {
-            $next = PackingList::mark($body, (int) ($input['line'] ?? -1), (string) ($input['text'] ?? ''), filter_var($input['done'] ?? false, FILTER_VALIDATE_BOOLEAN));
+            $text = (string) ($input['text'] ?? '');
+            $line = $input['line'] ?? null;
+            if ($line === null) {
+                $item = PackingList::find($body, $text);
+                if ($item === null) {
+                    throw ValidationException::withFields(['text' => 'No single packing item has that text. Read the list and send its line too.']);
+                }
+                $line = $item['line'];
+                $text = $item['text'];
+            }
+            $next = PackingList::mark($body, (int) $line, $text, filter_var($input['done'] ?? false, FILTER_VALIDATE_BOOLEAN));
             if ($next === null) {
                 throw new ConflictException('The packing list changed on the vault page. Reload and try again.', 'stale_write');
             }

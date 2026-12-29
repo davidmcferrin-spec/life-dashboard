@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="page">#EEF3F9</color>
+    <color name="card">#FFFFFF</color>
+    <color name="line">#D5DFEB</color>
+    <color name="text">#13202F</color>
+    <color name="soft">#55677C</color>
+    <color name="accent">#0B6E99</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="tint">#DCECF5</color>
+    <color name="warn">#A84300</color>
+    <color name="icon_back">#0B1626</color>
+</resources>

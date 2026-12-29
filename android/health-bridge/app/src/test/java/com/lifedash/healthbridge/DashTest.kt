@@ -1,0 +1,122 @@
+package com.lifedash.healthbridge
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DashTest {
+    private fun row(state: String, extra: JSONObject.() -> Unit = {}) = JSONObject()
+        .put("id", 7).put("external_id", JSONObject.NULL).put("name", "Tea").put("mode", "down").put("state", state)
+        .put("duration_seconds", 300).put("started_at", JSONObject.NULL).put("ends_at", JSONObject.NULL)
+        .put("finished_at", JSONObject.NULL).put("remaining_seconds", 300).put("elapsed_seconds", 0)
+        .put("sound", "bell").put("ring_seconds", 60).put("snooze_minutes", 5).put("ring_phone", true).apply(extra)
+
+    private fun one(row: JSONObject, serverNow: Long, phoneNow: Long) =
+        DashTimer.fromAnswer(JSONObject().put("server_now", serverNow).put("timers", JSONArray().put(row)), phoneNow).single()
+
+    @Test
+    fun aWrongPhoneClockDoesNotMoveTheFinish() {
+        val timer = one(row("running") { put("started_at", 1_000_000).put("ends_at", 1_300_000) }, 1_100_000, 5_100_000)
+        assertEquals(200, timer.secondsAt(5_100_000))
+        assertEquals(1, timer.secondsAt(5_299_999))
+        assertEquals(DashTimer.DONE, timer.stateAt(5_300_000))
+        assertEquals(0, timer.secondsAt(5_400_000))
+    }
+
+    @Test
+    fun ringsForItsRingTimeOnly() {
+        val timer = one(row("done") { put("finished_at", 10_000) }, 20_000, 20_000)
+        assertTrue(timer.ringingAt(69_999))
+        assertFalse(timer.ringingAt(70_000))
+        assertFalse(one(row("idle"), 0, 0).ringingAt(0))
+    }
+
+    @Test
+    fun pauseAndResumeKeepTheTimeLeft() {
+        val running = one(row("idle"), 0, 0).after("start", 1_000)
+        val paused = running.after("pause", 101_000)
+        assertEquals(200, paused.secondsAt(900_000))
+        assertEquals(1_100_000L, paused.after("start", 900_000).endsAt)
+        assertEquals(300, paused.after("stop", 900_000).secondsAt(950_000))
+    }
+
+    @Test
+    fun aStopwatchCountsUpThroughAPause() {
+        val watch = one(row("idle") { put("mode", "up").put("duration_seconds", JSONObject.NULL) }, 0, 0).after("start", 0)
+        assertNull(watch.endsAt)
+        val again = watch.after("pause", 30_000).after("start", 100_000)
+        assertEquals(40, again.secondsAt(110_000))
+    }
+
+    @Test
+    fun snoozeRunsAgainForTheTimersOwnMinutes() {
+        val rung = one(row("done") { put("finished_at", 1_000) }, 2_000, 2_000).after("snooze", 2_000)
+        assertEquals(302_000L, rung.endsAt)
+        assertEquals(DashTimer.RUNNING, rung.stateAt(2_000))
+    }
+
+    @Test
+    fun aTimerKeepsItsKeyOnceTheDashboardHasIt() {
+        assertEquals("phone-abc", one(row("idle") { put("external_id", "phone-abc") }, 0, 0).key)
+        assertEquals("timer-7", one(row("idle") { put("external_id", "pod-1") }, 0, 0).key)
+    }
+
+    @Test
+    fun savedTimersReadBackTheSame() {
+        val timer = one(row("paused") { put("remaining_seconds", 42) }, 0, 0)
+        assertEquals(listOf(timer), DashTimer.fromSaved(JSONArray().put(timer.toJson())))
+    }
+
+    @Test
+    fun ringingComesFirstThenTheNextToFinish() {
+        val idle = one(row("idle"), 0, 0)
+        val late = idle.copy(id = 1, state = "running", endsAt = 900_000)
+        val soon = idle.copy(id = 2, state = "running", endsAt = 500_000)
+        val done = idle.copy(id = 3, state = "done", finishedAt = 1)
+        assertEquals(listOf(3L, 2L, 1L, 7L), DashTimer.order(listOf(idle, late, soon, done), 1_000).map { it.id })
+    }
+
+    @Test
+    fun clockReadsAsAClock() {
+        assertEquals("0:05", DashTimer.clock(5))
+        assertEquals("25:00", DashTimer.clock(1500))
+        assertEquals("1:01:01", DashTimer.clock(3661))
+    }
+
+    private fun item(kind: String, uid: String) = JSONObject().put("kind", kind).put("uid", uid).put("at", 0L)
+
+    @Test
+    fun waterWaitsPerDayUntilItIsConfirmed() {
+        val box = Outbox(JSONArray()).plus(item("water", "a").put("ml", 250).put("date", "2026-01-02"))
+            .plus(item("water", "b").put("ml", 500).put("date", "2026-01-01"))
+        assertEquals(250, box.waterFor("2026-01-02"))
+        assertEquals(0, box.without("a").waterFor("2026-01-02"))
+        assertEquals("Old water is still sent", 2, box.fresh(Long.MAX_VALUE / 2).size)
+    }
+
+    @Test
+    fun anOldStopIsDroppedAndANewOneLearnsItsTimer() {
+        val box = Outbox(JSONArray()).plus(item("action", "a").put("key", "phone-x").put("id", -5L).put("action", "stop"))
+        assertEquals(0, box.fresh(11 * 60_000L).size)
+        assertEquals(9L, box.named("phone-x", 9).items().single().getLong("id"))
+        assertEquals(-5L, box.named("phone-y", 9).items().single().getLong("id"))
+    }
+
+    @Test
+    fun onlyALastingRefusalDropsATap() {
+        assertTrue(Outbox.final(422) && Outbox.final(404))
+        listOf(302, 401, 403, 429, 500, 503).forEach { assertFalse("$it", Outbox.final(it)) }
+    }
+
+    @Test
+    fun waterReadsInEitherUnit() {
+        assertEquals(listOf(237, 473), Water.quick(true))
+        assertEquals("8 oz of 85 oz", Water.progress(237, 2500, true))
+        assertEquals("250 ml", Water.progress(250, 0, false))
+        assertEquals(100, Water.percent(9000, 2500))
+    }
+}

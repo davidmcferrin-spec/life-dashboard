@@ -1,83 +1,337 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:id="@+id/scroll"
+    android:background="@color/page"
+    android:clipToPadding="false"
+    android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="20dp">
+        android:paddingHorizontal="16dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="24dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:text="@string/app_name"
+                android:textAppearance="?attr/textAppearanceTitleLarge"
+                android:textColor="@color/text"
+                android:layout_weight="1"
+                android:accessibilityHeading="true" />
+
+            <ImageButton
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:id="@+id/open_settings"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/settings"
+                android:src="@drawable/ic_settings" />
+        </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Dashboard"
-            android:textAppearance="?attr/textAppearanceTitleMedium" />
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="@color/warn"
+            android:id="@+id/problem"
+            android:paddingVertical="6dp"
+            android:visibility="gone" />
 
-        <EditText
-            android:id="@+id/base_url"
+        <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Dashboard base URL"
-            android:importantForAutofill="no"
-            android:inputType="textUri" />
+            android:id="@+id/setup_card"
+            android:layout_marginTop="14dp"
+            style="@style/Card"
+            android:visibility="gone">
 
-        <EditText
-            android:id="@+id/token"
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setup_title"
+                    android:textAppearance="?attr/textAppearanceTitleMedium"
+                    android:textColor="@color/text" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setup_body"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="@color/soft"
+                    android:paddingVertical="8dp" />
+
+                <Button
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:id="@+id/setup_button"
+                    android:text="@string/setup_button"
+                    style="@style/Widget.Material3.Button.UnelevatedButton" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Ingest token"
-            android:importantForAutofill="no"
-            android:inputType="textPassword" />
+            android:id="@+id/water_card"
+            android:layout_marginTop="14dp"
+            style="@style/Card">
 
-        <EditText
-            android:id="@+id/access_client_id"
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:text="@string/water"
+                        android:textAppearance="?attr/textAppearanceTitleMedium"
+                        android:textColor="@color/text"
+                        android:layout_weight="1" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textAppearance="?attr/textAppearanceTitleMedium"
+                        android:textColor="@color/text"
+                        android:id="@+id/water_total" />
+                </LinearLayout>
+
+                <ProgressBar
+                    android:layout_width="match_parent"
+                    android:layout_height="8dp"
+                    android:id="@+id/water_bar"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:max="100"
+                    android:progressDrawable="@drawable/bar"
+                    android:importantForAccessibility="no"
+                    android:layout_marginVertical="12dp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <Button
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:id="@+id/water_small"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_weight="1"
+                        android:paddingHorizontal="8dp"
+                        android:maxLines="1" />
+
+                    <Button
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:id="@+id/water_large"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_weight="1"
+                        android:paddingHorizontal="8dp"
+                        android:maxLines="1"
+                        android:layout_marginStart="8dp" />
+
+                    <Button
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:id="@+id/water_custom"
+                        android:text="@string/other_amount"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_weight="1"
+                        android:paddingHorizontal="8dp"
+                        android:maxLines="1"
+                        android:layout_marginStart="8dp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="@color/soft"
+                    android:id="@+id/water_note"
+                    android:paddingTop="6dp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Cloudflare Access client id (optional)"
-            android:importantForAutofill="no"
-            android:inputType="text" />
+            android:id="@+id/timer_card"
+            android:layout_marginTop="14dp"
+            style="@style/Card">
 
-        <EditText
-            android:id="@+id/access_client_secret"
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:text="@string/timers"
+                        android:textAppearance="?attr/textAppearanceTitleMedium"
+                        android:textColor="@color/text"
+                        android:layout_weight="1" />
+
+                    <Button
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:id="@+id/new_timer"
+                        android:text="@string/new_timer"
+                        style="@style/Widget.Material3.Button.TextButton" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/no_timers"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="@color/soft"
+                    android:id="@+id/no_timers"
+                    android:paddingVertical="8dp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:id="@+id/timers"
+                    android:orientation="vertical" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="8dp">
+
+                    <Button
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:id="@+id/quick_focus"
+                        android:text="@string/focus"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_weight="1"
+                        android:paddingHorizontal="8dp"
+                        android:maxLines="1" />
+
+                    <Button
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:id="@+id/quick_break"
+                        android:text="@string/short_break"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_weight="1"
+                        android:paddingHorizontal="8dp"
+                        android:maxLines="1"
+                        android:layout_marginStart="8dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <Button
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:id="@+id/quick_ten"
+                        android:text="@string/ten_minutes"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_weight="1"
+                        android:paddingHorizontal="8dp"
+                        android:maxLines="1" />
+
+                    <Button
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:id="@+id/quick_stopwatch"
+                        android:text="@string/stopwatch"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_weight="1"
+                        android:paddingHorizontal="8dp"
+                        android:maxLines="1"
+                        android:layout_marginStart="8dp" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Cloudflare Access client secret (optional)"
-            android:importantForAutofill="no"
-            android:inputType="textPassword" />
+            android:id="@+id/health_card"
+            android:layout_marginTop="14dp"
+            style="@style/Card">
 
-        <EditText
-            android:id="@+id/interval"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="Sync every (minutes)"
-            android:inputType="number"
-            android:text="60" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="18dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/health"
+                    android:textAppearance="?attr/textAppearanceTitleMedium"
+                    android:textColor="@color/text" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="@color/soft"
+                    android:id="@+id/status"
+                    android:paddingVertical="8dp"
+                    android:accessibilityLiveRegion="polite" />
+
+                <Button
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:id="@+id/sync"
+                    android:text="@string/sync_now"
+                    style="@style/Widget.Material3.Button.UnelevatedButton" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <Button
-            android:id="@+id/save"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Save" />
-
-        <Button
-            android:id="@+id/permissions"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Grant Health Connect" />
-
-        <Button
-            android:id="@+id/sync"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Sync now" />
-
-        <TextView
-            android:id="@+id/status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingTop="12dp"
-            android:textAppearance="?attr/textAppearanceBodyMedium" />
+            android:id="@+id/open_dashboard"
+            android:text="@string/open_dashboard"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_marginTop="8dp" />
     </LinearLayout>
 </ScrollView>

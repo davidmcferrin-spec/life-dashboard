@@ -58,7 +58,7 @@
     flex-direction: column;
     width: min(420px, calc(100vw - 36px));
     max-width: calc(100vw - 36px);
-    max-height: min(450px, calc(100vh - 36px));
+    max-height: min(560px, calc(100vh - 36px));
     padding: 0;
     color: var(--text-primary);
     font-family: var(--font-sans);
@@ -104,6 +104,8 @@
     padding: var(--sp-3) var(--sp-3) var(--sp-2);
     overflow: auto;
 }
+/* The stage scrolls. Its parts keep their height. */
+.sp-player .sp-stage > * { flex-shrink: 0; }
 .sp-player .sp-stage-top,
 .sp-player .sp-field-head {
     display: flex;
@@ -379,6 +381,7 @@
     border-top: 1px solid var(--border-soft);
 }
 .sp-player .sp-up-next .sp-note { margin: var(--sp-2) 0; font-size: var(--fs-xs); }
+.sp-player .sp-up-next li.sp-note { display: block; border-top: 0; min-height: 0; }
 .sp-player .sp-q-index,
 .sp-player .sp-up-next time {
     color: var(--text-muted);

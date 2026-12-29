@@ -9,9 +9,6 @@ const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 let alarmPrefs = null;
 let snoozeUntilMs = 0;
-let audioCtx = null;
-let builtinOsc = null;
-let customAudio = null;
 let ringing = false;
 /** @type {BroadcastChannel|null} */
 let alarmChannel = null;
@@ -139,78 +136,22 @@ function ensureAutoplayHint() {
     document.body.appendChild(el);
     document.getElementById('focus-clock-enable-sound')?.addEventListener('click', () => {
         el.classList.add('hidden');
-        try {
-            const ctx = new AudioContext();
-            ctx.resume();
-            ctx.close();
-        } catch (_) {}
+        // The click is what allows sound. A ringing alarm starts again with it.
+        if (ringing) playAlarmFile(alarmPrefs?.alarm?.sound).catch(() => el.classList.remove('hidden'));
+        else window.AlarmSound.unlock().catch(() => {});
     });
     return el;
 }
 
-function startBuiltin() {
-    stopBuiltin();
-    try {
-        audioCtx = audioCtx || new AudioContext();
-        if (audioCtx.state === 'suspended') {
-            audioCtx.resume();
-        }
-        builtinOsc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        builtinOsc.type = 'square';
-        builtinOsc.frequency.value = 880;
-        gain.gain.value = 0.15;
-        builtinOsc.connect(gain);
-        gain.connect(audioCtx.destination);
-        builtinOsc.start();
-    } catch (_) {}
-}
-
-function stopBuiltin() {
-    try {
-        builtinOsc?.stop();
-    } catch (_) {}
-    builtinOsc = null;
-}
-
-function alarmAudioUrl(sound) {
-    if (!sound || sound === 'builtin') {
-        return null;
-    }
-    if (sound === 'custom' || sound === 'mine') {
-        return '/api/clock/alarm-sound/mine';
-    }
-    if (sound.startsWith('library:')) {
-        return `/api/clock/alarm-sound/${encodeURIComponent(sound.slice(8))}`;
-    }
-    return null;
-}
-
 function playAlarmFile(sound) {
-    const url = alarmAudioUrl(sound);
-    if (!url) {
-        startBuiltin();
-        return Promise.resolve();
-    }
-
-    const absolute = new URL(url, window.location.origin).href;
-    if (!customAudio || customAudio.src !== absolute) {
-        customAudio = new Audio(url);
-        customAudio.loop = true;
-    }
-    customAudio.currentTime = 0;
-    return customAudio.play();
-}
-
-function stopCustom() {
-    if (customAudio) {
-        customAudio.pause();
-        customAudio.currentTime = 0;
-    }
+    return window.AlarmSound.play(sound || 'builtin');
 }
 
 function showOverlay() {
-    ensureOverlay().classList.remove('hidden');
+    const el = ensureOverlay();
+    // Only the full-screen element and what is inside it can be seen.
+    (document.fullscreenElement || document.body).appendChild(el);
+    el.classList.remove('hidden');
 }
 
 function hideOverlay() {
@@ -220,8 +161,7 @@ function hideOverlay() {
 /** Stop audio/UI locally; does not broadcast (avoids BroadcastChannel feedback loop). */
 function stopRingingLocal() {
     ringing = false;
-    stopBuiltin();
-    stopCustom();
+    window.AlarmSound.stop();
     hideOverlay();
     document.getElementById('focus-clock-autoplay-hint')?.classList.add('hidden');
 }

@@ -33,6 +33,14 @@ final class HomelabService
     }
 
     /**
+     * @return list<string>
+     */
+    public function enabledIds(int $userId): array
+    {
+        return $this->settings->enabledIds($userId);
+    }
+
+    /**
      * @param array<string, mixed> $input
      * @return array<string, mixed>
      */

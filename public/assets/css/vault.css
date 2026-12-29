@@ -535,10 +535,8 @@ button.brain-folder-name { font: inherit; }
 .brain-redline[hidden] { display: none !important; }
 .brain-redline del { color: #b42318; text-decoration: line-through; }
 .brain-redline ins { color: #067647; text-decoration: underline; }
-html[data-theme="dark"] .brain-redline del,
-html[data-theme="jarvis"] .brain-redline del { color: #ff8a80; }
-html[data-theme="dark"] .brain-redline ins,
-html[data-theme="jarvis"] .brain-redline ins { color: #7dffa1; }
+html[data-theme="dark"] .brain-redline del { color: #ff8a80; }
+html[data-theme="dark"] .brain-redline ins { color: #7dffa1; }
 .brain-stage.is-redline .brain-title,
 .brain-stage.is-redline .brain-split { display: none; }
 

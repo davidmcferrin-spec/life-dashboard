@@ -274,7 +274,8 @@
         });
     }
 
-    function playlistCard(row) {
+    // view is grid or list. Rows in a stack are always the list shape.
+    function playlistCard(row, view) {
         const facet = facetOf(row);
         const bits = [row.track_count + ' tracks'];
         if (row.local_dirty) bits.push('staged');
@@ -283,12 +284,12 @@
         const updated = when(row.last_synced_at || (facet && facet.created_at) || '');
         if (updated) bits.push(updated);
         const mark = (row.origin === 'ai_created' || row.managed_by_ai) ? icon('bot') : '';
-        const season = facet && facet.season ? facet.season : 'No season';
+        const season = facet && facet.season ? facet.season : '';
         const remote = spotifyUrl(row.spotify_id);
         const play = row.spotify_id ? '<button type="button" data-play-playlist="' + row.id + '">Play</button>' : '';
         const openRemote = remote ? '<a href="' + remote + '" target="_blank" rel="noopener noreferrer">Open in Spotify</a>' : '';
         return `
-            <article class="music-playlist is-${playlistView}">
+            <article class="music-playlist is-${view}">
                 <a class="music-playlist-open" href="?tab=playlists&id=${row.id}">
                     ${cover(row.image_url, row.name)}
                     <span class="music-playlist-copy">
@@ -298,7 +299,7 @@
                         ${row.sync_error ? '<span class="music-warn">' + esc(row.sync_error) + '</span>' : ''}
                     </span>
                 </a>
-                <span class="music-pill">${icon('cloud-sun')} ${esc(season)}</span>
+                ${season ? '<span class="music-pill">' + icon('cloud-sun') + ' ' + esc(season) + '</span>' : '<span></span>'}
                 <details class="music-menu">
                     <summary class="music-icon-btn" aria-label="${esc(row.name)} actions">${icon('ellipsis')}</summary>
                     <div>
@@ -405,7 +406,7 @@
                         <div><p class="music-kicker">Your rotation</p><h2 class="music-card-title">Recent playlists</h2></div>
                         <a class="music-inline" href="?tab=playlists">View all ${icon('chevron-right')}</a>
                     </header>
-                    ${recent.length ? '<div class="music-stack">' + recent.map(playlistCard).join('') + '</div>' : emptyBlock('No playlists yet', 'Sync from Spotify, or create one here.', 'Sync', 'type="button" data-sync')}
+                    ${recent.length ? '<div class="music-stack">' + recent.map((row) => playlistCard(row, 'list')).join('') + '</div>' : emptyBlock('No playlists yet', 'Sync from Spotify, or create one here.', 'Sync', 'type="button" data-sync')}
                 </section>
                 <section class="music-card">
                     <header class="music-card-head"><div><p class="music-kicker">Music tools</p><h2 class="music-card-title">Quick actions</h2></div></header>
@@ -417,7 +418,7 @@
                 </section>
                 <section class="music-card music-span">
                     <header class="music-card-head"><div><p class="music-kicker">Created here</p><h2 class="music-card-title">AI playlists</h2></div></header>
-                    ${aiRows.length ? '<div class="music-stack">' + aiRows.map(playlistCard).join('') + '</div>' : '<p class="music-muted">No AI playlists yet. The mixtape builder can stage one.</p>'}
+                    ${aiRows.length ? '<div class="music-stack">' + aiRows.map((row) => playlistCard(row, 'list')).join('') + '</div>' : '<p class="music-muted">No AI playlists yet. The mixtape builder can stage one.</p>'}
                 </section>
                 <section class="music-card">
                     <header class="music-card-head">
@@ -559,11 +560,18 @@
             host.innerHTML = '<p class="music-muted">No playlists match.</p>';
             return;
         }
-        host.innerHTML = '<div class="music-grid is-' + playlistView + '">' + rows.map(playlistCard).join('') + '</div>';
+        host.innerHTML = '<div class="music-grid is-' + playlistView + '">' + rows.map((row) => playlistCard(row, playlistView)).join('') + '</div>';
     }
 
     async function renderDetail(id) {
-        detail = await api.get('/spotify/playlists/' + id);
+        const [playlistRes, seasonRes, facetRes] = await Promise.all([
+            api.get('/spotify/playlists/' + id),
+            api.get('/spotify/seasons'),
+            api.get('/spotify/playlists/facets'),
+        ]);
+        detail = playlistRes;
+        seasons = seasonRes.seasons || [];
+        facets = facetRes.facets && !Array.isArray(facetRes.facets) ? facetRes.facets : {};
         prompts = [];
         if (aiPlaylist(detail.playlist)) {
             const promptRes = await api.get('/spotify/prompts');
@@ -593,12 +601,12 @@
                     <h2>${esc(playlist.name)}</h2>
                     <p class="music-muted">${esc(playlist.description || '')}</p>
                     <p class="music-chips"><span class="music-chip">${preview.length} in this order</span><span class="music-chip">${esc(durationLabel(ms))}</span>${playlist.owner_name ? '<span class="music-chip">' + esc(playlist.owner_name) + '</span>' : ''}</p>
-                    ${detailTags(preview)}
+                    ${detailTags(preview, facetOf(playlist))}
                     ${label ? '<p class="music-warn">' + esc(label) + '</p>' : ''}
                     ${playlist.sync_error ? '<p class="music-warn">' + esc(playlist.sync_error) + '</p>' : ''}
                 </div>
                 <div class="music-inline">
-                    ${canEdit ? '<button type="button" class="btn" data-edit-details>' + icon('pencil') + ' Edit details</button>' : ''}
+                    <button type="button" class="btn" data-edit-details>${icon('pencil')} ${canEdit ? 'Edit details' : 'Edit season'}</button>
                     ${playlist.spotify_id ? '<button type="button" class="btn-primary" data-play-playlist="' + playlist.id + '">' + icon('play') + ' Play</button>' : ''}
                     <button type="button" class="btn" data-sync-one="${playlist.id}">Sync</button>
                     ${canEdit ? '<button type="button" class="btn" data-push="' + playlist.id + '">Push</button>' : ''}
@@ -610,12 +618,14 @@
                 <header class="music-card-head"><div><p class="music-kicker">Running order</p><h2 class="music-card-title">Energy arc</h2></div></header>
                 ${arcMarkup(preview.map((track) => track.meta ? track.meta.energy : null))}
             </section>
-            ${canEdit ? `<form id="music-rename" class="music-form" hidden>
-                    <label class="music-field">Name <input name="name" class="input" maxlength="100" value="${esc(playlist.name)}"></label>
+            <form id="music-rename" class="music-form" hidden>
+                    ${canEdit ? `<label class="music-field">Name <input name="name" class="input" maxlength="100" value="${esc(playlist.name)}"></label>
                     <label class="music-field">Description <input name="description" class="input" maxlength="300" value="${esc(playlist.description || '')}"></label>
-                    <label class="music-check"><input type="checkbox" name="public" ${playlist.public ? 'checked' : ''}> Public</label>
-                    <button type="submit" class="btn">Stage rename</button>
-                </form>` : ''}
+                    <label class="music-check"><input type="checkbox" name="public" ${playlist.public ? 'checked' : ''}> Public</label>` : ''}
+                    ${seasonField(playlist)}
+                    <button type="submit" class="btn-primary">Save</button>
+                    <p class="music-muted">${canEdit ? 'A new name, description, or privacy goes to Spotify when you push. ' : ''}The season stays on this dashboard.</p>
+                </form>
             ${changes ? '<ul class="music-diff">' + changes + '</ul>' : '<p class="music-muted">No staged changes.</p>'}
             ${canEdit ? `<form id="music-search" class="music-tools">
                 <label class="music-search">${icon('search')}<input name="q" class="input" maxlength="200" placeholder="Search Spotify to add a track"></label>
@@ -644,14 +654,27 @@
             ${aiPlaylist(playlist) ? promptBlock(playlist) : ''}`;
     }
 
-    function detailTags(preview) {
-        const seasonsFound = [];
+    function seasonField(playlist) {
+        const facet = facetOf(playlist) || {};
+        const own = facet.own_season || '';
+        const names = seasons.map((row) => row.season);
+        if (own && own !== 'none' && names.indexOf(own) === -1) names.push(own);
+        const follow = 'From its tracks (' + (facet.track_season || 'none tagged') + ')';
+        const options = [['', follow], ['none', 'No season']].concat(names.map((name) => [name, name]));
+        return `<label class="music-field">Season <select name="season" class="input" data-was="${esc(own)}">${options.map((option) => '<option value="' + esc(option[0]) + '"' + (option[0] === own ? ' selected' : '') + '>' + esc(option[1]) + '</option>').join('')}</select></label>${names.length ? '' : '<p class="music-muted">Add season names on the <a href="?tab=seasons">Seasons</a> tab first.</p>'}`;
+    }
+
+    function detailTags(preview, facet) {
+        const seasonsFound = facet && facet.own_season ? (facet.seasons || []).slice() : [];
+        const followsTracks = !(facet && facet.own_season);
         const moodsFound = [];
         preview.forEach((track) => {
             const meta = track.meta || {};
-            (meta.season_tags || []).forEach((tag) => {
-                if (seasonsFound.indexOf(tag) === -1) seasonsFound.push(tag);
-            });
+            if (followsTracks) {
+                (meta.season_tags || []).forEach((tag) => {
+                    if (seasonsFound.indexOf(tag) === -1) seasonsFound.push(tag);
+                });
+            }
             (meta.mood_tags || []).forEach((tag) => {
                 if (moodsFound.indexOf(tag) === -1) moodsFound.push(tag);
             });
@@ -1253,13 +1276,23 @@
                 window.location.href = '?tab=playlists&id=' + created.playlist.id;
             } else if (form.id === 'music-rename' && detail) {
                 const data = new FormData(form);
-                await api.post('/spotify/playlists/' + detail.playlist.id + '/update', {
-                    name: String(data.get('name') || ''),
-                    description: String(data.get('description') || ''),
-                    public: data.get('public') === 'on',
-                });
-                await reloadDetail();
-                ok('Rename staged.');
+                const playlist = detail.playlist;
+                const staged = {};
+                if (data.has('name')) {
+                    if (String(data.get('name')).trim() !== playlist.name) staged.name = String(data.get('name'));
+                    if (String(data.get('description') || '') !== (playlist.description || '')) staged.description = String(data.get('description') || '');
+                    if ((data.get('public') === 'on') !== !!playlist.public) staged.public = data.get('public') === 'on';
+                }
+                const season = String(data.get('season') || '');
+                const seasonChanged = season !== (form.elements.season.dataset.was || '');
+                if (seasonChanged) await api.post('/spotify/playlists/' + playlist.id + '/season', { season: season });
+                if (Object.keys(staged).length) await api.post('/spotify/playlists/' + playlist.id + '/update', staged);
+                if (!seasonChanged && !Object.keys(staged).length) {
+                    form.hidden = true;
+                    return;
+                }
+                await renderDetail(playlist.id);
+                ok(Object.keys(staged).length ? 'Saved. Push to send the change to Spotify.' : 'Season saved.');
             } else if (form.id === 'music-search' && detail) {
                 const data = new FormData(form);
                 const res = await api.get('/spotify/search?q=' + encodeURIComponent(String(data.get('q') || '')) + '&type=track');
@@ -1571,7 +1604,7 @@
                 const form = document.getElementById('music-rename');
                 if (form) {
                     form.hidden = false;
-                    if (form.elements.name) form.elements.name.focus();
+                    (form.elements.name instanceof HTMLElement ? form.elements.name : form.elements.season).focus();
                 }
             } else if (target.dataset.addTracks !== undefined) {
                 const input = document.querySelector('#music-search input[name="q"]');

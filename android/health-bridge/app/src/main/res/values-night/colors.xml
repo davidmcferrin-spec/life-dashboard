@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="page">#0A111B</color>
+    <color name="card">#131E2C</color>
+    <color name="line">#25364A</color>
+    <color name="text">#E8F0F8</color>
+    <color name="soft">#9DB0C4</color>
+    <color name="accent">#5CC8F2</color>
+    <color name="on_accent">#04202E</color>
+    <color name="tint">#1B3244</color>
+    <color name="warn">#FFB27A</color>
+</resources>

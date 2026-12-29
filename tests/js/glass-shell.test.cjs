@@ -38,5 +38,6 @@ test('dialogs trap focus and restore the trigger', function () {
 test('call returned refreshes the briefing in place', function () {
     assert.doesNotMatch(brief, /location\.reload/);
     assert.match(brief, /\/api\/v1\/home\/briefing/);
-    assert.match(brief, /paintNeeds/);
+    assert.match(brief, /data-call-returned/);
+    assert.match(brief, /data-live/);
 });

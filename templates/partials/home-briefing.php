@@ -44,7 +44,7 @@ $ringPct = static function (?array $ring): int {
 };
 ?>
 <section class="g-home" id="home-briefing" data-needs="<?= e((string) ($homeBrief['needs_count'] ?? 0)) ?>">
-    <div class="g-home-hero">
+    <div class="g-home-hero" data-live="hero">
         <div>
             <h1 class="g-page-title" id="home-greeting"><?= e((string) ($homeBrief['greeting'] ?? 'Hello')) ?></h1>
             <p class="g-page-sub" id="home-needs-line"><?= e((string) ($homeBrief['needs_line'] ?? '')) ?></p>
@@ -79,8 +79,8 @@ $ringPct = static function (?array $ring): int {
         </div>
     </div>
 
-    <div class="g-home-grid">
-        <section class="g-panel w4">
+    <div class="g-home-grid" id="home-grid">
+        <section class="g-panel w4" data-live="needs">
             <?php $panelHead('bell', 'Needs you'); ?>
             <div class="g-home-list" id="home-needs">
                 <?php if ($needs === []): ?>
@@ -103,7 +103,7 @@ $ringPct = static function (?array $ring): int {
             </div>
         </section>
 
-        <section class="g-panel">
+        <section class="g-panel" data-live="coming">
             <?php $panelHead('calendar-days', 'Coming up'); ?>
             <div class="g-home-list" id="home-coming">
                 <?php if ($coming === []): ?>
@@ -116,7 +116,7 @@ $ringPct = static function (?array $ring): int {
         </section>
 
         <?php if ($trip !== null): ?>
-        <section class="g-panel" id="home-trip">
+        <section class="g-panel" id="home-trip" data-live="trip">
             <?php $panelHead('plane', (string) ($trip['name'] ?? 'Trip'), '/trips'); ?>
             <div class="g-panel-body">
                 <?php if (!empty($trip['leave_label'])): ?>
@@ -134,7 +134,7 @@ $ringPct = static function (?array $ring): int {
         <?php endif; ?>
 
         <?php if ($habitRows !== []): ?>
-        <section class="g-panel" id="home-habits">
+        <section class="g-panel" id="home-habits" data-live="habits">
             <?php $panelHead('list-checks', 'Habits today', '/settings/trackers', 'Edit'); ?>
             <div class="g-home-list">
                 <?php foreach ($habitRows as $row): ?>
@@ -149,7 +149,7 @@ $ringPct = static function (?array $ring): int {
         <?php endif; ?>
 
         <?php if ($log !== null): ?>
-        <section class="g-panel" id="home-log">
+        <section class="g-panel" id="home-log" data-live="log">
             <?php $panelHead('activity', 'Quick log', '/health', 'Health'); ?>
             <div class="g-panel-body">
                 <?php if (is_array($log['mood'] ?? null)): ?>
@@ -177,7 +177,7 @@ $ringPct = static function (?array $ring): int {
         </section>
         <?php endif; ?>
 
-        <section class="g-panel" id="home-money">
+        <section class="g-panel" id="home-money" data-live="money">
             <?php $panelHead('wallet', 'Money', '/money'); ?>
             <div class="g-panel-body">
                 <?php if ($money !== null && ($money['left'] ?? null) !== null): ?>
@@ -202,19 +202,21 @@ $ringPct = static function (?array $ring): int {
             <div class="g-panel-body">
                 <p id="home-take-text" class="g-page-sub">Reading today’s numbers…</p>
                 <p id="home-take-sources" class="g-sources"></p>
+                <div data-live="notes">
                 <?php if ($notes !== []): ?>
                 <p class="g-cap">Recent notes</p>
                 <?php foreach ($notes as $note): ?>
                 <a class="g-row" href="<?= e($note['href']) ?>"><?php $glassIcon('file-text', 's14'); ?><div><b><?= e($note['title']) ?></b></div></a>
                 <?php endforeach; ?>
                 <?php endif; ?>
+                </div>
             </div>
         </section>
 
         <?php if ($shopping !== null): ?>
-        <section class="g-panel" id="home-shopping">
+        <section class="g-panel" id="home-shopping" data-live="shopping">
             <?php $panelHead('shopping-cart', 'Shopping', '/shopping', $shopping['open'] > 0 ? $shopping['open'] . ' to buy' : 'Open'); ?>
-            <div class="g-home-list">
+            <div class="g-home-list" id="home-shopping-list">
                 <?php if ($shopping['items'] === []): ?>
                 <p class="g-empty">Nothing to buy.</p>
                 <?php endif; ?>
@@ -222,7 +224,7 @@ $ringPct = static function (?array $ring): int {
                 <div class="g-row" data-shop="<?= e((string) $item['id']) ?>">
                     <button type="button" class="g-tick" aria-pressed="false" aria-label="<?= e('Bought ' . $item['text']) ?>"><?php $glassIcon('check', 's14'); ?></button>
                     <div><b><?= e($item['text']) ?></b></div>
-                    <small><?= e($item['list']) ?></small>
+                    <small><?= e(trim($item['amount'] . ($item['amount'] !== '' && $item['list'] !== '' ? ' · ' : '') . $item['list'])) ?></small>
                 </div>
                 <?php endforeach; ?>
             </div>
@@ -230,7 +232,7 @@ $ringPct = static function (?array $ring): int {
         <?php endif; ?>
 
         <?php if ($servers !== []): ?>
-        <section class="g-panel" id="home-servers">
+        <section class="g-panel" id="home-servers" data-live="servers">
             <?php $panelHead('server', 'Servers', '/homelab'); ?>
             <div class="g-home-list" id="home-server-list">
                 <?php foreach ($servers as $row): ?>
@@ -241,7 +243,7 @@ $ringPct = static function (?array $ring): int {
         <?php endif; ?>
 
         <?php if ($playing !== null): ?>
-        <section class="g-panel" id="home-playing">
+        <section class="g-panel" id="home-playing" data-live="playing">
             <?php $panelHead('music', 'Now playing', '/spotify'); ?>
             <div class="g-panel-body">
                 <p><b><?= e((string) ($playing['title'] ?? '')) ?></b></p>

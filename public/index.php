@@ -282,6 +282,11 @@ $router->get('/graph', function () use ($auth): void {
     require VIEWS_DIR . '/graph.php';
 });
 
+$router->get('/shopping', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/shopping.php';
+});
+
 $router->get('/pantry', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/pantry.php';
@@ -338,9 +343,12 @@ $router->get('/repos', function () use ($auth, $db): void {
     require VIEWS_DIR . '/repos.php';
 });
 
-$router->get('/homelab', function () use ($auth): void {
+$router->get('/homelab', function () use ($auth, $db): void {
     $user = $auth->requireAuth();
-    $homelabServices = \Dashboard\Homelab\Catalog::SERVICES;
+    $homelabServices = array_intersect_key(
+        \Dashboard\Homelab\Catalog::SERVICES,
+        array_flip(\Dashboard\Homelab\HomelabService::fromDatabase($db)->enabledIds((int) $user['id']))
+    );
     require VIEWS_DIR . '/homelab.php';
 });
 
@@ -751,7 +759,10 @@ $router->post('/settings/preferences', function () use ($auth, $prefService): vo
 
     try {
         $prefService->setSearchEngine($userId, (string) ($_POST['search_engine'] ?? 'google'));
-        $prefService->setTheme($userId, (string) ($_POST['theme'] ?? 'jarvis'));
+        $prefService->setTheme($userId, (string) ($_POST['theme'] ?? 'dark'));
+        if (isset($_POST['color_scheme'])) {
+            $prefService->setColorScheme($userId, (string) $_POST['color_scheme']);
+        }
         if (isset($_POST['jarvis_accent'])) {
             $prefService->setJarvisAccent($userId, (string) $_POST['jarvis_accent']);
         }
@@ -784,7 +795,7 @@ $router->post('/settings/clock', function () use ($auth, $prefService): void {
         redirect('/settings/clock');
     }
 
-    \Dashboard\Support\SettingsFlash::ok('Focus clock settings saved.');
+    \Dashboard\Support\SettingsFlash::ok('Clock settings saved.');
     redirect('/settings/clock');
 });
 

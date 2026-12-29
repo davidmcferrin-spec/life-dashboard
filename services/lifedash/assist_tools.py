@@ -26,10 +26,11 @@ ASSIST_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "tool_settings_get",
-        "description": "Read the per-tool settings drawer fields for one tool. The same stored values appear on the Settings hub.",
+        "description": "Read the per-tool settings drawer fields for one tool. The same stored values appear on the Settings hub. "
+        "For homelab, part names one app, such as sonarr, and adds its sign-in fields. Saved keys are never returned.",
         "inputSchema": {
             "type": "object",
-            "properties": {"tool": {"type": "string"}},
+            "properties": {"tool": {"type": "string"}, "part": {"type": "string"}},
             "required": ["tool"],
             "additionalProperties": False,
         },
@@ -59,6 +60,7 @@ ASSIST_TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "tool": {"type": "string"},
+                "part": {"type": "string"},
                 "values": {"type": "object"},
             },
             "required": ["tool", "values"],
@@ -183,9 +185,9 @@ def resolve_assist(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str,
         tool = args.get("tool")
         if not isinstance(tool, str) or tool.strip() == "":
             raise ValueError("tool is required.")
-        if set(args) - {"tool"}:
-            raise ValueError("tool_settings_get accepts only tool.")
-        return "GET", "/api/v1/settings/tool/" + tool.strip(), None
+        if set(args) - {"tool", "part"}:
+            raise ValueError("tool_settings_get accepts only tool and part.")
+        return "GET", "/api/v1/settings/tool/" + tool.strip() + _part(args), None
     if name == "tool_settings_save":
         tool = args.get("tool")
         values = args.get("values")
@@ -193,9 +195,9 @@ def resolve_assist(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str,
             raise ValueError("tool is required.")
         if not isinstance(values, dict):
             raise ValueError("values must be an object.")
-        if set(args) - {"tool", "values"}:
-            raise ValueError("tool_settings_save accepts only tool and values.")
-        return "POST", "/api/v1/settings/tool/" + tool.strip(), values
+        if set(args) - {"tool", "part", "values"}:
+            raise ValueError("tool_settings_save accepts only tool, part, and values.")
+        return "POST", "/api/v1/settings/tool/" + tool.strip() + _part(args), values
     if name == "command_route":
         return "POST", "/api/v1/assist/commands", _text(name, args)
     if name == "assist_ask":
@@ -217,6 +219,13 @@ def resolve_assist(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str,
     if name.startswith(("assist_", "palette_", "tool_settings_")) or name == "command_route":
         raise ValueError(f"Unknown tool {name}")
     return None
+
+
+def _part(args: dict) -> str:
+    part = args.get("part", "")
+    if not isinstance(part, str) or (part.strip() and not part.strip().isalnum()):
+        raise ValueError("part must be one app name, such as sonarr.")
+    return "?part=" + part.strip().lower() if part.strip() else ""
 
 
 def _text(name: str, args: dict[str, Any]) -> dict[str, Any]:

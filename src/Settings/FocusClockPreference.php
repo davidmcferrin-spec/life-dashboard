@@ -15,6 +15,9 @@ final class FocusClockPreference
     /** @var list<string> */
     public const FONTS = ['dseg7', 'inconsolata', 'space_mono', 'ibm_plex_mono', 'source_code_pro'];
 
+    /** @var array<string, string> */
+    public const BACKGROUNDS = ['theme' => 'Same as the page', 'black' => 'Black', 'stars' => 'Black with stars and nebula clouds'];
+
     /** @var list<string> */
     public const DATE_POSITIONS = ['above', 'below', 'hidden'];
 
@@ -50,6 +53,7 @@ final class FocusClockPreference
                 ? $dashboardClockFormat
                 : '12h',
             'font'                => 'dseg7',
+            'background'          => 'black',
             'time_color'          => '#39ff14',
             'date_color'          => '#64748b',
             'colon_blink'         => true,
@@ -93,6 +97,10 @@ final class FocusClockPreference
 
         if (isset($stored['font']) && in_array($stored['font'], self::FONTS, true)) {
             $out['font'] = $stored['font'];
+        }
+
+        if (isset($stored['background']) && is_string($stored['background']) && isset(self::BACKGROUNDS[$stored['background']])) {
+            $out['background'] = $stored['background'];
         }
 
         if (isset($stored['time_color']) && self::isHexColor($stored['time_color'])) {
@@ -189,6 +197,7 @@ final class FocusClockPreference
             'timezone_auto'       => isset($post['focus_clock_timezone_auto']),
             'format'              => (string) ($post['focus_clock_format'] ?? ''),
             'font'                => (string) ($post['focus_clock_font'] ?? ''),
+            'background'          => (string) ($post['focus_clock_background'] ?? ''),
             'time_color'          => (string) ($post['focus_clock_time_color'] ?? ''),
             'date_color'          => (string) ($post['focus_clock_date_color'] ?? ''),
             'colon_blink'         => isset($post['focus_clock_colon_blink']),

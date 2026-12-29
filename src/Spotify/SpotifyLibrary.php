@@ -12,6 +12,9 @@ use Dashboard\Support\ValidationException;
 /** Local Spotify library, staged edits, prompts, and taste. Push happens in Python. */
 final class SpotifyLibrary
 {
+    /** Stored on a playlist that belongs to no season, whatever its tracks say. */
+    public const NO_SEASON = 'none';
+
     public function __construct(
         private readonly Database $db,
         private readonly ?Clock $clock = null,
@@ -62,7 +65,7 @@ final class SpotifyLibrary
     public function playlistFacets(int $userId): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT p.id, p.created_at, m.energy, m.mood_tags, m.season_tags
+            'SELECT p.id, p.created_at, p.season AS own_season, m.energy, m.mood_tags, m.season_tags
              FROM spotify_playlists p
              LEFT JOIN spotify_playlist_tracks pt ON pt.playlist_id = p.id AND pt.user_id = p.user_id
              LEFT JOIN spotify_tracks t ON t.id = pt.track_id
@@ -79,6 +82,7 @@ final class SpotifyLibrary
                     'season_counts' => [],
                     'moods' => [],
                     'energies' => [],
+                    'own' => $row['own_season'] === null ? null : (string) $row['own_season'],
                     'created_at' => (string) $row['created_at'],
                 ];
             }
@@ -96,9 +100,14 @@ final class SpotifyLibrary
         foreach ($bags as $id => $bag) {
             arsort($bag['season_counts']);
             $energies = $bag['energies'];
+            $fromTracks = array_map('strval', array_keys($bag['season_counts']));
+            $own = $bag['own'];
+            $seasons = $own === null ? $fromTracks : ($own === self::NO_SEASON ? [] : [$own]);
             $facets[$id] = [
-                'season' => $bag['season_counts'] === [] ? null : (string) array_key_first($bag['season_counts']),
-                'seasons' => array_keys($bag['season_counts']),
+                'season' => $seasons[0] ?? null,
+                'seasons' => $seasons,
+                'own_season' => $own,
+                'track_season' => $fromTracks[0] ?? null,
                 'moods' => array_keys($bag['moods']),
                 'energy_min' => $energies === [] ? null : min($energies),
                 'energy_max' => $energies === [] ? null : max($energies),
@@ -106,6 +115,34 @@ final class SpotifyLibrary
             ];
         }
         return ['facets' => $facets];
+    }
+
+    /**
+     * Give a playlist its own season. Blank goes back to following its tracks, and
+     * none keeps it out of every season. Spotify has no such field, so nothing is
+     * staged, a followed playlist can have one too, and the tracks keep their tags.
+     *
+     * @return array{playlist_id: int, season: string|null, own_season: string|null}
+     */
+    public function setPlaylistSeason(int $userId, int $id, mixed $season): array
+    {
+        if (!is_string($season)) {
+            throw ValidationException::withFields(['season' => 'Name one season, none, or leave it blank.']);
+        }
+        $id = $this->currentPlaylistId($userId, $id);
+        $name = strtolower(trim($season));
+        if ($name !== '' && $name !== self::NO_SEASON) {
+            if (!in_array($name, array_column($this->mixtape()->seasons($userId)['seasons'], 'season'), true)) {
+                throw ValidationException::withFields(['season' => 'Save that season window before assigning it.']);
+            }
+        }
+        $this->db->execute(
+            "UPDATE spotify_playlists SET season = ?, updated_at = (now() AT TIME ZONE 'UTC') WHERE id = ? AND user_id = ?",
+            [$name === '' ? null : $name, $id, $userId]
+        );
+        $facet = $this->playlistFacets($userId)['facets'][(string) $id];
+
+        return ['playlist_id' => $id, 'season' => $facet['season'], 'own_season' => $facet['own_season']];
     }
 
     /**

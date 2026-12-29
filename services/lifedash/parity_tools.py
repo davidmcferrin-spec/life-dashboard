@@ -1,0 +1,314 @@
+"""MCP tools for things the web UI does that had no named tool.
+
+The project rule is that anything a person can see or do on a page has a tool.
+tests/test_ui_parity.py compares the PHP routes with the tools and fails when a
+new route has neither a tool nor a written reason.
+
+Each entry is one route. A {name} in the path is a required positive id. The rest of the arguments become the query of a
+GET or the body of a POST.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlencode
+
+INT = {"type": "integer"}
+STR = {"type": "string"}
+BOOL = {"type": "boolean"}
+NUM = {"type": "number"}
+OBJ = {"type": "object"}
+INTS = {"type": "array", "items": INT}
+STRS = {"type": "array", "items": STR}
+OBJS = {"type": "array", "items": OBJ}
+TIMER = {
+    "name": STR, "mode": {"type": "string", "enum": ["down", "up", "until"]}, "duration_seconds": INT, "until_time": STR, "timezone": STR,
+    "sound": STR, "ring_seconds": INT, "snooze_minutes": INT, "notify": BOOL, "ring_pod": BOOL, "ring_phone": BOOL, "keep": BOOL,
+}
+
+
+@dataclass(frozen=True)
+class Entry:
+    name: str
+    method: str
+    path: str
+    about: str
+    props: dict[str, dict[str, Any]] = field(default_factory=dict)
+    need: tuple[str, ...] = ()
+    confirm: bool = False
+    sample: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def slots(self) -> tuple[str, ...]:
+        return tuple(re.findall(r"\{(\w+)\}", self.path))
+
+
+ENTRIES: tuple[Entry, ...] = (
+    # Travel
+    Entry("get_travel_board", "GET", "/api/v1/trips/travel",
+          "The Travel page: the next trip with its days until, flights, leave-by times and packing list, then later trips, ideas and past trips. "
+          "Flights are left out without flights:read. Requires trips:read."),
+    Entry("get_packing_list", "GET", "/api/v1/trips/{trip_id}/packing",
+          "One trip's packing list, with how many are left. It is the # Packing section of the trip's vault page. Requires trips:read.",
+          {"trip_id": INT}, sample={"trip_id": 1}),
+    Entry("add_packing_items", "POST", "/api/v1/trips/{trip_id}/packing",
+          "Add items to a trip's packing list. A trip with no vault page gets one first. Requires trips:write.",
+          {"trip_id": INT, "items": STRS}, ("items",), sample={"trip_id": 1, "items": ["Charger"]}),
+    Entry("check_packing_item", "POST", "/api/v1/trips/{trip_id}/packing",
+          "Check a packing item, or uncheck it with done false. text is the item as listed. Send line too when two items share the text. Requires trips:write.",
+          {"trip_id": INT, "text": STR, "done": BOOL, "line": INT}, ("text",), sample={"trip_id": 1, "text": "Charger"}),
+    Entry("apply_trip_template", "POST", "/api/v1/trips/{trip_id}/template",
+          "Give a trip its vault page from the trip template, with the usual packing list. Requires trips:write.", {"trip_id": INT}, sample={"trip_id": 1}),
+    # Trackers
+    Entry("list_datapoints", "GET", "/api/v1/metrics/{metric_id}/datapoints",
+          "Raw entries for one metric, newest first, with the ids delete_datapoint takes. from and to are YYYY-MM-DD. Requires metrics:read.",
+          {"metric_id": INT, "from": STR, "to": STR, "limit": INT}, sample={"metric_id": 1}),
+    Entry("delete_datapoint", "POST", "/api/v1/datapoints/{datapoint_id}/delete",
+          "Delete one logged entry. datapoint_id is the id from list_datapoints and can be negative. confirm must be true. Requires metrics:write.",
+          {"datapoint_id": INT}, confirm=True, sample={"datapoint_id": 1}),
+    Entry("update_metric", "POST", "/api/v1/metrics/{metric_id}/update",
+          "Rename a metric or change its unit or config. Kind and key stay. Requires metrics:write.",
+          {"metric_id": INT, "name": STR, "unit": {"type": ["string", "null"]}, "config": OBJ}, sample={"metric_id": 1, "name": "Steps"}),
+    Entry("archive_metric", "POST", "/api/v1/metrics/{metric_id}/archive",
+          "Archive a metric, or bring it back with archived false. Its entries stay. Requires metrics:write.",
+          {"metric_id": INT, "archived": BOOL}, sample={"metric_id": 1}),
+    Entry("reorder_metrics", "POST", "/api/v1/metrics/reorder",
+          "Set the order metrics are shown in. Requires metrics:write.", {"ids": INTS}, ("ids",), sample={"ids": [1]}),
+    # Widgets
+    Entry("delete_widget", "POST", "/api/v1/widgets/{widget_id}/delete",
+          "Remove a widget from the board. confirm must be true. Requires widgets:write.", {"widget_id": INT}, confirm=True, sample={"widget_id": 1}),
+    Entry("adjust_goal_widget", "POST", "/api/v1/widgets/{widget_id}/goal-log",
+          "Add to, or take from, a goal widget's metric. delta can be negative. Requires widgets:write.",
+          {"widget_id": INT, "delta": NUM, "metric_id": INT}, ("delta",), sample={"widget_id": 1, "delta": 1}),
+    Entry("list_widget_revisions", "GET", "/api/v1/widgets/{widget_id}/revisions",
+          "Saved versions of one widget. Requires widgets:read.", {"widget_id": INT}, sample={"widget_id": 1}),
+    Entry("rollback_widget", "POST", "/api/v1/widgets/{widget_id}/rollback",
+          "Put a widget back to a saved version. Requires widgets:write.", {"widget_id": INT, "version": INT}, ("version",), sample={"widget_id": 1, "version": 1}),
+    Entry("arrange_widgets", "POST", "/api/v1/layout",
+          "Save widget positions. items are {id, x, y, w, h}. pack true closes the gaps. Requires widgets:write.",
+          {"items": OBJS, "pack": BOOL}, ("items",), sample={"items": []}),
+    Entry("list_features", "GET", "/api/v1/features", "Optional dashboard features and whether each is on. Requires widgets:read."),
+    Entry("set_feature", "POST", "/api/v1/features", "Turn an optional dashboard feature on or off. Requires widgets:write.",
+          {"key": STR, "enabled": BOOL}, ("key", "enabled"), sample={"key": "x", "enabled": True}),
+    # Todos and stock symbols
+    Entry("delete_todo", "POST", "/api/todos/items/{todo_id}/delete",
+          "Delete a todo. confirm must be true. To finish one, use complete_todo. Requires todos:write.", {"todo_id": INT}, confirm=True, sample={"todo_id": 1}),
+    Entry("rename_todo_list", "POST", "/api/todos/{list_id}/update", "Rename a todo list. Requires todos:write.",
+          {"list_id": INT, "name": STR}, ("name",), sample={"list_id": 1, "name": "Home"}),
+    Entry("delete_todo_list", "POST", "/api/todos/{list_id}/delete",
+          "Delete a todo list and the todos in it. confirm must be true. Requires todos:write.", {"list_id": INT}, confirm=True, sample={"list_id": 1}),
+    Entry("archive_completed_todos", "POST", "/api/todos/{list_id}/archive-completed",
+          "Archive the finished todos in one list. Requires todos:write.", {"list_id": INT}, sample={"list_id": 1}),
+    Entry("list_assigned_todos", "GET", "/api/todos/assigned", "Todos in shared lists that are assigned to this user. Requires todos:read."),
+    Entry("list_todo_list_shares", "GET", "/api/todos/{list_id}/shares", "Who a todo list is shared with. Requires todos:read.", {"list_id": INT}, sample={"list_id": 1}),
+    Entry("share_todo_list", "POST", "/api/todos/{list_id}/shares/user",
+          "Share a todo list with another user of this dashboard. identifier is a username or email. permission is read or write. confirm must be true. Requires todos:write.",
+          {"list_id": INT, "identifier": STR, "permission": STR}, ("identifier",), confirm=True, sample={"list_id": 1, "identifier": "sam"}),
+    Entry("unshare_todo_list", "POST", "/api/todos/{list_id}/shares/user/{share_id}/remove",
+          "Stop sharing a todo list with one user. share_id is from list_todo_list_shares. Requires todos:write.",
+          {"list_id": INT, "share_id": INT}, sample={"list_id": 1, "share_id": 1}),
+    Entry("list_stock_symbols", "GET", "/api/stocks", "The Stocks page: the saved symbols, or the Google Sheet when it is connected. Requires stocks:read."),
+    Entry("add_stock_symbol", "POST", "/api/stocks/create", "Add a symbol to the Stocks page. Does not place a trade. Requires stocks:write.",
+          {"symbol": STR}, ("symbol",), sample={"symbol": "VOO"}),
+    Entry("pin_stock_symbol", "POST", "/api/stocks/{symbol_id}/update", "Show a symbol on the dashboard, or hide it with pin_to_dashboard false. Requires stocks:write.",
+          {"symbol_id": INT, "pin_to_dashboard": BOOL}, ("pin_to_dashboard",), sample={"symbol_id": 1, "pin_to_dashboard": True}),
+    Entry("remove_stock_symbol", "POST", "/api/stocks/{symbol_id}/delete", "Remove a symbol from the Stocks page. Does not place a trade. Requires stocks:write.",
+          {"symbol_id": INT}, sample={"symbol_id": 1}),
+    Entry("get_stock_sheet_settings", "GET", "/api/v1/stocks/sheet/settings", "Google Sheet connection for Stocks. The key is masked. Requires stocks:read."),
+    # Sharing with another user of this dashboard
+    Entry("list_clipboard_shares", "GET", "/api/clipboards/{clipboard_id}/shares", "Who a clipboard is shared with. Requires clipboards:read.", {"clipboard_id": INT}, sample={"clipboard_id": 1}),
+    Entry("share_clipboard", "POST", "/api/clipboards/{clipboard_id}/shares/user",
+          "Share a clipboard with another user of this dashboard. identifier is a username or email. permission is read or write. confirm must be true. Requires clipboards:write.",
+          {"clipboard_id": INT, "identifier": STR, "permission": STR}, ("identifier",), confirm=True, sample={"clipboard_id": 1, "identifier": "sam"}),
+    Entry("unshare_clipboard", "POST", "/api/clipboards/{clipboard_id}/shares/user/{share_id}/remove",
+          "Stop sharing a clipboard with one user. Requires clipboards:write.", {"clipboard_id": INT, "share_id": INT}, sample={"clipboard_id": 1, "share_id": 1}),
+    Entry("list_cloudpad_shares", "GET", "/api/cloudpad/{pad_id}/shares", "Who a cloudpad is shared with. Requires clipboards:read.", {"pad_id": INT}, sample={"pad_id": 1}),
+    Entry("share_cloudpad", "POST", "/api/cloudpad/{pad_id}/shares/user",
+          "Share a cloudpad with another user of this dashboard. identifier is a username or email. permission is read or write. confirm must be true. Requires clipboards:write.",
+          {"pad_id": INT, "identifier": STR, "permission": STR}, ("identifier",), confirm=True, sample={"pad_id": 1, "identifier": "sam"}),
+    Entry("unshare_cloudpad", "POST", "/api/cloudpad/{pad_id}/shares/user/{share_id}/remove",
+          "Stop sharing a cloudpad with one user. Requires clipboards:write.", {"pad_id": INT, "share_id": INT}, sample={"pad_id": 1, "share_id": 1}),
+    # Money
+    Entry("get_payday", "GET", "/api/v1/money/payday", "Saved payday, cadence, paycheck, and living float. Requires money:read."),
+    Entry("set_baby_step", "POST", "/api/v1/money/baby-step", "Set the current Baby Step, 1 to 7. Requires money:write.",
+          {"step": INT, "note": STR}, ("step",), sample={"step": 2}),
+    Entry("map_plaid_account", "POST", "/api/v1/money/plaid/accounts/{plaid_account_id}/map",
+          "Match a Plaid account to a dashboard account_id, or pass create true for a new one. Requires money:write.",
+          {"plaid_account_id": INT, "account_id": INT, "create": BOOL}, sample={"plaid_account_id": 1, "account_id": 1}),
+    Entry("disconnect_plaid_item", "POST", "/api/v1/money/plaid/items/{plaid_item_id}/disconnect",
+          "Disconnect a bank. Connecting it again needs the browser. confirm must be true. Requires money:write.",
+          {"plaid_item_id": INT}, confirm=True, sample={"plaid_item_id": 1}),
+    # Vault
+    Entry("list_favorite_pages", "GET", "/api/v1/pages/favorites", "Favorite vault pages. Requires pages:read."),
+    Entry("get_vault_graph", "GET", "/api/v1/pages/graph", "Every vault page and the links between them, as the graph view shows. Requires pages:read."),
+    Entry("get_page_mentions", "GET", "/api/v1/pages/{page_id}/mentions",
+          "Pages that name this one without linking to it. Requires pages:read.", {"page_id": INT}, sample={"page_id": 1}),
+    Entry("restore_page_version", "POST", "/api/v1/pages/{page_id}/restore",
+          "Put a vault page back to an earlier version. The current text stays in its history. Requires pages:write.",
+          {"page_id": INT, "version": INT}, ("version",), sample={"page_id": 1, "version": 1}),
+    # Pantry and meals
+    Entry("pantry_summary", "GET", "/api/v1/pantry/summary", "Pantry counts by location, with what expires within soon_days. Requires pantry:read.", {"soon_days": INT}),
+    Entry("list_pantry_categories", "GET", "/api/v1/pantry/categories", "Pantry categories and their shelf lives. Requires pantry:read."),
+    Entry("get_meal_plan", "GET", "/api/v1/pantry/meals/days", "Lunch and dinner planned for Monday to Friday. week is any date in that week. Requires pantry:read.", {"week": STR}),
+    Entry("set_meal_plan_day", "POST", "/api/v1/pantry/meals/days",
+          "Plan one weekday meal. slot is lunch or dinner. Give a title or a recipe_id. Requires pantry:write.",
+          {"plan_date": STR, "slot": STR, "title": STR, "detail": STR, "recipe_id": INT}, ("plan_date", "slot"), sample={"plan_date": "2026-01-05", "slot": "dinner"}),
+    Entry("clear_meal_plan_day", "POST", "/api/v1/pantry/meals/days/remove", "Clear one planned meal. Requires pantry:write.",
+          {"plan_date": STR, "slot": STR}, ("plan_date", "slot"), sample={"plan_date": "2026-01-05", "slot": "dinner"}),
+    Entry("add_meal_groceries", "POST", "/api/v1/pantry/meals/groceries",
+          "Put the picked meal components that are not on hand on the shopping list. picks are component ids. Requires pantry:write.", {"picks": INTS}, ("picks",), sample={"picks": [1]}),
+    Entry("save_meal_as_recipe", "POST", "/api/v1/pantry/meals/recipe",
+          "Save picked meal components as a recipe. picks are component ids. Requires pantry:write.", {"name": STR, "picks": INTS}, ("name", "picks"), sample={"name": "Bowl", "picks": [1]}),
+    Entry("set_meal_view", "POST", "/api/v1/pantry/meals/view", "Show only what is on hand on Meals, or everything. Requires pantry:write.",
+          {"on_hand_only": BOOL}, ("on_hand_only",), sample={"on_hand_only": True}),
+    # Brief, digest, handoffs, graph
+    Entry("get_brief_schedule", "GET", "/api/v1/brief/schedule", "When the morning brief runs. Requires digest:read."),
+    Entry("save_brief_schedule", "POST", "/api/v1/brief/schedule", "Turn the morning brief on or off and set its time. local_time is HH:MM, 24-hour. Requires digest:write.",
+          {"enabled": BOOL, "local_time": STR}, ("enabled", "local_time"), sample={"enabled": True, "local_time": "07:00"}),
+    Entry("tag_digest_item", "POST", "/api/v1/digest/items/{item_id}/topics", "Add a topic to a digest item. Requires digest:write.",
+          {"item_id": INT, "name": STR}, ("name",), sample={"item_id": 1, "name": "Space"}),
+    Entry("untag_digest_item", "POST", "/api/v1/digest/items/{item_id}/topics/{topic_id}/remove", "Take a topic off a digest item. Requires digest:write.",
+          {"item_id": INT, "topic_id": INT}, sample={"item_id": 1, "topic_id": 1}),
+    Entry("list_digest_versions", "GET", "/api/v1/digest/versions", "Versions seen for one product. Requires digest:read.", {"product": STR}, ("product",), sample={"product": "x"}),
+    Entry("get_digest_snapshot", "GET", "/api/v1/digest/snapshot", "What changed on one source between two dates. Requires digest:read.",
+          {"source_id": INT, "from": STR, "to": STR}, ("source_id", "from", "to"), sample={"source_id": 1, "from": "2026-01-01", "to": "2026-01-02"}),
+    Entry("set_digest_retention", "POST", "/api/v1/digest/retention", "Days of digest items to keep. Requires digest:write.", {"days": INT}, ("days",), sample={"days": 90}),
+    Entry("enable_digest_source", "POST", "/api/v1/digest/sources/{source_id}/enable", "Turn a digest source back on. Requires digest:write.", {"source_id": INT}, sample={"source_id": 1}),
+    Entry("remove_digest_source", "POST", "/api/v1/digest/sources/{source_id}/remove", "Remove a digest source. confirm must be true. Requires digest:write.",
+          {"source_id": INT}, confirm=True, sample={"source_id": 1}),
+    Entry("reassign_handoff", "POST", "/api/v1/handoffs/{handoff_id}/reassign", "Give a handoff to another agent. to_agent null leaves it open to any. Requires handoffs:write.",
+          {"handoff_id": INT, "to_agent": {"type": ["string", "null"]}, "note": STR}, ("to_agent",), sample={"handoff_id": 1, "to_agent": "Desk"}),
+    Entry("graph_sync", "POST", "/api/v1/graph/sync", "Rebuild the links between todos, pages, contacts and the rest. Requires pages:write."),
+    # Spotify
+    Entry("rate_spotify_track", "POST", "/api/v1/spotify/playlists/{playlist_id}/rate",
+          "Thumbs up or down for a track in a playlist. rating is up or down. save_liked also saves it to Liked Songs. Requires spotify:write.",
+          {"playlist_id": INT, "uri": STR, "rating": STR, "name": STR, "artists": STRS, "save_liked": BOOL}, ("uri", "rating"), sample={"playlist_id": 1, "uri": "spotify:track:1", "rating": "up"}),
+    Entry("set_spotify_like_on_thumbs_up", "POST", "/api/v1/spotify/likes", "Whether a thumbs up also saves to Liked Songs. Requires spotify:write.",
+          {"enabled": BOOL}, ("enabled",), sample={"enabled": True}),
+    Entry("get_library_track", "GET", "/api/v1/spotify/library/drawer", "One track's genres, season, playlists and notes, as the library drawer shows. Requires spotify:read.",
+          {"uri": STR}, ("uri",), sample={"uri": "spotify:track:1"}),
+    Entry("list_library_activity", "GET", "/api/v1/spotify/library/activity", "Recent library edits, with the id undo_library_edit takes. Requires spotify:read."),
+    Entry("undo_library_edit", "POST", "/api/v1/spotify/library/undo", "Undo one library edit. Requires spotify:write.", {"id": INT}, ("id",), sample={"id": 1}),
+    Entry("add_track_genre", "POST", "/api/v1/spotify/library/genres", "Add a genre to a track. Requires spotify:write.",
+          {"uri": STR, "genre": STR}, ("uri", "genre"), sample={"uri": "spotify:track:1", "genre": "jazz"}),
+    Entry("set_track_season", "POST", "/api/v1/spotify/library/season", "Set the season on tracks. A blank season clears it. Requires spotify:write.",
+          {"uris": STRS, "season": STR}, ("uris", "season"), sample={"uris": ["spotify:track:1"], "season": ""}),
+    Entry("add_library_tracks_to_playlist", "POST", "/api/v1/spotify/library/playlist", "Stage library tracks for a playlist. Requires spotify:write.",
+          {"uris": STRS, "playlist_id": INT}, ("uris", "playlist_id"), sample={"uris": ["spotify:track:1"], "playlist_id": 1}),
+    Entry("reanalyze_tracks", "POST", "/api/v1/spotify/library/reanalyze", "Work out mood and energy again for tracks. Requires spotify:write.",
+          {"uris": STRS}, ("uris",), sample={"uris": ["spotify:track:1"]}),
+    Entry("refresh_track_catalog", "POST", "/api/v1/spotify/tracks/catalog", "Fetch missing album, length and release details for library tracks. Requires spotify:write."),
+    Entry("list_playlist_facets", "GET", "/api/v1/spotify/playlists/facets", "The filters on the playlist page and how many match each. Requires spotify:read."),
+    Entry("set_playlist_season", "POST", "/api/v1/spotify/playlists/{playlist_id}/season",
+          "Set a playlist's season on this dashboard. Blank follows its tracks and none means no season. The tracks keep their own tags. Requires spotify:write.",
+          {"playlist_id": INT, "season": STR}, ("season",), sample={"playlist_id": 1, "season": "none"}),
+    Entry("list_seasons", "GET", "/api/v1/spotify/seasons", "Season windows for seasonal music. Requires spotify:read."),
+    Entry("save_season", "POST", "/api/v1/spotify/seasons", "Set when a season's music is allowed. start_anchor is blank or thanksgiving. Requires spotify:write.",
+          {"season": STR, "start_anchor": STR, "start_month": INT, "start_day": INT, "end_month": INT, "end_day": INT, "allow_outside": BOOL},
+          ("season", "end_month", "end_day"), sample={"season": "christmas", "end_month": 1, "end_day": 1}),
+    Entry("get_mixtape_locks", "GET", "/api/v1/spotify/mixtape/locks", "Tracks pinned to a place in the mixtape. Requires spotify:read."),
+    Entry("save_mixtape_locks", "POST", "/api/v1/spotify/mixtape/locks", "Replace the mixtape pins. locks are {uri, position}, and position starts at 0. Requires spotify:write.",
+          {"locks": OBJS}, ("locks",), sample={"locks": []}),
+    # Timers
+    Entry("list_timers", "GET", "/api/v1/timers",
+          "Every timer on the Clock page with its state, what is left, and whether it is ringing. Moments are epoch milliseconds, and server_now is the server's clock. Requires timers:read."),
+    Entry("list_timer_sounds", "GET", "/api/v1/timers/sounds", "The sounds a timer can use: the built-in tones and uploads. Requires timers:read."),
+    Entry("create_timer", "POST", "/api/v1/timers",
+          "Add a timer. mode is down (duration_seconds), until (until_time as HH:MM, today or tomorrow), or up (a stopwatch, or up to duration_seconds). start true starts it now. "
+          "keep false removes it once it is stopped. sound is chime, bell, builtin, none, or an upload. notify, ring_pod, and ring_phone choose where it alerts. Requires timers:write.",
+          {**TIMER, "start": BOOL, "origin": STR, "external_id": STR}, ("mode",), sample={"mode": "down", "duration_seconds": 300}),
+    Entry("update_timer", "POST", "/api/v1/timers/{timer_id}", "Change a timer's name, length, or alarm. Omitted fields stay. The length cannot change while it runs. Requires timers:write.",
+          {"timer_id": INT, **TIMER}, sample={"timer_id": 1, "name": "Tea"}),
+    Entry("start_timer", "POST", "/api/v1/timers/{timer_id}/start", "Start a timer, or go on after a pause. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
+    Entry("pause_timer", "POST", "/api/v1/timers/{timer_id}/pause", "Pause a running timer. One that runs until a time of day cannot pause. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
+    Entry("stop_timer", "POST", "/api/v1/timers/{timer_id}/stop", "Stop a timer and set it back to the start, or dismiss one that is ringing. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
+    Entry("snooze_timer", "POST", "/api/v1/timers/{timer_id}/snooze", "Ring a finished timer again after its snooze minutes. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
+    Entry("extend_timer", "POST", "/api/v1/timers/{timer_id}/extend", "Add seconds to a running or paused countdown, or take them off with a negative number. Requires timers:write.",
+          {"timer_id": INT, "seconds": INT}, ("seconds",), sample={"timer_id": 1, "seconds": 60}),
+    Entry("delete_timer", "POST", "/api/v1/timers/{timer_id}/delete", "Delete a timer. confirm must be true. Requires timers:write.", {"timer_id": INT}, confirm=True, sample={"timer_id": 1}),
+    Entry("get_water", "GET", "/api/v1/health/water", "Today's water and the goal, in ml. Requires health:read."),
+    Entry("log_water", "POST", "/api/v1/health/water",
+          "Add water in ml to the water_ml tracker, or take some back with a negative amount. The same client_id is counted once. date is YYYY-MM-DD within the last 7 days. Requires health:write.",
+          {"ml": INT, "client_id": STR, "date": STR}, ("ml",), sample={"ml": 250}),
+    Entry("rename_shopping_list", "POST", "/api/v1/shopping/lists/{list_id}", "Rename a shopping list. Requires shopping:write.",
+          {"list_id": INT, "name": STR}, ("list_id", "name"), sample={"list_id": 3, "name": "Costco"}),
+    Entry("delete_shopping_list", "POST", "/api/v1/shopping/lists/{list_id}/delete",
+          "Delete a shopping list and every item on it. Needs confirm true. Requires shopping:write.",
+          {"list_id": INT, "confirm": BOOL}, ("list_id", "confirm"), sample={"list_id": 3, "confirm": True}),
+    # Wake Hub and Ollama
+    Entry("wake_hub_settings", "GET", "/api/v1/wakehub/settings", "Wake Hub address. The token is masked. Requires wakehub:read."),
+    Entry("wake_hub_save_settings", "POST", "/api/v1/wakehub/settings", "Save the Wake Hub address or token. A blank token keeps the saved one. Requires wakehub:write.",
+          {"base_url": STR, "token": STR}, sample={"base_url": "http://wake.local:8000"}),
+    Entry("wake_hub_test", "POST", "/api/v1/wakehub/test", "Ask Wake Hub for its devices to check the connection. Requires wakehub:read."),
+    Entry("wake_hub_device_metrics", "GET", "/api/v1/wakehub/devices/{device_id}/metrics", "Readings Wake Hub has for one device. Requires metrics:read.",
+          {"device_id": INT}, sample={"device_id": 1}),
+    Entry("ollama_save_settings", "POST", "/api/v1/ollama/settings", "Save the Ollama address and models. Needs an admin's key. Requires ollama:write.",
+          {"base_url": STR, "chat_model": STR, "embed_model": STR}, ("base_url", "chat_model"), sample={"base_url": "http://127.0.0.1:11434", "chat_model": "x"}),
+    Entry("ollama_test", "POST", "/api/v1/ollama/test", "Check that Ollama answers. Needs an admin's key. Requires ollama:read."),
+)
+
+_BY_NAME = {entry.name: entry for entry in ENTRIES}
+
+
+def _schema(entry: Entry) -> dict[str, Any]:
+    props = dict(entry.props)
+    need = list(entry.slots) + [key for key in entry.need if key not in entry.slots]
+    if entry.confirm:
+        props["confirm"] = BOOL
+        need.append("confirm")
+    schema: dict[str, Any] = {"type": "object", "properties": props, "additionalProperties": False}
+    if need:
+        schema["required"] = need
+    return schema
+
+
+PARITY_TOOLS: list[dict[str, Any]] = [
+    {"name": entry.name, "description": entry.about, "inputSchema": _schema(entry)} for entry in ENTRIES
+]
+PARITY_SAMPLES: dict[str, dict[str, Any]] = {
+    entry.name: {**entry.sample, **({"confirm": True} if entry.confirm else {})} for entry in ENTRIES
+}
+
+
+def resolve_parity(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, Any] | None] | None:
+    entry = _BY_NAME.get(name)
+    if entry is None:
+        return None
+    schema = _schema(entry)
+    unknown = sorted(set(args) - set(schema["properties"]))
+    if unknown:
+        raise ValueError(f"{name} does not accept {', '.join(unknown)}.")
+    if entry.confirm and args.get("confirm") is not True:
+        raise ValueError(f"{name} needs confirm true.")
+    for key in schema.get("required", []):
+        if key not in args:
+            raise ValueError(f"{name} needs {key}.")
+    path = entry.path
+    for slot in entry.slots:
+        path = path.replace("{" + slot + "}", _slot(slot, args[slot]))
+    rest = {key: value for key, value in args.items() if key not in entry.slots and key != "confirm"}
+    if entry.method == "GET":
+        query = {key: value for key, value in rest.items() if value is not None and value != ""}
+        return "GET", path + ("?" + urlencode(query) if query else ""), None
+    if name == "add_packing_items":
+        return "POST", path, {"add": _packing(rest["items"])}
+    if name == "check_packing_item":
+        rest.setdefault("done", True)
+    return "POST", path, rest
+
+
+def _slot(slot: str, value: Any) -> str:
+    if isinstance(value, bool) or not isinstance(value, int) or value == 0 or (value < 0 and slot != "datapoint_id"):
+        raise ValueError(f"{slot} must be a positive integer.")
+    return str(value)
+
+
+def _packing(items: Any) -> str:
+    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+        raise ValueError("items must be a list of text.")
+    # A line break would split one item into two.
+    names = [" ".join(item.split()) for item in items if item.strip() != ""]
+    if not names:
+        raise ValueError("Give at least one item to pack.")
+    return "\n".join(names)
