@@ -12,8 +12,16 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.ListenableWorker
+import androidx.work.WorkManager
+import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -30,7 +38,6 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.time.LocalDate
 
 /** The app on a pretend phone, with a pretend dashboard on this machine. */
 @RunWith(RobolectricTestRunner::class)
@@ -176,6 +183,22 @@ class PhoneTest {
         assertEquals("One finish rings once", 1, notes.size)
         timers = JSONArray().put(remote(7, "idle"))
         Dash.refresh(app)
+        assertEquals(0, notes.size)
+    }
+
+    @Test
+    fun aRingFollowsTheDashboardUntilAnotherDeviceDismissesIt() = runBlocking {
+        timers.put(remote(7, "done", finishedAt = System.currentTimeMillis() - 5_000))
+        Dash.refresh(app)
+        assertEquals(1, notes.size)
+        val waiting = WorkManager.getInstance(app).getWorkInfosForUniqueWork("dash-ring").get()
+        assertEquals("A ring starts the check", 1, waiting.size)
+        val follow = async(Dispatchers.IO) { TestListenableWorkerBuilder<RingWorker>(app).build().doWork() }
+        delay(1_000)
+        assertEquals("Still ringing", 1, notes.size)
+        // Removed, as a quick timer is when the page or the pod dismisses it.
+        timers = JSONArray()
+        assertEquals(ListenableWorker.Result.success(), withTimeout(10_000) { follow.await() })
         assertEquals(0, notes.size)
     }
 

@@ -99,6 +99,9 @@ data class DashTimer(
 
         fun fromSaved(rows: JSONArray): List<DashTimer> = each(rows).map { read(it, it.optLong("held"), 0) }
 
+        /** True while this phone still has a sound to stop. */
+        fun anyRinging(rows: List<DashTimer>, now: Long): Boolean = rows.any { it.ringPhone && it.ringingAt(now) }
+
         fun clock(seconds: Long): String {
             val s = seconds.coerceAtLeast(0)
             val tail = (s % 60).toString().padStart(2, '0')

@@ -266,6 +266,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
-        const val READ_MS = 15_000L
+        const val READ_MS = 5_000L
     }
 }

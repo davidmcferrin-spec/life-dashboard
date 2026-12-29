@@ -8,6 +8,7 @@ use Dashboard\Api\V1\Scope;
 use Dashboard\DB\Database;
 use Dashboard\Fitness\FitnessService;
 use Dashboard\Health\HealthDisplay;
+use Dashboard\Home\Privacy;
 use Dashboard\Homelab\Catalog;
 use Dashboard\Homelab\HomelabService;
 use Dashboard\Money\MoneyOptions;
@@ -118,7 +119,7 @@ final class ToolSettings
                 'ai_presence' => $prefs->getAiPresence($userId),
                 'grid_max_width' => $prefs->getGridMaxWidth($userId),
                 'starfield_background' => $prefs->getStarfield($userId),
-            ];
+            ] + $this->privacyValues($prefs->getPrivacyItems($userId));
         }
         if ($tool === 'clock') {
             $clock = $prefs->getFocusClock($userId);
@@ -262,6 +263,11 @@ final class ToolSettings
                 ['name' => 'ai_presence', 'label' => 'AI presence', 'type' => 'checkbox'],
                 ['name' => 'grid_max_width', 'label' => 'Wide dashboard grid', 'type' => 'checkbox'],
                 ['name' => 'starfield_background', 'label' => 'Star field (dark mode)', 'type' => 'checkbox'],
+                ...array_map(
+                    static fn (string $key, string $label): array => ['name' => 'privacy_' . $key, 'label' => 'Privacy covers: ' . $label, 'type' => 'checkbox'],
+                    array_keys(Privacy::ITEMS),
+                    Privacy::ITEMS
+                ),
             ],
             'clock' => [
                 ['name' => 'background', 'label' => 'Background', 'type' => 'select', 'options' => FocusClockPreference::BACKGROUNDS],
@@ -434,6 +440,26 @@ final class ToolSettings
         if (array_key_exists('starfield_background', $input)) {
             $prefs->setStarfield($userId, self::flag($input['starfield_background']));
         }
+        $covered = $this->privacyValues($prefs->getPrivacyItems($userId));
+        $sent = array_intersect_key($input, $covered);
+        if ($sent !== []) {
+            $on = array_filter(array_map(self::flag(...), $sent + $covered));
+            $prefs->setPrivacyItems($userId, array_map(static fn (string $name): string => substr($name, 8), array_keys($on)));
+        }
+    }
+
+    /**
+     * @param list<string> $items
+     * @return array<string, bool>
+     */
+    private function privacyValues(array $items): array
+    {
+        $out = [];
+        foreach (array_keys(Privacy::ITEMS) as $key) {
+            $out['privacy_' . $key] = in_array($key, $items, true);
+        }
+
+        return $out;
     }
 
     /**

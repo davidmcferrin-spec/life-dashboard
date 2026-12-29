@@ -29,7 +29,7 @@ Water shows in the unit picked on the dashboard under Settings → Health. The a
 
 Every tap shows at once and waits on the phone until the dashboard confirms it, so it works with no signal. A water tap carries its own id, and a retry is counted once. A start, pause, or stop that could not be sent for 10 minutes is dropped, because the timer may have changed since.
 
-A timer started on the phone, or one the phone has already read, rings on time with the app closed. A timer started on the dashboard or the pod reaches the phone when the app is open (every 15 seconds) or at the background read, which Android allows every 15 minutes at most. A short timer started elsewhere can finish before the phone hears of it. It still rings if the phone reads it within that timer's ring time.
+A timer started on the phone, or one the phone has already read, rings on time with the app closed. A timer started on the dashboard or the pod reaches the phone when the app is open (every 5 seconds) or at the background read, which Android allows every 15 minutes at most. While the phone rings, it asks the dashboard every 3 seconds, so a dismissal on the page or the pod silences it and removes the notification. That needs a connection, and Android 11 and older can hold the check back while the phone is idle. A short timer started elsewhere can finish before the phone hears of it. It still rings if the phone reads it within that timer's ring time.
 
 The phone plays its own chime, bell, or beep. A sound uploaded to the dashboard plays as the chime. Samsung can put the app to sleep: set its battery use to **Unrestricted** if background reads stop.
 

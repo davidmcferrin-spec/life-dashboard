@@ -206,6 +206,68 @@
         }
     });
 
+    /* Timers. timers.js reads them on its own, so one started or dismissed anywhere shows here. */
+    const timerPanel = document.getElementById('home-timers');
+    const timerList = document.getElementById('home-timer-list');
+
+    function timerButton(label, verb) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'g-btn';
+        button.dataset.timerDo = verb;
+        button.textContent = label;
+        return button;
+    }
+
+    function timerRow(t, state) {
+        const row = document.createElement('div');
+        row.className = 'g-row';
+        row.dataset.timer = String(t.id);
+        const text = document.createElement('div');
+        text.append(document.createElement('b'), document.createElement('small'));
+        text.firstChild.textContent = t.name;
+        row.append(text);
+        if (state === 'done') row.append(timerButton('Snooze', 'snooze'), timerButton('Dismiss', 'stop'));
+        else {
+            if (state === 'paused') row.append(timerButton('Resume', 'start'));
+            else if (t.mode !== 'until') row.append(timerButton('Pause', 'pause'));
+            row.append(timerButton('Stop', 'stop'));
+        }
+        return row;
+    }
+
+    function paintTimers(timers) {
+        const T = window.Timers;
+        const rows = timers.map(function (t) { return { t: t, v: T.math.view(t, T.now()) }; })
+            .filter(function (row) { return row.v.state !== 'idle'; });
+        timerPanel.hidden = !rows.length;
+        const mark = JSON.stringify(rows.map(function (row) { return [row.t.id, row.t.name, row.v.state]; }));
+        if (timerList.dataset.mark !== mark) {
+            timerList.dataset.mark = mark;
+            timerList.replaceChildren(...rows.map(function (row) { return timerRow(row.t, row.v.state); }));
+        }
+        rows.forEach(function (row, i) {
+            const left = timerList.children[i].querySelector('small');
+            const words = row.v.state === 'done' ? 'Finished' : row.v.text + (row.v.state === 'paused' ? ', paused' : '');
+            if (left.textContent !== words) left.textContent = words;
+        });
+    }
+
+    if (timerPanel) {
+        // timers.js is deferred, so it is ready once the page is parsed.
+        document.addEventListener('DOMContentLoaded', function () {
+            if (window.Timers) window.Timers.on(paintTimers, paintTimers);
+        });
+        timerList.addEventListener('click', function (event) {
+            const button = event.target.closest('[data-timer-do]');
+            if (!button) return;
+            button.disabled = true;
+            window.Timers.act(Number(button.closest('[data-timer]').dataset.timer), button.dataset.timerDo).catch(function (err) {
+                window.GlassShell.error(err.message);
+            }).finally(function () { button.disabled = false; });
+        });
+    }
+
     // Widgets repeat some of what is above, so they stay folded until asked for.
     const board = document.getElementById('home-widgets');
     const toggle = document.getElementById('home-widgets-toggle');

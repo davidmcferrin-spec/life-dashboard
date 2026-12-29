@@ -76,7 +76,17 @@ const TimerMath = (function () {
         return !lease || lease.tab === tab || now - lease.at > 4000;
     }
 
-    return { clock, length, view, lead, mayRing };
+    /**
+     * Milliseconds between reads. A ring is checked often, because any device can dismiss it.
+     * With the live socket up, a read is only a safety net.
+     */
+    function pace(ringing, running, hidden, live) {
+        if (ringing) return 2000;
+        if (hidden) return running ? 15000 : 30000;
+        return live ? 30000 : 5000;
+    }
+
+    return { clock, length, view, lead, mayRing, pace };
 })();
 
 (function () {
@@ -86,6 +96,10 @@ const TimerMath = (function () {
     const tab = Math.random().toString(36).slice(2);
     const listeners = [];
     const seen = {};
+    // Rings answered here. They go quiet at the tap, before the server has replied.
+    const quiet = {};
+    const notes = {};
+    let live = false;
     let timers = [];
     let offset = 0;
     let loaded = false;
@@ -109,6 +123,7 @@ const TimerMath = (function () {
                 if (!res.ok) {
                     const err = new Error(data.error || 'The timer did not change.');
                     err.fields = data.fields || {};
+                    err.status = res.status;
                     throw err;
                 }
                 return data;
@@ -127,10 +142,20 @@ const TimerMath = (function () {
             loaded = true;
             tick();
             listeners.forEach(function (fn) { fn(timers); });
+            bell();
         }).catch(function () {
             // Keep counting from the last copy. The next read tries again.
         }).finally(function () { reading = null; });
         return reading;
+    }
+
+    // The bell in the top bar follows a timer that finished or was dismissed.
+    let rung = '';
+    function bell() {
+        const mark = timers.filter(function (t) { return t.state === 'done'; }).map(key).join('|');
+        if (mark === rung) return;
+        rung = mark;
+        document.dispatchEvent(new CustomEvent('lifedash:notifications-changed'));
     }
 
     function changed(result) {
@@ -140,7 +165,22 @@ const TimerMath = (function () {
     }
 
     function act(id, verb, body) {
-        return request('POST', '/' + id + '/' + verb, body).then(changed);
+        const t = timers.find(function (row) { return row.id === id; });
+        const ring = t && (verb === 'stop' || verb === 'snooze') ? key(t) : '';
+        if (ring) {
+            quiet[ring] = true;
+            tick();
+        }
+        return request('POST', '/' + id + '/' + verb, body).then(changed, function (err) {
+            // A snooze that did not happen must ring again. A dismissal stays quiet here.
+            // Another device may have changed this timer first, so the page reads what is true now.
+            if (ring && verb === 'snooze') delete quiet[ring];
+            return changed().then(function () {
+                const after = timers.find(function (row) { return row.id === id; });
+                const over = err.status === 404 || (ring && err.status === 422 && (!after || key(after) !== ring));
+                throw over ? new Error('That timer was already dismissed on another device.') : err;
+            });
+        });
     }
 
     /* Top bar */
@@ -254,12 +294,23 @@ const TimerMath = (function () {
         try {
             const note = new Notification(t.name + ' finished', { tag: 'timer-' + key(t), icon: '/assets/img/favicon.svg' });
             note.onclick = function () { window.focus(); note.close(); };
+            notes[key(t)] = note;
         } catch (e) { /* some phones allow this only from a service worker */ }
+    }
+
+    /** Dismissed or snoozed anywhere: the browser's own notification goes too. */
+    function closeNotes(at) {
+        Object.keys(notes).forEach(function (k) {
+            const waiting = timers.some(function (t) { return key(t) === k && !quiet[k] && TimerMath.view(t, at).state === 'done'; });
+            if (waiting) return;
+            notes[k].close();
+            delete notes[k];
+        });
     }
 
     function tick() {
         const at = now();
-        const live = [];
+        const calling = [];
         let settle = false;
         timers.forEach(function (t) {
             const v = TimerMath.view(t, at);
@@ -267,11 +318,11 @@ const TimerMath = (function () {
                 seen[key(t)] = true;
                 settle = true;
             }
-            if (v.ringing) live.push(t);
+            if (v.ringing && !quiet[key(t)]) calling.push(t);
         });
         paintChip();
-        paintRing(live);
-        const mine = live.filter(function (t) { return takeLease(t.id); });
+        paintRing(calling);
+        const mine = calling.filter(function (t) { return takeLease(t.id); });
         const loud = mine.find(function (t) { return t.sound !== 'none'; });
         const want = loud ? key(loud) : '';
         if (want !== ringing) {
@@ -282,7 +333,7 @@ const TimerMath = (function () {
             } else {
                 window.AlarmSound.play(loud.sound).then(function () { blocked = false; }, function () {
                     blocked = true;
-                    paintRing(live);
+                    paintRing(calling);
                 });
             }
         }
@@ -291,11 +342,10 @@ const TimerMath = (function () {
             seen['note:' + key(t)] = true;
             alertOnce(t);
         });
+        closeNotes(at);
         listeners.forEach(function (fn) { if (fn.tick) fn.tick(timers, at); });
         const running = timers.some(function (t) { return t.state === 'running'; });
-        const every = running ? 15000 : 30000;
-        // A hidden tab with nothing running asks for nothing.
-        if (settle || (Date.now() - lastRead > every && (!document.hidden || running))) read();
+        if (settle || Date.now() - lastRead > TimerMath.pace(calling.length > 0, running, document.hidden, live)) read();
     }
 
     window.Timers = {
@@ -321,6 +371,12 @@ const TimerMath = (function () {
             channel.onmessage = function () { read(); };
         }
         document.addEventListener('visibilitychange', function () { if (!document.hidden) read(); });
+        window.addEventListener('lifedash:status', function (event) { live = !!event.detail.live; });
+        window.addEventListener('lifedash:event', function (event) {
+            // A read on its way may have missed this change.
+            if (event.detail && event.detail.table === 'timers') (reading || Promise.resolve()).then(read);
+        });
+        window.addEventListener('lifedash:resync', function () { read(); });
         document.addEventListener('fullscreenchange', function () { if (document.getElementById('timer-ring')) overlay(); });
         // The first click lets a later alarm make a sound.
         document.addEventListener('pointerdown', function () {

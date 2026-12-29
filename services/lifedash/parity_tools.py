@@ -222,7 +222,7 @@ ENTRIES: tuple[Entry, ...] = (
           {"timer_id": INT, **TIMER}, sample={"timer_id": 1, "name": "Tea"}),
     Entry("start_timer", "POST", "/api/v1/timers/{timer_id}/start", "Start a timer, or go on after a pause. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
     Entry("pause_timer", "POST", "/api/v1/timers/{timer_id}/pause", "Pause a running timer. One that runs until a time of day cannot pause. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
-    Entry("stop_timer", "POST", "/api/v1/timers/{timer_id}/stop", "Stop a timer and set it back to the start, or dismiss one that is ringing. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
+    Entry("stop_timer", "POST", "/api/v1/timers/{timer_id}/stop", "Stop a timer and set it back to the start, or dismiss one that is ringing. It goes quiet on every device. A timer another device already dismissed answers already_gone. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
     Entry("snooze_timer", "POST", "/api/v1/timers/{timer_id}/snooze", "Ring a finished timer again after its snooze minutes. Requires timers:write.", {"timer_id": INT}, sample={"timer_id": 1}),
     Entry("extend_timer", "POST", "/api/v1/timers/{timer_id}/extend", "Add seconds to a running or paused countdown, or take them off with a negative number. Requires timers:write.",
           {"timer_id": INT, "seconds": INT}, ("seconds",), sample={"timer_id": 1, "seconds": 60}),

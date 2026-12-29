@@ -113,6 +113,9 @@ $glassSettingsButton = static function (string $class) use ($glassHasDrawer, $gl
             </button>
             <div class="g-top-right">
                 <?php $glassSettingsButton('g-settings-mobile'); ?>
+                <?php if (isset($privacyItems)): ?>
+                <button type="button" class="g-btn g-privacy" id="glass-privacy" aria-pressed="false" aria-label="Privacy" aria-keyshortcuts="Alt+P" data-items="<?= e(implode(' ', $privacyItems)) ?>"><?php $glassIcon('eye', 's14'); ?><?php $glassIcon('eye-off', 's14'); ?><span>Privacy</span></button>
+                <?php endif; ?>
                 <a class="g-timer-chip" id="glass-timer" href="/clock#timers" hidden><?php $glassIcon('timer', 's14'); ?><span id="glass-timer-text"></span></a>
                 <span class="g-clock" id="live-clock" data-zone="<?= e($glassClock['zone']) ?>" data-auto="<?= $glassClock['auto'] ? '1' : '0' ?>"></span>
                 <button type="button" class="g-iconbtn" data-player-toggle data-player-icon aria-pressed="false" aria-label="Spotify player" title="Spotify player" hidden><?php $glassIcon('music'); ?></button>

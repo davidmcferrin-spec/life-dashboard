@@ -771,6 +771,7 @@ $router->post('/settings/preferences', function () use ($auth, $prefService): vo
         $prefService->setShowBookmarkIcons($userId, isset($_POST['show_bookmark_icons']));
         $prefService->setAiPresence($userId, isset($_POST['ai_presence']));
         $prefService->setGridMaxWidth($userId, isset($_POST['grid_max_width']));
+        $prefService->setPrivacyItems($userId, array_values(array_filter((array) ($_POST['privacy_items'] ?? []), 'is_string')));
     } catch (\InvalidArgumentException $e) {
         \Dashboard\Support\SettingsFlash::error($e->getMessage());
         redirect('/settings/appearance');

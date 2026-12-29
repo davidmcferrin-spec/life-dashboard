@@ -127,5 +127,7 @@ $clockIcon     = static function (string $name): void {
 <script src="/assets/js/clock-alarm.js?v=<?= e($assetVer) ?>" defer></script>
 <script src="/assets/js/clock-page.js?v=<?= e($assetVer) ?>" defer></script>
 <script src="/assets/js/clock-timers.js?v=<?= e($assetVer) ?>" defer></script>
+<script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>" defer></script>
+<script src="/assets/js/lifedash-realtime.js?v=<?= e($assetVer) ?>" defer></script>
 </body>
 </html>

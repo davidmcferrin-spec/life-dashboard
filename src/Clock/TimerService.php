@@ -165,11 +165,16 @@ final class TimerService
     /**
      * Back to the start, whatever it was doing. This is also how a ringing timer is dismissed.
      *
-     * @return array{server_now: int, timer: array<string, mixed>|null, removed: bool}
+     * Any device can dismiss it, so the second one finds it already gone. That is a success, not an error.
+     *
+     * @return array{server_now: int, timer: array<string, mixed>|null, removed: bool, already_gone?: bool}
      */
     public function stop(int $userId, int $id): array
     {
+        $gone = ['server_now' => $this->nowMs(), 'timer' => null, 'removed' => true, 'already_gone' => true];
+
         return $this->locked($userId, $id, function (array $row): array {
+            $this->closeNote($row, 'Dismissed');
             if (!self::truthy($row['keep']) && $row['state'] !== 'idle') {
                 $this->db->execute('DELETE FROM timers WHERE id = ?', [(int) $row['id']]);
 
@@ -182,7 +187,7 @@ final class TimerService
                         updated_at = (now() AT TIME ZONE 'UTC') WHERE id = ? RETURNING *",
                 []
             )) + ['removed' => false];
-        });
+        }, $gone);
     }
 
     /** @return array{server_now: int, timer: array<string, mixed>} */
@@ -193,6 +198,7 @@ final class TimerService
                 throw ValidationException::withFields(['timer' => 'Only a finished timer can be snoozed.']);
             }
             $ends = $this->nowMs() + (int) $row['snooze_minutes'] * 60000;
+            $this->closeNote($row, 'Snoozed');
 
             return $this->answer($this->write(
                 $row,
@@ -226,12 +232,12 @@ final class TimerService
     /** @return array{ok: bool, id: int} */
     public function delete(int $userId, int $id): array
     {
-        $gone = $this->db->fetchScalar('DELETE FROM timers WHERE id = ? AND user_id = ? RETURNING id', [$id, $userId]);
-        if ($gone === null || $gone === false) {
-            throw new NotFoundException('That timer is not here.');
-        }
+        return $this->locked($userId, $id, function (array $row) use ($id): array {
+            $this->closeNote($row, 'Dismissed');
+            $this->db->execute('DELETE FROM timers WHERE id = ?', [$id]);
 
-        return ['ok' => true, 'id' => $id];
+            return ['ok' => true, 'id' => $id];
+        });
     }
 
     /**
@@ -250,8 +256,24 @@ final class TimerService
                 continue;
             }
             $at = (new \DateTimeImmutable('@' . intdiv((int) $row['finished_ms'], 1000)))->setTimezone(new \DateTimeZone((string) $row['timezone']));
-            (new NotificationService($this->db))->create($userId, $row['name'] . ' finished', 'At ' . $at->format('g:i A') . '.', '/clock');
+            $note = (new NotificationService($this->db))->create($userId, $row['name'] . ' finished', 'At ' . $at->format('g:i A') . '.', '/clock');
+            $this->db->execute('UPDATE timers SET notification_id = ? WHERE id = ?', [$note['id'], (int) $row['id']]);
         }
+    }
+
+    /**
+     * The timer was answered, so its dashboard notification is read and says what happened.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function closeNote(array $row, string $what): void
+    {
+        if ($row['notification_id'] === null) {
+            return;
+        }
+        $at = $this->clock->now()->setTimezone(new \DateTimeZone((string) $row['timezone']));
+        (new NotificationService($this->db))->close((int) $row['user_id'], (int) $row['notification_id'], $what . ' at ' . $at->format('g:i A') . '.');
+        $this->db->execute('UPDATE timers SET notification_id = NULL WHERE id = ?', [(int) $row['id']]);
     }
 
     /**
@@ -261,6 +283,7 @@ final class TimerService
      */
     private function startRow(array $row, ?int $remaining): array
     {
+        $this->closeNote($row, 'Started again');
         $now = $this->nowMs();
         $held = $row['state'] === 'paused' ? (int) $row['held_ms'] : 0;
         $length = $row['duration_seconds'] === null ? null : (int) $row['duration_seconds'] * 1000;
@@ -285,15 +308,19 @@ final class TimerService
 
     /**
      * @param callable(array<string, mixed>): array<string, mixed> $change
+     * @param array<string, mixed>|null $gone the answer when the timer no longer exists, or null to refuse
      * @return array<string, mixed>
      */
-    private function locked(int $userId, int $id, callable $change): array
+    private function locked(int $userId, int $id, callable $change, ?array $gone = null): array
     {
         $this->settle($userId);
 
-        return $this->db->transaction(function () use ($userId, $id, $change): array {
+        return $this->db->transaction(function () use ($userId, $id, $change, $gone): array {
             $row = $this->db->fetchOne('SELECT * FROM timers WHERE id = ? AND user_id = ? FOR UPDATE', [$id, $userId]);
             if ($row === null) {
+                if ($gone !== null) {
+                    return $gone;
+                }
                 throw new NotFoundException('That timer is not here.');
             }
 

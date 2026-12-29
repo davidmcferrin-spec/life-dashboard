@@ -76,6 +76,45 @@ final class TimerServiceTest extends PgsqlTestCase
         $this->at('16:02:11')->snooze($this->user, $id);
     }
 
+    public function testDismissingTwiceIsFineAndClosesTheNotification(): void
+    {
+        $new = ['name' => 'Tea', 'duration_seconds' => 60, 'keep' => false, 'start' => true];
+        $id = $this->at('16:00:00')->create($this->user, $new)['timer']['id'];
+        $this->at('16:01:01')->list($this->user);
+        self::assertSame(1, $this->unread());
+
+        self::assertTrue($this->at('16:01:10')->stop($this->user, $id)['removed']);
+        self::assertSame(0, $this->unread());
+        self::assertSame(
+            'At 10:01 AM. Dismissed at 10:01 AM.',
+            $this->db->fetchScalar('SELECT body FROM notifications WHERE user_id = ?', [$this->user])
+        );
+
+        // The page, the phone, and the pod can all dismiss the same ring.
+        $again = $this->at('16:01:12')->stop($this->user, $id);
+        self::assertSame([null, true, true], [$again['timer'], $again['removed'], $again['already_gone']]);
+
+        $kept = $this->at('17:00:00')->create($this->user, ['keep' => true] + $new)['timer']['id'];
+        $this->at('17:01:30')->snooze($this->user, $kept);
+        self::assertSame(0, $this->unread());
+        $this->at('17:10:00')->list($this->user);
+        self::assertSame(1, $this->unread());
+        $this->at('17:10:05')->start($this->user, $kept);
+        self::assertSame(0, $this->unread());
+    }
+
+    public function testAChangedTimerIsAnnouncedToOpenPages(): void
+    {
+        self::assertSame(1, (int) $this->db->fetchScalar(
+            "SELECT COUNT(*) FROM pg_trigger WHERE tgname = 'trg_timers_notify' AND tgrelid = 'timers'::regclass"
+        ));
+    }
+
+    private function unread(): int
+    {
+        return (int) $this->db->fetchScalar('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL', [$this->user]);
+    }
+
     public function testAStopwatchAndATimeOfDay(): void
     {
         $up = $this->at('16:00:00')->create($this->user, ['mode' => 'up', 'start' => true])['timer'];
