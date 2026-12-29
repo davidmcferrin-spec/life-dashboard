@@ -196,7 +196,9 @@ final class AlertRules
                     '/alerts',
                     'alert',
                     self::truthy($row['urgent']),
-                    self::truthy($row['phone'])
+                    self::truthy($row['phone']),
+                    self::truthy($row['web']),
+                    self::truthy($row['pod'])
                 )['id'];
             } elseif ($next['event'] === 'clear') {
                 if ($note !== null) {
@@ -211,7 +213,9 @@ final class AlertRules
                         '/alerts',
                         'alert',
                         false,
-                        self::truthy($row['phone'])
+                        self::truthy($row['phone']),
+                        self::truthy($row['web']),
+                        self::truthy($row['pod'])
                     );
                 }
             }
@@ -236,7 +240,13 @@ final class AlertRules
      */
     private function tellBlind(int $userId, array $rules): void
     {
-        $names = array_map(static fn (array $row): string => (string) $row['name'], $rules);
+        // One that goes nowhere stays out of the text for the others.
+        $rules = array_filter($rules, static fn (array $row): bool => self::truthy($row['web']) || self::truthy($row['phone']) || self::truthy($row['pod']));
+        if ($rules === []) {
+            return;
+        }
+        $any = static fn (string $channel): bool => array_filter($rules, static fn (array $row): bool => self::truthy($row[$channel])) !== [];
+        $names = array_values(array_map(static fn (array $row): string => (string) $row['name'], $rules));
         $more = count($names) - 5;
         $this->notifications->create(
             $userId,
@@ -245,7 +255,9 @@ final class AlertRules
             '/alerts',
             'alert',
             false,
-            array_filter($rules, static fn (array $row): bool => self::truthy($row['phone'])) !== []
+            $any('phone'),
+            $any('web'),
+            $any('pod')
         );
     }
 
@@ -376,6 +388,7 @@ final class AlertRules
             'name' => $name, 'reading' => $reading, 'reading_label' => mb_substr($label, 0, 200), 'test' => $test, 'threshold' => $threshold, 'want' => $want, 'unit' => $unit,
             'for_minutes' => $for, 'repeat_minutes' => $repeat,
             'urgent' => (int) self::truthy($take('urgent', false)), 'phone' => (int) self::truthy($take('phone', true)),
+            'web' => (int) self::truthy($take('web', true)), 'pod' => (int) self::truthy($take('pod', false)),
             'tell_clear' => (int) self::truthy($take('tell_clear', true)), 'enabled' => (int) self::truthy($take('enabled', true)),
         ];
     }
@@ -430,7 +443,9 @@ final class AlertRules
             'for_minutes' => (int) $row['for_minutes'],
             'repeat_minutes' => (int) $row['repeat_minutes'],
             'urgent' => self::truthy($row['urgent']),
+            'web' => self::truthy($row['web']),
             'phone' => self::truthy($row['phone']),
+            'pod' => self::truthy($row['pod']),
             'tell_clear' => self::truthy($row['tell_clear']),
             'enabled' => self::truthy($row['enabled']),
             'state' => (string) $row['state'],

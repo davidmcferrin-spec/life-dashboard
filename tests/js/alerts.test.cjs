@@ -41,3 +41,12 @@ test('phone choices keep their headings, and alerts off does not mute the rest',
     assert.equal(view.muted({ key: 'kind:reminder' }, false), false);
     assert.equal(view.muted({ key: 'rule:1' }, true), false);
 });
+
+test('an alert that goes nowhere says so', () => {
+    const one = { key: 'wake:a', detail: 'Over 40 °F', level: 'off', web: false, pod: false };
+    assert.equal(view.note(one, true), 'Over 40 °F · Goes nowhere');
+    assert.equal(view.note({ ...one, pod: true }, true), 'Over 40 °F');
+    assert.equal(view.note({ ...one, level: 'notify' }, true), 'Over 40 °F');
+    // Alerts are off for the phone, so the phone does not count.
+    assert.equal(view.note({ ...one, level: 'notify' }, false), 'Over 40 °F · Goes nowhere');
+});

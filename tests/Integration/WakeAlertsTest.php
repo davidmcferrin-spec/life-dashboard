@@ -188,7 +188,7 @@ final class WakeAlertsTest extends PgsqlTestCase
         self::assertCount(2, $this->sent());
 
         self::assertFalse($this->phone->set($this->user, ['alerts_on' => false])['alerts_on']);
-        foreach ([['key' => 'wake:nothing', 'level' => 'off'], ['key' => 'kind:system', 'level' => 'popup'], ['alerts_on' => 'yes'], []] as $bad) {
+        foreach ([['key' => 'wake:nothing', 'level' => 'off'], ['key' => 'wake:hub|disk'], ['key' => 'wake:hub|disk', 'pod' => 'yes'], ['key' => 'wake:hub|disk', 'level' => null], ['key' => 'kind:system', 'level' => 'popup'], ['alerts_on' => 'yes'], []] as $bad) {
             try {
                 $this->phone->set($this->user, $bad);
                 self::fail(json_encode($bad) . ' was accepted.');
@@ -196,6 +196,62 @@ final class WakeAlertsTest extends PgsqlTestCase
                 self::assertNotSame([], $e->fields());
             }
         }
+    }
+
+    public function testEachProbePicksWebPhoneAndPodOnItsOwn(): void
+    {
+        $this->limits['temperature:101'] = ['role' => 'refrigerator', 'high_c' => 4.0, 'low_c' => 0.0];
+        $this->alerts->run();
+        $row = $this->choice('wake:plug:3|temperature:100|high');
+        self::assertSame([true, false, 'popup'], [$row['web'], $row['pod'], $row['level']]);
+
+        // The freezer to the phone and the pod, the fridge nowhere.
+        $this->phone->set($this->user, ['key' => 'wake:plug:3|temperature:100|high', 'web' => false]);
+        $this->phone->set($this->user, ['key' => 'wake:plug:3|temperature:100|high', 'pod' => true]);
+        $this->phone->set($this->user, ['key' => 'wake:plug:3|temperature:101|low', 'web' => false, 'level' => 'off']);
+        $row = $this->choice('wake:plug:3|temperature:100|high');
+        self::assertSame([false, true, 'popup'], [$row['web'], $row['pod'], $row['level']]);
+        self::assertTrue($this->choice('wake:plug:3|temperature:101|high')['web'], 'Too warm keeps its own choice.');
+
+        $this->active = [$this->alert(1, 100, 'high', -5.0), $this->alert(2, 101, 'low', -1.0)];
+        $this->alerts->run();
+        self::assertSame([], $this->sent());
+        self::assertSame(0, $this->notes->unreadCount($this->user));
+        self::assertSame([['Freezer is too warm'], ['Freezer is too warm']], [array_column($this->sent('phone'), 'title'), array_column($this->sent('pod'), 'title')]);
+
+        // The end follows the same choice, and is not urgent.
+        $this->active = [];
+        $this->alerts->run();
+        self::assertSame([], $this->sent());
+        self::assertSame(['Freezer: back to normal', false], [$this->sent('pod')[0]['title'], $this->sent('pod')[0]['urgent']]);
+        self::assertCount(2, $this->sent('phone'));
+    }
+
+    public function testAPillThatGoesQuietNamesOnlyTheProbesThatGoSomewhere(): void
+    {
+        $this->alerts->run();
+        $this->phone->set($this->user, ['key' => 'wake:plug:3|temperature:101|stale', 'web' => false, 'level' => 'off']);
+        $this->active = [$this->alert(1, 100, 'stale', null), $this->alert(2, 101, 'stale', null)];
+        $this->alerts->run();
+        self::assertSame(['Freezer stopped reporting', 'Wake Hub has no new reading from it.'], [$this->sent()[0]['title'], $this->sent()[0]['body']]);
+    }
+
+    public function testRulesAndOtherKindsPickTheirPlacesToo(): void
+    {
+        $rule = $this->rules->create($this->user, ['reading' => 'wake|plug:3|temperature:100', 'test' => 'above', 'threshold' => 0, 'unit' => '°F'], true)['alert'];
+        self::assertSame([true, true, false], [$rule['web'], $rule['phone'], $rule['pod']]);
+        $this->phone->set($this->user, ['key' => 'rule:' . $rule['id'], 'web' => false, 'pod' => true]);
+        $this->phone->set($this->user, ['key' => 'kind:message', 'web' => false, 'pod' => true]);
+        $this->probes[0] = $this->probe(100, 'Freezer', 5.0);
+        $this->rules->run();
+        $this->notes->create($this->user, 'Backup finished');
+        self::assertSame([], $this->sent());
+        self::assertSame(['Backup finished', 'Freezer temperature over 0 °F'], array_column($this->sent('pod'), 'title'));
+        // One nobody sees here is not cleared from here.
+        $this->notes->markAllRead($this->user);
+        self::assertSame(2, $this->notes->unreadCount($this->user, 'phone'));
+        // A timer has its own switches.
+        self::assertTrue($this->notes->create($this->user, 'Tea finished', '', null, 'timer')['web']);
     }
 
     public function testAProbeCanBeWatchedAndAStaleOneIsNoReading(): void
@@ -207,6 +263,12 @@ final class WakeAlertsTest extends PgsqlTestCase
         self::assertNull($this->rules->readNow($this->user, 'wake|plug:3|temperature:100', true)['value']);
     }
 
+    /** @return array<string, mixed> */
+    private function choice(string $key): array
+    {
+        return array_column($this->phone->list($this->user)['choices'], null, 'key')[$key];
+    }
+
     /** @return array<string, string> */
     private function levels(): array
     {
@@ -214,9 +276,9 @@ final class WakeAlertsTest extends PgsqlTestCase
     }
 
     /** @return list<array<string, mixed>> */
-    private function sent(bool $phone = false): array
+    private function sent(string|bool $channel = 'web'): array
     {
-        return $this->notes->list($this->user, $phone)['notifications'];
+        return $this->notes->list($this->user, $channel === true ? 'phone' : $channel)['notifications'];
     }
 
     /** @return array{status: int, body: string} */
