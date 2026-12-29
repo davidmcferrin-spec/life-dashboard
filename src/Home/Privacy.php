@@ -10,6 +10,7 @@ namespace Dashboard\Home;
  * What to take off is saved with the account. Whether it is off right now belongs to
  * one browser, so showing it on a phone does not show it on the screen left on at a desk.
  * Nothing is left in its place, since a gap or a label says there was something.
+ * A panel that lists several kinds stays and loses only those rows or sentences.
  * This hides what is on screen. It is not an access control.
  */
 final class Privacy
@@ -17,7 +18,7 @@ final class Privacy
     /** @var array<string, string> */
     public const ITEMS = [
         'money' => 'Money, bills, and investments',
-        'assistant' => 'Assistant and briefs, which can mention money',
+        'assistant' => 'All of the assistant and briefs',
         'health' => 'Health, mood, and fitness',
         'trackers' => 'Habits, trackers, charts, and custom widgets',
         'todos' => 'Todos, agenda, and handoffs',
@@ -29,7 +30,7 @@ final class Privacy
         'media' => 'Music, videos, and news',
     ];
 
-    public const DEFAULTS = ['money', 'assistant'];
+    public const DEFAULTS = ['money'];
 
     /** Widget types that show nothing personal. */
     public const OPEN = ['clock', 'features', 'legacy.weather'];
@@ -65,6 +66,35 @@ final class Privacy
         };
     }
 
+    /** Words that make a sentence about money. The model writes the sentence, so there is no field to go by. */
+    private const MONEY_WORDS = '/[$€£]|\b(?:usd|dollars?|money|balance|payday|paychecks?|bills?|budget|spen[dt]|spending|debts?|loans?|owed?|afford|savings?|cash|bank|credit|invest\w*|stocks?|net worth|overdraft|autopay)\b/iu';
+
+    /**
+     * The assistant's text, one part per sentence, each with the kind of information it gives away.
+     *
+     * @param list<array<string, mixed>> $rows the rows the text was written from, with title and href
+     * @return list<array{text: string, kind: string}>
+     */
+    public static function sentences(string $text, array $rows): array
+    {
+        // A dot inside an amount has no space after it.
+        $parts = preg_split('/(?<=[.!?])\s+/u', trim($text), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        return array_map(static function (string $part) use ($rows): array {
+            $kinds = preg_match(self::MONEY_WORDS, $part) === 1 ? ['money'] : [];
+            foreach ($rows as $row) {
+                // A bill row reads "Water, $40". Only its name turns up in a sentence.
+                $name = trim(explode(',', (string) ($row['title'] ?? ''))[0]);
+                $kind = self::forRow((string) ($row['href'] ?? ''));
+                if ($kind !== '' && mb_strlen($name) > 2 && mb_stripos($part, $name) !== false) {
+                    $kinds[] = $kind;
+                }
+            }
+
+            return ['text' => $part, 'kind' => implode(' ', array_values(array_unique($kinds)))];
+        }, $parts);
+    }
+
     /**
      * The rules for each kind. privacy.js puts the hidden kinds in html[data-hide] and
      * closes the gaps. A widget added later is hidden too, because the rules go by its type.
@@ -74,7 +104,7 @@ final class Privacy
         $areas = [];
         $leaving = [];
         foreach (array_keys(self::ITEMS) as $key) {
-            $marks = ['[data-private="' . $key . '"]'];
+            $marks = ['[data-private~="' . $key . '"]'];
             foreach (self::WIDGETS[$key] as $type) {
                 $marks[] = '[data-widget-type="' . $type . '"]';
             }

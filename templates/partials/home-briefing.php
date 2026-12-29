@@ -14,6 +14,7 @@ $glassIcon = $glassIcon ?? static function (string $name, string $class = '') : 
 $rings = is_array($homeBrief['rings'] ?? null) ? $homeBrief['rings'] : [];
 $needs = is_array($homeBrief['needs'] ?? null) ? $homeBrief['needs'] : [];
 $coming = is_array($homeBrief['coming'] ?? null) ? $homeBrief['coming'] : [];
+$comingMore = is_array($homeBrief['coming_more'] ?? null) ? $homeBrief['coming_more'] : [];
 $trip = is_array($homeBrief['trip'] ?? null) ? $homeBrief['trip'] : null;
 $money = is_array($homeBrief['money'] ?? null) ? $homeBrief['money'] : null;
 $servers = is_array($homeBrief['servers'] ?? null) ? $homeBrief['servers'] : [];
@@ -101,6 +102,9 @@ $ringPct = static function (?array $ring): int {
                     <?php endif; ?>
                 </div>
                 <?php endforeach; ?>
+                <?php if ($needs !== []): ?>
+                <p class="g-empty" data-when-bare hidden>Nothing needs you right now.</p>
+                <?php endif; ?>
             </div>
         </section>
 
@@ -110,9 +114,12 @@ $ringPct = static function (?array $ring): int {
                 <?php if ($coming === []): ?>
                 <p class="g-empty">Nothing scheduled this week.</p>
                 <?php endif; ?>
-                <?php foreach ($coming as $row): ?>
-                <a class="g-row g-home-coming" data-private="<?= e(Privacy::forRow((string) ($row['href'] ?? ''))) ?>" href="<?= e((string) ($row['href'] ?? '/')) ?>"><span class="when"><?= e((string) ($row['when'] ?? '')) ?></span><div><b><?= e((string) ($row['title'] ?? '')) ?></b></div></a>
+                <?php foreach (array_merge($coming, $comingMore) as $at => $row): ?>
+                <a class="g-row g-home-coming"<?= $at >= count($coming) ? ' data-spare hidden' : '' ?> data-private="<?= e(Privacy::forRow((string) ($row['href'] ?? ''))) ?>" href="<?= e((string) ($row['href'] ?? '/')) ?>"><span class="when"><?= e((string) ($row['when'] ?? '')) ?></span><div><b><?= e((string) ($row['title'] ?? '')) ?></b></div></a>
                 <?php endforeach; ?>
+                <?php if ($coming !== []): ?>
+                <p class="g-empty" data-when-bare hidden>Nothing scheduled this week.</p>
+                <?php endif; ?>
             </div>
         </section>
 
@@ -207,6 +214,7 @@ $ringPct = static function (?array $ring): int {
             <div data-private="assistant"><?php $panelHead('sparkles', "Assistant's take"); ?></div>
             <div class="g-panel-body">
                 <p id="home-take-text" class="g-page-sub" data-private="assistant">Reading today’s numbers…</p>
+                <p class="g-page-sub" id="home-take-bare" data-private="assistant" hidden>Nothing to add right now.</p>
                 <p id="home-take-sources" class="g-sources" data-private="assistant"></p>
                 <div data-live="notes" data-private="notes">
                 <?php if ($notes !== []): ?>
