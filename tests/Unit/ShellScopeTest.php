@@ -18,7 +18,26 @@ final class ShellScopeTest extends TestCase
         self::assertFalse(Scope::allows(['life:write'], 'health:write'));
         self::assertFalse(Scope::allows(['write'], 'health:write'));
         self::assertTrue(Scope::allows(['health:write'], 'health:write'));
-        self::assertSame('life:read', Scope::forPath('/api/v1/settings/tool/todos', false));
+        self::assertSame('todos:read', Scope::forPath('/api/v1/settings/tool/todos', false));
+        self::assertSame('fitness:read', Scope::forPath('/api/v1/settings/tool/fitness', false));
+        self::assertSame('fitness:write', Scope::forPath('/api/v1/settings/tool/fitness', true));
+        self::assertFalse(Scope::allows(['*'], 'fitness:write'));
+        self::assertSame('spotify:read', Scope::forPath('/api/v1/settings/tool/spotify', false));
+        self::assertSame('wakehub:write', Scope::forPath('/api/v1/settings/tool/wake', true));
+        self::assertSame('money:read', Scope::forPath('/api/v1/settings/tool/money', false));
+        self::assertSame('pantry:write', Scope::forPath('/api/v1/settings/tool/meals', true));
+        self::assertSame('home:read', Scope::forPath('/api/v1/settings/tool/home', false));
+        self::assertSame('widgets:write', Scope::forPath('/api/v1/settings/tool/clock', true));
+        self::assertSame('pages:read', Scope::forPath('/api/v1/settings/tool/vault', false));
+        $homelab = Scope::forPath('/api/v1/settings/tool/homelab', false);
+        self::assertIsArray($homelab);
+        self::assertContains('unraid:read', $homelab);
+        self::assertContains('jellyfin:read', $homelab);
+        self::assertFalse(Scope::allowsRequired(['*'], $homelab));
+        self::assertFalse(Scope::allowsRequired(['life:read'], $homelab));
+        self::assertTrue(Scope::allowsRequired(['unraid:read'], $homelab));
+        self::assertNotSame('life:read', Scope::forPath('/api/v1/settings/tool/spotify', false));
+        self::assertNotSame('life:write', Scope::forPath('/api/v1/settings/tool/wake', true));
     }
 
     public function testPaletteActionsNameTheirWriteScopes(): void

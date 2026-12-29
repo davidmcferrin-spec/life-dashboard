@@ -38,10 +38,10 @@ final class ShellApi
             return Palette::fromDatabase($this->svc->db)->act($u, $this->runner->body(), $this->runner->grantedScopes());
         }, 200, true));
         $r->get('/api/v1/settings/tool/{tool}', fn (array $p) => $this->run(function (int $u) use ($p): array {
-            return (new ToolSettings($this->svc->db))->get($u, (string) ($p['tool'] ?? ''));
+            return (new ToolSettings($this->svc->db))->get($u, (string) ($p['tool'] ?? ''), $this->runner->grantedScopes());
         }));
         $r->post('/api/v1/settings/tool/{tool}', fn (array $p) => $this->run(function (int $u) use ($p): array {
-            return (new ToolSettings($this->svc->db))->save($u, (string) ($p['tool'] ?? ''), $this->runner->body());
+            return (new ToolSettings($this->svc->db))->save($u, (string) ($p['tool'] ?? ''), $this->runner->body(), $this->runner->grantedScopes());
         }, 200, true));
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dashboard\Settings;
 
+use Dashboard\Api\V1\Scope;
 use Dashboard\DB\Database;
 use Dashboard\Fitness\FitnessService;
 use Dashboard\Health\HealthDisplay;
@@ -13,6 +14,7 @@ use Dashboard\Money\MoneyOptions;
 use Dashboard\Shell\NavMap;
 use Dashboard\Spotify\SpotifyService;
 use Dashboard\Support\Clock;
+use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\ValidationException;
 use Dashboard\Tracking\Services;
 use Dashboard\WakeHub\WakeHubSettings;
@@ -25,31 +27,43 @@ final class ToolSettings
     public function __construct(private readonly Database $db) {}
 
     /**
+     * @param list<string>|null $scopes
      * @return array{tool: string, title: string, href: string, fields: list<array<string, mixed>>, values: array<string, mixed>}
      */
-    public function get(int $userId, string $tool): array
+    public function get(int $userId, string $tool, ?array $scopes = null): array
     {
         $tool = self::normalize($tool);
+        $fields = $this->fieldsFor($userId, $tool);
         $values = $this->read($userId, $tool);
+        if ($scopes !== null && $tool === 'homelab') {
+            [$fields, $values] = $this->visibleHomelab($fields, $values, $scopes, false);
+            if ($fields === []) {
+                throw new ForbiddenException('Token is missing a homelab read scope.');
+            }
+        }
 
         return [
             'tool' => $tool,
             'title' => self::title($tool),
             'href' => NavMap::settingsHref($tool),
-            'fields' => $this->fieldsFor($userId, $tool),
+            'fields' => $fields,
             'values' => $values,
         ];
     }
 
     /**
      * @param array<string, mixed> $input
+     * @param list<string>|null $scopes
      * @return array{tool: string, title: string, href: string, fields: list<array<string, mixed>>, values: array<string, mixed>}
      */
-    public function save(int $userId, string $tool, array $input): array
+    public function save(int $userId, string $tool, array $input, ?array $scopes = null): array
     {
         $tool = self::normalize($tool);
         if ($this->fieldsFor($userId, $tool) === []) {
             throw ValidationException::withFields(['tool' => 'This tool has no drawer fields.']);
+        }
+        if ($scopes !== null && $tool === 'homelab') {
+            $this->assertHomelabWrite($input, $scopes);
         }
         match ($tool) {
             'health' => (new HealthDisplay($this->db))->save($userId, $input),
@@ -66,7 +80,7 @@ final class ToolSettings
             default => throw ValidationException::withFields(['tool' => 'This tool has no drawer fields.']),
         };
 
-        return $this->get($userId, $tool);
+        return $this->get($userId, $tool, $scopes);
     }
 
     /**
@@ -520,6 +534,58 @@ final class ToolSettings
             return;
         }
         $wake->save($userId, ['base_url' => (string) $input['base_url']]);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $fields
+     * @param array<string, mixed> $values
+     * @param list<string> $scopes
+     * @return array{0: list<array<string, mixed>>, 1: array<string, mixed>}
+     */
+    private function visibleHomelab(array $fields, array $values, array $scopes, bool $write): array
+    {
+        $verb = $write ? 'write' : 'read';
+        $kept = [];
+        foreach ($fields as $field) {
+            $id = $this->homelabFieldService((string) ($field['name'] ?? ''));
+            if ($id !== null && Scope::allows($scopes, $id . ':' . $verb)) {
+                $kept[] = $field;
+            }
+        }
+        $visible = [];
+        foreach ($values as $name => $value) {
+            $id = $this->homelabFieldService((string) $name);
+            if ($id !== null && Scope::allows($scopes, $id . ':' . $verb)) {
+                $visible[$name] = $value;
+            }
+        }
+
+        return [$kept, $visible];
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param list<string> $scopes
+     */
+    private function assertHomelabWrite(array $input, array $scopes): void
+    {
+        foreach (Catalog::ids() as $id) {
+            $touched = array_key_exists($id . '_base_url', $input) || array_key_exists($id . '_enabled', $input);
+            if ($touched && !Scope::allows($scopes, $id . ':write')) {
+                throw new ForbiddenException('Token is missing the ' . $id . ':write scope.');
+            }
+        }
+    }
+
+    private function homelabFieldService(string $name): ?string
+    {
+        foreach (Catalog::ids() as $id) {
+            if ($name === $id . '_base_url' || $name === $id . '_enabled') {
+                return $id;
+            }
+        }
+
+        return null;
     }
 
     private function fitness(): FitnessService

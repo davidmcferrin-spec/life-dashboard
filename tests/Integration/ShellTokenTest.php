@@ -64,9 +64,24 @@ final class ShellTokenTest extends PgsqlTestCase
         self::assertStringContainsString('ask($userId, $q, \'command\', $access)', $src);
         self::assertStringNotContainsString('FactAccess::session($admin)', $src);
         $token = $this->svc->tokens->create($this->user, 'search', ['search:read']);
+        $before = (int) $this->db->fetchScalar('SELECT COUNT(*) FROM ai_turns WHERE user_id = ?', [$this->user]);
         $asked = $this->dispatch((string) $token['token'], 'GET', '/api/v1/search/palette?q=host&ask=1');
         self::assertSame(200, $asked->status);
         self::assertIsArray($asked->payload);
+        self::assertSame('Asking requires the assist:read scope.', $asked->payload['answer']['text'] ?? null);
+        self::assertFalse($asked->payload['answer']['ok'] ?? true);
+        self::assertSame($before, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM ai_turns WHERE user_id = ?', [$this->user]));
+    }
+
+    public function testBriefingTakeRequiresAssistRead(): void
+    {
+        $token = $this->svc->tokens->create($this->user, 'home-metrics', ['home:read', 'metrics:read']);
+        $before = (int) $this->db->fetchScalar('SELECT COUNT(*) FROM ai_turns WHERE user_id = ?', [$this->user]);
+        $brief = $this->dispatch((string) $token['token'], 'GET', '/api/v1/home/briefing?take=1');
+        self::assertSame(200, $brief->status);
+        self::assertSame('Asking requires the assist:read scope.', $brief->payload['take']['empty'] ?? null);
+        self::assertSame('', $brief->payload['take']['text'] ?? null);
+        self::assertSame($before, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM ai_turns WHERE user_id = ?', [$this->user]));
     }
 
     public function testPaletteActRequiresDomainWriteScopes(): void
@@ -120,6 +135,78 @@ final class ShellTokenTest extends PgsqlTestCase
         $ok = $this->dispatch((string) $health['token'], 'GET', '/api/v1/settings/tool/health');
         self::assertSame(200, $ok->status);
         self::assertContains('goal_steps', array_column($ok->payload['fields'] ?? [], 'name'));
+    }
+
+    public function testFitnessToolSettingsRejectStarWrite(): void
+    {
+        $star = $this->svc->tokens->create($this->user, 'star-fit', ['*']);
+        $read = $this->dispatch((string) $star['token'], 'GET', '/api/v1/settings/tool/fitness');
+        self::assertSame(200, $read->status);
+        $denied = $this->dispatch((string) $star['token'], 'POST', '/api/v1/settings/tool/fitness');
+        self::assertSame(403, $denied->status);
+
+        $life = $this->svc->tokens->create($this->user, 'life-fit', ['life:read', 'life:write']);
+        self::assertSame(403, $this->dispatch((string) $life['token'], 'GET', '/api/v1/settings/tool/fitness')->status);
+
+        $fitness = $this->svc->tokens->create($this->user, 'fitness', ['fitness:read', 'fitness:write']);
+        $ok = $this->dispatch((string) $fitness['token'], 'GET', '/api/v1/settings/tool/fitness');
+        self::assertSame(200, $ok->status);
+        self::assertContains('days_per_week', array_column($ok->payload['fields'] ?? [], 'name'));
+    }
+
+    public function testHomelabToolSettingsRejectStarAndFilterServices(): void
+    {
+        $star = $this->svc->tokens->create($this->user, 'star-lab', ['*']);
+        self::assertSame(403, $this->dispatch((string) $star['token'], 'GET', '/api/v1/settings/tool/homelab')->status);
+        self::assertSame(403, $this->dispatch((string) $star['token'], 'POST', '/api/v1/settings/tool/homelab')->status);
+
+        $life = $this->svc->tokens->create($this->user, 'life-lab', ['life:read', 'life:write']);
+        self::assertSame(403, $this->dispatch((string) $life['token'], 'GET', '/api/v1/settings/tool/homelab')->status);
+
+        $unraid = $this->svc->tokens->create($this->user, 'unraid', ['unraid:read', 'unraid:write']);
+        $got = $this->dispatch((string) $unraid['token'], 'GET', '/api/v1/settings/tool/homelab');
+        self::assertSame(200, $got->status);
+        $names = array_column($got->payload['fields'] ?? [], 'name');
+        self::assertContains('unraid_base_url', $names);
+        self::assertContains('unraid_enabled', $names);
+        self::assertNotContains('jellyfin_base_url', $names);
+        self::assertNotContains('plex_enabled', $names);
+        self::assertArrayHasKey('unraid_base_url', $got->payload['values'] ?? []);
+        self::assertArrayNotHasKey('jellyfin_base_url', $got->payload['values'] ?? []);
+
+        $tool = new ToolSettings($this->db);
+        try {
+            $tool->save($this->user, 'homelab', ['jellyfin_enabled' => false], ['unraid:read', 'unraid:write']);
+            self::fail('A token without jellyfin:write must not change Jellyfin.');
+        } catch (ForbiddenException $e) {
+            self::assertStringContainsString('jellyfin:write', $e->getMessage());
+        }
+        $saved = $tool->save($this->user, 'homelab', ['unraid_enabled' => false], ['unraid:read', 'unraid:write']);
+        self::assertArrayHasKey('unraid_enabled', $saved['values']);
+        self::assertArrayNotHasKey('jellyfin_enabled', $saved['values']);
+    }
+
+    public function testDrawerToolsRejectLifeScopeWhenTheyHaveTheirOwn(): void
+    {
+        $life = $this->svc->tokens->create($this->user, 'life-tools', ['life:read', 'life:write']);
+        foreach (['spotify', 'wake', 'money', 'todos', 'pantry', 'meals', 'home', 'clock', 'feeds', 'vault'] as $tool) {
+            self::assertSame(403, $this->dispatch((string) $life['token'], 'GET', '/api/v1/settings/tool/' . $tool)->status, $tool);
+        }
+
+        $spotify = $this->svc->tokens->create($this->user, 'spotify', ['spotify:read']);
+        $spot = $this->dispatch((string) $spotify['token'], 'GET', '/api/v1/settings/tool/spotify');
+        self::assertSame(200, $spot->status);
+        self::assertContains('player_enabled', array_column($spot->payload['fields'] ?? [], 'name'));
+
+        $wake = $this->svc->tokens->create($this->user, 'wake', ['wakehub:read']);
+        $hub = $this->dispatch((string) $wake['token'], 'GET', '/api/v1/settings/tool/wake');
+        self::assertSame(200, $hub->status);
+        self::assertContains('base_url', array_column($hub->payload['fields'] ?? [], 'name'));
+
+        $money = $this->svc->tokens->create($this->user, 'money', ['money:read']);
+        $cash = $this->dispatch((string) $money['token'], 'GET', '/api/v1/settings/tool/money');
+        self::assertSame(200, $cash->status);
+        self::assertContains('stale_hours', array_column($cash->payload['fields'] ?? [], 'name'));
     }
 
     public function testMoneyAndClockDrawersRoundTripHubStores(): void

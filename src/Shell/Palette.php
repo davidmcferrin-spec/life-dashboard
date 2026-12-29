@@ -192,6 +192,14 @@ final class Palette
      */
     private function answer(int $userId, string $q, FactAccess $access): array
     {
+        if ($access->isToken() && !$access->allows('assist:read')) {
+            return [
+                'text' => 'Asking requires the assist:read scope.',
+                'actions' => [],
+                'provider' => null,
+                'ok' => false,
+            ];
+        }
         try {
             $result = (new AssistService($this->db))->ask($userId, $q, 'command', $access);
         } catch (\Throwable) {

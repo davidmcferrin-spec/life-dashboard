@@ -54,8 +54,9 @@ final class AgentAccess
         }
         $write = !in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true);
         $required = Scope::forPath($path, $write);
-        if (!Scope::allows($row['scopes'], $required)) {
-            jsonResponse(['error' => 'Token is missing the ' . $required . ' scope.'], 403);
+        if (!Scope::allowsRequired($row['scopes'], $required)) {
+            $label = is_array($required) ? implode(' or ', $required) : $required;
+            jsonResponse(['error' => 'Token is missing the ' . $label . ' scope.'], 403);
         }
         $user = $db->fetchOne(
             'SELECT id, username, email, is_admin, created_at, last_login_at, last_active_at FROM users WHERE id = ?',

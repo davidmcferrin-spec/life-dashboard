@@ -89,6 +89,14 @@ final class HomeBriefing
     {
         $access = $access instanceof FactAccess ? $access : FactAccess::session($access);
         $sources = is_array($brief['sources'] ?? null) ? $brief['sources'] : [];
+        if ($access->isToken() && !$access->allows('assist:read')) {
+            return [
+                'text' => '',
+                'sources' => $sources,
+                'empty' => 'Asking requires the assist:read scope.',
+                'provider' => null,
+            ];
+        }
         if ($sources === []) {
             return [
                 'text' => '',
