@@ -28,6 +28,11 @@ final class AutomationRunner
 
     private const KEEP_DAYS = 90;
 
+    /** @var list<array<string, mixed>>|null what Home Assistant answered in this check */
+    private ?array $states = null;
+
+    private bool $asked = false;
+
     /** @var \Closure(int, array<string, mixed>): void */
     private readonly \Closure $act;
 
@@ -37,6 +42,7 @@ final class AutomationRunner
         private readonly Clock $clock,
         private readonly LocationService $location,
         ?callable $act = null,
+        private readonly ?HomeStates $home = null,
     ) {
         $this->act = $act === null ? $this->control(...) : $act(...);
     }
@@ -45,7 +51,9 @@ final class AutomationRunner
     {
         $clock ??= Clock::fromConfig();
 
-        return new self($db, $clock, new LocationService($db, $clock, new HomeStates($db)));
+        $home = new HomeStates($db);
+
+        return new self($db, $clock, new LocationService($db, $clock, $home), null, $home);
     }
 
     /**
@@ -55,6 +63,7 @@ final class AutomationRunner
      */
     public function tick(): array
     {
+        $this->asked = false;
         $out = ['people' => 0, 'ran' => 0, 'failed' => 0];
         $users = $this->db->fetchAll(
             "SELECT id, is_admin FROM users WHERE id IN (SELECT user_id FROM automations WHERE enabled UNION SELECT user_id FROM places UNION SELECT user_id FROM location_points) ORDER BY id"
@@ -65,6 +74,7 @@ final class AutomationRunner
             // Home Assistant is one login for the whole server, so only an admin's rules read it.
             if ((int) $user['is_admin'] === 1) {
                 $this->changed($userId, $this->location->poll($userId));
+                $this->sensors($userId);
             }
             $this->times($userId);
             $this->alerts($userId);
@@ -89,6 +99,7 @@ final class AutomationRunner
         if ($events === []) {
             return ['ran' => 0, 'failed' => 0];
         }
+        $this->asked = false;
         $this->changed($userId, $events);
 
         return $this->settle($userId);
@@ -150,6 +161,38 @@ final class AutomationRunner
         }
     }
 
+    private function sensors(int $userId): void
+    {
+        foreach ($this->db->fetchAll("SELECT id, trigger, seen FROM automations WHERE user_id = ? AND enabled AND trigger->>'kind' = 'state'", [$userId]) as $row) {
+            $is = $this->is(json_decode((string) $row['trigger'], true));
+            // A sensor that does not answer has not changed.
+            if ($is === null || $row['seen'] === ($seen = $is ? 'yes' : 'no')) {
+                continue;
+            }
+            // The first look only learns the state, as with an alert.
+            $this->db->execute(
+                'UPDATE automations SET seen = ?, pending_at = ? WHERE id = ? AND seen IS NOT DISTINCT FROM ?',
+                [$seen, $is && $row['seen'] !== null ? $this->stamp($this->now()) : null, (int) $row['id'], $row['seen']]
+            );
+        }
+    }
+
+    /**
+     * Whether a Home Assistant sensor says this now, or null when that is not known.
+     *
+     * @param array<string, mixed> $sensor
+     */
+    private function is(array $sensor): ?bool
+    {
+        if (!$this->asked) {
+            $this->asked = true;
+            $this->states = $this->home?->all();
+        }
+        $text = HomeStates::reading($this->states ?? [], (string) $sensor['entity_id'])['text'] ?? null;
+
+        return $text === null ? null : $text === $sensor['is'];
+    }
+
     /** @return array{ran: int, failed: int} */
     private function settle(int $userId): array
     {
@@ -159,7 +202,14 @@ final class AutomationRunner
         $names = null;
         foreach ($this->db->fetchAll('SELECT * FROM automations WHERE user_id = ? AND enabled AND pending_at IS NOT NULL ORDER BY pending_at, id', [$userId]) as $row) {
             $rule = AutomationRules::decode($row);
+            if (!$this->mayRead($rule)) {
+                $this->db->execute('UPDATE automations SET pending_at = NULL WHERE id = ?', [$rule['id']]);
+                continue;
+            }
             $holds = $this->holds($rule);
+            if ($holds === null) {
+                continue;
+            }
             if ($holds && $now - (int) strtotime($row['pending_at'] . ' UTC') < $rule['wait_minutes'] * 60) {
                 continue;
             }
@@ -183,10 +233,11 @@ final class AutomationRunner
 
     /**
      * Whether what set the rule off is still so. After a wait, someone who came straight back has not left.
+     * It is null when a sensor does not answer, and the rule waits for the next check.
      *
      * @param array<string, mixed> $rule
      */
-    private function holds(array $rule): bool
+    private function holds(array $rule): ?bool
     {
         $trigger = $rule['trigger'];
         if ($trigger['kind'] === 'arrive' || $trigger['kind'] === 'leave') {
@@ -198,7 +249,21 @@ final class AutomationRunner
             return true;
         }
 
+        if ($trigger['kind'] === 'state') {
+            return $this->is($trigger);
+        }
+
         return $rule['seen'] === ($trigger['kind'] === 'alert_on' ? 'firing' : 'ok');
+    }
+
+    /**
+     * Home Assistant is for admins. Someone who no longer is one keeps the rule, and it stays quiet.
+     *
+     * @param array<string, mixed> $rule
+     */
+    private function mayRead(array $rule): bool
+    {
+        return ($rule['trigger']['kind'] !== 'state' && !isset($rule['conditions']['state'])) || (new AutomationRules($this->db))->admin($rule['user_id']);
     }
 
     /** @param array<string, mixed> $conditions */
@@ -210,6 +275,9 @@ final class AutomationRunner
             if ($at === null || ($at === (int) $one['place_id']) !== $one['there']) {
                 return false;
             }
+        }
+        if (isset($conditions['state']) && $this->is($conditions['state']) !== true) {
+            return false;
         }
         $local = $this->clock->now()->setTimezone($this->clock->timezone());
         if (isset($conditions['after'], $conditions['before'])) {

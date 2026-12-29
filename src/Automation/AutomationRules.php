@@ -15,7 +15,7 @@ use Dashboard\Support\ValidationException;
 /** The saved rules: when this happens, if that is so, do these. Running them is AutomationRunner. */
 final class AutomationRules
 {
-    public const TRIGGERS = ['arrive', 'leave', 'alert_on', 'alert_off', 'time'];
+    public const TRIGGERS = ['arrive', 'leave', 'alert_on', 'alert_off', 'state', 'time'];
 
     /**
      * What a rule may do to a Home Assistant entity. Nothing here unlocks or opens anything, since a
@@ -33,7 +33,8 @@ final class AutomationRules
 
     private const MAX_ACTIONS = 6;
 
-    public function __construct(private readonly Database $db) {}
+    /** @param HomeStates|null $home checks a Home Assistant sensor when a rule starts to use it */
+    public function __construct(private readonly Database $db, private readonly ?HomeStates $home = null) {}
 
     /** @return array{automations: list<array<string, mixed>>} */
     public function list(int $userId): array
@@ -69,17 +70,29 @@ final class AutomationRules
             throw ValidationException::withFields(['name' => 'There are already ' . self::MAX_RULES . ' rules. Delete one first.']);
         }
         $names = $this->names($userId);
-        $trigger = $this->trigger($input['trigger'] ?? $old['trigger'] ?? null, $names);
-        $conditions = $this->conditions($input['conditions'] ?? $old['conditions'] ?? [], $names);
+        $watched = $old === null ? [] : self::sensors($old['trigger'], $old['conditions']);
+        $trigger = $this->trigger($input['trigger'] ?? $old['trigger'] ?? null, $names, $watched);
+        $conditions = $this->conditions($input['conditions'] ?? $old['conditions'] ?? [], $names, $watched);
         $actions = $this->actions($input['actions'] ?? $old['actions'] ?? null);
         $this->allowed($userId, $actions, $can);
+        if (self::sensors($trigger, $conditions) !== []) {
+            if (!$can('home:read')) {
+                throw new ForbiddenException('This key also needs home:read for a rule that reads Home Assistant.');
+            }
+            if (!$this->admin($userId)) {
+                throw new ForbiddenException('Only an admin can make a rule that reads Home Assistant.');
+            }
+        }
         $name = is_string($input['name'] ?? $old['name'] ?? '') ? trim((string) ($input['name'] ?? $old['name'] ?? '')) : '';
         if ($name === '') {
             $name = ucfirst(self::when($trigger, $names));
         }
         $numbers = [];
-        foreach (['wait_minutes' => [0, 240], 'cooldown_minutes' => [10, 1440]] as $key => [$default, $max]) {
-            $value = filter_var($input[$key] ?? $old[$key] ?? $default, FILTER_VALIDATE_INT);
+        // A room is left and entered often, and each change counts. A place's edge can flicker, so that rests.
+        $rest = $trigger['kind'] === 'state' ? 0 : 10;
+        $same = $old !== null && ($old['trigger']['kind'] === 'state') === ($trigger['kind'] === 'state');
+        foreach (['wait_minutes' => [$old['wait_minutes'] ?? 0, 240], 'cooldown_minutes' => [$same ? $old['cooldown_minutes'] : $rest, 1440]] as $key => [$default, $max]) {
+            $value = filter_var($input[$key] ?? $default, FILTER_VALIDATE_INT);
             if ($value === false || $value < 0 || $value > $max) {
                 throw ValidationException::withFields([$key => $key . ' must be 0 to ' . $max . '.']);
             }
@@ -155,6 +168,7 @@ final class AutomationRules
     public function options(int $userId, array $salvos, ?HomeStates $home): array
     {
         $entities = [];
+        $sensors = [];
         $answered = true;
         if ($home !== null && $this->admin($userId) && $home->configured()) {
             $states = $home->all();
@@ -167,6 +181,10 @@ final class AutomationRules
                     $entities[] = ['id' => $id, 'name' => is_string($name) && $name !== '' ? $name : $id, 'services' => self::HOME[$domain]];
                 }
             }
+            $sensors = array_map(
+                static fn (array $one): array => ['id' => $one['id'], 'name' => $one['name'], 'choices' => $one['choices']],
+                HomeStates::catalog($states ?? [], static fn (array $one): bool => $one['choices'] !== [])
+            );
             usort($entities, static fn (array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
         }
 
@@ -175,6 +193,7 @@ final class AutomationRules
             'alerts' => array_map(static fn (array $one): array => ['id' => $one['id'], 'name' => $one['name']], AlertRules::fromDatabase($this->db)->list($userId)['alerts']),
             'salvos' => array_map(static fn (array $one): array => ['slug' => (string) ($one['slug'] ?? ''), 'name' => (string) ($one['name'] ?? $one['slug'] ?? '')], $salvos),
             'entities' => $entities,
+            'sensors' => $sensors,
             'home_answered' => $answered,
         ];
     }
@@ -211,6 +230,7 @@ final class AutomationRules
             'leave' => ($me ? 'I leave ' : 'the car leaves ') . $place,
             'alert_on' => $alert . ' starts',
             'alert_off' => $alert . ' is over',
+            'state' => $trigger['name'] . ' changes to ' . $trigger['is'],
             'time' => 'it is ' . self::clock((string) $trigger['at']) . self::days($trigger['days'] ?? []),
             default => 'nothing',
         };
@@ -226,6 +246,9 @@ final class AutomationRules
         $out = [];
         foreach ($conditions['where'] ?? [] as $one) {
             $out[] = ($one['who'] === 'me' ? 'I am ' : 'the car is ') . ($one['there'] ? 'at ' : 'not at ') . ($names['places'][$one['place_id']] ?? 'a deleted place');
+        }
+        if (isset($conditions['state'])) {
+            $out[] = $conditions['state']['name'] . ' is ' . $conditions['state']['is'];
         }
         if (isset($conditions['after'], $conditions['before'])) {
             $out[] = 'it is between ' . self::clock($conditions['after']) . ' and ' . self::clock($conditions['before']);
@@ -260,10 +283,58 @@ final class AutomationRules
     }
 
     /**
+     * The Home Assistant sensors a rule reads.
+     *
+     * @param array<string, mixed> $trigger
+     * @param array<string, mixed> $conditions
+     * @return list<array{entity_id: string, name: string, is: string}>
+     */
+    private static function sensors(array $trigger, array $conditions): array
+    {
+        $out = isset($conditions['state']) ? [$conditions['state']] : [];
+        if ($trigger['kind'] === 'state') {
+            unset($trigger['kind']);
+            $out[] = $trigger;
+        }
+
+        return $out;
+    }
+
+    /**
+     * A sensor and a state it can be in. One the rule already had is kept without asking, so a rule can be
+     * changed while Home Assistant is down.
+     *
+     * @param list<array{entity_id: string, name: string, is: string}> $watched
+     * @return array{entity_id: string, name: string, is: string}
+     */
+    private function sensor(mixed $input, string $field, array $watched): array
+    {
+        $bad = static fn (string $text): ValidationException => ValidationException::withFields([$field => $text]);
+        $id = is_array($input) ? ($input['entity_id'] ?? null) : null;
+        $is = is_array($input) ? ($input['is'] ?? null) : null;
+        if (!is_string($id) || $id === '' || !is_string($is)) {
+            throw $bad('Pick a Home Assistant sensor and what it says.');
+        }
+        foreach ($watched as $one) {
+            if ($one['entity_id'] === $id && $one['is'] === $is) {
+                return $one;
+            }
+        }
+        $states = $this->home?->all() ?? throw $bad('Home Assistant did not answer, so that sensor could not be checked. Try again in a minute.');
+        $found = HomeStates::catalog($states, static fn (array $one): bool => $one['id'] === $id && $one['choices'] !== [])[0] ?? throw $bad('Home Assistant has no sensor ' . mb_substr($id, 0, 100) . ' with states to pick from.');
+        if (!in_array($is, $found['choices'], true)) {
+            throw $bad($found['name'] . ' can be ' . implode(' or ', $found['choices']) . '.');
+        }
+
+        return ['entity_id' => $id, 'name' => $found['name'], 'is' => $is];
+    }
+
+    /**
      * @param array{places: array<int, string>, alerts: array<int, string>} $names
+     * @param list<array{entity_id: string, name: string, is: string}> $watched
      * @return array<string, mixed>
      */
-    private function trigger(mixed $input, array $names): array
+    private function trigger(mixed $input, array $names, array $watched): array
     {
         $bad = static fn (string $text): ValidationException => ValidationException::withFields(['trigger' => $text]);
         $kind = is_array($input) ? ($input['kind'] ?? '') : '';
@@ -284,6 +355,9 @@ final class AutomationRules
 
             return ['kind' => $kind, 'who' => $input['who'], 'place_id' => $place];
         }
+        if ($kind === 'state') {
+            return ['kind' => 'state'] + $this->sensor($input, 'trigger', $watched);
+        }
         $alert = filter_var($input['alert_id'] ?? null, FILTER_VALIDATE_INT);
         if ($alert === false || !isset($names['alerts'][$alert])) {
             throw $bad('Pick one of the alerts.');
@@ -294,9 +368,10 @@ final class AutomationRules
 
     /**
      * @param array{places: array<int, string>, alerts: array<int, string>} $names
+     * @param list<array{entity_id: string, name: string, is: string}> $watched
      * @return array<string, mixed>
      */
-    private function conditions(mixed $input, array $names): array
+    private function conditions(mixed $input, array $names, array $watched): array
     {
         $bad = static fn (string $text): ValidationException => ValidationException::withFields(['conditions' => $text]);
         if (!is_array($input)) {
@@ -313,6 +388,9 @@ final class AutomationRules
                 throw $bad('Each where needs who (me or car), one of the saved places, and there as true or false.');
             }
             $out['where'][] = ['who' => $one['who'], 'place_id' => $place, 'there' => $one['there']];
+        }
+        if (($input['state'] ?? null) !== null) {
+            $out['state'] = $this->sensor($input['state'], 'conditions', $watched);
         }
         $after = $input['after'] ?? '';
         $before = $input['before'] ?? '';

@@ -57,7 +57,12 @@ final class LocationRulesTest extends PgsqlTestCase
 
     private function location(string $local): LocationService
     {
-        return new LocationService($this->db, $this->clock($local), new HomeStates($this->db, fn (): ?array => $this->states));
+        return new LocationService($this->db, $this->clock($local), $this->home());
+    }
+
+    private function home(): HomeStates
+    {
+        return new HomeStates($this->db, fn (): ?array => $this->states);
     }
 
     private function runner(string $local): AutomationRunner
@@ -67,7 +72,7 @@ final class LocationRulesTest extends PgsqlTestCase
                 throw new \RuntimeException('Wake Hub did not answer');
             }
             $this->done[] = $action;
-        });
+        }, $this->home());
     }
 
     /** The phone says it is somewhere at this local time, and the rules hear of it. */
@@ -92,7 +97,7 @@ final class LocationRulesTest extends PgsqlTestCase
 
     private function rule(array $input, ?callable $can = null): array
     {
-        return (new AutomationRules($this->db))->save($this->user, null, $input, $can ?? static fn (): bool => true)['automation'];
+        return (new AutomationRules($this->db, $this->home()))->save($this->user, null, $input, $can ?? static fn (): bool => true)['automation'];
     }
 
     private function told(): array
@@ -248,6 +253,77 @@ final class LocationRulesTest extends PgsqlTestCase
         $this->db->execute("UPDATE alert_rules SET state = 'firing' WHERE id = ?", [$alert]);
         self::assertSame(1, $this->runner('2027-01-04 08:04')->tick()['ran']);
         self::assertSame(0, $this->runner('2027-01-04 08:06')->tick()['ran']);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function room(string $state): array
+    {
+        return [['entity_id' => 'binary_sensor.den', 'state' => $state, 'attributes' => ['friendly_name' => 'Den', 'device_class' => 'occupancy']]];
+    }
+
+    public function testARoomSensorSetsOffARule(): void
+    {
+        $this->states = self::room('on');
+        $rule = $this->rule(['trigger' => ['kind' => 'state', 'entity_id' => 'binary_sensor.den', 'is' => 'Empty'], 'wait_minutes' => 5, 'actions' => [['do' => 'salvo', 'slug' => 'den-off']]]);
+        self::assertSame(['Den changes to Empty', 0], [$rule['when'], $rule['cooldown_minutes']]);
+        $tick = fn (string $at, ?array $states): int => [$this->states = $states, $this->runner('2027-01-04 ' . $at)->tick()['ran']][1];
+        self::assertSame(0, $tick('08:00', self::room('off')), 'the first look only learns');
+        self::assertSame(0, $tick('08:02', self::room('on')));
+        self::assertSame(0, $tick('08:04', self::room('off')));
+        self::assertSame(0, $tick('08:06', self::room('on')), 'back before the wait was over');
+        self::assertSame(0, $tick('08:12', self::room('off')));
+        // No answer when the wait is over does not lose the rule, and does not run it.
+        self::assertSame(0, $tick('08:18', null));
+        self::assertSame(0, $tick('08:20', self::room('unavailable')));
+        self::assertSame(1, $tick('08:22', self::room('off')));
+        self::assertSame(0, $tick('08:24', self::room('off')));
+        self::assertSame(0, $tick('08:26', self::room('on')));
+        self::assertSame(0, $tick('08:28', self::room('off')));
+        self::assertSame(1, $tick('08:34', self::room('off')), 'leaving again soon after counts');
+        self::assertCount(2, $this->done);
+        // Someone who is no longer an admin does not read Home Assistant through an old rule.
+        $tick('08:36', self::room('on'));
+        $tick('08:38', self::room('off'));
+        $this->db->execute('UPDATE users SET is_admin = 0 WHERE id = ?', [$this->user]);
+        self::assertSame(0, $tick('08:44', self::room('off')));
+    }
+
+    public function testARoomCanBeAConditionAndIsCheckedWhenPicked(): void
+    {
+        [$home] = $this->places();
+        $this->states = self::room('on');
+        $rule = $this->rule(['trigger' => ['kind' => 'arrive', 'who' => 'me', 'place_id' => $home], 'conditions' => ['state' => ['entity_id' => 'binary_sensor.den', 'is' => 'Occupied']], 'cooldown_minutes' => 0, 'actions' => [['do' => 'notify', 'title' => 'Hi']]]);
+        self::assertSame(['Den is Occupied'], $rule['only']);
+        $go = function (string $hour, ?array $states): int {
+            $this->phone('2027-01-04 ' . $hour . ':00', 40.1);
+            $this->states = $states;
+
+            return $this->phone('2027-01-04 ' . $hour . ':30', 40.0)['ran'];
+        };
+        self::assertSame([1, 0, 0], [$go('08', self::room('on')), $go('09', self::room('off')), $go('10', null)]);
+
+        // Home Assistant is down: the rule can still be turned off, and a new sensor cannot be picked.
+        $rules = new AutomationRules($this->db, $this->home());
+        self::assertFalse($rules->save($this->user, $rule['id'], ['enabled' => false], static fn (): bool => true)['automation']['enabled']);
+        $act = [['do' => 'todo', 'title' => 'x']];
+        foreach ([[null, 'binary_sensor.den', 'Empty'], [self::room('on'), 'binary_sensor.den', 'Detected'], [self::room('on'), 'binary_sensor.gone', 'Empty'], [self::room('on'), ['x'], 'Empty']] as [$states, $id, $is]) {
+            $this->states = $states;
+            try {
+                $this->rule(['trigger' => ['kind' => 'state', 'entity_id' => $id, 'is' => $is], 'actions' => $act]);
+                self::fail(json_encode([$id, $is]) . ' was accepted');
+            } catch (ValidationException) {
+            }
+        }
+        $this->states = self::room('on');
+        $body = ['trigger' => ['kind' => 'state', 'entity_id' => 'binary_sensor.den', 'is' => 'Empty'], 'actions' => $act];
+        foreach ([[$this->user, static fn (string $scope): bool => $scope !== 'home:read'], [$this->other, static fn (): bool => true]] as [$who, $can]) {
+            try {
+                $rules->save($who, null, $body, $can);
+                self::fail('A rule reads Home Assistant without the right to.');
+            } catch (ForbiddenException) {
+            }
+        }
+        self::assertSame([['id' => 'binary_sensor.den', 'name' => 'Den', 'choices' => ['Occupied', 'Empty']]], $rules->options($this->user, [], $this->home())['sensors']);
     }
 
     public function testOneFailedActionDoesNotStopTheRest(): void

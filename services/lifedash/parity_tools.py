@@ -332,10 +332,10 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("list_rules", "GET", "/api/v1/automations", "The if-this-then-that rules, each with when, only, and does in words, and its last run. Requires automations:read."),
     Entry("list_rule_runs", "GET", "/api/v1/automations/runs", "What the rules did, newest first, with any error. Requires automations:read.", {"limit": INT}, sample={"limit": 20}),
     Entry("list_rule_options", "GET", "/api/v1/automations/options",
-          "What a rule can use: places, alerts, Wake Hub salvos (with wakehub:read), and Home Assistant entities with the services allowed on each (with home:read and an admin's key). Requires automations:read."),
+          "What a rule can use: places, alerts, Wake Hub salvos (with wakehub:read), Home Assistant entities with the services allowed on each, and Home Assistant sensors with what each can say (both with home:read and an admin's key). Requires automations:read."),
     Entry("create_rule", "POST", "/api/v1/automations",
-          "Make a rule. trigger is {kind: arrive or leave, who: me or car, place_id}, {kind: alert_on or alert_off, alert_id}, or {kind: time, at: \"17:30\", days}. days are 1 Monday to 7 Sunday, and empty is every day. "
-          "conditions, all optional: where [{who, place_id, there: true or false}], after and before (HH:MM, may cross midnight), days. "
+          "Make a rule. trigger is {kind: arrive or leave, who: me or car, place_id}, {kind: alert_on or alert_off, alert_id}, {kind: state, entity_id, is} for a Home Assistant sensor such as a room being Occupied or Empty, or {kind: time, at: \"17:30\", days}. days are 1 Monday to 7 Sunday, and empty is every day. "
+          "conditions, all optional: where [{who, place_id, there: true or false}], state {entity_id, is}, after and before (HH:MM, may cross midnight), days. Sensors and what each can say are in list_rule_options, and they need home:read and an admin's key. "
           "actions, 1 to 6: {do: notify, title, web, phone, pod, urgent}, {do: todo, title}, {do: salvo, slug}, {do: home, entity_id, service}. wait_minutes runs it only if it is still so by then. "
           "It acts with nobody asked, so read the rule back to the person before you save it. It cannot unlock or open anything. Each action also needs its own scope: notifications:write, todos:write, wakehub:write, or home:write. Requires automations:write.",
           RULE, ("trigger", "actions"),

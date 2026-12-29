@@ -19,7 +19,7 @@ final class HomeStates
     private const WORDS = [
         'door' => ['Open', 'Closed'], 'window' => ['Open', 'Closed'], 'garage_door' => ['Open', 'Closed'], 'opening' => ['Open', 'Closed'],
         'lock' => ['Unlocked', 'Locked'], 'moisture' => ['Wet', 'Dry'], 'battery' => ['Low', 'Normal'], 'connectivity' => ['Connected', 'Disconnected'],
-        'motion' => ['Detected', 'Clear'], 'occupancy' => ['Detected', 'Clear'], 'presence' => ['Home', 'Away'], 'smoke' => ['Detected', 'Clear'], 'gas' => ['Detected', 'Clear'],
+        'motion' => ['Detected', 'Clear'], 'occupancy' => ['Occupied', 'Empty'], 'presence' => ['Home', 'Away'], 'smoke' => ['Detected', 'Clear'], 'gas' => ['Detected', 'Clear'],
         'carbon_monoxide' => ['Detected', 'Clear'], 'vibration' => ['Detected', 'Clear'], 'sound' => ['Detected', 'Clear'], 'problem' => ['Problem', 'OK'], 'safety' => ['Unsafe', 'Safe'],
         'tamper' => ['Tampered', 'OK'], 'power' => ['On', 'Off'], 'plug' => ['Plugged in', 'Unplugged'], 'running' => ['Running', 'Stopped'],
     ];
@@ -51,9 +51,10 @@ final class HomeStates
      * What can be watched, by name.
      *
      * @param list<array<string, mixed>> $states
+     * @param (callable(array{id: string, name: string, unit: string, choices: list<string>}): bool)|null $keep picks rows before the list is cut to its longest
      * @return list<array{id: string, name: string, unit: string, choices: list<string>}>
      */
-    public static function catalog(array $states): array
+    public static function catalog(array $states, ?callable $keep = null): array
     {
         $out = [];
         foreach ($states as $row) {
@@ -67,7 +68,10 @@ final class HomeStates
                 continue;
             }
             $name = is_string($attributes['friendly_name'] ?? null) ? trim($attributes['friendly_name']) : '';
-            $out[] = ['id' => $id, 'name' => mb_substr($name === '' ? $id : $name, 0, 100), 'unit' => $choices === null ? $unit : '', 'choices' => $choices ?? []];
+            $one = ['id' => $id, 'name' => mb_substr($name === '' ? $id : $name, 0, 100), 'unit' => $choices === null ? $unit : '', 'choices' => $choices ?? []];
+            if ($keep === null || $keep($one)) {
+                $out[] = $one;
+            }
         }
         usort($out, static fn (array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
 

@@ -143,7 +143,7 @@ final class LocationApi
 
     private function rules(): AutomationRules
     {
-        return new AutomationRules($this->svc->db);
+        return new AutomationRules($this->svc->db, new HomeStates($this->svc->db));
     }
 
     private function runner(): AutomationRunner

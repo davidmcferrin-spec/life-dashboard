@@ -264,9 +264,9 @@ final class LocationService
     public function entities(): array
     {
         $states = $this->home?->all();
-        $rows = array_filter(HomeStates::catalog($states ?? []), static fn (array $one): bool => preg_match('/^(person|device_tracker)\./', $one['id']) === 1);
+        $rows = HomeStates::catalog($states ?? [], static fn (array $one): bool => preg_match('/^(person|device_tracker)\./', $one['id']) === 1);
 
-        return ['entities' => array_values(array_map(static fn (array $one): array => ['id' => $one['id'], 'name' => $one['name']], $rows)), 'answered' => $states !== null];
+        return ['entities' => array_map(static fn (array $one): array => ['id' => $one['id'], 'name' => $one['name']], $rows), 'answered' => $states !== null];
     }
 
     /** Where someone is now: a place's id, 0 when away from all of them, and null when it is not known. */

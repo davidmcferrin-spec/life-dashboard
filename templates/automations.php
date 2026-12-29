@@ -40,11 +40,14 @@ $pageTitle = 'Rules';
                     <option value="me arrive">I arrive at</option><option value="me leave">I leave</option>
                     <option value="car arrive">The car arrives at</option><option value="car leave">The car leaves</option>
                     <option value="time">It is a time of day</option>
+                    <option value="state">A room or sensor changes</option>
                     <option value="alert_on">An alert starts</option><option value="alert_off">An alert is over</option>
                 </select>
             </label>
             <label class="full" data-for="place">Place<select class="input" name="place_id"></select></label>
             <label class="full" data-for="alert">Alert<select class="input" name="alert_id"></select></label>
+            <label data-for="state">Home Assistant sensor<select class="input" name="sensor"></select></label>
+            <label data-for="state">Changes to<select class="input" name="sensor_is"></select></label>
             <label class="full" data-for="time">Time<input class="input" type="time" name="at"></label>
             <label class="full" data-for="time">Days
                 <select class="input" name="trigger_days"></select>
@@ -56,6 +59,8 @@ $pageTitle = 'Rules';
             <h3 class="full">Only if</h3>
             <label>I am<select class="input" name="where_me"></select></label>
             <label>The car is<select class="input" name="where_car"></select></label>
+            <label id="if-sensor">This room or sensor<select class="input" name="if_sensor"></select></label>
+            <label id="if-is">Is<select class="input" name="if_is"></select></label>
             <label data-for="window">After<input class="input" type="time" name="after"></label>
             <label data-for="window">Before<input class="input" type="time" name="before"></label>
             <label class="full" data-for="window">Days<select class="input" name="days"></select></label>

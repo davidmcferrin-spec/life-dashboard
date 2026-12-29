@@ -51,10 +51,12 @@ test('the form and the rule say the same thing both ways', () => {
     const rules = [
         { trigger: { kind: 'leave', who: 'car', place_id: 3 }, conditions: { where: [{ who: 'me', there: false, place_id: 3 }], after: '08:00', before: '17:00', days: [1, 2] }, wait_minutes: 5 },
         { trigger: { kind: 'alert_on', alert_id: 9 }, conditions: { where: [], after: '', before: '', days: [] }, wait_minutes: 0 },
+        { trigger: { kind: 'state', entity_id: 'binary_sensor.den', is: 'Empty' }, conditions: { where: [], state: { entity_id: 'lock.front', is: 'Locked' }, after: '', before: '', days: [] }, wait_minutes: 5 },
         { trigger: { kind: 'time', at: '17:30', days: [6, 7] }, conditions: { where: [{ who: 'car', there: true, place_id: 1 }] }, wait_minutes: 0 },
     ];
     rules.forEach((rule) => assert.deepEqual(Rules.body(Rules.fields({ ...rule, name: 'N' }), []), { ...rule, name: 'N', actions: [] }));
     assert.deepEqual(Rules.parts('time'), ['time']);
+    assert.deepEqual(Rules.parts('state'), ['state', 'wait', 'window']);
     assert.deepEqual(Rules.parts('car leave'), ['place', 'wait', 'window']);
     assert.deepEqual(Rules.extra([['a', 'A']], 'b', 'B'), [['a', 'A'], ['b', 'B']]);
 });

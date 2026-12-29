@@ -29,11 +29,13 @@ const RuleView = (function () {
     function body(f, actions) {
         const [first, second] = f.kind.split(' ');
         const trigger = second ? { kind: second, who: first, place_id: Number(f.place_id) }
-            : first === 'time' ? { kind: 'time', at: f.at, days: days(f.trigger_days) } : { kind: first, alert_id: Number(f.alert_id) };
+            : first === 'time' ? { kind: 'time', at: f.at, days: days(f.trigger_days) }
+            : first === 'state' ? { kind: 'state', entity_id: f.sensor || '', is: f.sensor_is || '' } : { kind: first, alert_id: Number(f.alert_id) };
         const conditions = { where: [] };
         [['me', f.where_me], ['car', f.where_car]].forEach(function ([who, value]) {
             if (value) conditions.where.push({ who: who, there: value[0] === '+', place_id: Number(value.slice(1)) });
         });
+        if (f.if_sensor) conditions.state = { entity_id: f.if_sensor, is: f.if_is };
         if (first !== 'time') Object.assign(conditions, { after: f.after, before: f.before, days: days(f.days) });
         return { name: f.name, trigger: trigger, conditions: conditions, actions: actions, wait_minutes: first === 'time' ? 0 : Number(f.wait_minutes) };
     }
@@ -41,9 +43,11 @@ const RuleView = (function () {
     /** The other way round, for editing. */
     function fields(rule) {
         const t = rule.trigger;
+        const only = rule.conditions.state || {};
         const where = (who) => (rule.conditions.where || []).filter((one) => one.who === who).map((one) => (one.there ? '+' : '-') + one.place_id)[0] || '';
         return {
             kind: t.who ? t.who + ' ' + t.kind : t.kind, place_id: String(t.place_id || ''), alert_id: String(t.alert_id || ''), at: t.at || '', trigger_days: (t.days || []).join(','),
+            sensor: t.entity_id || '', sensor_is: t.is || '', if_sensor: only.entity_id || '', if_is: only.is || '',
             where_me: where('me'), where_car: where('car'), after: rule.conditions.after || '', before: rule.conditions.before || '', days: (rule.conditions.days || []).join(','),
             wait_minutes: String(rule.wait_minutes), name: rule.name,
         };
@@ -52,7 +56,7 @@ const RuleView = (function () {
     /** Which parts of the form a trigger uses. */
     function parts(kind) {
         if (kind === 'time') return ['time'];
-        return [kind.startsWith('alert') ? 'alert' : 'place', 'wait', 'window'];
+        return [kind.startsWith('alert') ? 'alert' : kind === 'state' ? 'state' : 'place', 'wait', 'window'];
     }
 
     function count(rules) {
@@ -149,7 +153,7 @@ const RuleView = (function () {
                 button(one.enabled ? 'Turn off' : 'Turn on', (one.enabled ? 'Turn off ' : 'Turn on ') + one.name, () => post('/automations/' + one.id, { enabled: !one.enabled })),
                 button('Edit', 'Edit ' + one.name, () => openRule(one)),
             ]);
-        }), state.places.length ? 'Pick New rule. For example: when the car leaves Home, turn the lights off.' : 'Add Home and your office under Places first. Then a rule can act when you or the car come and go.');
+        }), state.places.length ? 'Pick New rule. For example: when the car leaves Home, turn the lights off.' : 'Add Home under Places first. Then a rule can act when you or the car come and go.');
         fill($('who-list'), state.people.map(function (one) {
             const detail = !one.known ? 'Not known. Pick Settings to connect it.'
                 : (one.place === 'Away' && one.near ? 'Near ' + one.near + '. ' : '') + 'Since ' + when(one.since) + ', last seen ' + when(one.seen_at);
@@ -237,6 +241,28 @@ const RuleView = (function () {
         $('action-add').hidden = rows.length >= 6;
     }
 
+    /** The states one sensor can be in, or only the saved one when Home Assistant does not list it. */
+    function says(which, what, value) {
+        const f = ruleForm.elements;
+        const one = options.sensors.find((sensor) => sensor.id === f[which].value);
+        menu(f[what], V.extra((one ? one.choices : []).map((word) => [word, word]), one ? '' : value), value);
+        if (which === 'if_sensor') $('if-is').hidden = f.if_sensor.value === '';
+    }
+
+    /** Sensors for the trigger and for Only if. Without any, neither is offered. */
+    function sensors(one, start) {
+        const f = ruleForm.elements;
+        const list = options.sensors.map((sensor) => [sensor.id, sensor.name]);
+        const only = one && one.conditions.state;
+        menu(f.sensor, V.extra(list, start.sensor || '', one && one.trigger.name), start.sensor);
+        menu(f.if_sensor, V.extra([['', 'Any']].concat(list), start.if_sensor || '', only && only.name), start.if_sensor);
+        says('sensor', 'sensor_is', start.sensor_is || '');
+        says('if_sensor', 'if_is', start.if_is || '');
+        const choice = f.kind.querySelector('[value="state"]');
+        choice.hidden = choice.disabled = f.sensor.options.length === 0;
+        $('if-sensor').hidden = f.if_sensor.options.length === 1;
+    }
+
     function shapeRule() {
         const parts = V.parts(ruleForm.elements.kind.value);
         ruleForm.querySelectorAll('[data-for]').forEach((node) => { node.hidden = !parts.includes(node.dataset.for); });
@@ -254,6 +280,7 @@ const RuleView = (function () {
             spots.forEach(([id, name]) => there.push(['+' + id, 'At ' + name], ['-' + id, 'Not at ' + name]));
             menu(f.place_id, spots);
             menu(f.alert_id, options.alerts.map((alert) => [String(alert.id), alert.name]));
+            sensors(one, start);
             menu(f.where_me, there);
             menu(f.where_car, there);
             const spell = (value) => (value || '').split(',').map((day) => ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][Number(day)]).join(', ');
@@ -329,6 +356,8 @@ const RuleView = (function () {
     }
 
     ruleForm.elements.kind.addEventListener('change', shapeRule);
+    ruleForm.elements.sensor.addEventListener('change', () => says('sensor', 'sensor_is', ''));
+    ruleForm.elements.if_sensor.addEventListener('change', () => says('if_sensor', 'if_is', ''));
     ruleForm.addEventListener('submit', function (event) {
         event.preventDefault();
         submit(ruleForm, 'rule-modal', '/automations' + (rule ? '/' + rule.id : ''), V.body(Object.fromEntries(new FormData(ruleForm)), Array.from(actionList.children).map((node) => node.read())));
