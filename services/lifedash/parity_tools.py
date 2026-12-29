@@ -27,6 +27,11 @@ TIMER = {
     "sound": STR, "ring_seconds": INT, "snooze_minutes": INT, "notify": BOOL, "ring_pod": BOOL, "ring_phone": BOOL, "keep": BOOL,
 }
 
+ALERT = {
+    "name": STR, "reading": STR, "test": {"type": "string", "enum": ["above", "below", "is", "silent"]}, "threshold": NUM, "want": STR, "unit": STR,
+    "for_minutes": INT, "repeat_minutes": INT, "urgent": BOOL, "phone": BOOL, "tell_clear": BOOL, "enabled": BOOL,
+}
+
 
 @dataclass(frozen=True)
 class Entry:
@@ -227,6 +232,31 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("extend_timer", "POST", "/api/v1/timers/{timer_id}/extend", "Add seconds to a running or paused countdown, or take them off with a negative number. Requires timers:write.",
           {"timer_id": INT, "seconds": INT}, ("seconds",), sample={"timer_id": 1, "seconds": 60}),
     Entry("delete_timer", "POST", "/api/v1/timers/{timer_id}/delete", "Delete a timer. confirm must be true. Requires timers:write.", {"timer_id": INT}, confirm=True, sample={"timer_id": 1}),
+    # Alerts and notifications
+    Entry("list_alerts", "GET", "/api/v1/alerts",
+          "Every alert rule with its condition, its state (new, ok, pending, firing), the reading at the last check, and whether that reading could be read. Requires alerts:read."),
+    Entry("list_alert_readings", "GET", "/api/v1/alerts/readings",
+          "Everything an alert can watch: Wake Hub watts, volts, amps, temperature, battery, and on or off, plus uptime checks. "
+          "Readings of this server need an admin's key with system:read. Each row has the key create_alert takes, its unit, and its choices when it is a state. Requires alerts:read."),
+    Entry("get_alert_reading", "GET", "/api/v1/alerts/reading", "One reading as it is now. key comes from list_alert_readings. Requires alerts:read.",
+          {"key": STR}, ("key",), sample={"key": "wake|plug:1|power_w"}),
+    Entry("create_alert", "POST", "/api/v1/alerts",
+          "Watch a reading and send a notification. test is above or below with threshold, is with want for a state, or silent for a reading that stops answering. "
+          "Rules are checked every 5 minutes. for_minutes is how long it has to last first, repeat_minutes sends it again while it lasts (0 sends it once), "
+          "tell_clear sends one more when it is over, and phone also shows it in the phone app. unit can be °F for a temperature. A blank name is written from the rule. Requires alerts:write.",
+          ALERT, ("reading", "test"), sample={"reading": "wake|plug:1|power_w", "test": "above", "threshold": 100}),
+    Entry("update_alert", "POST", "/api/v1/alerts/{alert_id}", "Change an alert, or turn it off with enabled false. Omitted fields stay. Requires alerts:write.",
+          {"alert_id": INT, **ALERT}, sample={"alert_id": 1, "enabled": False}),
+    Entry("delete_alert", "POST", "/api/v1/alerts/{alert_id}/delete", "Delete an alert. confirm must be true. Requires alerts:write.", {"alert_id": INT}, confirm=True, sample={"alert_id": 1}),
+    Entry("check_alerts", "POST", "/api/v1/alerts/check", "Check your alerts now instead of at the next 5 minute check. One that fires sends its notification. Requires alerts:write."),
+    Entry("list_notifications", "GET", "/api/v1/notifications", "The latest 30 dashboard notifications and how many are unread. Requires notifications:read."),
+    Entry("send_notification", "POST", "/api/v1/notifications",
+          "Send the person a notification on the dashboard and in the phone app, which reads about every 10 minutes. urgent also pops up on the phone's screen. phone false keeps it on the dashboard. "
+          "href is a path on this dashboard, such as /todos. Requires notifications:write.",
+          {"title": STR, "body": STR, "href": STR, "urgent": BOOL, "phone": BOOL}, ("title",), sample={"title": "Backup finished"}),
+    Entry("mark_notification_read", "POST", "/api/v1/notifications/{notification_id}/read", "Mark one notification read. It leaves the phone too. Requires notifications:write.",
+          {"notification_id": INT}, sample={"notification_id": 1}),
+    Entry("mark_all_notifications_read", "POST", "/api/v1/notifications/read", "Mark every notification read. Requires notifications:write."),
     Entry("get_water", "GET", "/api/v1/health/water", "Today's water and the goal, in ml, and water_unit, the unit the person sees. Requires health:read."),
     Entry("log_water", "POST", "/api/v1/health/water",
           "Add water in ml to the water_ml tracker, or take some back with a negative amount. The same client_id is counted once. date is YYYY-MM-DD within the last 7 days. Requires health:write.",

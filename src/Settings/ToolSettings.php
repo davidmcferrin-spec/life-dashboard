@@ -225,6 +225,7 @@ final class ToolSettings
             'money' => 'Money settings',
             'vault' => 'Vault settings',
             'home' => 'Home settings',
+            'alerts' => 'Which notifications reach the phone',
             default => ucfirst($tool) . ' settings',
         };
     }

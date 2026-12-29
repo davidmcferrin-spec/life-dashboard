@@ -1,0 +1,53 @@
+<?php
+/** @var array<string, mixed> $user */
+
+$pageTitle = 'Alerts';
+?>
+<?php require __DIR__ . '/partials/head.php'; ?>
+<body class="page glass-shell min-h-screen">
+<?php require __DIR__ . '/partials/app-shell-open.php'; ?>
+<main class="dash-main" id="alerts-app">
+    <header class="g-page-head">
+        <div><h1 class="g-page-title">Alerts</h1><p class="g-page-sub" id="alerts-count">Loading…</p></div>
+        <div class="g-head-actions">
+            <button type="button" class="btn" id="alerts-check">Check now</button>
+            <button type="button" class="btn-primary" id="alerts-new">New alert</button>
+        </div>
+    </header>
+    <p id="alerts-error" class="ld-error hidden" role="alert"></p>
+    <section class="g-panel"><div class="g-home-list" id="alerts-list"></div></section>
+    <p class="g-page-sub">Checked every 5 minutes. The phone app looks for new notifications about every 10 minutes.</p>
+
+    <?php $modalId = 'alert-modal'; $modalTitle = 'Alert'; require __DIR__ . '/partials/modal-open.php'; ?>
+        <form id="alert-form" class="g-form" novalidate>
+            <label class="full">Watch<select class="input" name="reading" required></select></label>
+            <p class="full g-row-note" id="alert-now" aria-live="polite"></p>
+            <label>When it<select class="input" name="test"></select></label>
+            <label data-for="above below"><span id="alert-limit">Limit</span><input class="input" name="threshold" type="number" step="any" inputmode="decimal"></label>
+            <label data-for="unit">Unit<select class="input" name="unit"><option value="°F">°F</option><option value="°C">°C</option></select></label>
+            <label data-for="is">State<select class="input" name="want"></select></label>
+            <label>For at least
+                <select class="input" name="for_minutes">
+                    <option value="0">Tell me at once</option><option value="10">10 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="240">4 hours</option>
+                </select>
+            </label>
+            <label>Remind me
+                <select class="input" name="repeat_minutes">
+                    <option value="0">Only once</option><option value="60">Every hour</option><option value="240">Every 4 hours</option><option value="1440">Every day</option>
+                </select>
+            </label>
+            <label class="full">Name<input class="input" name="name" maxlength="80" placeholder="Written from the rule when blank"></label>
+            <label class="check full"><input type="checkbox" name="phone"> Send it to the phone</label>
+            <label class="check full"><input type="checkbox" name="urgent"> Urgent, so it also pops up on the phone's screen</label>
+            <label class="check full"><input type="checkbox" name="tell_clear"> Tell me when it is back to normal</label>
+            <p class="g-form-error" role="alert" hidden></p>
+            <div class="g-form-actions"><button type="button" class="btn-danger" id="alert-delete">Delete</button><button type="button" class="btn" data-close>Cancel</button><button class="btn-primary" type="submit">Save</button></div>
+        </form>
+    <?php require __DIR__ . '/partials/modal-close.php'; ?>
+</main>
+<?php require __DIR__ . '/partials/app-shell-close.php'; ?>
+<?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
+<script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/alerts.js?v=<?= e($assetVer) ?>"></script>
+</body>
+</html>

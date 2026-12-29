@@ -11,7 +11,8 @@ use Dashboard\Support\Clock;
 use Dashboard\Support\NotFoundException;
 
 /**
- * One token for the phone app: health:write, and timers so the phone can ring and stop them. The plaintext is returned
+ * One token for the phone app: health:write, timers so the phone can ring and stop them, and notifications
+ * so it can show and dismiss them. The plaintext is returned
  * once. The database keeps the hash on api_tokens.
  */
 final class BridgeToken
@@ -29,7 +30,7 @@ final class BridgeToken
     public function mint(int $userId): array
     {
         $this->revoke($userId);
-        $created = $this->tokens()->create($userId, self::NAME, ['health:write', 'timers:read', 'timers:write']);
+        $created = $this->tokens()->create($userId, self::NAME, ['health:write', 'timers:read', 'timers:write', 'notifications:read', 'notifications:write']);
         (new SystemSettingsRepository($this->db))->setJson('health_bridge', [
             'token_id' => (int) $created['id'],
         ], $userId);

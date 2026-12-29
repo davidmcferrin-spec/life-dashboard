@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Notification;
 
 use Dashboard\DB\Database;
+use Dashboard\Settings\ToolPrefs;
 use Dashboard\Support\LocalPath;
 
 final class NotificationService
@@ -13,20 +14,24 @@ final class NotificationService
 
     public const KEEP = 100;
 
+    /** A timer rings on the phone by itself, so its notification stays on the dashboard. */
+    public const PHONE_KINDS = ['alert', 'reminder', 'system', 'message'];
+
     public function __construct(private readonly Database $db) {}
 
     /**
+     * @param bool $phone only the ones meant for the phone app
      * @return array{notifications: list<array<string, mixed>>, unread: int}
      */
-    public function list(int $userId): array
+    public function list(int $userId, bool $phone = false): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT id, title, body, href, read_at, created_at
+            'SELECT id, title, body, href, kind, urgent, phone, read_at, created_at
              FROM notifications
-             WHERE user_id = ?
+             WHERE user_id = ? AND (phone OR ?::int = 0)
              ORDER BY created_at DESC, id DESC
              LIMIT ?',
-            [$userId, self::LIST_LIMIT]
+            [$userId, (int) $phone, self::LIST_LIMIT]
         );
         $items = [];
         foreach ($rows as $row) {
@@ -48,10 +53,20 @@ final class NotificationService
     }
 
     /**
+     * @param string $kind one of PHONE_KINDS, or timer
+     * @param bool $phone also show it in the phone app, unless that kind is turned off on Alerts
      * @return array<string, mixed>
      */
-    public function create(int $userId, string $title, string $body = '', ?string $href = null): array
-    {
+    public function create(
+        int $userId,
+        string $title,
+        string $body = '',
+        ?string $href = null,
+        string $kind = 'message',
+        bool $urgent = false,
+        bool $phone = true,
+    ): array {
+        $phone = $phone && in_array($kind, self::PHONE_KINDS, true) && ToolPrefs::read($this->db, $userId, 'alerts')['phone_' . $kind];
         $title = trim($title);
         $length = function_exists('mb_strlen') ? mb_strlen($title) : strlen($title);
         if ($title === '' || $length > 160) {
@@ -64,10 +79,10 @@ final class NotificationService
         }
         $storedHref = $this->href($href);
         $row = $this->db->fetchOne(
-            'INSERT INTO notifications (user_id, title, body, href)
-             VALUES (?, ?, ?, ?)
-             RETURNING id, title, body, href, read_at, created_at',
-            [$userId, $title, $body, $storedHref]
+            'INSERT INTO notifications (user_id, title, body, href, kind, urgent, phone)
+             VALUES (?, ?, ?, ?, ?, ?::int::boolean, ?::int::boolean)
+             RETURNING id, title, body, href, kind, urgent, phone, read_at, created_at',
+            [$userId, $title, $body, $storedHref, $kind, $urgent, $phone]
         );
         if ($row === null) {
             throw new \RuntimeException('Failed to save notification.');
@@ -92,7 +107,7 @@ final class NotificationService
             [$userId, $id]
         );
         $row = $this->db->fetchOne(
-            'SELECT id, title, body, href, read_at, created_at
+            'SELECT id, title, body, href, kind, urgent, phone, read_at, created_at
              FROM notifications WHERE user_id = ? AND id = ?',
             [$userId, $id]
         );
@@ -168,6 +183,9 @@ final class NotificationService
             'title'      => (string) $row['title'],
             'body'       => (string) $row['body'],
             'href'       => $href,
+            'kind'       => (string) $row['kind'],
+            'urgent'     => in_array($row['urgent'], [true, 1, '1', 't'], true),
+            'phone'      => in_array($row['phone'], [true, 1, '1', 't'], true),
             'read'       => $row['read_at'] !== null && (string) $row['read_at'] !== '',
             'created_at' => $this->stamp((string) $row['created_at']),
         ];

@@ -30,6 +30,12 @@ final class ToolPrefs
         'videos' => [
             ['name' => 'channel', 'label' => 'Channel for new videos', 'type' => 'text', 'default' => 'Disney trivia'],
         ],
+        'alerts' => [
+            ['name' => 'phone_alert', 'label' => 'Phone: alerts from this page', 'type' => 'checkbox', 'default' => true],
+            ['name' => 'phone_reminder', 'label' => 'Phone: the 8:00 AM todo reminder', 'type' => 'checkbox', 'default' => true],
+            ['name' => 'phone_system', 'label' => 'Phone: tunnel down or restored', 'type' => 'checkbox', 'default' => true],
+            ['name' => 'phone_message', 'label' => 'Phone: messages from agents and scripts', 'type' => 'checkbox', 'default' => true],
+        ],
         'handoffs' => [
             ['name' => 'show_finished', 'label' => 'Show done and cancelled columns', 'type' => 'checkbox', 'default' => false],
         ],

@@ -1,0 +1,271 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dashboard\Alerts;
+
+use Dashboard\DB\Database;
+use Dashboard\Host\HostReadings;
+use Dashboard\Host\HostStore;
+use Dashboard\Ping\PingRepository;
+use Dashboard\WakeHub\WakeHubException;
+use Dashboard\WakeHub\WakeHubService;
+use Dashboard\WakeHub\WakeHubSettings;
+use Dashboard\WakeHub\WakeHubState;
+
+/**
+ * What a rule can watch. A key is source|subject|field, such as wake|pdu:1|temperature_c.
+ * To add a source, add its rows to catalog() and its answer to now().
+ */
+final class AlertReadings
+{
+    /** field => [label, unit]. An empty unit with choices is a state. */
+    private const WAKE = [
+        'plug' => [
+            'power_w' => ['Watts', 'W'], 'voltage_v' => ['Voltage', 'V'], 'current_a' => ['Current', 'A'],
+        ],
+        'pdu' => [
+            'temperature_c' => ['Temperature', '°C'], 'amps' => ['Total current', 'A'], 'bank1_amps' => ['Bank 1 current', 'A'], 'bank2_amps' => ['Bank 2 current', 'A'],
+        ],
+        'ups' => [
+            'power_w' => ['Watts', 'W'], 'load_pct' => ['Load', '%'], 'capacity_pct' => ['Battery', '%'], 'runtime_s' => ['Runtime left', 'min'],
+        ],
+    ];
+
+    private const WAKE_STATES = [
+        'device' => ['Up', 'Down'],
+        'ups' => ['On line', 'On battery', 'Off'],
+        'plug' => ['On', 'Off'], 'outlet' => ['On', 'Off'], 'amt' => ['On', 'Off'], 'roku' => ['On', 'Off'], 'jetkvm' => ['On', 'Off'], 'pdu' => ['Up'],
+    ];
+
+    /** A sample older than this is no answer. The host is sampled every 5 to 60 minutes. */
+    private const HOST_FRESH = 5400;
+
+    /** Pings are checked every 15 to 30 minutes. */
+    private const PING_FRESH = 5400;
+
+    /** One slow target must not hide the others. This many means the hub itself is stuck. */
+    private const WAKE_SLOW = 3;
+
+    /** @var array<string, array<string, mixed>|null> one status read per target and run */
+    private array $wakeSeen = [];
+
+    private bool $wakeDown = false;
+
+    private int $wakeSlow = 0;
+
+    /** @param bool $host whether this caller may see the server's own readings */
+    public function __construct(
+        private readonly Database $db,
+        private readonly WakeHubService $wake,
+        private readonly int $userId,
+        private readonly bool $host,
+    ) {}
+
+    /**
+     * @return array{readings: list<array{key: string, group: string, subject: string, label: string, unit: string, choices: list<string>}>, problems: list<string>}
+     */
+    public function catalog(): array
+    {
+        $rows = [];
+        $problems = [];
+        if ((new WakeHubSettings($this->db))->credentials($this->userId) !== null) {
+            try {
+                foreach ($this->wake->devices($this->userId)['devices'] as $device) {
+                    $rows = array_merge($rows, self::wakeRows($device));
+                }
+            } catch (WakeHubException $e) {
+                $problems[] = 'Wake Hub: ' . $e->getMessage();
+            }
+        }
+        foreach ((new PingRepository($this->db))->listForUser($this->userId) as $ping) {
+            $label = (string) $ping['label'];
+            $rows[] = self::row('ping|' . (int) $ping['id'] . '|state', 'Uptime checks', $label, 'State', '', ['Up', 'Down']);
+            $rows[] = self::row('ping|' . (int) $ping['id'] . '|latency_ms', 'Uptime checks', $label, 'Latency', 'ms');
+        }
+        if ($this->host) {
+            foreach ((new HostStore($this->db))->catalog() as $metric) {
+                foreach ($metric['subjects'] as $subject) {
+                    $rows[] = self::row(
+                        'host|' . $subject['subject'] . '|' . $metric['metric'],
+                        'This server',
+                        $subject['subject'] === '' ? 'Server' : $subject['label'],
+                        $metric['label'],
+                        $metric['unit']
+                    );
+                }
+            }
+        }
+
+        return ['readings' => $rows, 'problems' => $problems];
+    }
+
+    /**
+     * The reading now, or null when nothing answered.
+     *
+     * @return array{value: ?float, text: ?string, unit: string}|null
+     */
+    public function now(string $key): ?array
+    {
+        [$source, $subject, $field] = self::parts($key);
+
+        return match ($source) {
+            'wake' => $this->wakeNow($subject, $field),
+            'ping' => $this->pingNow((int) $subject, $field),
+            'host' => $this->host ? $this->hostNow($subject, $field) : null,
+            default => null,
+        };
+    }
+
+    /** @return array{0: string, 1: string, 2: string} */
+    public static function parts(string $key): array
+    {
+        $first = strpos($key, '|');
+        $last = strrpos($key, '|');
+        if ($first === false || $last === $first) {
+            return ['', '', ''];
+        }
+
+        return [substr($key, 0, $first), substr($key, $first + 1, $last - $first - 1), substr($key, $last + 1)];
+    }
+
+    /**
+     * @param array<string, mixed> $device
+     * @return list<array{key: string, group: string, subject: string, label: string, unit: string, choices: list<string>}>
+     */
+    private static function wakeRows(array $device): array
+    {
+        $type = (string) $device['type'];
+        $id = (string) $device['id'];
+        $name = trim((string) $device['name']) !== '' ? (string) $device['name'] : $id;
+        $rows = [];
+        foreach (self::WAKE[$type] ?? [] as $field => [$label, $unit]) {
+            $rows[] = self::row('wake|' . $id . '|' . $field, 'Wake Hub', $name, $label, $unit);
+        }
+        if (isset(self::WAKE_STATES[$type])) {
+            $rows[] = self::row('wake|' . $id . '|state', 'Wake Hub', $name, 'State', '', self::WAKE_STATES[$type]);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param list<string> $choices
+     * @return array{key: string, group: string, subject: string, label: string, unit: string, choices: list<string>}
+     */
+    private static function row(string $key, string $group, string $subject, string $label, string $unit, array $choices = []): array
+    {
+        return ['key' => $key, 'group' => $group, 'subject' => $subject, 'label' => $label, 'unit' => $unit, 'choices' => $choices];
+    }
+
+    /** @return array{value: ?float, text: ?string, unit: string}|null */
+    private function wakeNow(string $target, string $field): ?array
+    {
+        $status = $this->wakeStatus($target);
+        if ($status === null) {
+            return null;
+        }
+        $kind = (string) $status['type'];
+        $result = is_array($status['result'] ?? null) ? $status['result'] : [];
+        if ($field === 'state') {
+            return self::wakeState($kind, $result);
+        }
+        $banks = is_array($result['bank_amps'] ?? null) ? array_values(array_filter($result['bank_amps'], 'is_numeric')) : [];
+        $value = match ($field) {
+            'amps' => $banks === [] ? null : array_sum($banks),
+            'bank1_amps' => $banks[0] ?? null,
+            'bank2_amps' => $banks[1] ?? null,
+            'runtime_s' => is_numeric($result['runtime_s'] ?? null) ? $result['runtime_s'] / 60 : null,
+            default => $result[$field] ?? null,
+        };
+
+        return is_numeric($value) ? ['value' => (float) $value, 'text' => null, 'unit' => self::WAKE[$kind][$field][1] ?? ''] : null;
+    }
+
+    /**
+     * @param array<string, mixed> $result
+     * @return array{value: ?float, text: ?string, unit: string}|null
+     */
+    private static function wakeState(string $kind, array $result): ?array
+    {
+        $state = WakeHubState::of($kind, $result);
+        $choices = self::WAKE_STATES[$kind] ?? [];
+        $text = match ($state['level']) {
+            'up' => $choices[0] ?? $state['label'],
+            // Standby and asleep are both off here.
+            'down' => $kind === 'ups' ? 'Off' : ($choices[1] ?? $state['label']),
+            'warn' => $state['label'],
+            default => null,
+        };
+
+        return $text === null ? null : ['value' => null, 'text' => $text, 'unit' => ''];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function wakeStatus(string $target): ?array
+    {
+        // One read of a PDU answers for each of its outlets.
+        $outlet = preg_match('/^(pdu:\d+):(\d+)$/', $target, $m) === 1 ? (int) $m[2] : null;
+        $ask = $outlet === null ? $target : $m[1];
+        if (!array_key_exists($ask, $this->wakeSeen)) {
+            $this->wakeSeen[$ask] = null;
+            // When the hub itself is down, asking about each target would only wait out each timeout.
+            if (!$this->wakeDown) {
+                try {
+                    $this->wakeSeen[$ask] = $this->wake->status($this->userId, $ask);
+                } catch (WakeHubException $e) {
+                    $this->wakeSlow += $e->codeName === 'wakehub_timeout' ? 1 : 0;
+                    $this->wakeDown = $this->wakeSlow >= self::WAKE_SLOW || in_array($e->codeName, ['wakehub_unreachable', 'wakehub_unconfigured'], true);
+                } catch (\InvalidArgumentException) {
+                    // The key names no target Wake Hub could have.
+                }
+            }
+        }
+        $status = $this->wakeSeen[$ask];
+        if ($status === null || $outlet === null) {
+            return $status;
+        }
+        foreach (is_array($status['result']['outlets'] ?? null) ? $status['result']['outlets'] : [] as $row) {
+            if (is_array($row) && (int) ($row['number'] ?? 0) === $outlet) {
+                return ['type' => 'outlet', 'result' => $row];
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array{value: ?float, text: ?string, unit: string}|null */
+    private function pingNow(int $id, string $field): ?array
+    {
+        $row = (new PingRepository($this->db))->findByIdForUser($id, $this->userId);
+        if ($row === null || (int) $row['is_active'] !== 1 || $row['is_up'] === null || self::age($row['last_checked_at']) > self::PING_FRESH) {
+            return null;
+        }
+        if ($field === 'state') {
+            return ['value' => null, 'text' => (int) $row['is_up'] === 1 ? 'Up' : 'Down', 'unit' => ''];
+        }
+
+        return $row['latency_ms'] === null ? null : ['value' => (float) $row['latency_ms'], 'text' => null, 'unit' => 'ms'];
+    }
+
+    /** @return array{value: ?float, text: ?string, unit: string}|null */
+    private function hostNow(string $subject, string $metric): ?array
+    {
+        $row = $this->db->fetchOne(
+            'SELECT value, sampled_at FROM host_samples WHERE metric = ? AND subject = ? ORDER BY sampled_at DESC LIMIT 1',
+            [$metric, $subject]
+        );
+        if ($row === null || !isset(HostReadings::METRICS[$metric]) || self::age($row['sampled_at']) > self::HOST_FRESH) {
+            return null;
+        }
+
+        return ['value' => (float) $row['value'], 'text' => null, 'unit' => HostReadings::METRICS[$metric]['unit']];
+    }
+
+    private static function age(mixed $stamp): int
+    {
+        $at = is_string($stamp) ? strtotime($stamp . ' UTC') : false;
+
+        return $at === false ? PHP_INT_MAX : time() - $at;
+    }
+}

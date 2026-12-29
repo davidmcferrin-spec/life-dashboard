@@ -98,6 +98,12 @@ class SystemHealthService
             'staleMinutes'  => 20,
             'scheduleHint'  => 'Every 5 min',
         ],
+        'alerts' => [
+            'label'         => 'Alert checks',
+            'log'           => 'alerts.log',
+            'staleMinutes'  => 20,
+            'scheduleHint'  => 'Every 5 min',
+        ],
         'strava' => [
             'label'         => 'Strava sync',
             'log'           => 'strava.log',

@@ -107,6 +107,7 @@ final class NavMap
                 'pages' => [
                     ['label' => 'Homelab', 'href' => '/homelab', 'icon' => 'monitor'],
                     ['label' => 'Wake', 'href' => '/wake', 'icon' => 'zap'],
+                    ['label' => 'Alerts', 'href' => '/alerts', 'icon' => 'bell'],
                     ['label' => 'Agents', 'href' => '/agents', 'icon' => 'bot', 'admin' => true],
                     ['label' => 'Hermes', 'href' => '/hermes', 'icon' => 'message-square', 'admin' => true],
                     ['label' => 'Repos', 'href' => '/repos', 'icon' => 'git-compare', 'admin' => true],
@@ -259,6 +260,7 @@ final class NavMap
             '/videos',
             '/homelab',
             '/wake',
+            '/alerts',
             '/calls',
             '/agents',
             '/hermes',
@@ -363,6 +365,7 @@ final class NavMap
             '/spotify' => 'spotify',
             '/homelab' => 'homelab',
             '/wake' => 'wake',
+            '/alerts' => 'alerts',
             '/clipboards' => 'clipboards',
             '/cloudpad' => 'cloudpad',
             '/feeds' => 'feeds',
@@ -420,7 +423,7 @@ final class NavMap
             'agents', 'hermes', 'handoffs', 'calls' => '/settings/agents',
             'repos' => '/settings/agents#github-repos',
             'home' => '/settings/appearance',
-            'projects', 'videos', 'shopping' => '',
+            'projects', 'videos', 'shopping', 'alerts' => '',
             default => '/settings',
         };
     }
