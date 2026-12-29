@@ -236,9 +236,8 @@ final class ApiRunner
             $kind = (string) ($row['principal_kind'] ?? 'token');
             $this->principalKind = in_array($kind, ['token', 'oauth'], true) ? $kind : 'token';
             $this->principalId = isset($row['principal_id']) ? (int) $row['principal_id'] : (int) $row['id'];
-            $legacyAudit = str_contains($path, '/audit') && !str_contains($path, '/audit/log');
             $mailStatus = str_contains($path, '/api/v1/mail/status');
-            if (!str_contains($path, '/agent-prompt') && !$legacyAudit && !$mailStatus) {
+            if (!str_contains($path, '/agent-prompt') && !$mailStatus) {
                 $required = $scope ?? Scope::forPath($path, $mutating);
                 $allowed = Scope::allowsRequired($row['scopes'], $required);
                 if (!$allowed) {
