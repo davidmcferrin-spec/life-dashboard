@@ -12,6 +12,7 @@ from urllib.parse import quote, urlencode
 
 _EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
 _ACTIONS = ("on", "off", "cycle", "reboot", "shutdown")
+_LIGHT = ("channel", "component", "brightness", "rgb", "white", "ct")
 _DESTRUCTIVE = frozenset({"off", "cycle", "reboot", "shutdown"})
 _METHODS = ("auto", "wol", "pdu", "amt", "jetkvm", "plug", "ups", "roku")
 
@@ -64,6 +65,8 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
             "device_id is a number for a Wake-on-LAN device, or a composite id: amt:4, pdu:1:3, plug:2, jetkvm:1, ups:1, roku:5. "
             "method (wol, pdu, amt, jetkvm, plug, ups, roku, or auto) applies to a device. Other types use their own hub endpoint. "
             "A Roku accepts on and off. A plug or PDU outlet accepts on, off, and cycle. "
+            "set is for a Shelly light controller, which is a plug: send brightness (0 to 100), rgb ([red, green, blue]), white (0 to 255), or ct in Kelvin. "
+            "channel and component pick one output, and wake_hub_device_status lists them in result.channels. "
             "off, cycle, reboot, and shutdown are refused unless confirm is true. "
             "The result includes sent, reachable, and elapsed_s when the hub sends them. "
             "Requires wakehub:write. The call is written to the audit log with this key, the device, and the action."
@@ -72,9 +75,15 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "device_id": {"type": ["integer", "string"]},
-                "action": {"type": "string", "enum": list(_ACTIONS)},
+                "action": {"type": "string", "enum": [*_ACTIONS, "set"]},
                 "confirm": {"type": "boolean"},
                 "method": {"type": "string", "enum": list(_METHODS)},
+                "channel": {"type": "integer", "minimum": 0},
+                "component": {"type": "string", "enum": ["light", "rgb", "rgbw", "cct", "switch"]},
+                "brightness": {"type": "integer", "minimum": 0, "maximum": 100},
+                "rgb": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
+                "white": {"type": "integer", "minimum": 0, "maximum": 255},
+                "ct": {"type": "integer"},
             },
             "required": ["device_id", "action", "confirm"],
             "additionalProperties": False,
@@ -147,13 +156,13 @@ def resolve_wakehub(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
         device_id = _device_id(args, name)
         return "POST", "/api/v1/wakehub/devices/" + _target_path(device_id) + "/wake", {}
     if name == "wake_hub_power_action":
-        unknown = set(args) - {"device_id", "action", "confirm", "method"}
+        unknown = set(args) - {"device_id", "action", "confirm", "method", *_LIGHT}
         if unknown:
-            raise ValueError("wake_hub_power_action accepts only device_id, action, confirm, and method.")
+            raise ValueError("wake_hub_power_action accepts only device_id, action, confirm, method, channel, component, brightness, rgb, white, and ct.")
         device_id = _device_id(args, name)
         action = args.get("action")
-        if not isinstance(action, str) or action not in _ACTIONS:
-            raise ValueError("action must be on, off, cycle, reboot, or shutdown.")
+        if not isinstance(action, str) or action not in (*_ACTIONS, "set"):
+            raise ValueError("action must be on, off, cycle, reboot, shutdown, or set.")
         if not isinstance(args.get("confirm"), bool):
             raise ValueError("confirm must be true or false.")
         if action in _DESTRUCTIVE and args["confirm"] is not True:
@@ -164,6 +173,7 @@ def resolve_wakehub(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
             if not isinstance(method, str) or method not in _METHODS:
                 raise ValueError("method must be auto, wol, pdu, amt, jetkvm, plug, or ups.")
             body["method"] = method
+        body.update({key: args[key] for key in _LIGHT if key in args})
         return "POST", "/api/v1/wakehub/devices/" + _target_path(device_id) + "/power", body
     if name == "wake_hub_plug_power_log":
         return _plug_power_log(args)

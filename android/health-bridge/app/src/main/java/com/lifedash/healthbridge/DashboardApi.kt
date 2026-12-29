@@ -9,7 +9,7 @@ import java.net.URL
 /** The dashboard answered, and the answer was no. */
 class ApiException(val code: Int, message: String) : IOException(message)
 
-/** Timers and water over the same address and token as the health sync. */
+/** Everything the phone logs and shows, over the same address and token as the health sync. */
 class DashboardApi(private val store: SettingsStore) {
     fun get(path: String): JSONObject = call("GET", path, null)
 
@@ -50,7 +50,7 @@ class DashboardApi(private val store: SettingsStore) {
     }
 
     private fun refusal(code: Int, path: String, text: String): String {
-        val area = path.trimStart('/').substringBefore('/')
+        val area = path.trimStart('/').split('/', '?').let { parts -> if (parts[0] == "health") parts.take(2) else parts.take(1) }.joinToString("/")
         return when (code) {
             in 300..399 -> "The dashboard sent a sign-in page. If Cloudflare Access is in front, let /api/v1/$area through."
             401 -> "The token was refused. Make a new one on Settings, Health."

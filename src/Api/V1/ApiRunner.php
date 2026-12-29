@@ -347,7 +347,7 @@ final class ApiRunner
             }
         }
         // The pod and the phone read these every few seconds. Each start, stop, and tap is still logged.
-        return $path === '/api/v1/timers' || $path === '/api/v1/notifications' || $path === '/api/v1/health/water';
+        return in_array($path, ['/api/v1/timers', '/api/v1/notifications', '/api/v1/health/water', '/api/v1/health/bowel/latest'], true);
     }
 
     /**
@@ -674,6 +674,8 @@ final class ApiRunner
             '/health/meal-log'      => 'meal_log',
             '/health/blood-pressure' => 'blood_pressure',
             '/health/medications'   => 'medication',
+            '/health/bowel'         => 'bowel_movement',
+            '/health/water/drinks'  => 'drink',
             '/health/appointments'  => 'appointment',
             '/strava'               => 'strava',
             '/fitness/program'      => 'fitness_program',

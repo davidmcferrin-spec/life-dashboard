@@ -16,7 +16,12 @@ $pageTitle = 'Alerts';
     </header>
     <p id="alerts-error" class="ld-error hidden" role="alert"></p>
     <section class="g-panel"><div class="g-home-list" id="alerts-list"></div></section>
-    <p class="g-page-sub">Checked every 5 minutes. The phone app looks for new notifications about every 10 minutes.</p>
+    <section class="g-panel" aria-labelledby="phone-title">
+        <header class="g-panel-head"><h2 class="g-panel-title" id="phone-title">What reaches the phone</h2>
+            <label class="phone-all"><input type="checkbox" id="phone-all" disabled> Alerts on the phone</label></header>
+        <div class="g-home-list" id="phone-list"><p class="g-empty">Loading…</p></div>
+    </section>
+    <p class="g-page-sub">Everything still shows in the dashboard's own notifications. Checked every 5 minutes. The phone app looks for new notifications about every 10 minutes.</p>
 
     <?php $modalId = 'alert-modal'; $modalTitle = 'Alert'; require __DIR__ . '/partials/modal-open.php'; ?>
         <form id="alert-form" class="g-form" novalidate>

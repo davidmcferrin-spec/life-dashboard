@@ -54,7 +54,7 @@
         android:max="100"
         android:progressDrawable="@drawable/bar"
         android:importantForAccessibility="no"
-        android:layout_marginVertical="8dp" />
+        android:layout_marginVertical="6dp" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -71,5 +71,25 @@
             android:id="@+id/water_large"
             style="@style/WidgetButton"
             android:layout_marginStart="8dp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="6dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/drink_ag1"
+            style="@style/WidgetButton"
+            android:text="@string/ag1" />
+
+        <TextView
+            android:id="@+id/drink_coffee"
+            style="@style/WidgetButton"
+            android:layout_marginStart="8dp"
+            android:text="@string/coffee" />
     </LinearLayout>
 </LinearLayout>

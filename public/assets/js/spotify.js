@@ -1195,6 +1195,13 @@
         openSeason(name);
     }
 
+    /** False when there was no active device and the person did not pick one. */
+    async function playback(action, body) {
+        if (window.SpotifyDevice) return window.SpotifyDevice.send(action, body);
+        await api.post('/spotify/playback/' + action, body);
+        return true;
+    }
+
     function playbackBody() {
         return activeDevice ? { device_id: activeDevice } : {};
     }
@@ -1511,7 +1518,7 @@
             } else if (target.id === 'music-drawer-play') {
                 const uri = target.dataset.uri || '';
                 if (!uri) return;
-                await api.post('/spotify/playback/play', { uris: [uri] });
+                if (!await playback('play', { uris: [uri] })) return;
                 ok('Playing.');
             } else if (target.dataset.libraryAnalyze !== undefined) {
                 const picked = selectedLibrary();
@@ -1619,32 +1626,32 @@
                 const body = playbackBody();
                 const action = target.dataset.transport;
                 if (action === 'toggle') {
-                    await api.post('/spotify/playback/' + (target.dataset.playing === '1' ? 'pause' : 'play'), body);
+                    await playback(target.dataset.playing === '1' ? 'pause' : 'play', body);
                 } else if (action === 'shuffle') {
                     body.state = target.dataset.on !== '1';
-                    await api.post('/spotify/playback/shuffle', body);
+                    await playback('shuffle', body);
                 } else if (action === 'repeat') {
                     const order = ['off', 'context', 'track'];
                     const current = order.indexOf(target.dataset.mode || 'off');
                     body.state = order[(current + 1) % order.length];
-                    await api.post('/spotify/playback/repeat', body);
+                    await playback('repeat', body);
                 } else {
-                    await api.post('/spotify/playback/' + action, body);
+                    await playback(action, body);
                 }
                 if (tab === 'overview') await renderOverview();
             } else if (target.dataset.transfer) {
                 if (target.getAttribute('aria-pressed') === 'true') return;
-                await api.post('/spotify/playback/transfer', { device_id: target.dataset.transfer });
+                await playback('transfer', { device_id: target.dataset.transfer });
                 if (tab === 'overview') await renderOverview();
             } else if (target.dataset.playUri) {
                 const body = playbackBody();
                 body.uris = [target.dataset.playUri];
-                await api.post('/spotify/playback/play', body);
+                if (!await playback('play', body)) return;
                 ok('Playing.');
             } else if (target.dataset.playPlaylist) {
                 const body = playbackBody();
                 body.playlist_id = Number(target.dataset.playPlaylist);
-                await api.post('/spotify/playback/play', body);
+                if (!await playback('play', body)) return;
                 ok('Playing playlist.');
             } else if (target.dataset.seasonAllow) {
                 const row = seasons.find((item) => item.season === target.dataset.seasonAllow);
@@ -1700,8 +1707,8 @@
         if (input && input.id === 'music-volume') {
             const body = { volume_percent: Number(input.value) };
             if (input.dataset.device) body.device_id = input.dataset.device;
-            api.post('/spotify/playback/volume', body).then(function () {
-                ok('Volume updated.');
+            playback('volume', body).then(function (sent) {
+                if (sent) ok('Volume updated.');
             }).catch(fail);
             return;
         }

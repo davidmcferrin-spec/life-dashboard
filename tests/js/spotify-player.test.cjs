@@ -225,7 +225,7 @@ test('choosing a playlist does not schedule the refresh that clears it', () => {
     assert.match(js, /notePick\('device', event\.target\.value\)/);
     const transferAt = js.indexOf("command('transfer', { device_id: event.target.value })", deviceAt);
     assert.ok(transferAt > deviceAt);
-    assert.match(js, /playlist_id: Number\(select\.value\), device_id: deviceId \|\| undefined/);
+    assert.match(js, /playlist_id: Number\(select\.value\) \}/);
     const playAt = js.indexOf('playlist_id: Number(select.value)', js.indexOf('button.dataset.playList'));
     const clearAt = js.indexOf("notePick('playlist', '')", playAt);
     assert.ok(playAt > 0 && clearAt > playAt);
@@ -279,4 +279,23 @@ test('the expanded player draws a record, an equalizer, and Change device', asyn
     assert.equal(refreshed, 1);
     await Promise.resolve();
     assert.deepEqual(calls, ['focus', 'picker', 'focus', 'picker']);
+});
+
+test('a command with no active device asks for one and goes there', async () => {
+    const send = vm.runInNewContext('(async ' + extract(js, 'spotifySend') + ')', { Object, Error });
+    const run = async (name, picked, fail = Object.assign(new Error('x'), { code: 'no_device' })) => {
+        const sent = [];
+        let asked = 0;
+        const done = await send(name, { state: true }, async (action, body) => {
+            sent.push([action, body.device_id || '']);
+            if (sent.length === 1 && fail) throw fail;
+        }, async () => { asked += 1; return picked; }, async () => {});
+        return { sent, asked, done };
+    };
+    assert.deepEqual(await run('play', 'phone'), { sent: [['play', ''], ['play', 'phone']], asked: 1, done: true });
+    assert.deepEqual(await run('next', 'phone'), { sent: [['next', ''], ['transfer', 'phone'], ['next', 'phone']], asked: 1, done: true });
+    assert.deepEqual(await run('play', ''), { sent: [['play', '']], asked: 1, done: false });
+    assert.deepEqual(await run('play', 'phone', null), { sent: [['play', '']], asked: 0, done: true });
+    await assert.rejects(run('pause', 'phone'), /Nothing is playing/);
+    await assert.rejects(run('play', 'phone', new Error('Spotify refused')), /refused/);
 });

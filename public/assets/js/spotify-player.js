@@ -6,6 +6,29 @@
  */
 'use strict';
 
+/**
+ * Send one playback command. With no active device, ask for one and send it there.
+ * Resolves false when the person closes the question, so the caller says nothing.
+ */
+async function spotifySend(name, body, post, ask, settle) {
+    try {
+        await post(name, body);
+        return true;
+    } catch (err) {
+        if (!err || err.code !== 'no_device') throw err;
+        if (name === 'pause') throw new Error('Nothing is playing.');
+    }
+    const device = await ask();
+    if (!device) return false;
+    if (name !== 'play' && name !== 'transfer') {
+        // Only play can wake a device by itself. The rest need it to be the active one.
+        await post('transfer', { device_id: device });
+        await settle();
+    }
+    await post(name, Object.assign({}, body, { device_id: device }));
+    return true;
+}
+
 function spotifySdkMessage(reason, detail) {
     const extra = typeof detail === 'string' ? detail.trim() : '';
     if (reason === 'scope') {
@@ -155,7 +178,6 @@ function spotifyChangeDevice(root, refresh) {
 (function () {
     const STORE = 'ld_spotify_player';
     const PLAYER_NAME = 'Life Dashboard';
-    let deviceId = null;
     let player = null;
     let pollTimer = null;
     let dragging = false;
@@ -211,6 +233,7 @@ function spotifyChangeDevice(root, refresh) {
         if (!res.ok) {
             const error = new Error(data.error || 'Spotify request failed.');
             error.status = res.status;
+            error.code = data.code || '';
             throw error;
         }
         return data;
@@ -771,13 +794,85 @@ function spotifyChangeDevice(root, refresh) {
     }
 
     async function command(name, body) {
-        await api('POST', '/spotify/playback/' + name, body || {});
+        const sent = await spotifySend(name, body || {}, function (action, payload) {
+            return api('POST', '/spotify/playback/' + action, payload);
+        }, askDevice, function () {
+            return new Promise(function (done) { window.setTimeout(done, 700); });
+        });
         if (sdkReason === 'command') {
             sdkNote = '';
             sdkReason = '';
             const host = document.getElementById('sp-player');
             if (host) paintNote(host);
         }
+        return sent;
+    }
+
+    // The Music page sends its own play buttons through here, so both ask the same way.
+    window.SpotifyDevice = { send: command };
+
+    let answerDevice = null;
+
+    function closeDevices(id) {
+        const modal = document.getElementById('sp-device-modal');
+        if (modal) modal.remove();
+        if (!document.querySelector('.app-modal:not(.hidden)')) document.body.classList.remove('app-modal-open');
+        const answer = answerDevice;
+        answerDevice = null;
+        if (answer) answer(id || '');
+    }
+
+    async function listDevices(modal) {
+        const box = modal.querySelector('[data-device-choices]');
+        box.innerHTML = '<p class="sp-note">Looking for devices…</p>';
+        let found = [];
+        try {
+            found = ((await api('GET', '/spotify/devices')).devices || []).filter(function (device) { return device.id; });
+        } catch (err) {
+            box.innerHTML = '<p class="sp-note" role="alert">' + escapeHtml(err.message) + '</p>';
+            return;
+        }
+        box.innerHTML = found.length
+            ? found.map(function (device) {
+                return '<button type="button" class="btn sp-device-choice" data-choose-device="' + escapeHtml(device.id) + '">' + escapeHtml(device.name || device.type || 'Device') + '</button>';
+            }).join('')
+            : '<p class="sp-note">No device is on. Open Spotify on a phone, computer, or speaker, then look again.</p>';
+        const first = box.querySelector('button');
+        if (first) first.focus();
+    }
+
+    function askDevice() {
+        closeDevices('');
+        return new Promise(function (resolve) {
+            answerDevice = resolve;
+            const modal = document.createElement('div');
+            modal.id = 'sp-device-modal';
+            modal.className = 'app-modal';
+            modal.setAttribute('role', 'dialog');
+            modal.setAttribute('aria-modal', 'true');
+            modal.setAttribute('aria-labelledby', 'sp-device-title');
+            modal.innerHTML = '<div class="app-modal-backdrop" data-close></div>'
+                + '<div class="app-modal-panel surface">'
+                + '<div class="sp-queue-head"><h2 id="sp-device-title">Play on which device?</h2>'
+                + '<button type="button" class="app-modal-close" data-close aria-label="Close">×</button></div>'
+                + '<div class="sp-device-choices" data-device-choices aria-live="polite"></div>'
+                + '<button type="button" class="btn" data-look-again>Look again</button></div>';
+            document.body.appendChild(modal);
+            document.body.classList.add('app-modal-open');
+            modal.addEventListener('click', function (event) {
+                const pick = event.target.closest('[data-choose-device]');
+                if (pick) {
+                    wakeSdk();
+                    closeDevices(pick.dataset.chooseDevice);
+                } else if (event.target.closest('[data-look-again]')) {
+                    listDevices(modal);
+                } else if (event.target.closest('[data-close]')) {
+                    closeDevices('');
+                }
+            });
+            modal.querySelector('.app-modal-close').focus();
+            listDevices(modal);
+        });
     }
 
     function showCommandError(err) {
@@ -887,21 +982,21 @@ function spotifyChangeDevice(root, refresh) {
             }
             try {
                 if (button.dataset.cmd === 'play') {
-                    await command('play', deviceId ? { device_id: deviceId } : {});
+                    // Without a device, Spotify uses the active one. Naming this browser would pull the music here.
+                    await command('play');
                     notePick('device', '');
                 } else if (button.dataset.cmd) {
                     const map = { pause: 'pause', next: 'next', previous: 'previous', shuffle: 'shuffle', repeat: 'repeat' };
                     const action = map[button.dataset.cmd];
-                    const body = deviceId ? { device_id: deviceId } : {};
-                    if (action === 'shuffle') await command('shuffle', Object.assign({ state: !shuffleOn }, body));
+                    if (action === 'shuffle') await command('shuffle', { state: !shuffleOn });
                     else if (action === 'repeat') {
                         const nextMode = repeatMode === 'off' ? 'context' : (repeatMode === 'context' ? 'track' : 'off');
-                        await command('repeat', Object.assign({ state: nextMode }, body));
-                    } else if (action) await command(action, body);
+                        await command('repeat', { state: nextMode });
+                    } else if (action) await command(action);
                 } else if (button.dataset.playList !== undefined) {
                     const select = el.querySelector('[data-playlist]');
                     if (select && select.value) {
-                        await command('play', { playlist_id: Number(select.value), device_id: deviceId || undefined });
+                        if (!await command('play', { playlist_id: Number(select.value) })) return;
                         notePick('playlist', '');
                         notePick('device', '');
                         select.value = '';
@@ -1054,8 +1149,7 @@ function spotifyChangeDevice(root, refresh) {
             },
             volume: 0.5,
         });
-        player.addListener('ready', function (ready) {
-            deviceId = ready.device_id;
+        player.addListener('ready', function () {
             sdkReady = true;
             sdkNote = '';
             sdkReason = '';
@@ -1063,7 +1157,6 @@ function spotifyChangeDevice(root, refresh) {
             if (el) paintNote(el);
             if (config) refresh(config, true);
         });
-        player.addListener('not_ready', function () { deviceId = null; });
         player.addListener('authentication_error', onSdkFailure('authentication_error'));
         player.addListener('account_error', onSdkFailure('account_error'));
         player.addListener('initialization_error', onSdkFailure('initialization_error'));
@@ -1174,6 +1267,11 @@ function spotifyChangeDevice(root, refresh) {
     }
 
     document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && document.getElementById('sp-device-modal')) {
+            event.preventDefault();
+            closeDevices('');
+            return;
+        }
         if (event.key === 'Escape' && document.getElementById('sp-queue-modal')) {
             event.preventDefault();
             closeQueue();

@@ -849,6 +849,48 @@ final class HealthIngest
     }
 
     /**
+     * Correct stored days where overlapping sleep sessions were added together. Only sleep is written.
+     * A day that is already right is left alone, so this can run on every deploy.
+     *
+     * @return int the days corrected
+     */
+    public function recountSleep(): int
+    {
+        $rows = $this->db->fetchAll(
+            "SELECT * FROM (
+                SELECT user_id, value, detail, started_at, ended_at,
+                       (COALESCE(ended_at, started_at) + (zone_offset_minutes * INTERVAL '1 minute'))::date AS day,
+                       COUNT(*) OVER (PARTITION BY user_id, (COALESCE(ended_at, started_at) + (zone_offset_minutes * INTERVAL '1 minute'))::date) AS sessions
+                FROM health_samples WHERE kind = 'sleep' AND value IS NOT NULL
+             ) s WHERE sessions > 1"
+        );
+        $days = [];
+        foreach ($rows as $row) {
+            $days[(int) $row['user_id']][(string) $row['day']][] = SleepSessions::fromSample($row);
+        }
+        $health = $this->health ?? new HealthService($this->db, $this->clock);
+        $fixed = 0;
+        foreach ($days as $userId => $byDay) {
+            foreach ($byDay as $day => $sessions) {
+                $sleep = SleepSessions::day($sessions);
+                $stored = $this->db->fetchScalar('SELECT value FROM health_points WHERE user_id = ? AND dedupe_key = ?', [$userId, 'hc:health_connect:sleep:' . $day]);
+                if (!is_numeric($stored) || abs((float) $stored - $sleep['total']) < 0.02) {
+                    continue;
+                }
+                $health->store($userId, [$this->point('sleep', $day, round($sleep['total'], 2), 'min', gmdate('Y-m-d H:i:s'))], []);
+                $this->db->execute(
+                    "UPDATE health_daily SET sleep_deep_min = ?, sleep_light_min = ?, sleep_rem_min = ?, sleep_awake_min = ?
+                     WHERE user_id = ? AND day = ? AND sleep_authority = 'health_connect'",
+                    [...array_map(static fn (float $min): float => round($min, 2), array_values($sleep['stages'])), $userId, $day]
+                );
+                $fixed++;
+            }
+        }
+
+        return $fixed;
+    }
+
+    /**
      * @return array{points: list<array<string, mixed>>, detail: array<string, mixed>, present: array<string, bool>}
      */
     private function dayPoints(int $userId, string $day): array
@@ -866,8 +908,7 @@ final class HealthIngest
         );
         $stepsDay = null;
         $stepsBuckets = 0.0;
-        $sleep = 0.0;
-        $stages = ['deep_min' => 0.0, 'light_min' => 0.0, 'rem_min' => 0.0, 'awake_min' => 0.0];
+        $sessions = [];
         $resting = null;
         $weight = null;
         $latest = [];
@@ -886,15 +927,7 @@ final class HealthIngest
             } elseif ($kind === 'steps_bucket' && $value !== null) {
                 $stepsBuckets += $value;
             } elseif ($kind === 'sleep' && $value !== null) {
-                $sleep += $value;
-                $detail = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
-                if (is_array($detail)) {
-                    foreach ($stages as $key => $_) {
-                        if (isset($detail[$key]) && is_numeric($detail[$key])) {
-                            $stages[$key] += (float) $detail[$key];
-                        }
-                    }
-                }
+                $sessions[] = SleepSessions::fromSample($row);
             } elseif ($kind === 'resting_hr' && $value !== null) {
                 $resting = $value;
             } elseif ($kind === 'weight' && $value !== null) {
@@ -929,6 +962,7 @@ final class HealthIngest
                 }
             }
         }
+        ['total' => $sleep, 'stages' => $stages] = SleepSessions::day($sessions);
         $steps = $stepsDay ?? ($stepsBuckets > 0 ? $stepsBuckets : null);
         $points = [];
         $present = [];

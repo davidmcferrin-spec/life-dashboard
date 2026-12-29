@@ -1,14 +1,14 @@
 # Health bridge
 
-The Life Dashboard phone app. It sends Health Connect readings to the dashboard, logs water, starts, shows, and rings timers, and shows alerts and other notifications from the dashboard.
+The Life Dashboard phone app. It sends Health Connect readings to the dashboard, logs water, AG1, coffee, and bowel movements, starts, shows, and rings timers, and shows alerts and other notifications from the dashboard.
 
 The dashboard address and the token are typed into the app. Neither is in this repo. The folder and the application id keep the old name, so an update installs over the old app.
 
 ## What is where
 
-- The main screen has water, timers, the last health sync, and **Sync now**.
+- The main screen has water with AG1 and coffee, the bowel log, timers, the last health sync, and **Sync now**.
 - The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, Health Connect access, and timer notifications.
-- There are two widgets. **Water** shows today's total and has two quick add buttons. **Timers** shows the next timer to finish with pause and stop, or three quick starts. Add them from the Home screen's widget list, under Life dashboard.
+- There are three widgets. **Water** shows today's total and has two quick add buttons, AG1, and Coffee. **Bowel log** has one button for each Bristol type, 1 (hard) to 7 (watery), and says when the last one was. **Timers** shows the next timer to finish with pause and stop, or three quick starts. Add them from the Home screen's widget list, under Life dashboard.
 
 ## Sideload
 
@@ -35,9 +35,15 @@ Alerts, the morning todo reminder, tunnel warnings, and messages from agents sho
 
 Swiping one away, or **Dismiss**, marks it read on the dashboard. One read on the dashboard leaves the phone at the next look. A tap opens its page in the browser. The first look after an install shows only what comes later.
 
-## Water and timers
+## Water, drinks, and timers
 
 Water shows in the unit picked on the dashboard under Settings → Health. The app has no unit setting of its own and picks up a change at its next read. A new timer has a **Send to the voice pod** box, on by default. The quick timers always go to the pod.
+
+AG1 is logged once a day. It and the first two coffees of a day are added to water, at the serving sizes set under Settings → Health. Later coffees are logged and add nothing.
+
+A tap on a type in the bowel widget logs it now. In the app the same tap opens a form for the time, tags, and notes. **Undo** takes back the last drink or bowel tap for 30 minutes. Older entries are changed on the dashboard, under Health → Bowel log.
+
+A dashboard without the bowel log (before migration 0097) keeps those taps waiting on the phone, and water and timers still work.
 
 Every tap shows at once and waits on the phone until the dashboard confirms it, so it works with no signal. A water tap carries its own id, and a retry is counted once. A start, pause, or stop that could not be sent for 10 minutes is dropped, because the timer may have changed since.
 
@@ -47,7 +53,7 @@ The phone plays its own chime, bell, or beep. A sound uploaded to the dashboard 
 
 ## Cloudflare Access
 
-Water, timers, and notifications use `/api/v1/health/water`, `/api/v1/timers`, and `/api/v1/notifications`. Each needs the same treatment as the ingest path below, and the last two have to include the paths under them.
+Water, the bowel log, timers, and notifications use `/api/v1/health/water`, `/api/v1/health/bowel`, `/api/v1/timers`, and `/api/v1/notifications`. Each needs the same treatment as the ingest path below, and has to include the paths under it. AG1 and coffee are under the water path.
 
 If `POST /api/v1/health/ingest` sits behind Cloudflare Access, the phone cannot complete a browser login. The simplest fix is a Bypass policy for `/api/v1/health/ingest`. The ingest token still authenticates the request.
 

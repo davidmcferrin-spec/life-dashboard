@@ -120,6 +120,54 @@ class DashTest {
     }
 
     @Test
+    fun aNewerTapWaitsForItsDashboardWithoutHoldingUpWater() {
+        listOf(302, 403, 404).forEach { assertTrue("$it", Outbox.waits(Outbox.BOWEL, it)) }
+        listOf(401, 422, 429, 503).forEach { assertFalse("$it", Outbox.waits(Outbox.BOWEL, it)) }
+        assertFalse(Outbox.waits(Outbox.WATER, 403))
+    }
+
+    @Test
+    fun drinksAddTheTapsTheDashboardHasNotSeen() {
+        val answer = JSONObject().put("ag1", JSONObject.NULL).put("coffees", 1).put("ag1_ml", 300).put("coffee_ml", 200).put("coffees_that_count", 2)
+        val day = "2026-01-02"
+        val cup = item(Outbox.DRINK, "a").put("drink", Drinks.COFFEE).put("date", day)
+        val one = Drinks.of(answer, true, emptyList(), day)
+        assertEquals(listOf(1, 200, 300), listOf(one.coffees, one.ml(Drinks.COFFEE), one.ml(Drinks.AG1)))
+        val two = Drinks.of(answer, true, listOf(cup, item(Outbox.DRINK, "b").put("drink", Drinks.AG1).put("date", day)), day)
+        assertEquals(listOf(2, 0, 0), listOf(two.coffees, two.ml(Drinks.COFFEE), two.ml(Drinks.AG1)))
+        assertTrue(two.ag1At != null)
+        // Yesterday's answer still knows the sizes.
+        val next = Drinks.of(answer, false, listOf(cup), "2026-01-03")
+        assertEquals(listOf(0, 200), listOf(next.coffees, next.ml(Drinks.COFFEE)))
+        val undone = Drinks.of(answer, true, listOf(item(Outbox.UNDO, "c").put("drink", Drinks.COFFEE).put("sent", true).put("date", day)), day)
+        assertEquals(0, undone.coffees)
+    }
+
+    @Test
+    fun theLastBowelMovementIsTheNewestByItsOwnTime() {
+        val told = JSONObject().put("bristol_type", 4).put("logged_at", "2026-01-02T12:00:00+00:00")
+        val noon = java.time.Instant.parse("2026-01-02T12:00:00Z").toEpochMilli()
+        assertEquals(Bowel.Last(4, noon), Bowel.last(told, emptyList()))
+        val older = item(Outbox.BOWEL, "a").put("type", 2).put("logged", noon - 1)
+        assertEquals(4, Bowel.last(told, listOf(older))?.type)
+        assertEquals(2, Bowel.last(null, listOf(older))?.type)
+        assertEquals(null, Bowel.last(told.put("tap", "x"), listOf(item(Outbox.UNDO, "b").put("tap", "x"))))
+        val hour = 3_600_000L
+        assertEquals("Type 4, just now", Bowel.said(Bowel.Last(4, noon), noon))
+        assertEquals("Type 4, 14 h ago", Bowel.said(Bowel.Last(4, noon), noon + 14 * hour))
+        assertEquals("Type 4, 1 day ago", Bowel.said(Bowel.Last(4, noon), noon + 24 * hour))
+        assertEquals("Type 4, 3.5 days ago", Bowel.said(Bowel.Last(4, noon), noon + 84 * hour))
+    }
+
+    @Test
+    fun aTimeStillToComeWasYesterday() {
+        val zone = java.time.ZoneId.of("America/Chicago")
+        val now = java.time.Instant.parse("2026-01-02T16:00:00Z").toEpochMilli() // 10 AM
+        assertEquals("2026-01-02T15:30:00Z", java.time.Instant.ofEpochMilli(Bowel.pick(9, 30, now, zone)).toString())
+        assertEquals("2026-01-02T04:30:00Z", java.time.Instant.ofEpochMilli(Bowel.pick(22, 30, now, zone)).toString())
+    }
+
+    @Test
     fun waterReadsInAnyUnit() {
         assertEquals(listOf(237, 473), Water.quick(Water.OZ))
         assertEquals("8 oz of 85 oz", Water.progress(237, 2500, Water.OZ))

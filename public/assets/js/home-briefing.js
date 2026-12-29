@@ -220,6 +220,8 @@
             save(button, '/metrics/' + mood.getAttribute('data-metric') + '/datapoints', { value: Number(button.getAttribute('data-value')), source: 'widget' }, 0, function () {
                 mood.querySelectorAll('button').forEach(function (other) { other.setAttribute('aria-pressed', other === button ? 'true' : 'false'); });
             });
+        } else if (button.hasAttribute('data-drink')) {
+            save(button, '/health/water/drinks', { kind: button.getAttribute('data-drink') }, 0);
         } else if (button.hasAttribute('data-water')) {
             save(button, '/datapoints/increment', { key: button.closest('#home-water').getAttribute('data-key'), amount: Number(button.getAttribute('data-water')) }, 0);
         }

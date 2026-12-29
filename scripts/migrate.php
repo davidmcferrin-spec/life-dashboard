@@ -97,6 +97,15 @@ try {
     echo '  Skipped: ' . $e->getMessage() . "\n";
 }
 
+echo "\nChecking stored sleep for nights counted twice...\n";
+try {
+    $nights = (new \Dashboard\Health\HealthIngest($db, \Dashboard\Support\Clock::fromConfig()))->recountSleep();
+    echo $nights === 0 ? "  Nothing to correct.\n" : '  Corrected ' . $nights . ($nights === 1 ? " day.\n" : " days.\n");
+} catch (\Throwable $e) {
+    // The next sync corrects a day it reads again. That is no reason to stop a deploy.
+    echo '  Skipped: ' . $e->getMessage() . "\n";
+}
+
 // -------------------------------------------------------
 // Create first admin user if none exist
 // -------------------------------------------------------

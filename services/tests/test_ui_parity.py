@@ -39,6 +39,8 @@ EXEMPT = {
     r"GET /api/v1/audit(/presence)?": COVERED,
     r"GET /api/v1/fitness/widget": COVERED,
     r"GET /api/v1/health/(board.*|brief|trends)": COVERED,
+    r"GET /api/v1/health/bowel/latest": COVERED,
+    r"POST /api/v1/health/(bowel|water/drinks)/undo": COVERED,
     r"GET /api/v1/metrics/\{id\}": COVERED,
     r"GET /api/v1/projects/slug/\{slug\}": COVERED,
     r"GET /api/v1/pantry/lookup": COVERED,

@@ -87,3 +87,90 @@ body.glass-shell .m-day { display: none; }
   body.glass-shell .health-log-grid, body.glass-shell .modal-split { grid-template-columns: 1fr; }
   body.glass-shell .g-modal { width: 100%; max-width: 100%; }
 }
+
+/* Bowel log */
+body.glass-shell .bowel { display: flex; flex-direction: column; gap: 14px; }
+body.glass-shell .bowel .g-panel-head #bowel-done { margin-left: auto; margin-right: 8px; }
+body.glass-shell .bowel-types { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+body.glass-shell .bowel-types button {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 104px; padding: 12px 4px; cursor: pointer; font: inherit;
+  border-radius: var(--radius-card); border: 1px solid var(--glass-border); background: rgb(var(--tint) / .05); color: var(--text);
+}
+body.glass-shell .bowel-types button:hover { background: rgb(var(--tint) / .1); }
+body.glass-shell .bowel-types button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+body.glass-shell .bowel-types b { font-size: 18px; font-weight: 400; }
+body.glass-shell .bowel-types span { font-size: 12px; line-height: 1.25; color: var(--text-2); text-align: center; }
+body.glass-shell .bowel svg { overflow: visible; }
+body.glass-shell .bowel-types svg, body.glass-shell .bowel-row svg { width: 40px; height: 25px; flex: none; fill: var(--accent); }
+body.glass-shell .bowel svg .cut { fill: none; stroke: var(--solid); stroke-width: 1.6; stroke-linecap: round; }
+body.glass-shell .bowel svg .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+body.glass-shell #bowel-details { margin-top: 14px; }
+body.glass-shell #bowel-details[hidden] { display: none; }
+body.glass-shell .bowel-saved { margin: 0 0 10px; font-size: 13px; color: var(--text-2); }
+body.glass-shell .bowel-saved::first-letter { text-transform: capitalize; }
+body.glass-shell .bowel-fields { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 10px; margin: 12px 0; }
+body.glass-shell .bowel-fields label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+body.glass-shell .bowel-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 0; }
+body.glass-shell .bowel-tiles dd { margin: 0; }
+body.glass-shell .bowel-flag { margin: 0 0 10px; padding: 12px 14px; border-radius: var(--radius-card); background: var(--warn-bg); font-size: 13px; line-height: 1.5; }
+body.glass-shell #bowel-flags:empty { display: none; }
+body.glass-shell .bowel-flag:last-child { margin: 0; }
+body.glass-shell .bowel-chart { position: relative; min-height: 230px; }
+body.glass-shell .bowel-chart > svg { display: block; }
+body.glass-shell .bowel-chart text { fill: var(--text-3); font-size: 11.5px; }
+body.glass-shell .bowel-chart line { stroke: rgb(var(--tint) / .07); }
+body.glass-shell .bowel-chart .usual { fill: rgb(var(--tint) / .05); }
+body.glass-shell .bowel-chart .gap rect { fill: var(--warn-bg); }
+body.glass-shell .bowel-chart .gap text { fill: var(--text-2); }
+body.glass-shell .bowel-chart .dot { cursor: pointer; outline: none; }
+body.glass-shell .bowel-chart .dot circle { fill: var(--accent); stroke: var(--solid); stroke-width: 2; }
+body.glass-shell .bowel-chart .dot.blood circle:not(.hit) { fill: var(--solid); stroke: var(--bad); stroke-width: 3; }
+body.glass-shell .bowel-chart .dot circle.hit { fill: transparent; stroke: none; }
+body.glass-shell .bowel-chart .dot:focus-visible circle.hit { stroke: var(--accent); stroke-width: 2; }
+body.glass-shell .bowel-tip {
+  position: absolute; transform: translate(-50%, -100%); width: max-content; max-width: 220px; padding: 6px 10px; border-radius: 8px; pointer-events: none;
+  background: var(--solid); border: 1px solid var(--glass-border); font-size: 12px; color: var(--text);
+}
+body.glass-shell .bowel-tip[hidden] { display: none; }
+body.glass-shell .bowel-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 0; font-size: 12px; color: var(--text-2); }
+body.glass-shell .bowel-legend span { display: inline-flex; align-items: center; gap: 6px; }
+body.glass-shell .bowel-legend i { width: 14px; height: 12px; border-radius: 3px; background: rgb(var(--tint) / .1); }
+body.glass-shell .bowel-legend .gap { background: color-mix(in srgb, var(--warn) 30%, transparent); }
+body.glass-shell .bowel-legend .blood { width: 11px; height: 11px; border-radius: 50%; background: none; border: 3px solid var(--bad); }
+body.glass-shell .bowel-row {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; gap: 14px; align-items: center; width: 100%; padding: 10px 14px; font: inherit; font-size: 13px;
+  text-align: left; cursor: pointer; border: 0; border-bottom: 1px solid rgb(var(--tint) / .06); background: transparent; color: var(--text);
+}
+body.glass-shell .bowel-row:hover { background: rgb(var(--tint) / .04); }
+body.glass-shell .bowel-row b { font-weight: 500; }
+body.glass-shell .bowel-row small { display: block; color: var(--text-3); overflow-wrap: anywhere; }
+body.glass-shell .bowel-row time { color: var(--text-2); }
+@media (max-width: 700px) {
+  body.glass-shell .bowel-types { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  body.glass-shell .bowel-types button { min-height: 92px; padding: 10px 2px; }
+  body.glass-shell .bowel-fields { grid-template-columns: 1fr; }
+  body.glass-shell .bowel-tiles { gap: 8px; }
+  body.glass-shell .bowel-tiles .mc-val { flex-wrap: wrap; }
+  body.glass-shell .bowel-tiles .mc-val b { font-size: 24px; }
+  body.glass-shell .bowel-row { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 4px 12px; }
+  body.glass-shell .bowel-row .g-tags { grid-column: 2 / -1; grid-row: 2; }
+  body.glass-shell .bowel-row .g-tags:empty { display: none; }
+}
+
+/* AG1 and coffee */
+body.glass-shell .drinks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+body.glass-shell .drinks > div { padding: 14px; border-left: 1px solid rgb(var(--tint) / .06); min-width: 0; }
+body.glass-shell .drinks > div:first-child { border-left: 0; }
+body.glass-shell .drinks h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; font-weight: 500; }
+body.glass-shell .drinks p { margin: 0 0 10px; font-size: 13px; color: var(--text-2); }
+body.glass-shell .drink-days { display: flex; gap: 3px; margin: 10px 0 6px; }
+body.glass-shell .drink-days i { flex: 1; height: 16px; border-radius: 3px; background: rgb(var(--tint) / .08); }
+body.glass-shell .drink-days i.on { background: var(--accent); }
+body.glass-shell .drinks li { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; }
+body.glass-shell .drinks ul { list-style: none; margin: 0; padding: 0; }
+body.glass-shell .drinks li span { flex: 1; color: var(--text-2); }
+@media (max-width: 900px) {
+  body.glass-shell .drinks { grid-template-columns: 1fr; }
+  body.glass-shell .drinks > div { border-left: 0; border-top: 1px solid rgb(var(--tint) / .06); }
+  body.glass-shell .drinks > div:first-child { border-top: 0; }
+}

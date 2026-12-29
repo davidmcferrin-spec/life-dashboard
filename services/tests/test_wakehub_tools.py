@@ -127,3 +127,9 @@ def test_salvo_tools_list_and_run():
         except ValueError:
             continue
         raise AssertionError(args)
+
+
+def test_light_settings_are_passed_on():
+    _, path, body = resolve("wake_hub_power_action", {"device_id": "plug:3", "action": "set", "confirm": False, "component": "rgb", "channel": 0, "rgb": [1, 2, 3]})
+    assert path == "/api/v1/wakehub/devices/plug%3A3/power"
+    assert body == {"action": "set", "confirm": False, "component": "rgb", "channel": 0, "rgb": [1, 2, 3]}

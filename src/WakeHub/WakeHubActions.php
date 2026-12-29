@@ -18,6 +18,51 @@ final class WakeHubActions
 
     public const METHODS = ['auto', 'wol', 'pdu', 'amt', 'jetkvm', 'plug', 'ups', 'roku'];
 
+    /** The outputs a light controller can have. */
+    public const COMPONENTS = ['light', 'rgb', 'rgbw', 'cct', 'switch'];
+
+    /**
+     * Check the settings for one light channel. Wake Hub checks them against the controller itself.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public static function light(string $kind, string $action, array $input): array
+    {
+        $given = array_filter(array_intersect_key($input, array_flip(['channel', 'component', 'brightness', 'rgb', 'white', 'ct'])), static fn (mixed $one): bool => $one !== null);
+        if ($given === [] && $action !== 'set') {
+            return [];
+        }
+        $errors = [];
+        if ($kind !== 'plug' || !in_array($action, ['on', 'off', 'cycle', 'set'], true)) {
+            $errors['action'] = 'Light settings are for a plug such as plug:3, with on, off, cycle, or set.';
+        }
+        foreach (['channel' => [0, 99], 'brightness' => [0, 100], 'white' => [0, 255], 'ct' => [1000, 20000]] as $key => [$min, $max]) {
+            if (isset($given[$key]) && (!is_int($given[$key]) || $given[$key] < $min || $given[$key] > $max)) {
+                $errors[$key] = $key . ' must be a whole number from ' . $min . ' to ' . $max . '.';
+            }
+        }
+        if (isset($given['component']) && !in_array($given['component'], self::COMPONENTS, true)) {
+            $errors['component'] = 'component must be ' . implode(', ', self::COMPONENTS) . '.';
+        }
+        if (isset($given['rgb'])) {
+            $rgb = $given['rgb'];
+            $good = is_array($rgb) && array_is_list($rgb) && count($rgb) === 3
+                && array_filter($rgb, static fn (mixed $one): bool => !is_int($one) || $one < 0 || $one > 255) === [];
+            if (!$good) {
+                $errors['rgb'] = 'rgb must be three whole numbers from 0 to 255.';
+            }
+        }
+        if ($action === 'set' && array_intersect_key($given, array_flip(['brightness', 'rgb', 'white', 'ct'])) === []) {
+            $errors['brightness'] ??= 'set needs brightness, rgb, white, or ct.';
+        }
+        if ($errors !== []) {
+            throw ValidationException::withFields($errors);
+        }
+
+        return $given;
+    }
+
     public static function normalize(string $action): string
     {
         return strtolower(trim($action));

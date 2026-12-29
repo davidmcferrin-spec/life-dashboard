@@ -9,6 +9,7 @@ use Dashboard\Host\HostReadings;
 use Dashboard\Host\HostStore;
 use Dashboard\Ping\PingRepository;
 use Dashboard\WakeHub\WakeHubException;
+use Dashboard\WakeHub\WakeHubSensors;
 use Dashboard\WakeHub\WakeHubService;
 use Dashboard\WakeHub\WakeHubSettings;
 use Dashboard\WakeHub\WakeHubState;
@@ -139,6 +140,18 @@ final class AlertReadings
         $id = (string) $device['id'];
         $name = trim((string) $device['name']) !== '' ? (string) $device['name'] : $id;
         $rows = [];
+        foreach ($device['sensors'] ?? [] as $one) {
+            $rows[] = self::row(
+                'wake|' . $id . '|' . $one['key'],
+                'Wake Hub',
+                $one['name'] !== '' ? $one['name'] : $name,
+                $one['name'] !== '' ? ucfirst($one['kind']) : $one['label'],
+                $one['unit']
+            );
+        }
+        if (($device['pill'] ?? false) === true) {
+            return $rows;
+        }
         foreach (self::WAKE[$type] ?? [] as $field => [$label, $unit]) {
             $rows[] = self::row('wake|' . $id . '|' . $field, 'Wake Hub', $name, $label, $unit);
         }
@@ -168,7 +181,17 @@ final class AlertReadings
         $kind = (string) $status['type'];
         $result = is_array($status['result'] ?? null) ? $status['result'] : [];
         if ($field === 'state') {
-            return self::wakeState($kind, $result);
+            return WakeHubSensors::only($result) ? null : self::wakeState($kind, $result);
+        }
+        if (str_contains($field, ':')) {
+            foreach (WakeHubSensors::of($result) as $one) {
+                if ($one['key'] === $field) {
+                    // Wake Hub repeats the last value when a probe goes quiet. That is not a reading.
+                    return $one['stale'] || $one['value'] === null ? null : ['value' => $one['value'], 'text' => null, 'unit' => $one['unit']];
+                }
+            }
+
+            return null;
         }
         $banks = is_array($result['bank_amps'] ?? null) ? array_values(array_filter($result['bank_amps'], 'is_numeric')) : [];
         $value = match ($field) {

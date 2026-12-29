@@ -480,7 +480,7 @@ final class SpotifyApi
     private static function spotifyErrorFields(array $details): array
     {
         $out = [];
-        foreach (['public', 'spotify_public', 'verified', 'playlists', 'pushed', 'failed'] as $key) {
+        foreach (['public', 'spotify_public', 'verified', 'playlists', 'pushed', 'failed', 'code'] as $key) {
             if (array_key_exists($key, $details)) {
                 $out[$key] = $details[$key];
             }

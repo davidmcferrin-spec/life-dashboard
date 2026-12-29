@@ -111,7 +111,8 @@ SPOTIFY_TOOLS: list[dict[str, Any]] = [
         "Spotify has no public dislike endpoint, so the list stays on the dashboard. Requires spotify:read.",
         {"limit": {"type": "integer", "description": "1 to 2000. Default 2000."}},
     ),
-    _tool("list_spotify_prompts", "Playlist prompt library. Requires spotify:read."),
+    _tool("list_spotify_prompts", "Playlist prompt library. A prompt from the Mixtape Builder is here as soon as it is written. "
+        "target_playlist_id is null until its playlist is created. Requires spotify:read."),
     _tool(
         "get_spotify_prompt",
         "One playlist prompt. Requires spotify:read.",
@@ -332,7 +333,8 @@ SPOTIFY_TOOLS: list[dict[str, Any]] = [
     _tool(
         "play",
         "Start playback of a context URI, track URIs, or a synced playlist id. "
-        "Omit those to resume on the active device. device_id chooses a Connect device. " + PLAYBACK,
+        "Omit those to resume on the active device. device_id chooses a Connect device. "
+        "code no_device means none is active: ask which one, then pass its id from list_spotify_devices. " + PLAYBACK,
         {
             "context_uri": {"type": "string"},
             "uris": {"type": "array", "items": {"type": "string"}},

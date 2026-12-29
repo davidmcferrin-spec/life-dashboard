@@ -84,6 +84,7 @@ class PhoneState(context: Context) {
         val unit = answer.optString("water_unit")
         if (Water.known(unit)) prefs.edit().putString("water_unit", unit).apply()
         saveWater(answer.getString("date"), answer.getInt("total_ml"), answer.getInt("goal_ml"))
+        answer.optJSONObject("drinks")?.let { drinks -> prefs.edit().putString("drinks", drinks.toString()).apply() }
     }
 
     private fun saveWater(date: String, total: Int, goal: Int) {
@@ -103,6 +104,21 @@ class PhoneState(context: Context) {
         return ((if (waterDate == day) waterTotal else 0) + outbox.waterFor(day)).coerceAtLeast(0)
     }
 
+    /** Today's AG1 and coffees. */
+    fun drinks(): Drinks = today().let { day -> Drinks.of(saved("drinks"), waterDate == day, outbox.items(), day) }
+
+    /** The dashboard's newest bowel movement, or null when it has none. */
+    var bowelEntry: JSONObject?
+        get() = saved("bowel")
+        set(value) = prefs.edit().putString("bowel", value?.toString()).apply()
+
+    fun bowelLast(): Bowel.Last? = Bowel.last(bowelEntry, outbox.items())
+
+    /** The newest drink or bowel tap on this phone, so it can be taken back for a while. */
+    var lastTap: JSONObject?
+        get() = saved("last_tap")?.takeIf { System.currentTimeMillis() - it.getLong("at") in 0 until UNDO_MS }
+        set(value) = prefs.edit().putString("last_tap", value?.toString()).apply()
+
     /** Each finish rings once, however many times it is read. */
     fun claimRing(key: String, finish: Long): Boolean {
         val mark = "$key@${finish / 2000}"
@@ -114,6 +130,12 @@ class PhoneState(context: Context) {
         return true
     }
 
+    private fun saved(key: String): JSONObject? = try {
+        prefs.getString(key, null)?.let { JSONObject(it) }
+    } catch (_: JSONException) {
+        null
+    }
+
     private fun array(key: String): JSONArray = try {
         JSONArray(prefs.getString(key, "[]"))
     } catch (_: JSONException) {
@@ -121,4 +143,8 @@ class PhoneState(context: Context) {
     }
 
     private fun put(key: String, value: JSONArray) = prefs.edit().putString(key, value.toString()).apply()
+
+    private companion object {
+        const val UNDO_MS = 30 * 60_000L
+    }
 }

@@ -33,3 +33,11 @@ test('a state is never over or under, and temperatures convert both ways', () =>
     assert.equal(view.convert(86, '°F', '°C'), 30);
     assert.equal(view.convert(5, 'W', 'W'), 5);
 });
+
+test('phone choices keep their headings, and alerts off does not mute the rest', () => {
+    const choices = [{ key: 'rule:1', group: 'Your alerts' }, { key: 'wake:hub|disk', group: 'Wake Hub itself' }, { key: 'rule:2', group: 'Your alerts' }];
+    assert.deepEqual(view.groups(choices).map(([name, rows]) => [name, rows.length]), [['Your alerts', 2], ['Wake Hub itself', 1]]);
+    assert.equal(view.muted({ key: 'wake:hub|disk' }, false), true);
+    assert.equal(view.muted({ key: 'kind:reminder' }, false), false);
+    assert.equal(view.muted({ key: 'rule:1' }, true), false);
+});

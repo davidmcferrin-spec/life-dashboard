@@ -136,8 +136,24 @@ final class PlatformApi
         $r->post('/api/v1/health/display', fn () => $this->run(function (int $u): array {
             return (new \Dashboard\Health\HealthDisplay($this->svc->db))->save($u, $this->runner->body());
         }, 200, true));
-        $r->get('/api/v1/health/water', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\WaterLog($this->svc))->today($u)));
-        $r->post('/api/v1/health/water', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\WaterLog($this->svc))->add($u, $this->runner->body()), 200, true));
+        $r->get('/api/v1/health/water', fn () => $this->run(fn (int $u) => $this->drinks()->today($u)));
+        $r->post('/api/v1/health/water', fn () => $this->run(function (int $u): array {
+            $added = (new \Dashboard\Health\WaterLog($this->svc))->add($u, $this->runner->body());
+
+            return $added + ['drinks' => $this->drinks()->today($u)['drinks']];
+        }, 200, true));
+        $r->get('/api/v1/health/water/drinks', fn () => $this->run(fn (int $u) => $this->drinks()->history($u, (int) (self::str('days') ?? '30'))));
+        $r->post('/api/v1/health/water/drinks', fn () => $this->run(fn (int $u) => $this->drinks()->add($u, $this->runner->body(), $this->logSource()), 200, true));
+        $r->post('/api/v1/health/water/drinks/undo', fn () => $this->run(fn (int $u) => $this->drinks()->undo($u, $this->runner->body()), 200, true));
+        $r->post('/api/v1/health/water/drinks/{id}/update', fn (array $p) => $this->run(fn (int $u) => $this->drinks()->update($u, self::id($p), $this->runner->body()), 200, true));
+        $r->post('/api/v1/health/water/drinks/{id}/delete', fn (array $p) => $this->run(fn (int $u) => $this->drinks()->delete($u, self::id($p)), 200, true));
+        $r->get('/api/v1/health/bowel', fn () => $this->run(fn (int $u) => $this->bowel()->list($u, self::str('from'), self::str('to'))));
+        $r->get('/api/v1/health/bowel/summary', fn () => $this->run(fn (int $u) => $this->bowel()->summary($u, (int) (self::str('days') ?? '7'))));
+        $r->get('/api/v1/health/bowel/latest', fn () => $this->run(fn (int $u) => $this->bowel()->latest($u)));
+        $r->post('/api/v1/health/bowel', fn () => $this->run(fn (int $u) => $this->bowel()->add($u, $this->runner->body(), $this->logSource()), 200, true));
+        $r->post('/api/v1/health/bowel/undo', fn () => $this->run(fn (int $u) => $this->bowel()->undo($u, $this->runner->body()), 200, true));
+        $r->post('/api/v1/health/bowel/{id}/update', fn (array $p) => $this->run(fn (int $u) => $this->bowel()->update($u, self::id($p), $this->runner->body()), 200, true));
+        $r->post('/api/v1/health/bowel/{id}/delete', fn (array $p) => $this->run(fn (int $u) => $this->bowel()->delete($u, self::id($p)), 200, true));
         $r->get('/api/v1/health/trends', fn () => $this->run(function (int $u): array {
             $days = (int) (self::str('days') ?? '30');
 
@@ -239,6 +255,22 @@ final class PlatformApi
         }
 
         return $id;
+    }
+
+    private function drinks(): \Dashboard\Health\DrinkLog
+    {
+        return new \Dashboard\Health\DrinkLog($this->svc);
+    }
+
+    private function bowel(): \Dashboard\Health\BowelLog
+    {
+        return new \Dashboard\Health\BowelLog($this->svc->db, $this->svc->clock);
+    }
+
+    /** A person's own tap, on a page or the phone, is manual. The phone sends a client id with each tap. */
+    private function logSource(): string
+    {
+        return $this->runner->actor()->kind === 'ai' && !isset($this->runner->body()['client_id']) ? 'mcp' : 'manual';
     }
 
     /**

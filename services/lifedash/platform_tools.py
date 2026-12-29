@@ -468,7 +468,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Save Health page units, water_unit, ranges source, goals, and show_stale. "
             "water_unit (oz, ml, or l) is how water shows on the dashboard, its widgets, and the phone app; "
-            "water is always stored in ml. Uses health:write. "
+            "water is always stored in ml. ag1_ml and coffee_ml are the serving sizes used for drinks logged from now on. Uses health:write. "
             "health:write is not granted by read, write, or *."
         ),
         "inputSchema": {
@@ -481,6 +481,8 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
                 "goal_water_ml": {"type": "integer"},
                 "goal_water_l": {"type": "number"},
                 "water_unit": {"type": "string", "enum": ["oz", "ml", "l"]},
+                "ag1_ml": {"type": "integer"},
+                "coffee_ml": {"type": "integer"},
                 "show_stale": {"type": "boolean"},
             },
             "additionalProperties": False,
@@ -771,9 +773,9 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         _empty(name, args)
         return "GET", "/api/v1/health/display", None
     if name == "health_display_set":
-        _only(name, args, {"units", "ranges_source", "goal_steps", "goal_sleep_hours", "goal_water_ml", "goal_water_l", "show_stale"})
+        _only(name, args, {"units", "ranges_source", "goal_steps", "goal_sleep_hours", "goal_water_ml", "goal_water_l", "water_unit", "ag1_ml", "coffee_ml", "show_stale"})
         body = {}
-        for key in ("units", "ranges_source", "goal_steps", "goal_sleep_hours", "goal_water_ml", "goal_water_l", "show_stale"):
+        for key in ("units", "ranges_source", "goal_steps", "goal_sleep_hours", "goal_water_ml", "goal_water_l", "water_unit", "ag1_ml", "coffee_ml", "show_stale"):
             if key in args and args[key] is not None:
                 body[key] = args[key]
         return "POST", "/api/v1/health/display", body

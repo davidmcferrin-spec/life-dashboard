@@ -54,6 +54,10 @@ class PhoneTest {
     private var unit = "oz"
     private var waterDelay = 0L
     private var notesStatus = 200
+    private var newerStatus = 200
+    private var bowel: Any = JSONObject.NULL
+    private var coffees = 0
+    private val sent = mutableListOf<JSONObject>()
     private var notifications = JSONArray()
     private val started = mutableListOf<JSONObject>()
     private val server = MockWebServer()
@@ -68,10 +72,27 @@ class PhoneTest {
                 val path = request.path.orEmpty().removePrefix("/api/v1")
                 calls += "${request.method} $path"
                 val answer = when {
+                    newerStatus != 200 && (path.startsWith("/health/bowel") || path.startsWith("/health/water/")) ->
+                        return MockResponse().setResponseCode(newerStatus).setBody("{}")
+                    path == "/health/bowel/latest" -> JSONObject().put("last", bowel)
+                    path == "/health/bowel/undo" -> JSONObject().put("removed", true).also { bowel = JSONObject.NULL }
+                    path == "/health/bowel" -> {
+                        val body = JSONObject(request.body.readUtf8())
+                        sent += body
+                        bowel = JSONObject().put("id", 5).put("bristol_type", body.getInt("bristol_type")).put("logged_at", body.getString("logged_at"))
+                        JSONObject().put("entry", bowel)
+                    }
+                    path.startsWith("/health/water/drinks") -> {
+                        val undo = path.endsWith("/undo")
+                        if (!undo) sent += JSONObject(request.body.readUtf8())
+                        coffees += if (undo) -1 else 1
+                        total += if (undo) -200 else 200
+                        water()
+                    }
                     path == "/health/water" -> {
                         Thread.sleep(waterDelay)
                         if (status == 200 && request.method == "POST") total += JSONObject(request.body.readUtf8()).getInt("ml")
-                        JSONObject().put("date", LocalDate.now().toString()).put("total_ml", total).put("goal_ml", 2500).put("water_unit", unit)
+                        water()
                     }
                     request.method == "POST" && path == "/timers" -> {
                         started += JSONObject(request.body.readUtf8())
@@ -93,6 +114,9 @@ class PhoneTest {
             token = "sample"
         }
     }
+
+    private fun water() = JSONObject().put("date", LocalDate.now().toString()).put("total_ml", total).put("goal_ml", 2500).put("water_unit", unit)
+        .put("drinks", JSONObject().put("ag1", JSONObject.NULL).put("coffees", coffees).put("ag1_ml", 200).put("coffee_ml", 200).put("coffees_that_count", 2))
 
     @After
     fun stop() = server.shutdown()
@@ -206,6 +230,78 @@ class PhoneTest {
         assertEquals(250, total)
         assertEquals(250, state.waterToday())
         assertEquals(0, state.outbox.size)
+    }
+
+    @Test
+    fun aCoffeeCountsAtOnceAndCanBeTakenBack() = runBlocking {
+        Dash.refresh(app)
+        Dash.addDrink(app, Drinks.COFFEE)
+        assertEquals(listOf(200, 1), listOf(state.waterToday(), state.drinks().coffees))
+        assertEquals("", Dash.refresh(app))
+        assertEquals(listOf(200, 1, 0), listOf(state.waterToday(), state.drinks().coffees, state.outbox.size))
+        assertEquals("coffee", sent.single().getString("kind"))
+        Dash.undo(app)
+        assertEquals(listOf(0, 0), listOf(state.waterToday(), state.drinks().coffees))
+        Dash.refresh(app)
+        assertEquals(listOf(0, 0, 0), listOf(state.waterToday(), state.drinks().coffees, state.outbox.size))
+    }
+
+    @Test
+    fun ag1IsOnceADay() {
+        Dash.addDrink(app, Drinks.AG1)
+        Dash.addDrink(app, Drinks.AG1)
+        assertEquals(1, state.outbox.size)
+        assertTrue(Widgets.ag1(app, state.drinks()).startsWith("AG1 "))
+    }
+
+    @Test
+    fun anOlderDashboardKeepsTheNewTapsAndStillTakesWater() = runBlocking {
+        newerStatus = 404
+        Dash.addBowel(app, 4)
+        Dash.addWater(app, 250)
+        assertTrue(Dash.refresh(app).startsWith("Update the dashboard"))
+        assertEquals(250, total)
+        assertEquals(1, state.outbox.size)
+        newerStatus = 200
+        assertEquals("", Dash.refresh(app))
+        assertEquals(0, state.outbox.size)
+        assertEquals(4, sent.single().getInt("bristol_type"))
+    }
+
+    @Test
+    fun theBowelWidgetLogsInOneTapAndUndoes() = runBlocking {
+        val none = Widgets.bowel(app).apply(app, FrameLayout(app))
+        assertEquals("Tap a type to log it", none.findViewById<TextView>(R.id.bowel_last).text.toString())
+        assertEquals(View.GONE, none.findViewById<View>(R.id.bowel_undo).visibility)
+        BowelWidget().onReceive(app, Intent(Widgets.ADD_BOWEL).putExtra(Widgets.AMOUNT, 4L))
+        BowelWidget().onReceive(app, Intent(Widgets.ADD_BOWEL).putExtra(Widgets.AMOUNT, 9L))
+        val logged = Widgets.bowel(app).apply(app, FrameLayout(app))
+        assertEquals("Type 4, just now", logged.findViewById<TextView>(R.id.bowel_last).text.toString())
+        assertEquals(View.VISIBLE, logged.findViewById<View>(R.id.bowel_undo).visibility)
+        Dash.refresh(app)
+        assertEquals(1, sent.size)
+        assertEquals(4, state.bowelLast()?.type)
+        BowelWidget().onReceive(app, Intent(Widgets.UNDO))
+        assertEquals(null, state.bowelLast())
+        Dash.refresh(app)
+        assertTrue(calls.contains("POST /health/bowel/undo"))
+        assertEquals(null, state.bowelLast())
+    }
+
+    @Test
+    fun theMainScreenLogsABowelMovementWithTagsAndNotes() = runBlocking {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        activity.findViewById<View>(R.id.bowel_2).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        dialog.findViewById<android.widget.CheckBox>(R.id.tag_strained)!!.isChecked = true
+        dialog.findViewById<TextView>(R.id.bowel_notes)!!.text = "After lunch"
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("Type 2, just now", activity.findViewById<TextView>(R.id.bowel_last).text.toString())
+        Dash.refresh(app)
+        val entry = sent.single()
+        assertEquals(listOf("2", "[\"strained\"]", "After lunch"), listOf("bristol_type", "tags", "notes").map { entry.get(it).toString() })
     }
 
     @Test

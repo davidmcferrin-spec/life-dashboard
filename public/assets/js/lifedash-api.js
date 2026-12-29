@@ -9,11 +9,12 @@
 
 (function () {
     class ApiError extends Error {
-        constructor(message, status, fields) {
+        constructor(message, status, fields, code) {
             super(message);
             this.name = 'ApiError';
             this.status = status;
             this.fields = fields || {};
+            this.code = code || '';
         }
     }
 
@@ -49,7 +50,7 @@
             throw new ApiError('Signed out.', 401);
         }
         if (!res.ok) {
-            throw new ApiError((data && data.error) || `Request failed (${res.status}).`, res.status, data && data.fields);
+            throw new ApiError((data && data.error) || `Request failed (${res.status}).`, res.status, data && data.fields, data && data.code);
         }
         return data ?? {};
     }
