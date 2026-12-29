@@ -6,7 +6,7 @@ The dashboard address and the token are typed into the app. Neither is in this r
 
 ## What is where
 
-- The main screen has water with AG1 and coffee, todos and shopping, the bowel log, timers, the last health sync, and **Sync now**.
+- The main screen has water with AG1 and coffee, todos and shopping, the bowel log, timers, the last health sync, and **Sync now**. **Open dashboard** opens the web app in the browser.
 - The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, Health Connect access, notifications, and location.
 - There are four widgets. **Water** shows today's total and has two quick add buttons, AG1, and Coffee. **Bowel log** has one button for each Bristol type, 1 (hard) to 7 (watery), and says when the last one was. **Timers** shows the next timer to finish with pause and stop, or three quick starts. **Todos and shopping** shows either list to check off, with Undo for 5 minutes and a plus that opens the app. Add them from the Home screen's widget list, under Life dashboard.
 

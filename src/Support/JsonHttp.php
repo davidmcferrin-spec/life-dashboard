@@ -35,9 +35,20 @@ final class JsonHttp
                 'ignore_errors'   => true,
             ],
         ]);
-        $raw = @file_get_contents($url, false, $context, 0, $maxBytes);
+        // PHP reports a failed connection in several warnings, and the first ones hold the reason.
+        $warnings = '';
+        set_error_handler(static function (int $level, string $text) use (&$warnings): bool {
+            $warnings .= $text . "\n";
+
+            return true;
+        });
+        try {
+            $raw = file_get_contents($url, false, $context, 0, $maxBytes);
+        } finally {
+            restore_error_handler();
+        }
         if ($raw === false) {
-            return ['status' => 0, 'json' => null, 'error' => 'The service did not answer.'];
+            return ['status' => 0, 'json' => null, 'error' => self::reason($warnings)];
         }
         $status = 0;
         if (isset($http_response_header[0]) && preg_match('/\d{3}/', (string) $http_response_header[0], $match) === 1) {
@@ -56,6 +67,18 @@ final class JsonHttp
         }
 
         return ['status' => $status, 'json' => $json, 'error' => ''];
+    }
+
+    /** Why nothing came back, in words. The warning itself is not shown, since it holds the address. */
+    public static function reason(string $warnings): string
+    {
+        return match (true) {
+            preg_match('/wrong version number|packet length too long|http request/i', $warnings) === 1 => 'The service did not answer over https. It may use plain http, so try http:// in the address.',
+            preg_match('/certificate verify failed|did not match expected CN|peer certificate/i', $warnings) === 1 => 'The certificate does not match this address or is not trusted. Use the name on the certificate.',
+            stripos($warnings, 'Connection refused') !== false => 'The connection was refused. Check the port, and that the service is running.',
+            preg_match('/getaddrinfo|name or service not known/i', $warnings) === 1 => 'That name was not found. Check the address.',
+            default => 'The service did not answer.',
+        };
     }
 
     public static function allowed(string $url): bool

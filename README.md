@@ -1,95 +1,130 @@
 # life-dashboard
 
-A self-hosted live dashboard for one person's life — widgets, news, travel, todos, notes — being extended into a life-tracking system and an AI **second brain** that Claude and Grok can read, update and build on through MCP.
+Self-hosted dashboard for one person's life. PHP renders the pages, vanilla JavaScript and plain CSS run in the browser, PostgreSQL stores the data, and `services/` is the Python package for MCP, sync, and realtime push. Claude, Grok, and other MCP clients read and write through scoped tokens.
 
-Evolved from [`personal-dashboard`](https://github.com/davidmcferrin-spec/personal-dashboard) (Dreamhost, SQLite). life-dashboard runs on a home server: **Ubuntu 26.04 LTS · Apache · PHP 8.5 · PostgreSQL 18 · Python**.
+Evolved from [`personal-dashboard`](https://github.com/davidmcferrin-spec/personal-dashboard) (Dreamhost, SQLite). The home server stack is Ubuntu 26.04 LTS, Apache, PHP 8.5, PostgreSQL 18, and Python.
 
-> **Status:** Phases L0–L7 are in the tree (foundation through custom widgets). See [Roadmap](#roadmap).
+Phases L0–L7 are in the tree. See [Roadmap](#roadmap).
 
-![Dashboard grid in the JARVIS theme](docs/screenshots/dashboard-jarvis.webp)
+![Home briefing in the dark glass layout](docs/screenshots/home.webp)
 
 ## Screenshots
 
-These frames use a fictional demo account. Nothing in them is from a live server. Regenerate with `php scripts/seed-demo.php` and `node scripts/capture-screenshots.mjs` (Playwright and `cwebp`).
+These frames use a fictional demo account. Nothing in them is from a live server. Regenerate with `php scripts/seed-demo.php` and `node scripts/capture-screenshots.mjs` (Playwright, installed for the capture only, and `cwebp`). Desktop shots are 1440×900. Phone shots are 390×844.
 
 <table>
 <tr>
-<td width="32%"><img src="docs/screenshots/dashboard-ultrawide.webp" alt="Wide dashboard"><br>Wide desktop, 18 columns</td>
-<td width="32%"><img src="docs/screenshots/dashboard-light.webp" alt="Light theme"><br>Light theme</td>
-<td width="32%"><img src="docs/screenshots/dashboard-dark.webp" alt="Dark theme"><br>Dark theme</td>
+<td width="32%"><img src="docs/screenshots/home.webp" alt="Home briefing"><br>Home briefing</td>
+<td width="32%"><img src="docs/screenshots/palette.webp" alt="Ctrl+K palette"><br>Ctrl+K palette</td>
+<td width="32%"><img src="docs/screenshots/settings.webp" alt="Settings hub"><br>Settings hub</td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/dashboard-amber.webp" alt="Amber accent"><br>JARVIS theme, amber accent</td>
-<td><img src="docs/screenshots/todos.webp" alt="Todo lists"><br>Todo lists</td>
-<td><img src="docs/screenshots/trackers.webp" alt="Habits and metrics"><br>Habits and metrics</td>
+<td><img src="docs/screenshots/todos-settings.webp" alt="Todos settings drawer"><br>Todos with its settings drawer</td>
+<td><img src="docs/screenshots/health.webp" alt="Health"><br>Health, with range status</td>
+<td><img src="docs/screenshots/money.webp" alt="Money"><br>Money</td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/money.webp" alt="Money"><br>Balances and transactions</td>
-<td><img src="docs/screenshots/shopping.webp" alt="Shopping lists"><br>Shopping lists</td>
-<td><img src="docs/screenshots/calls.webp" alt="Call log"><br>Call log</td>
+<td><img src="docs/screenshots/shopping.webp" alt="Shopping"><br>Shopping</td>
+<td><img src="docs/screenshots/clock.webp" alt="Clock and timers"><br>Clock and timers</td>
+<td><img src="docs/screenshots/trips.webp" alt="Travel board"><br>Travel board</td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/pantry-phone.webp" alt="Pantry on a phone"><br>Pantry inventory, phone width</td>
-<td><img src="docs/screenshots/pantry-scan-phone.webp" alt="Pantry scan"><br>Pantry scan, phone width</td>
-<td><img src="docs/screenshots/vault.webp" alt="Vault"><br>Vault page</td>
+<td><img src="docs/screenshots/vault.webp" alt="Vault"><br>Vault</td>
+<td><img src="docs/screenshots/audit.webp" alt="Audit"><br>Audit</td>
+<td><img src="docs/screenshots/alerts.webp" alt="Alerts"><br>Alerts</td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/settings.webp" alt="Settings"><br>Settings, theme and accent</td>
-<td><img src="docs/screenshots/settings-agents.webp" alt="Agent tokens"><br>Agent tokens, prefixes only</td>
-<td></td>
+<td><img src="docs/screenshots/home-light.webp" alt="Home in the light theme"><br>Home, light theme</td>
+<td><img src="docs/screenshots/home-phone.webp" alt="Home on a phone"><br>Home, phone width</td>
+<td><img src="docs/screenshots/health-phone.webp" alt="Health on a phone"><br>Health, phone width</td>
 </tr>
 </table>
 
 ## Features
 
-- **Widget grid** — drag, resize, add, configure and remove widgets (GridStack, 12 columns; single column on phones). Layout and config live in PostgreSQL, every config change is versioned with one-click restore, and widgets update live over WebSocket
-- **Habits** — daily check-off, streaks, week target, 7/14-day strip (tap a past day to backfill), quick-add from the widget
-- **Mood** — 1–5 faces with an optional note, today's entry, 30-day trend and recent notes
-- **Data widgets** — stat, chart (line/bar, up to 4 metrics), gauge, recent entries, streak — on top of generic metrics/datapoints that integrations and AI assistants will write to (L2+)
-- **Search** — Google, DuckDuckGo, Bing, Grok, Claude (per-user preference)
-- **4 US Timezone Clocks** — ET / CT / MT / PT, live; optional broadcast week (EPOCH)
-- **RSS News Feed** — 30+ built-in sources across tech, developer, mobile, hardware, enterprise, Microsoft, broadcast, and news categories; merged timeline; `/news` reader
-- **Reddit** — track subreddits on Settings → Reddit (hot/new/top, keyword filters). Posts are saved on the server and shown at `/reddit` and on the Reddit reader widget. An assistant reads them through MCP. A token can be limited to Reddit only. The rotating Reddit card is separate and still uses the list typed into that widget
-- **Spotify** — connect a Premium account, sync playlists and play history, stage playlist edits, and play in the browser. See [Spotify](#spotify)
-- **Money** — accounts, transactions, budget, debt snowball, recurring bills, envelopes, payday pressure, sinking funds, Baby Step, food week, bills due, retirement vs 15%, and credit score. A one-time CSV import copies a spreadsheet into Postgres (`docs/money-import.md`). A money-only agent token expires in 90 days
-- **Weather Widget** — OpenWeatherMap free tier, browser geolocation
-- **Bookmarks** — per-user folders with favicons, bookmarklet capture, collapsible links
-- **Flight Watches** — OpenSky ADS-B (optional FlightAware); polls 24h before departure via cron
-- **Package Tracking** — direct UPS/FedEx/DHL APIs; USPS/Amazon/OnTrac/LaserShip link-only; cron every 2h
-- **System Status** — user-defined ping targets (HTTP/TCP)
-- **Wake Hub** — list, wake, and power Wake-on-LAN devices, AMT, PDUs, plugs, JetKVM, UPS, and Roku through David's Wake Hub REST API. The base URL and token are saved under Settings → Wake Hub. The token stays encrypted. Wake Hub's default port is 8765, which is also this dashboard's MCP port, so one of them needs a different port when they share a host
-- **Stocks** — Alpha Vantage quotes for a user watchlist (cron-cached)
-- **Cloud Clipboards** — multi-board plain text sync with Markdown preview; dashboard widget for pinned boards
-- **Cloud Files** — local file storage + optional Dropbox / S3 on clipboards **Files** tab
-- **CloudPad** — Excalidraw infinite canvas on clipboards **CloudPad** tab + full-screen editor; sharing, PNG export
-- **Todo Lists** — dashboard widget, full page at `/todos`, sharing and assignment
-- **Alerts** — `/alerts` watches a reading and sends a notification: a Wake Hub temperature, wattage, battery, or on and off, an uptime check, this server's own readings, or a Home Assistant sensor, switch, lock, cover, or person (an admin's rules only). A rule can fire over a limit, under it, on a state, or when the reading stops answering, at once or after it lasts a while. Rules are checked every 5 minutes. The phone app shows alerts, reminders, and messages from agents within about 10 more minutes, and one dismissed there is read everywhere. Under Where each one goes, every alert, each Wake Hub probe's too warm, too cold, and stopped reporting, the todo reminder, the tunnel, and messages from agents are set on their own: Web on or off, Pod on or off, and the phone off, notify, or pop up. All off means nobody is told. Pod is said out loud by GrokPod, whose token needs `notifications:read`. Quiet hours on the pod hold it, unless it is set to pop up.
-- **Backup and job alerts** — the same 5 minute check reads the nightly backup's result and every scheduled job. A backup that failed, is over 36 hours old, or has no copy off the server, and a job that fails or stops running, tells each admin once, and once more when it works again. Settings → System shows the backup beside the jobs. If the alert job itself or the whole server stops, nothing here can say so.
-- **Calendar** — `/calendar` reads any number of calendars (up to 20) from their iCal address: Google, Outlook, iCloud, or another public https host. They are read every 15 minutes and never written to. Events show in Coming up on Home and in the morning brief, and each calendar can be kept off Home. The address is encrypted and never shown again. An address on the local network is refused.
-- **Travel map** — `/trips/map` draws the places you flew to, the hotels you stayed at, and where the phone was, by year. A tracked flight is added about 12 hours after it lands, and older ones are added by hand from an airport code or city. The map and the airport list are files in this repo, so no position is sent to a map service. Where the phone was is kept 730 days by default, and can be deleted.
-- **Rules** — `/automations` does something when you or the car arrives at or leaves a place, when a Home Assistant sensor changes, such as a room becoming occupied or empty, when an alert starts or ends, or at a time of day. It can also wait first, and run only if you, the car, or a sensor is where or what you say. A rule can send a notification, add a todo, run a Wake Hub salvo, or control a short list of Home Assistant devices. It cannot unlock or open anything. Set places such as Home there. A room inside the house is too small for GPS, so use its occupancy sensor. Your position comes from the phone app about once an hour, or from a Home Assistant person or device tracker every 2 minutes, which is what makes an arrival quick. The car's comes from Home Assistant.
-- **Faster urgent alerts** — an alert set to pop up on the phone can also go out at once through your own ntfy server. It is off until an admin sets it on the Alerts page, and can leave out what the alert says. The phone app then shows the same alert without a sound.
-- **Documents** — `/documents` logs a passport, policy, warranty, or receipt: when it expires, where it is kept, and a link to the file. Reminders come on the day set for each one, 7 days before, and that day, from 8:00 AM. It stores no file and no document number.
-- **Wake Hub's temperature alerts** — limits for The Pill by Shelly are set in Wake Hub. The dashboard reads its alerts every 5 minutes and sends each one on: too warm, too cold, or stopped reporting. It also says when Wake Hub's disk is full, which pauses those alerts, and when a Wake Hub with probes has not answered for 30 minutes. The Wake page shows the probe readings, and a Light button for a Shelly light controller.
-- **Clock and timers** — `/clock` has a full-screen clock (`F` to open, `Esc` to leave) on the theme, plain black, or a slow star field. Timers count down, count up, or run until a time of day. Each one has its own sound, ring time, snooze, and places to ring. The nearest one shows in the top bar of every page. `Alt+Shift+C` opens the clock from the dashboard Dismissing one on any device silences it on the rest and closes its notification. Running timers also show on Home, and open pages pick up a timer started elsewhere without a refresh.
-- **Privacy** — the Privacy button on Home (`Alt+P`) takes money and anything else picked under Settings → Appearance and home off the page, and the rest of the page closes up. Needs you, Coming up, and the assistant's take stay and lose only their money lines. Each browser remembers whether it is on. It hides the screen; it does not lock the data.
-- **Audit** — Settings → Audit shows how often each key called each tool, how many calls failed, and the latest actions. An agent reads the same with `tool_usage` and `get_audit_log`.
-- **Shopping** — `/shopping` groups what to buy by aisle, across one list or all of them. A checked item can be undone for 3 seconds, then moves to Bought
-- **Auth** — session login + auto-login tokens (`/auto/{64-char token}`) with per-token expiry and revoke/regenerate. The database stores SHA-256 of the token.
-- **Multi-user ready** — per-user preferences, feed toggles, bookmarks
-- **Appearance** — the palette button in the top bar picks light, dark, or system, and one of seven background colors. The accent color and the star field are under Settings → Dashboard → Appearance. All of it is per user and follows you to other devices
+### Glass shell
 
-### Layout
+Every signed-in page uses the glass layout. The sidebar is Home, Pinned (Todos, Money, Vault), Spaces, and Settings. Tabs join pages that belong together. The appearance menu picks light, dark, or system, and one of seven background colors: Deep blue, Original, Aurora, Ocean, Forest, Ember, and Graphite. The default is dark with Deep blue.
 
-Every signed-in page uses one glass layout. The sidebar groups tools into spaces. Tabs join pages that belong together (Investing and Stocks, News and its feeds, the Homelab apps that are turned on). `Ctrl+K` opens the bar at the top: type to find a page or a note, ask a question, or add a todo. The slider button beside the page name opens that tool's own settings. Everything else is on `/settings`.
+`Ctrl+K` opens the bar at the top. Type to find a page or a note, ask a question, or add a todo. A plain lookup such as net worth, bills due, or the packing list is answered from stored data, under the same scopes as its page. Another question gives the model only the facts it is about. Those facts go to Ollama and are not sent to Grok or an OpenAI-compatible URL.
 
-The bar answers plain questions about your own data from the database, without a model: net worth, cash, debts, bills, the food week, sinking funds, the next trip, the packing list, health, habits, and shopping. For anything else the local model gets the few facts the question is about. Those facts are never sent to Grok or another outside provider.
+The slider button beside the page name opens that tool's settings drawer. The rest of the settings live on `/settings`, grouped as You and this app, AI and access, Finance, Health, Servers and home, and Travel and weather.
 
-Anything you can see or do on a page also has an MCP tool. A test fails when a new API route has none. Files and storage, notifications, saved preferences, the tunnel, feeds, and bookmark icons still work only in the browser.
+### Home
 
-- **Home** shows what needs you today, then habits, quick log, money, shopping, and servers. Your widgets are below. Home reads itself again every 30 seconds and a moment after something changes, and swaps only the panels that changed. Widgets refresh every minute.
-- **Travel** (`/trips`) shows the next trip, its flights, and a packing list. The list is the `# Packing` section of the trip's vault page. The last copy of the page opens offline and is removed when you sign out.
-- **Money** has Overview, Transactions, Bills and debt, and Setup. One **Add** menu holds every form.
+Home is the briefing: what needs you, what is coming up, the assistant's take, habits, quick log, money, shopping, and servers. Widgets sit below the briefing. Home reads itself again every 30 seconds and a moment after something changes, and swaps only the panels whose markup changed. Widgets refresh every minute, or sooner over the realtime socket.
+
+The Privacy button (`Alt+P`) takes the kinds picked under Settings → Appearance and home off the page. Needs you, Coming up, and the assistant's take stay and lose only the rows and sentences about a hidden kind. Each browser remembers whether privacy is on. It hides the screen. It is not an access control.
+
+### Stores
+
+Health readings live in `health_samples`, `health_points`, `health_daily`, and `health_workouts`. Briefs live in `digests`, with `kind` `agent`, `grok`, `morning`, or `health`. Settings live in `settings_registry`. A sinking fund is a `money_envelopes` row with `job_type` `sinking`. Water is the `water_ml` tracker.
+
+### Health
+
+`/health` shows today's readings with a cited range status: green, yellow, or red, plus stale and neutral. Units, water unit, serving sizes, and goals are on Settings → Health.
+
+A value logged by hand outranks a device sample for that day on meal, body, hydration, protein, blood pressure, steps, sleep, HRV, and resting heart rate. Among devices, Samsung Health and Health Connect outrank later clouds.
+
+Water is always stored in millilitres. AG1 is logged once a day. AG1 and the first two coffees of a local day count as water, at the serving sizes on Settings → Health. The bowel log (`/health/bowel`) records a Bristol type from 1 to 7. A gap is 3 whole days with nothing logged.
+
+The Android app in `android/health-bridge/` posts Health Connect samples, logs water, AG1, coffee, and bowel movements, rings timers, shows dashboard notifications, and offers a newer build from GitHub Releases. See [Phone app and Strava](#phone-app-and-strava).
+
+### Money, shopping, and kitchen
+
+Money has accounts, transactions, budget, debt snowball, recurring bills, envelopes, payday, sinking funds, Baby Step, food week, bills due, retirement, and credit score. Bank balances use Plaid. Keys are entered on Money. A one-time CSV import is in `docs/money-import.md`.
+
+`/shopping` groups what to buy by aisle. `/pantry` holds lots, products, recipes, and meal prep. Weekly limits for Groceries and Eating out live in `money.options`.
+
+### Clock, timers, alerts
+
+`/clock` has a full-screen clock and timers that count down, count up, or run until a time of day. The server owns the finish time. The nearest timer shows in the top bar. Dismissing one on any device silences it on the rest.
+
+`/alerts` watches a reading and sends a notification: a Wake Hub temperature, wattage, battery, or on and off, an uptime check, this server's own readings, or a Home Assistant sensor, switch, lock, cover, or person (an admin's rules only). Rules are checked every 5 minutes. Under Where each one goes, Web, Pod, and the phone are set per source. Quiet hours on the pod hold a message unless it is set to pop up. Everything that tells the person something is a `notifications` row. The phone reads `/api/v1/notifications?phone=1`. There is no push service of our own.
+
+**Faster urgent alerts:** an alert set to pop up on the phone can also go out at once through your own ntfy server. It is off until an admin sets it on the Alerts page, and can leave out what the alert says. The phone app then shows the same alert without a sound.
+
+**Backup and job alerts:** the same 5 minute check reads the nightly backup's result and every scheduled job. A backup that failed, is over 36 hours old, or has no copy off the server, and a job that fails or stops running, tells each admin once, and once more when it works again. Settings → System shows the backup beside the jobs. If the alert job itself or the whole server stops, nothing here can say so.
+
+### Rules
+
+`/automations` does something when you or the car arrives at or leaves a place, when a Home Assistant sensor changes, such as a room becoming occupied or empty, when an alert starts or ends, or at a time of day. It can also wait first, and run only if you, the car, or a sensor is where or what you say. A rule can send a notification, add a todo, run a Wake Hub salvo, or control a short list of Home Assistant devices. It cannot unlock or open anything. Set places such as Home there. A room inside the house is too small for GPS, so use its occupancy sensor. Your position comes from the phone app about once an hour, or from a Home Assistant person or device tracker every 2 minutes, which is what makes an arrival quick. The car's comes from Home Assistant.
+
+### Calendar and documents
+
+`/calendar` reads any number of calendars (up to 20) from their iCal address: Google, Outlook, iCloud, or another public https host. They are read every 15 minutes and never written to. Events show in Coming up on Home and in the morning brief, and each calendar can be kept off Home. The address is encrypted and never shown again. An address on the local network is refused.
+
+`/documents` logs a passport, policy, warranty, or receipt: when it expires, where it is kept, and a link to the file. Reminders come on the day set for each one, 7 days before, and that day, from 8:00 AM. It stores no file and no document number.
+
+### Travel
+
+`/trips` is the travel board: the next trip, its flights, and a packing list. The list is the `# Packing` section of the trip's vault page. Flight watches poll from 24 hours before departure. Package tracking uses UPS, FedEx, and DHL when those keys are saved, and link-only carriers otherwise.
+
+`/trips/map` draws the places you flew to, the hotels you stayed at, and where the phone was, by year. A tracked flight is added about 12 hours after it lands, and older ones are added by hand from an airport code or city. The map and the airport list are files in this repo, so no position is sent to a map service. Where the phone was is kept 730 days by default, and can be deleted.
+
+### Vault, todos, and the rest
+
+The vault (`/brain`) is Markdown pages with folders, wikilinks, revisions, and search. Todos live at `/todos`, with a board that can filter or group by project. Project hubs at `/projects` point at GitHub repos, vault pages, Dropbox paths, links, and snippets.
+
+Also shipped: habits and mood, metrics widgets, news and Reddit, Spotify, weather, bookmarks, clipboards and CloudPad, files, calls, investing, stocks (including a read-only Google Sheet), fitness coaching, handoffs, the morning brief, ping targets, Wake Hub, and the Agents page for OpenCode, Claude Code, Grok CLI, Ollama, and Hermes.
+
+### Homelab
+
+`/homelab` reaches Unraid, qBittorrent, Sonarr, Radarr, Jellyfin, Plex, and Prowlarr by the URL saved on Settings → Homelab. Secrets stay encrypted and masked. Scopes are per service. `read`, `write`, and `*` do not grant them.
+
+Ollama, Hermes, and OpenCode run on the same machine and are reached through the Life-Dashboard MCP (`ollama_*`, `hermes_*`, `opencode_*`). Settings → Local AI, Assist, and Agents hold their addresses and keys.
+
+### MCP
+
+`lifedash-mcp` registers 661 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
+
+### Other features
+
+- **Auth** — session login and auto-login tokens (`/auto/{64-char token}`). The database stores SHA-256 of the token.
+- **Audit** — Settings → Audit shows tool use per day, key, and tool, and the latest actions. MCP tools `tool_usage` and `get_audit_log` read the same log.
+- **Wake Hub** — Wake-on-LAN, AMT, PDUs, plugs, JetKVM, UPS, and Roku. Temperature limits for a Pill probe are set in Wake Hub. The dashboard passes those alerts on.
+- **Search** — Google, DuckDuckGo, Bing, Grok, or Claude, per user.
+- **Multi-user** — per-user preferences, feed toggles, and bookmarks.
 
 ## Stack
 
@@ -118,7 +153,8 @@ Anything you can see or do on a page also has an MCP tool. A test fails when a n
 │   └── assets/
 │       ├── css/
 │       │   ├── tailwind.css   # built — run npm run build:css after template/class changes
-│       │   ├── dashboard.css
+│       │   ├── glass.css      # tokens, shell, shared g-* parts
+│       │   ├── glass-pages.css
 │       │   ├── lifedash.css   # shared widget grid (plain CSS, no build)
 │       │   └── vault.css      # vault editor; other features are sibling sheets
 │       ├── vendor/gridstack-12.6.0/  # vendored GridStack (MIT)
@@ -151,22 +187,14 @@ Anything you can see or do on a page also has an MCP tool. A test fails when a n
 │   ├── DB/
 │   └── Router/
 ├── templates/
-│   ├── dashboard.php
-│   ├── clipboards.php
-│   ├── flights.php
-│   ├── packages.php
+│   ├── dashboard.php       # Home briefing
+│   ├── brain.php           # Vault
 │   ├── login.php
-│   ├── settings.php
-│   └── settings/
-│       ├── _nav.php
-│       └── tokens.php
-│   └── errors/500.php
-├── cron/
-│   ├── fetch_feeds.php
-│   ├── fetch_flights.php
-│   ├── fetch_packages.php
-│   ├── ping_targets.php
-│   └── fetch_stocks.php
+│   ├── settings.php        # Settings hub
+│   └── partials/
+│       ├── glass-shell-open.php
+│       └── home-briefing.php
+├── cron/                   # systemd jobs: feeds, flights, packages, pings, stocks, and the rest
 ├── resources/
 │   └── css/tailwind.css      # Tailwind source (@tailwind directives)
 ├── package.json              # npm run build:css (dev only; commit built tailwind.css)
@@ -174,10 +202,7 @@ Anything you can see or do on a page also has an MCP tool. A test fails when a n
 ├── scripts/
 │   └── migrate.php         # DB migration + first-run setup
 └── storage/                # NOT in web root
-    ├── dashboard.db        # SQLite database
     ├── cache/
-    │   ├── rss/
-    │   └── weather/
     └── logs/
 ```
 
@@ -303,6 +328,8 @@ Fresh:
 sudo -u lifedash php /srv/lifedash/app/scripts/migrate.php     # prompts for the admin user
 ```
 
+Migrations live in `database/pgsql/` as `NNNN_name.sql`. The latest in this tree is `0098_alert_channels.sql`. Deploy runs `scripts/migrate.php` after the pre-migration `pg_dump`.
+
 Or import personal-dashboard — see [Migrating from personal-dashboard](#migrating-from-personal-dashboard).
 
 ### 6. Verify
@@ -381,12 +408,12 @@ LAN access by IP is unchanged. A forwarded `https` scheme is trusted only when t
 | Task | Command |
 |---|---|
 | Re-run full setup | `sudo ./setup.sh` (from a checkout; idempotent) |
-| Deploy latest `main` | `sudo lifedash-deploy` (pull → deps → pre-migration dump → migrate → reload → verify). Agents can queue the same update: [docs/deploy/self-update.md](docs/deploy/self-update.md) |
+| Deploy latest `main` | `sudo lifedash-deploy` (pull → deps → pre-migration `pg_dump` → migrate → reload → verify). Agents queue the same update with MCP `deploy_update`, which writes a spool file: [docs/deploy/self-update.md](docs/deploy/self-update.md) |
 | Integration settings | Settings → Setup (Spotify, weather, public URLs, MCP bind). Secrets show the last 4 characters, with Replace and Clear |
 | Restart MCP | Settings → Setup → Restart MCP service |
 | Tunnel | Settings → Tunnel (token, hostnames, Start / Stop / Restart) |
 | Boot secrets | `APP_SECRET` and the database password stay in the environment `setup.sh` installs (`sudo lifedash-env edit` is only for those) |
-| Run a job now | `sudo systemctl start lifedash-job@feeds` (feeds, flights, packages, pings, stocks, shares, prune, calendar) |
+| Run a job now | `sudo systemctl start lifedash-job@feeds` (feeds, flights, packages, pings, stocks, shares, prune, media, reddit, routines, plaid, stocksheet, host, strava, alerts, calendar, automations) |
 | Job logs | `storage/logs/<job>.log` · `journalctl -u 'lifedash-job@*'` |
 | Backup now / list | `sudo systemctl start lifedash-backup` · `sudo lifedash-backup snapshots` |
 | PHP errors | `storage/logs/php-error.log` · `/var/log/apache2/lifedash_error.log` |
@@ -440,9 +467,9 @@ Manage watches at `/packages`; active in-transit packages appear on the dashboar
 
 | Carrier | Live status on dashboard | Setup |
 |---|---|---|
-| UPS | Yes | `UPS_CLIENT_ID` / `UPS_CLIENT_SECRET` in `.env` — [UPS Developer Portal](https://developer.ups.com) |
-| FedEx | Yes | `FEDEX_CLIENT_ID` / `FEDEX_CLIENT_SECRET` — [FedEx Developer Portal](https://developer.fedex.com) |
-| DHL | Yes | `DHL_API_KEY` — [DHL Developer](https://developer.dhl.com) (unified tracking API) |
+| UPS | Yes | Settings → Setup → Packages, or `UPS_CLIENT_ID` / `UPS_CLIENT_SECRET` in `.env` until those are saved — [UPS Developer Portal](https://developer.ups.com) |
+| FedEx | Yes | Settings → Setup → Packages, or `FEDEX_CLIENT_ID` / `FEDEX_CLIENT_SECRET` — [FedEx Developer Portal](https://developer.fedex.com) |
+| DHL | Yes | Settings → Setup → Packages, or `DHL_API_KEY` — [DHL Developer](https://developer.dhl.com) (unified tracking API) |
 | USPS | Link only | No API key; deep link to USPS tracking (recipient API requires shipper MID) |
 | Amazon | Link only | No API key; optional custom order URL per watch |
 | OnTrac | Link only | No API key |
@@ -519,6 +546,8 @@ The player, the Now playing panel on Home, the Spotify widget, and the Music pag
 
 ## API Keys
 
+Weather, stocks, flights, packages, Spotify, Reddit, and X are saved on Settings → Setup. A value already in `.env` is used until that field is saved. Boot secrets (`APP_SECRET` and the database password) stay in the environment.
+
 | Service | URL | Free Tier |
 |---|---|---|
 | OpenWeatherMap | https://openweathermap.org/api | 1,000 calls/day |
@@ -552,7 +581,7 @@ Default dashboard pins (new users): tech + developer + mobile + hardware + enter
 
 ## Todo lists
 
-A reminder at 8:00 AM (server time zone) names what is due today and what is overdue. It is sent once a day by `cron/jarvis_routines.php`, and not after noon. Turn it off in the Todos settings.
+A reminder at 8:00 AM (server time zone) names what is due today and what is overdue. It is sent once a day by `cron/jarvis_routines.php` (`lifedash-job routines`), and not after noon. Turn it off in the Todos settings drawer.
 
 Grid dashboard widget + full page at `/todos`. Default lists: Work, Personal, Home.
 
@@ -577,13 +606,23 @@ life-dashboard phases use an **L** prefix to avoid confusion with personal-dashb
 
 ## Phone app and Strava
 
-Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. Water shows in the unit picked on Settings → Health (oz, ml, or L), on every page, the phone app, and its widget. It also logs water, AG1, coffee, and bowel movements, starts and rings timers, shows todos and the shopping list, and has widgets for all of them. It saves text, links, and photos shared from other apps, reports its location when that is turned on, and says when the dashboard has not answered for 15 minutes. Behind Cloudflare Access it needs `/api/v1/health/ingest`, `/api/v1/health/water`, `/api/v1/health/bowel`, `/api/v1/timers`, `/api/v1/notifications`, and `/api/v1/phone` with the paths under them. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
+Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. **Open dashboard** opens the web app. Water shows in the unit picked on Settings → Health (oz, ml, or L), on every page, the phone app, and its widget. It also logs water, AG1, coffee, and bowel movements, starts and rings timers, shows dashboard notifications, todos, and the shopping list, and has widgets for water, the bowel log, timers, and the lists. A newer GitHub Release shows an in-app update. It saves text, links, and photos shared from other apps, reports its location when that is turned on, and says when the dashboard has not answered for 15 minutes. Behind Cloudflare Access it needs `/api/v1/health/ingest`, `/api/v1/health/water`, `/api/v1/health/bowel`, `/api/v1/timers`, `/api/v1/notifications`, and `/api/v1/phone` with the paths under them. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
 
 **Bowel log** (`/health/bowel`) records a Bristol type from 1 to 7 with one tap, and the time, tags, and notes after. It shows the time since the last one, the count and average type over 7 days, and 30 days by type with gaps of 3 or more days marked. A note appears after more than 3 days, or when blood is tagged. AG1 and coffee are on Health and on Home's Quick log. AG1 is once a day, and it and the first two coffees of a day count as water. Their serving sizes are on Settings → Health, 8 oz each to start.
 
+## MCP
+
+`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 661 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
+
+Scopes are `{area}:read` or `{area}:write`. `read`, `write`, and `*` cover the core areas. They do not grant `health:write`, `fitness:write`, `strava:read`, `strava:write`, homelab scopes, `agents:*`, `fs:*`, `repos:*`, `pages:bulk`, `system:read`, or `system:deploy`. Homelab scopes are `sonarr`, `radarr`, `prowlarr`, `qbittorrent`, `unraid`, `jellyfin`, and `plex`. Write includes read for that same service.
+
+Anything a person can see or do on a page has an MCP tool. `services/tests/test_ui_parity.py` fails when a PHP API route has no tool and no written reason. Files and storage, preferences, the tunnel, feeds, and bookmark icons still work only in the browser.
+
+Ollama, Hermes, and OpenCode are reached through this MCP. `deploy_status`, `deploy_log`, and `deploy_update` queue an update of `main` through the deploy spool. `deploy_update` needs `system:deploy`, `confirm_sha` equal to `origin/main`, and **Allow MCP updates** on Settings → System. Details: [docs/deploy/self-update.md](docs/deploy/self-update.md).
+
 ## Platform API (`/api/v1`)
 
-Session-authenticated JSON (every POST needs the `X-CSRF-Token` header). Errors: `{"error", "fields"}` with 422 / 404 / 400. L2 adds scoped bearer tokens for MCP on the same handlers.
+Session-authenticated JSON (every POST needs the `X-CSRF-Token` header). Errors: `{"error", "fields"}` with 422 / 404 / 400. Scoped bearer tokens use the same handlers.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -600,6 +639,11 @@ Session-authenticated JSON (every POST needs the `X-CSRF-Token` header). Errors:
 | POST | `/api/v1/widgets/{id}/update` · `/rollback` · `/delete` | `{title?, config?}` · `{version}` · — |
 | POST | `/api/v1/layout` | `{items:[{id,x,y,w,h}]}` (12-column grid) |
 | GET | `/api/v1/realtime/token` | 120 s WebSocket ticket |
+| GET | `/api/v1/home/briefing?view=1` | Home briefing HTML for a signed-in browser; JSON for a bearer client |
+| GET/POST | `/api/v1/timers` | List and create timers |
+| GET/POST | `/api/v1/health/water` | Today's water total and taps |
+| GET/POST | `/api/v1/notifications` | Dashboard notifications; `?phone=1` is the phone list |
+| GET | `/api/v1/trips/travel` | Travel board |
 
 Metric kinds: `habit` (0/1, one per local day), `scale` (integers min–max, default mood 1–5), `number`, `duration` (seconds). Dates are local to `APP_TIMEZONE`; timestamps are stored UTC.
 
@@ -612,7 +656,9 @@ Metric kinds: `habit` (0/1, one per local day), `scale` (integers min–max, def
 - No database password: PHP and Python connect over the Unix socket with peer auth as the `lifedash` OS user
 - PostgreSQL listens on localhost only; UFW admits 22/80/443 from the LAN and explicitly allowed subnets (Teleport) only
 - Port 80 redirects everything except loopback (cloudflared, on-box checks) to HTTPS; HSTS on :443
-- The public tunnel serves the dashboard on `dash.<domain>` and MCP on `mcp.<domain>`. Forwarded HTTPS is trusted only from localhost. Plain HTTP MCP stays on until Settings → AI connections turns it off. `MCP_BIND=loopback` is a separate restart and does not happen by itself
+- The public tunnel serves the dashboard on `dash.<domain>` and MCP on `mcp.<domain>`. Forwarded HTTPS is trusted only from localhost. Plain HTTP MCP stays on until Settings → AI connections turns it off. MCP bind is set on Settings → Setup and applies after Restart MCP service
+- Integration keys saved on Settings → Setup are encrypted in `settings_registry` and overlay the environment for that process. A saved secret is shown masked
+- `lifedash-deploy` takes a pre-migration `pg_dump` to `/var/backups/lifedash` before migrations. MCP `deploy_update` writes a spool file; `lifedash-deploy.path` runs the same script with `--confirm-sha`
 - Code is `root:lifedash` read-only to the app; only `storage/` is writable; Apache (www-data) can read `public/` only
 - Offsite backups are restic-encrypted client-side and include the decrypted secrets (needed for restore)
 - `.env`, `storage/` and code outside `public/` are blocked by Apache even if a rewrite misfires
