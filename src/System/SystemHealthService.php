@@ -104,6 +104,12 @@ class SystemHealthService
             'staleMinutes'  => 20,
             'scheduleHint'  => 'Every 5 min',
         ],
+        'automations' => [
+            'label'         => 'Rules and location',
+            'log'           => 'automations.log',
+            'staleMinutes'  => 15,
+            'scheduleHint'  => 'Every 2 min',
+        ],
         'calendar' => [
             'label'         => 'Calendar sync',
             'log'           => 'calendar.log',

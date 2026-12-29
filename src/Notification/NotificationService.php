@@ -23,7 +23,7 @@ final class NotificationService
     /** Where a notification can go. Each is a column. */
     public const CHANNELS = ['web', 'phone', 'pod'];
 
-    public function __construct(private readonly Database $db) {}
+    public function __construct(private readonly Database $db, private readonly ?PushRelay $relay = null) {}
 
     /**
      * @param string $channel one of CHANNELS: only the ones that go there
@@ -33,7 +33,7 @@ final class NotificationService
     {
         $column = self::column($channel);
         $rows = $this->db->fetchAll(
-            'SELECT id, title, body, href, kind, urgent, web, phone, pod, read_at, created_at
+            'SELECT id, title, body, href, kind, urgent, web, phone, pod, pushed, read_at, created_at
              FROM notifications
              WHERE user_id = ? AND ' . $column . '
              ORDER BY created_at DESC, id DESC
@@ -94,11 +94,13 @@ final class NotificationService
             throw new \InvalidArgumentException('Body must be 2000 characters or fewer.');
         }
         $storedHref = $this->href($href);
+        // Only what pops up on the phone goes through the relay, so its text leaves this server for nothing less.
+        $pushed = $urgent && $phone && ($this->relay ?? new PushRelay($this->db))->send($userId, $title, $body);
         $row = $this->db->fetchOne(
-            'INSERT INTO notifications (user_id, title, body, href, kind, urgent, web, phone, pod)
-             VALUES (?, ?, ?, ?, ?, ?::int::boolean, ?::int::boolean, ?::int::boolean, ?::int::boolean)
-             RETURNING id, title, body, href, kind, urgent, web, phone, pod, read_at, created_at',
-            [$userId, $title, $body, $storedHref, $kind, (int) $urgent, (int) $web, (int) $phone, (int) $pod]
+            'INSERT INTO notifications (user_id, title, body, href, kind, urgent, web, phone, pod, pushed)
+             VALUES (?, ?, ?, ?, ?, ?::int::boolean, ?::int::boolean, ?::int::boolean, ?::int::boolean, ?::int::boolean)
+             RETURNING id, title, body, href, kind, urgent, web, phone, pod, pushed, read_at, created_at',
+            [$userId, $title, $body, $storedHref, $kind, (int) $urgent, (int) $web, (int) $phone, (int) $pod, (int) $pushed]
         );
         if ($row === null) {
             throw new \RuntimeException('Failed to save notification.');
@@ -123,7 +125,7 @@ final class NotificationService
             [$userId, $id]
         );
         $row = $this->db->fetchOne(
-            'SELECT id, title, body, href, kind, urgent, web, phone, pod, read_at, created_at
+            'SELECT id, title, body, href, kind, urgent, web, phone, pod, pushed, read_at, created_at
              FROM notifications WHERE user_id = ? AND id = ?',
             [$userId, $id]
         );
@@ -211,6 +213,7 @@ final class NotificationService
             'web'        => in_array($row['web'], [true, 1, '1', 't'], true),
             'phone'      => in_array($row['phone'], [true, 1, '1', 't'], true),
             'pod'        => in_array($row['pod'], [true, 1, '1', 't'], true),
+            'pushed'     => in_array($row['pushed'], [true, 1, '1', 't'], true),
             'read'       => $row['read_at'] !== null && (string) $row['read_at'] !== '',
             'created_at' => $this->stamp((string) $row['created_at']),
         ];

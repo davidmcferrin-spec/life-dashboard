@@ -13,14 +13,14 @@ use Dashboard\Support\NotFoundException;
 
 /**
  * One token for the phone app: health:write, timers so the phone can ring and stop them, and notifications
- * so it can show and dismiss them. The plaintext is returned once. The database keeps the hash
+ * so it can show and dismiss them. phone:write is its lists, what is shared from it, and its location. The plaintext is returned once. The database keeps the hash
  * on api_tokens. A deploy adds a scope that is new here to the token already on the phone.
  */
 final class BridgeToken
 {
     public const NAME = 'Health bridge';
 
-    public const SCOPES = ['health:write', 'timers:read', 'timers:write', 'notifications:read', 'notifications:write'];
+    public const SCOPES = ['health:write', 'timers:read', 'timers:write', 'notifications:read', 'notifications:write', 'phone:write'];
 
     public function __construct(
         private readonly Database $db,

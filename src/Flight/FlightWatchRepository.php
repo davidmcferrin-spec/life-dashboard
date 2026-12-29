@@ -59,6 +59,25 @@ final class FlightWatchRepository
              WHERE is_complete = 1 AND completed_at IS NULL'
         );
 
+        // The travel map keeps the flight after its watch is gone.
+        foreach ($this->db->fetchAll(
+            "SELECT user_id, ident, departure_at, COALESCE(NULLIF(origin_icao, ''), origin_display) AS origin, COALESCE(NULLIF(dest_icao, ''), dest_display) AS dest
+             FROM user_flight_watches WHERE completed_at IS NOT NULL AND completed_at <= ? AND COALESCE(status_label, '') NOT ILIKE '%cancel%'",
+            [$cutoffDatetime]
+        ) as $row) {
+            $origin = \Dashboard\Location\Airports::find((string) $row['origin']);
+            $dest = \Dashboard\Location\Airports::find((string) $row['dest']);
+            // The three example flights leave at 2:30 PM and were never flown.
+            $example = in_array($row['ident'], ['AA100', 'UA500', 'DL200'], true) && str_contains((string) $row['departure_at'], '14:30:00');
+            if ($origin === null || $dest === null || $origin === $dest || $example) {
+                continue;
+            }
+            $this->db->execute(
+                'INSERT INTO travel_flights (user_id, ident, origin, dest, flown_on) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
+                [(int) $row['user_id'], (string) $row['ident'], $origin['iata'], $dest['iata'], substr((string) $row['departure_at'], 0, 10)]
+            );
+        }
+
         return $this->db->execute(
             'DELETE FROM user_flight_watches
              WHERE completed_at IS NOT NULL

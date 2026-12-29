@@ -40,7 +40,7 @@ final class BridgeTokenTest extends PgsqlTestCase
         $other = $this->tokens->create($this->user, 'desk', ['todos:read']);
         (new SystemSettingsRepository($this->db))->setJson('health_bridge', ['token_id' => (int) $old['id']], $this->user);
 
-        self::assertSame(['notifications:read', 'notifications:write'], $this->bridge->keepCurrent());
+        self::assertSame(['notifications:read', 'notifications:write', 'phone:write'], $this->bridge->keepCurrent());
         self::assertEqualsCanonicalizing(BridgeToken::SCOPES, $this->tokens->get($this->user, (int) $old['id'])['scopes']);
         self::assertSame((int) $old['id'], (int) ($this->tokens->authenticate((string) $old['token'])['id'] ?? 0));
         self::assertSame(['todos:read'], $this->tokens->get($this->user, (int) $other['id'])['scopes']);

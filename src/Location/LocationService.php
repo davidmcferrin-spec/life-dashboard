@@ -1,0 +1,396 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dashboard\Location;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use Dashboard\DB\Database;
+use Dashboard\Home\HomeStates;
+use Dashboard\Settings\ToolPrefs;
+use Dashboard\Support\Clock;
+use Dashboard\Support\NotFoundException;
+use Dashboard\Support\ValidationException;
+
+/**
+ * Places, and where the person and the car are and have been. The phone sends the person's points, and
+ * Home Assistant can give both. A change of place is returned as an event, for the rules to act on.
+ */
+final class LocationService
+{
+    public const WHO = ['me', 'car'];
+
+    public const KINDS = ['home', 'office', 'other'];
+
+    /** A change seen later than this is kept, and starts no rule. */
+    private const FRESH = 15 * 60;
+
+    /** A point in the same spot is stored again only this often. */
+    private const AGAIN = 3300;
+
+    private const MAX_POINTS = 200;
+
+    private const UTC = 'Y-m-d H:i:s';
+
+    public function __construct(
+        private readonly Database $db,
+        private readonly Clock $clock,
+        private readonly ?HomeStates $home = null,
+    ) {}
+
+    /** @return array{people: list<array<string, mixed>>, places: list<array<string, mixed>>, settings: array<string, mixed>} */
+    public function now(int $userId): array
+    {
+        $places = $this->places($userId);
+        $names = array_column($places, 'name', 'id');
+        $people = [];
+        foreach (self::WHO as $who) {
+            $row = $this->db->fetchOne('SELECT * FROM location_now WHERE user_id = ? AND who = ?', [$userId, $who]);
+            $point = $this->db->fetchOne('SELECT * FROM location_points WHERE user_id = ? AND who = ? ORDER BY at DESC LIMIT 1', [$userId, $who]);
+            $people[] = [
+                'who' => $who,
+                'known' => $row !== null,
+                'place_id' => $row === null || $row['place_id'] === null ? null : (int) $row['place_id'],
+                'place' => $row === null ? null : ($names[(int) $row['place_id']] ?? 'Away'),
+                'since' => self::iso($row['since'] ?? null),
+                'seen_at' => self::iso($row['seen_at'] ?? null),
+                'latitude' => $point === null ? null : (float) $point['latitude'],
+                'longitude' => $point === null ? null : (float) $point['longitude'],
+                'point_at' => self::iso($point['at'] ?? null),
+                'near' => $point === null ? null : Airports::near((float) $point['latitude'], (float) $point['longitude']),
+            ];
+        }
+
+        return ['people' => $people, 'places' => $places, 'settings' => ToolPrefs::read($this->db, $userId, 'location')];
+    }
+
+    /**
+     * Points from the phone. The same one twice is stored once.
+     *
+     * @param array<string, mixed> $input
+     * @return array{stored: int, events: list<array{who: string, kind: string, place_id: int}>}
+     */
+    public function add(int $userId, array $input, string $source = 'phone'): array
+    {
+        $points = $input['points'] ?? null;
+        if (!is_array($points) || !array_is_list($points) || $points === [] || count($points) > self::MAX_POINTS) {
+            throw ValidationException::withFields(['points' => 'points must be a list of 1 to ' . self::MAX_POINTS . '.']);
+        }
+        $clean = [];
+        $now = $this->clock->now()->getTimestamp();
+        foreach ($points as $one) {
+            $latitude = is_array($one) ? filter_var($one['latitude'] ?? null, FILTER_VALIDATE_FLOAT) : false;
+            $longitude = is_array($one) ? filter_var($one['longitude'] ?? null, FILTER_VALIDATE_FLOAT) : false;
+            $at = is_array($one) && is_string($one['at'] ?? null) ? strtotime($one['at']) : false;
+            if ($latitude === false || $longitude === false || abs($latitude) > 90 || abs($longitude) > 180 || $at === false || preg_match('/(Z|[+-]\d\d:?\d\d)$/', $one['at']) !== 1) {
+                throw ValidationException::withFields(['points' => 'Each point needs latitude, longitude, and at with its time zone.']);
+            }
+            // A clock that is wrong would put the person somewhere for good.
+            if ($at > $now + 300 || $at < $now - 31 * 86400) {
+                continue;
+            }
+            $clean[] = ['latitude' => $latitude, 'longitude' => $longitude, 'accuracy' => min(100000, max(0, (int) round((float) (is_numeric($one['accuracy_m'] ?? null) ? $one['accuracy_m'] : 0)))), 'at' => $at];
+        }
+        usort($clean, static fn (array $a, array $b): int => $a['at'] <=> $b['at']);
+
+        return $this->db->transaction(function () use ($userId, $clean, $source): array {
+            $stored = 0;
+            $events = [];
+            foreach ($clean as $one) {
+                $stored += $this->store($userId, 'me', $one['latitude'], $one['longitude'], $one['accuracy'], $one['at'], $source) ? 1 : 0;
+                array_push($events, ...$this->move($userId, 'me', $one['at'], $one));
+            }
+
+            return ['stored' => $stored, 'events' => $events];
+        });
+    }
+
+    /**
+     * Read the person and the car from Home Assistant, when they are set.
+     *
+     * @return list<array{who: string, kind: string, place_id: int}>
+     */
+    public function poll(int $userId): array
+    {
+        $prefs = ToolPrefs::read($this->db, $userId, 'location');
+        $wanted = array_filter(['me' => (string) $prefs['person_entity'], 'car' => (string) $prefs['car_entity']]);
+        if ($wanted === [] || $this->home === null) {
+            return [];
+        }
+        $states = $this->home->all();
+        $events = [];
+        foreach ($states ?? [] as $row) {
+            $who = array_search($row['entity_id'] ?? '', $wanted, true);
+            if ($who === false) {
+                continue;
+            }
+            $state = is_string($row['state'] ?? null) ? $row['state'] : '';
+            $attributes = is_array($row['attributes'] ?? null) ? $row['attributes'] : [];
+            $at = is_string($row['last_updated'] ?? null) ? strtotime($row['last_updated']) : false;
+            if ($at === false || in_array($state, ['', 'unknown', 'unavailable'], true)) {
+                continue;
+            }
+            $at = min($at, $this->clock->now()->getTimestamp());
+            $latitude = $attributes['latitude'] ?? null;
+            $longitude = $attributes['longitude'] ?? null;
+            $point = is_numeric($latitude) && is_numeric($longitude) && abs((float) $latitude) <= 90 && abs((float) $longitude) <= 180
+                ? ['latitude' => (float) $latitude, 'longitude' => (float) $longitude, 'accuracy' => is_numeric($attributes['gps_accuracy'] ?? null) ? (int) $attributes['gps_accuracy'] : 0] : null;
+            $events = [...$events, ...$this->db->transaction(function () use ($userId, $who, $state, $at, $point): array {
+                if ($point !== null) {
+                    $this->store($userId, $who, $point['latitude'], $point['longitude'], $point['accuracy'], $at, 'home');
+                }
+
+                return $this->move($userId, $who, $at, $point, $state);
+            })];
+        }
+
+        return $events;
+    }
+
+    /** @return list<array{id: int, name: string, kind: string, latitude: float, longitude: float, radius_m: int}> */
+    public function places(int $userId): array
+    {
+        return array_map(static fn (array $row): array => [
+            'id' => (int) $row['id'], 'name' => (string) $row['name'], 'kind' => (string) $row['kind'],
+            'latitude' => (float) $row['latitude'], 'longitude' => (float) $row['longitude'], 'radius_m' => (int) $row['radius_m'],
+        ], $this->db->fetchAll("SELECT * FROM places WHERE user_id = ? ORDER BY array_position(ARRAY['home', 'office', 'other'], kind::text), lower(name)", [$userId]));
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array{place: array<string, mixed>}
+     */
+    public function savePlace(int $userId, ?int $id, array $input): array
+    {
+        $old = $id === null ? null : ($this->db->fetchOne('SELECT * FROM places WHERE id = ? AND user_id = ?', [$id, $userId]) ?? throw new NotFoundException('That place is not here.'));
+        $errors = [];
+        $name = $input['name'] ?? $old['name'] ?? '';
+        $name = is_string($name) ? trim($name) : '';
+        if ($name === '' || mb_strlen($name) > 80) {
+            $errors['name'] = 'Name must be 1 to 80 characters.';
+        }
+        $kind = $input['kind'] ?? $old['kind'] ?? 'other';
+        if (!in_array($kind, self::KINDS, true)) {
+            $errors['kind'] = 'kind must be home, office, or other.';
+        }
+        $radius = filter_var($input['radius_m'] ?? $old['radius_m'] ?? 200, FILTER_VALIDATE_INT);
+        if ($radius === false || $radius < 50 || $radius > 5000) {
+            $errors['radius_m'] = 'The radius must be 50 to 5000 meters.';
+        }
+        $point = $this->point($userId, $input) ?? ($old === null ? null : [(float) $old['latitude'], (float) $old['longitude']]);
+        if ($point === null) {
+            $errors['where'] = 'Paste a map link or coordinates such as 34.7, -86.6, or use where the phone is now.';
+        }
+        if (!isset($errors['name']) && (int) $this->db->fetchScalar('SELECT COUNT(*) FROM places WHERE user_id = ? AND lower(name) = lower(?) AND id <> ?', [$userId, $name, $id ?? 0]) > 0) {
+            $errors['name'] = 'There is already a place with that name.';
+        }
+        if ($kind === 'home' && (int) $this->db->fetchScalar("SELECT COUNT(*) FROM places WHERE user_id = ? AND kind = 'home' AND id <> ?", [$userId, $id ?? 0]) > 0) {
+            $errors['kind'] = 'There is already a home. Change that one.';
+        }
+        if ($errors !== [] || $point === null) {
+            throw ValidationException::withFields($errors);
+        }
+        $values = [$name, $kind, $point[0], $point[1], $radius];
+        if ($id === null) {
+            $id = (int) $this->db->fetchScalar('INSERT INTO places (name, kind, latitude, longitude, radius_m, user_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING id', [...$values, $userId]);
+        } else {
+            $this->db->execute('UPDATE places SET name = ?, kind = ?, latitude = ?, longitude = ?, radius_m = ? WHERE id = ? AND user_id = ?', [...$values, $id, $userId]);
+        }
+        $this->settle($userId);
+
+        return ['place' => array_column($this->places($userId), null, 'id')[$id]];
+    }
+
+    /** @return array{ok: true, id: int} */
+    public function deletePlace(int $userId, int $id, bool $confirm): array
+    {
+        if ($this->db->fetchOne('SELECT id FROM places WHERE id = ? AND user_id = ?', [$id, $userId]) === null) {
+            throw new NotFoundException('That place is not here.');
+        }
+        $used = $this->db->fetchAll(
+            "SELECT name FROM automations WHERE user_id = ? AND (trigger->>'place_id' = ? OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(conditions->'where', '[]')) w WHERE w->>'place_id' = ?)) ORDER BY id",
+            [$userId, (string) $id, (string) $id]
+        );
+        if ($used !== []) {
+            throw ValidationException::withFields(['place' => 'A rule uses this place: ' . implode(', ', array_slice(array_column($used, 'name'), 0, 5)) . '. Change it first.']);
+        }
+        if (!$confirm) {
+            throw ValidationException::withFields(['confirm' => 'Deleting a place needs confirm set to true.']);
+        }
+        $this->db->execute('DELETE FROM places WHERE id = ? AND user_id = ?', [$id, $userId]);
+        $this->settle($userId);
+
+        return ['ok' => true, 'id' => $id];
+    }
+
+    /**
+     * Forget where someone has been, all of it or what is older than a day. Places, stays, and flights stay.
+     *
+     * @return array{deleted: int}
+     */
+    public function forget(int $userId, ?string $before, bool $confirm): array
+    {
+        if (!$confirm) {
+            throw ValidationException::withFields(['confirm' => 'Deleting location history needs confirm set to true.']);
+        }
+        if ($before !== null && $before !== '') {
+            try {
+                $cut = $this->utc(Clock::normalizeDate($before));
+            } catch (\InvalidArgumentException $e) {
+                throw ValidationException::withFields(['before' => $e->getMessage()]);
+            }
+
+            return ['deleted' => $this->db->execute('DELETE FROM location_points WHERE user_id = ? AND at < ?', [$userId, $cut])];
+        }
+        $this->db->execute('DELETE FROM location_now WHERE user_id = ?', [$userId]);
+
+        return ['deleted' => $this->db->execute('DELETE FROM location_points WHERE user_id = ?', [$userId])];
+    }
+
+    /** Drop points older than the person keeps them. */
+    public function prune(int $userId): int
+    {
+        $days = (int) ToolPrefs::read($this->db, $userId, 'location')['keep_days'];
+
+        return $days === 0 ? 0 : $this->db->execute('DELETE FROM location_points WHERE user_id = ? AND at < ?', [$userId, gmdate(self::UTC, $this->clock->now()->getTimestamp() - $days * 86400)]);
+    }
+
+    /**
+     * What Home Assistant can say about the person and the car.
+     *
+     * @return array{entities: list<array{id: string, name: string}>, answered: bool}
+     */
+    public function entities(): array
+    {
+        $states = $this->home?->all();
+        $rows = array_filter(HomeStates::catalog($states ?? []), static fn (array $one): bool => preg_match('/^(person|device_tracker)\./', $one['id']) === 1);
+
+        return ['entities' => array_values(array_map(static fn (array $one): array => ['id' => $one['id'], 'name' => $one['name']], $rows)), 'answered' => $states !== null];
+    }
+
+    /** Where someone is now: a place's id, 0 when away from all of them, and null when it is not known. */
+    public function at(int $userId, string $who): ?int
+    {
+        $row = $this->db->fetchOne('SELECT place_id FROM location_now WHERE user_id = ? AND who = ?', [$userId, $who]);
+
+        return $row === null ? null : (int) $row['place_id'];
+    }
+
+    /**
+     * Coordinates typed, pasted as a map link, or taken from the phone's last point.
+     *
+     * @param array<string, mixed> $input
+     * @return array{0: float, 1: float}|null
+     */
+    public function point(int $userId, array $input): ?array
+    {
+        if (($input['here'] ?? false) === true) {
+            $row = $this->db->fetchOne("SELECT latitude, longitude FROM location_points WHERE user_id = ? AND who = 'me' ORDER BY at DESC LIMIT 1", [$userId]);
+            if ($row === null) {
+                throw ValidationException::withFields(['where' => 'The phone has not sent a location yet.']);
+            }
+
+            return [(float) $row['latitude'], (float) $row['longitude']];
+        }
+        $text = is_string($input['where'] ?? null) ? trim($input['where']) : '';
+        if ($text === '') {
+            return null;
+        }
+
+        return Geo::parse($text) ?? throw ValidationException::withFields(['where' => 'No coordinates were found in that. A short map link has none: open it first, then copy the long address.']);
+    }
+
+    private function store(int $userId, string $who, float $latitude, float $longitude, int $accuracy, int $at, string $source): bool
+    {
+        // One that could be anywhere in a city says nothing about where someone was.
+        if ($accuracy > 5000) {
+            return false;
+        }
+        $last = $this->db->fetchOne('SELECT latitude, longitude, EXTRACT(EPOCH FROM at)::bigint AS at FROM location_points WHERE user_id = ? AND who = ? AND at <= ? ORDER BY at DESC LIMIT 1', [$userId, $who, gmdate(self::UTC, $at)]);
+        if ($last !== null && $at - (int) $last['at'] < self::AGAIN && Geo::meters($latitude, $longitude, (float) $last['latitude'], (float) $last['longitude']) < 150) {
+            return false;
+        }
+
+        return $this->db->execute(
+            'INSERT INTO location_points (user_id, who, latitude, longitude, accuracy_m, source, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, who, at) DO NOTHING',
+            [$userId, $who, round($latitude, 5), round($longitude, 5), $accuracy, $source, gmdate(self::UTC, $at)]
+        ) > 0;
+    }
+
+    /**
+     * Move someone to where a reading puts them, and say what changed.
+     *
+     * @param array{latitude: float, longitude: float, accuracy: int}|null $point
+     * @param string $state Home Assistant's own word for it, which knows about Wi-Fi at home
+     * @return list<array{who: string, kind: string, place_id: int}>
+     */
+    private function move(int $userId, string $who, int $at, ?array $point, string $state = ''): array
+    {
+        $now = $this->db->fetchOne('SELECT place_id, EXTRACT(EPOCH FROM seen_at)::bigint AS seen_at FROM location_now WHERE user_id = ? AND who = ? FOR UPDATE', [$userId, $who]);
+        if ($now !== null && $at <= (int) $now['seen_at']) {
+            return [];
+        }
+        $places = $this->places($userId);
+        $current = $now === null || $now['place_id'] === null ? null : (int) $now['place_id'];
+        $next = $point === null ? null : Geo::place($places, $point['latitude'], $point['longitude'], $point['accuracy'], $current);
+        if ($state !== '' && ($point === null || $state === 'home')) {
+            foreach ($places as $one) {
+                if ($state === 'home' ? $one['kind'] === 'home' : mb_strtolower($one['name']) === mb_strtolower($state)) {
+                    $next = $one['id'];
+                }
+            }
+        }
+        if ($next === false) {
+            return [];
+        }
+        $stamp = gmdate(self::UTC, $at);
+        $this->db->execute(
+            'INSERT INTO location_now (user_id, who, place_id, since, seen_at) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (user_id, who) DO UPDATE SET since = CASE WHEN location_now.place_id IS DISTINCT FROM EXCLUDED.place_id THEN EXCLUDED.since ELSE location_now.since END,
+                 place_id = EXCLUDED.place_id, seen_at = EXCLUDED.seen_at',
+            [$userId, $who, $next, $stamp, $stamp]
+        );
+        // The first reading says where someone is, not that they went there.
+        if ($now === null || $next === $current || $this->clock->now()->getTimestamp() - $at > self::FRESH) {
+            return [];
+        }
+        $events = [];
+        if ($current !== null) {
+            $events[] = ['who' => $who, 'kind' => 'leave', 'place_id' => $current];
+        }
+        if ($next !== null) {
+            $events[] = ['who' => $who, 'kind' => 'arrive', 'place_id' => $next];
+        }
+
+        return $events;
+    }
+
+    /** After a place is made, moved, or deleted, say where everyone is again. Nobody moved, so nothing runs. */
+    private function settle(int $userId): void
+    {
+        $places = $this->places($userId);
+        foreach (self::WHO as $who) {
+            $point = $this->db->fetchOne('SELECT * FROM location_points WHERE user_id = ? AND who = ? ORDER BY at DESC LIMIT 1', [$userId, $who]);
+            $now = $this->db->fetchOne('SELECT place_id FROM location_now WHERE user_id = ? AND who = ?', [$userId, $who]);
+            if ($point === null || $now === null) {
+                continue;
+            }
+            $next = Geo::place($places, (float) $point['latitude'], (float) $point['longitude'], (int) $point['accuracy_m'], null);
+            $current = $now['place_id'] === null ? null : (int) $now['place_id'];
+            if ($next !== false && $next !== $current) {
+                $this->db->execute('UPDATE location_now SET place_id = ?, since = ? WHERE user_id = ? AND who = ?', [$next, $point['at'], $userId, $who]);
+            }
+        }
+    }
+
+    private function utc(string $day): string
+    {
+        return (new DateTimeImmutable($day, $this->clock->timezone()))->setTimezone(new DateTimeZone('UTC'))->format(self::UTC);
+    }
+
+    private static function iso(?string $stamp): ?string
+    {
+        return $stamp === null ? null : str_replace(' ', 'T', $stamp) . 'Z';
+    }
+}

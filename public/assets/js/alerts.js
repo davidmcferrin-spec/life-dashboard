@@ -350,6 +350,40 @@ const AlertView = (function () {
         const input = event.target;
         savePhone({ key: input.dataset.key, [input.dataset.set]: input.type === 'checkbox' ? input.checked : input.value });
     });
+    const push = document.getElementById('push-form');
+    function savePush() {
+        const f = push.elements;
+        return api.post('/alerts/push', { url: f.url.value, topic: f.topic.value, token: f.token.value, details: f.details.checked, enabled: f.enabled.checked });
+    }
+    function pushBusy(on) {
+        if (on) push.querySelector('.g-form-error').hidden = true;
+        push.querySelectorAll('.g-form-actions .btn-primary, #push-test').forEach(function (button) { button.disabled = on; }); }
+    document.getElementById('push-open').addEventListener('click', function () {
+        api.get('/alerts/push').then(function (saved) {
+            push.reset();
+            const f = push.elements;
+            f.url.value = saved.url;
+            f.topic.value = saved.topic;
+            f.token.placeholder = saved.token_hint ? 'Saved: ' + saved.token_hint : 'Optional';
+            f.details.checked = saved.details;
+            f.enabled.checked = saved.enabled;
+            GlassShell.openModal('push-modal');
+        }).catch(function (err) { GlassShell.fail(errorLine, err); });
+    });
+    push.addEventListener('submit', function (event) {
+        event.preventDefault();
+        pushBusy(true);
+        savePush().then(function () { GlassShell.closeModal('push-modal'); })
+            .catch(function (err) { GlassShell.fail(errorLine, err); }).finally(function () { pushBusy(false); });
+    });
+    document.getElementById('push-test').addEventListener('click', function (event) {
+        const button = event.currentTarget;
+        pushBusy(true);
+        savePush().then(function () { return api.post('/alerts/push/test', {}); }).then(function () {
+            button.textContent = 'Sent. Look at your phone';
+            setTimeout(function () { button.textContent = 'Save and test'; }, 5000);
+        }).catch(function (err) { GlassShell.fail(errorLine, err); }).finally(function () { pushBusy(false); });
+    });
     field.reading.addEventListener('change', function () { pick(null); });
     field.test.addEventListener('change', shape);
     field.unit.addEventListener('change', say);

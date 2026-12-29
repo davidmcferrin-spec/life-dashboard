@@ -111,6 +111,7 @@ final class NavMap
                     ['label' => 'Homelab', 'href' => '/homelab', 'icon' => 'monitor'],
                     ['label' => 'Wake', 'href' => '/wake', 'icon' => 'zap'],
                     ['label' => 'Alerts', 'href' => '/alerts', 'icon' => 'bell'],
+                    ['label' => 'Rules', 'href' => '/automations', 'icon' => 'workflow'],
                     ['label' => 'Agents', 'href' => '/agents', 'icon' => 'bot', 'admin' => true],
                     ['label' => 'Hermes', 'href' => '/hermes', 'icon' => 'message-square', 'admin' => true],
                     ['label' => 'Repos', 'href' => '/repos', 'icon' => 'git-compare', 'admin' => true],
@@ -157,6 +158,10 @@ final class NavMap
                 ['label' => 'Feeds', 'href' => '/feeds', 'group' => 'Knowledge'],
                 ['label' => 'Reddit', 'href' => '/reddit', 'group' => 'Knowledge'],
                 ['label' => 'Release notes', 'href' => '/digest', 'group' => 'Knowledge'],
+            ],
+            '/trips' => [
+                ['label' => 'Trips', 'href' => '/trips', 'group' => 'Travel'],
+                ['label' => 'Travel map', 'href' => '/trips/map', 'group' => 'Travel', 'tab' => 'Map'],
             ],
             '/homelab' => $homelab,
         ];
@@ -260,6 +265,7 @@ final class NavMap
             '/shopping',
             '/pantry',
             '/trips',
+            '/trips/map',
             '/flights',
             '/packages',
             '/spotify',
@@ -267,6 +273,7 @@ final class NavMap
             '/homelab',
             '/wake',
             '/alerts',
+            '/automations',
             '/calls',
             '/agents',
             '/hermes',
@@ -372,6 +379,7 @@ final class NavMap
             '/homelab' => 'homelab',
             '/wake' => 'wake',
             '/alerts' => 'alerts',
+            '/automations' => 'automations',
             '/calendar' => 'calendar',
             '/documents' => 'documents',
             '/clipboards' => 'clipboards',
@@ -431,7 +439,7 @@ final class NavMap
             'agents', 'hermes', 'handoffs', 'calls' => '/settings/agents',
             'repos' => '/settings/agents#github-repos',
             'home' => '/settings/appearance',
-            'projects', 'videos', 'shopping', 'alerts', 'calendar', 'documents' => '',
+            'projects', 'videos', 'shopping', 'alerts', 'calendar', 'documents', 'automations' => '',
             default => '/settings',
         };
     }

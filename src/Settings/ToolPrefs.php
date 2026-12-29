@@ -48,6 +48,11 @@ final class ToolPrefs
             ['name' => 'pod_system', 'label' => 'Pod: tunnel down or restored', 'type' => 'checkbox', 'default' => false],
             ['name' => 'pod_message', 'label' => 'Pod: messages from agents and scripts', 'type' => 'checkbox', 'default' => false],
         ],
+        'location' => [
+            ['name' => 'person_entity', 'label' => 'Home Assistant person or phone', 'type' => 'text', 'default' => ''],
+            ['name' => 'car_entity', 'label' => 'Home Assistant device tracker for the car', 'type' => 'text', 'default' => ''],
+            ['name' => 'keep_days', 'label' => 'Days to keep location points, or 0 for always', 'type' => 'number', 'default' => 730, 'min' => 0, 'max' => 36500],
+        ],
         'handoffs' => [
             ['name' => 'show_finished', 'label' => 'Show done and cancelled columns', 'type' => 'checkbox', 'default' => false],
         ],

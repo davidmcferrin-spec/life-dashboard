@@ -74,4 +74,15 @@ final class ShellScopeTest extends TestCase
         self::assertStringContainsString('FactAccess::token', $api);
         self::assertStringContainsString('grantedScopes()', $api);
     }
+
+    public function testThePhoneScopeIsItsOwnPathOnly(): void
+    {
+        self::assertSame('phone:read', Scope::forPath('/api/v1/phone', false));
+        self::assertSame('phone:write', Scope::forPath('/api/v1/phone/tap', true));
+        self::assertSame('alerts:read', Scope::forPath('/api/v1/alerts/phone', false));
+        self::assertTrue(Scope::allows(['phone:write'], 'phone:read'));
+        self::assertFalse(Scope::allows(['*'], 'phone:write'));
+        self::assertFalse(Scope::allows(['phone:write'], 'location:read'));
+        self::assertFalse(Scope::allows(['phone:write'], 'pages:write'));
+    }
 }

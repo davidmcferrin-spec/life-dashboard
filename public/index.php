@@ -317,6 +317,16 @@ $router->get('/documents', function () use ($auth): void {
     require VIEWS_DIR . '/documents.php';
 });
 
+$router->get('/trips/map', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/travel-map.php';
+});
+
+$router->get('/automations', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/automations.php';
+});
+
 $router->get('/alerts', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/alerts.php';

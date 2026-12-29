@@ -303,6 +303,8 @@ body.glass-shell .shop-clear small { color: var(--text-3); font-size: 12px; }
 body.glass-shell .shop-remove, body.glass-shell #alert-delete { margin-right: auto; }
 body.glass-shell .alert-end { display: flex; align-items: center; gap: 8px; }
 body.glass-shell #alert-form [hidden] { display: none; }
+body.glass-shell .push-open { margin-left: auto; }
+body.glass-shell .push-open:not([hidden]) + .phone-all { margin-left: 14px; }
 body.glass-shell .phone-all { margin: 0 14px 0 auto; display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 body.glass-shell .phone-group { margin: 0; padding: 14px 0 4px; font-size: 13px; font-weight: 600; color: var(--text-2); }
 body.glass-shell #phone-list select { width: auto; min-width: 148px; }
@@ -358,3 +360,51 @@ body.glass-shell .doc-filter select { width: auto; }
 body.glass-shell .doc-date { color: var(--text-3); white-space: nowrap; }
 body.glass-shell .doc-notes { white-space: pre-line; }
 @media (max-width: 700px) { body.glass-shell #doc-groups .g-row { flex-wrap: wrap; } body.glass-shell #doc-groups .alert-end { width: 100%; } }
+
+/* Travel map */
+body.glass-shell .map-panel { position: relative; margin-bottom: 14px; overflow: hidden; }
+body.glass-shell #map { display: block; width: 100%; height: min(56vh, 560px); cursor: grab; touch-action: pan-y; user-select: none; }
+body.glass-shell #map.zoomed { touch-action: none; }
+body.glass-shell #map:active { cursor: grabbing; }
+body.glass-shell .map-land { fill: rgb(var(--tint) / .09); }
+body.glass-shell .map-land, body.glass-shell .map-border, body.glass-shell .map-state { stroke: rgb(var(--tint) / .2); stroke-width: .7; vector-effect: non-scaling-stroke; pointer-events: none; }
+body.glass-shell .map-border, body.glass-shell .map-state, body.glass-shell .map-route { fill: none; }
+body.glass-shell .map-state { display: none; stroke: rgb(var(--tint) / .12); }
+body.glass-shell .near .map-state { display: inline; }
+body.glass-shell .map-route { stroke: var(--accent); stroke-opacity: .7; vector-effect: non-scaling-stroke; pointer-events: none; }
+body.glass-shell .map-mark { cursor: pointer; outline: none; }
+body.glass-shell .map-mark .hit { fill: transparent; }
+body.glass-shell .map-mark .dot { stroke: var(--solid); stroke-width: 1.5; }
+body.glass-shell .map-mark:hover .dot, body.glass-shell .map-mark:focus-visible .dot { stroke: var(--text); stroke-width: 2; }
+body.glass-shell .map-mark.flight .dot { fill: var(--accent); }
+body.glass-shell .map-mark.stay .dot { fill: var(--stale); }
+body.glass-shell .map-mark.phone .dot { fill: var(--neutral); fill-opacity: .6; }
+body.glass-shell .map-label { fill: var(--text-2); font-size: 11px; paint-order: stroke; stroke: var(--solid); stroke-width: 3px; pointer-events: none; }
+body.glass-shell .map-zoom { position: absolute; top: 12px; right: 12px; display: flex; gap: 6px; }
+body.glass-shell .map-zoom .btn { min-width: 40px; background: var(--solid); }
+body.glass-shell .map-tip { position: absolute; top: 12px; left: 12px; max-width: calc(100% - 180px); margin: 0; padding: 8px 12px; border-radius: var(--radius-ctl); background: var(--solid); border: 1px solid var(--border); font-size: 13px; line-height: 1.45; pointer-events: none; }
+body.glass-shell .map-legend { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 10px 16px; border-top: 1px solid var(--border-soft); font-size: 13px; color: var(--text-2); }
+body.glass-shell .map-legend label { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; cursor: pointer; }
+body.glass-shell .map-legend i { width: 10px; height: 10px; border-radius: 50%; background: var(--neutral); }
+body.glass-shell .map-legend .flight i { width: 18px; height: 3px; border-radius: 2px; background: var(--accent); }
+body.glass-shell .map-legend .stay i { width: 9px; height: 9px; border-radius: 1px; background: var(--stale); transform: rotate(45deg); }
+body.glass-shell #map-year { width: auto; }
+body.glass-shell #map-flights, body.glass-shell #map-stays { max-height: 420px; overflow-y: auto; }
+
+/* Rules */
+body.glass-shell .rules-side { display: grid; gap: 14px; }
+body.glass-shell #rules-app > .g-cols { margin-bottom: 14px; }
+body.glass-shell .rules-side .g-panel-head .btn { margin: 4px 10px 4px auto; }
+body.glass-shell #rule-form h3 { margin: 6px 0 0; font-size: 15px; font-weight: 600; }
+body.glass-shell #rule-form [hidden], body.glass-shell #place-form [hidden], body.glass-shell #source-form [hidden], body.glass-shell #stay-form [hidden] { display: none; }
+body.glass-shell .rule-actions { display: grid; gap: 10px; }
+body.glass-shell .rule-action { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-ctl); }
+body.glass-shell .rule-action > .btn { justify-self: start; }
+body.glass-shell .rule-ways { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+body.glass-shell #rule-delete, body.glass-shell #place-delete, body.glass-shell #source-forget, body.glass-shell #stay-delete { margin-right: auto; }
+@media (max-width: 1100px) { body.glass-shell #rules-list .g-row { flex-wrap: wrap; } body.glass-shell #rules-list .g-row > div:first-child { flex: 1 1 100%; } }
+@media (max-width: 700px) {
+  body.glass-shell #map { height: 60vh; }
+  body.glass-shell .map-tip { top: 62px; max-width: calc(100% - 24px); }
+  body.glass-shell #source-form .g-form-actions { flex-wrap: wrap; }
+}

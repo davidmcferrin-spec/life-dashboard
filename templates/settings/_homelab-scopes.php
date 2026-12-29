@@ -20,8 +20,8 @@
     <label class="flex items-center gap-2 text-sm text-primary"><input type="checkbox" name="pages_bulk" value="1"> <span class="mono">pages:bulk</span> — find and replace across the whole vault</label>
 </fieldset>
 <fieldset class="homelab-scopes">
-    <legend class="text-sm text-primary mb-1">Health, fitness, and Strava</legend>
-    <p class="text-muted text-xs">health:read is included in Read and write and Read only. fitness:read is included the same way. health:write, fitness:write, strava:read, and strava:write are granted explicitly. Write includes read for that same area.</p>
+    <legend class="text-sm text-primary mb-1">Health, fitness, Strava, location, and rules</legend>
+    <p class="text-muted text-xs">health:read is included in Read and write and Read only. fitness:read is included the same way. health:write, fitness:write, strava:read, and strava:write are granted explicitly. So are location and automations, for read and for write. phone is what the phone app needs. A rule that runs a salvo, controls Home Assistant, or adds a todo needs that scope too. Write includes read for that same area.</p>
     <div class="homelab-scope-grid">
         <?php foreach (\Dashboard\Api\V1\Scope::GUARDED as $guardedArea): ?>
         <label class="flex items-center gap-2 text-sm text-primary"><input type="checkbox" name="guarded_scope" value="<?= e($guardedArea) ?>:read"> <span class="mono"><?= e($guardedArea) ?>:read</span></label>
