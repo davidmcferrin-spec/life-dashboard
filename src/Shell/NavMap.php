@@ -64,6 +64,7 @@ final class NavMap
                 'href' => '/health',
                 'pages' => [
                     ['label' => 'Health', 'href' => '/health', 'icon' => 'heart-pulse'],
+                    ['label' => 'Bowel log', 'href' => '/health/bowel', 'icon' => 'clipboard-list'],
                     ['label' => 'Fitness', 'href' => '/fitness', 'icon' => 'activity'],
                 ],
             ],
@@ -250,6 +251,7 @@ final class NavMap
             '/reddit',
             '/digest',
             '/health',
+            '/health/bowel',
             '/fitness',
             '/shopping',
             '/pantry',
@@ -446,8 +448,8 @@ final class NavMap
         if ($hrefPath === '/pantry') {
             return $path === '/pantry' && !str_contains($query, 'view=meals');
         }
-        if ($hrefPath === '/brain') {
-            return $path === '/brain';
+        if ($hrefPath === '/brain' || $hrefPath === '/health') {
+            return $path === $hrefPath;
         }
 
         return $path === $hrefPath || str_starts_with($path, $hrefPath . '/');

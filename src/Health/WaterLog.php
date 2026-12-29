@@ -50,10 +50,7 @@ final class WaterLog
         if ($ml === false || $ml === 0 || abs($ml) > self::MAX_ML) {
             throw ValidationException::withFields(['ml' => 'Log between 1 and ' . number_format(self::MAX_ML) . ' ml at a time.']);
         }
-        $client = trim((string) ($input['client_id'] ?? ''));
-        if ($client !== '' && preg_match('/^[A-Za-z0-9_-]{8,64}$/', $client) !== 1) {
-            throw ValidationException::withFields(['client_id' => 'Client id is 8 to 64 letters, digits, dashes, or underscores.']);
-        }
+        $client = DrinkLog::clientId($input['client_id'] ?? null);
         $today = $this->svc->clock->today();
         $date = $today;
         if (trim((string) ($input['date'] ?? '')) !== '') {
@@ -70,7 +67,7 @@ final class WaterLog
         }
 
         return $this->svc->db->transaction(function () use ($userId, $ml, $client, $date): array {
-            if ($client !== '') {
+            if ($client !== null) {
                 $new = $this->svc->db->execute(
                     'INSERT INTO water_taps (user_id, client_id, ml, local_date) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
                     [$userId, $client, $ml, $date]
@@ -80,17 +77,23 @@ final class WaterLog
                 }
                 $this->svc->db->execute("DELETE FROM water_taps WHERE user_id = ? AND created_at < (now() AT TIME ZONE 'UTC') - INTERVAL '30 days'", [$userId]);
             }
-            $metric = $this->svc->metrics->findByKey($userId, self::KEY) ?? $this->svc->metrics->create($userId, [
-                'key' => self::KEY,
-                'name' => 'Water intake',
-                'kind' => 'number',
-                'unit' => 'ml',
-                'config' => ['goal' => $this->goal($userId, null), 'decimals' => 0, 'goal_direction' => 'up'],
-            ]);
-            $this->svc->habits->incrementDatapoint($userId, (int) $metric['id'], null, (float) $ml, $date, 'api');
+            $this->change($userId, $ml, $date);
 
             return $this->today($userId) + ['added_ml' => $ml, 'repeated' => false];
         });
+    }
+
+    /** Put ml on a day's total, or take it off. The tracker is made on the first use. */
+    public function change(int $userId, int $ml, string $date): void
+    {
+        $metric = $this->svc->metrics->findByKey($userId, self::KEY) ?? $this->svc->metrics->create($userId, [
+            'key' => self::KEY,
+            'name' => 'Water intake',
+            'kind' => 'number',
+            'unit' => 'ml',
+            'config' => ['goal' => $this->goal($userId, null), 'decimals' => 0, 'goal_direction' => 'up'],
+        ]);
+        $this->svc->habits->incrementDatapoint($userId, (int) $metric['id'], null, (float) $ml, $date, 'api');
     }
 
     /** @param array<string, mixed>|null $metric */

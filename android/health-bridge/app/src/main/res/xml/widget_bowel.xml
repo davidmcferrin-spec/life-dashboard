@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/bowel_widget"
+    android:initialLayout="@layout/widget_bowel"
+    android:minWidth="250dp"
+    android:minHeight="120dp"
+    android:minResizeWidth="220dp"
+    android:minResizeHeight="100dp"
+    android:previewLayout="@layout/widget_bowel"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

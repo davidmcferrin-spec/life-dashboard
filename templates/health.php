@@ -25,6 +25,11 @@ $glassIcon = static function (string $name, string $class = '') : void {
         </div>
     </div>
     <section class="health-hero" id="health-hero"></section>
+    <section class="g-panel" id="health-drinks" aria-labelledby="health-drinks-title">
+        <div class="g-panel-head"><?php $glassIcon('glass-water'); ?><h2 class="g-panel-title" id="health-drinks-title">Water, AG1, and coffee</h2></div>
+        <p class="ld-error hidden" id="health-drinks-error" role="alert"></p>
+        <div class="drinks" id="health-drinks-body"></div>
+    </section>
     <div class="g-section-label"><h3>Latest</h3><span>Status color uses the cited ranges. Trend only means no standard range is applied.</span></div>
     <section class="health-metrics" id="health-metrics"></section>
     <section class="health-mid" id="health-mid"></section>
@@ -174,6 +179,7 @@ $glassIcon = static function (string $name, string $class = '') : void {
 </div>
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
 <script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/drinks.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/health.js?v=<?= e($assetVer) ?>"></script>
 </body>
 </html>

@@ -11,12 +11,18 @@ import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
 
-/** Draws the two Home screen widgets from what the phone already knows. */
+/** Draws the Home screen widgets from what the phone already knows. */
 object Widgets {
     const val ADD_WATER = "com.lifedash.healthbridge.ADD_WATER"
     const val QUICK_TIMER = "com.lifedash.healthbridge.QUICK_TIMER"
     const val TIMER_ACT = "com.lifedash.healthbridge.TIMER_ACT"
+    const val ADD_DRINK = "com.lifedash.healthbridge.ADD_DRINK"
+    const val ADD_BOWEL = "com.lifedash.healthbridge.ADD_BOWEL"
+    const val UNDO = "com.lifedash.healthbridge.UNDO"
     const val AMOUNT = "amount"
+
+    /** ADD_DRINK carries one of these, since a tap carries a number. */
+    val DRINKS = listOf(Drinks.AG1, Drinks.COFFEE)
 
     /** A chronometer drops the part second. The app and the dashboard round a countdown up. */
     private const val ROUND_UP = 999L
@@ -27,6 +33,8 @@ object Widgets {
             ?.let { manager.updateAppWidget(it, water(context)) }
         manager.getAppWidgetIds(ComponentName(context, TimerWidget::class.java)).takeIf { it.isNotEmpty() }
             ?.let { manager.updateAppWidget(it, timer(context)) }
+        manager.getAppWidgetIds(ComponentName(context, BowelWidget::class.java)).takeIf { it.isNotEmpty() }
+            ?.let { manager.updateAppWidget(it, bowel(context)) }
     }
 
     fun water(context: Context): RemoteViews {
@@ -42,6 +50,32 @@ object Widgets {
             setTextViewText(R.id.water_large, "+" + Water.amount(quick[1], unit))
             setOnClickPendingIntent(R.id.water_small, tap(context, WaterWidget::class.java, ADD_WATER, quick[0].toLong()))
             setOnClickPendingIntent(R.id.water_large, tap(context, WaterWidget::class.java, ADD_WATER, quick[1].toLong()))
+            val drinks = state.drinks()
+            setTextViewText(R.id.drink_ag1, ag1(context, drinks))
+            setTextViewText(R.id.drink_coffee, coffee(context, drinks))
+            setOnClickPendingIntent(R.id.drink_ag1, tap(context, WaterWidget::class.java, ADD_DRINK, 0))
+            setOnClickPendingIntent(R.id.drink_coffee, tap(context, WaterWidget::class.java, ADD_DRINK, 1))
+            setOnClickPendingIntent(R.id.widget_root, open(context))
+        }
+    }
+
+    fun ag1(context: Context, drinks: Drinks): String = drinks.ag1At?.let { context.getString(R.string.ag1_at, it) } ?: context.getString(R.string.ag1)
+
+    fun coffee(context: Context, drinks: Drinks): String =
+        if (drinks.coffees > 0) context.getString(R.string.coffee_count, drinks.coffees) else context.getString(R.string.coffee)
+
+    val BOWEL_CELLS = listOf(R.id.bowel_1, R.id.bowel_2, R.id.bowel_3, R.id.bowel_4, R.id.bowel_5, R.id.bowel_6, R.id.bowel_7)
+
+    fun bowel(context: Context): RemoteViews {
+        val state = PhoneState(context)
+        val last = state.bowelLast()
+        return RemoteViews(context.packageName, R.layout.widget_bowel).apply {
+            setTextViewText(R.id.bowel_last, last?.let { Bowel.said(it, System.currentTimeMillis()) } ?: context.getString(R.string.bowel_none))
+            BOWEL_CELLS.forEachIndexed { index, id ->
+                setOnClickPendingIntent(id, tap(context, BowelWidget::class.java, ADD_BOWEL, index + 1L))
+            }
+            setViewVisibility(R.id.bowel_undo, if (state.lastTap?.getString("kind") == Outbox.BOWEL) View.VISIBLE else View.GONE)
+            setOnClickPendingIntent(R.id.bowel_undo, tap(context, BowelWidget::class.java, UNDO, 0))
             setOnClickPendingIntent(R.id.widget_root, open(context))
         }
     }
@@ -113,6 +147,21 @@ class WaterWidget : AppWidgetProvider() {
         super.onReceive(context, intent)
         val ml = intent.getLongExtra(Widgets.AMOUNT, 0).toInt()
         if (intent.action == Widgets.ADD_WATER && ml > 0) Dash.addWater(context, ml)
+        if (intent.action == Widgets.ADD_DRINK) Widgets.DRINKS.getOrNull(ml)?.let { Dash.addDrink(context, it) }
+    }
+}
+
+class BowelWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        manager.updateAppWidget(ids, Widgets.bowel(context))
+        Dash.watch(context)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        val type = intent.getLongExtra(Widgets.AMOUNT, 0).toInt()
+        if (intent.action == Widgets.ADD_BOWEL && type in 1..7) Dash.addBowel(context, type)
+        if (intent.action == Widgets.UNDO && PhoneState(context).lastTap?.getString("kind") == Outbox.BOWEL) Dash.undo(context)
     }
 }
 

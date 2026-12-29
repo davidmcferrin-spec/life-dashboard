@@ -247,6 +247,11 @@ $router->get('/health', function () use ($auth): void {
     require VIEWS_DIR . '/health.php';
 });
 
+$router->get('/health/bowel', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/bowel.php';
+});
+
 $router->get('/fitness', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/fitness.php';
@@ -1975,7 +1980,7 @@ $router->post('/settings/health', function () use ($auth, $db): void {
                 'goal_water' => (float) ($_POST['goal_water'] ?? 0),
                 'goal_water_unit' => (string) ($_POST['goal_water_unit'] ?? 'oz'),
                 'show_stale' => isset($_POST['show_stale']),
-            ]);
+            ] + array_intersect_key($_POST, array_flip(['ag1', 'ag1_unit', 'coffee', 'coffee_unit'])));
             \Dashboard\Support\SettingsFlash::ok('Health display settings saved.');
         } elseif ($action === 'wearables') {
             (new \Dashboard\Health\HealthSettings($db))->save([

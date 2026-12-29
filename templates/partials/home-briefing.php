@@ -184,6 +184,12 @@ $ringPct = static function (?array $ring): int {
                         <button type="button" class="g-btn" data-water="<?= $button['amount'] ?>">+<?= e($button['label']) ?></button>
                         <?php endforeach; ?>
                     </div>
+                    <?php if (is_array($water['drinks'] ?? null)): $drinks = $water['drinks']; ?>
+                    <div class="g-actions">
+                        <button type="button" class="g-btn" data-drink="ag1" aria-pressed="<?= $drinks['ag1'] !== null ? 'true' : 'false' ?>"<?= $drinks['ag1'] !== null ? ' disabled' : '' ?>><?php $glassIcon($drinks['ag1'] !== null ? 'check' : 'leaf', 's14'); ?><?= $drinks['ag1'] !== null ? 'AG1 at ' . e((string) $drinks['ag1']['time']) : 'AG1' ?></button>
+                        <button type="button" class="g-btn" data-drink="coffee"><?php $glassIcon('coffee', 's14'); ?>Coffee<?= $drinks['coffees'] > 0 ? ', ' . (int) $drinks['coffees'] . ' today' : '' ?></button>
+                    </div>
+                    <?php endif; ?>
                 </div>
                 <?php endif; ?>
             </div>

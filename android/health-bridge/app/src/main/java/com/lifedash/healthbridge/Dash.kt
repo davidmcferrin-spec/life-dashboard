@@ -18,14 +18,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Timers and water on this phone. A tap shows at once, waits in the outbox, and is sent
+ * Timers, water, drinks, and the bowel log on this phone. A tap shows at once, waits in the outbox, and is sent
  * by whichever comes first: the open app or a background worker.
  */
 object Dash {
@@ -43,10 +45,13 @@ object Dash {
             val state = PhoneState(app)
             val problem = try {
                 val api = DashboardApi(store)
-                send(api, state)
+                val held = send(api, state)
                 read(api, state)
-                if (notes) readNotes(api, state)
-                ""
+                if (notes) {
+                    readBowel(api, state)
+                    readNotes(api, state)
+                }
+                held
             } catch (error: IOException) {
                 if (error is ApiException) error.message.orEmpty() else "The dashboard did not answer. Taps are saved and sent later."
             } catch (_: JSONException) {
@@ -60,13 +65,21 @@ object Dash {
         }
     }
 
-    private fun send(api: DashboardApi, state: PhoneState) {
+    /** Returns what to say about taps that the dashboard cannot take yet. */
+    private fun send(api: DashboardApi, state: PhoneState): String {
+        val held = mutableSetOf<String>()
+        var problem = ""
         synchronized(lock) { state.outbox = state.outbox.fresh(System.currentTimeMillis()) }
         while (true) {
-            val row = state.outbox.items().firstOrNull() ?: return
+            val row = state.outbox.items().firstOrNull { it.getString("uid") !in held } ?: return problem
             try {
                 deliver(api, state, row)
             } catch (error: ApiException) {
+                if (Outbox.waits(row.getString("kind"), error.code)) {
+                    held += row.getString("uid")
+                    problem = if (error.code == 404) "Update the dashboard to log AG1, coffee, and bowel entries. Yours are kept on this phone." else error.message.orEmpty()
+                    continue
+                }
                 if (!Outbox.final(error.code)) throw error
             }
             synchronized(lock) { state.outbox = state.outbox.without(row.getString("uid")) }
@@ -98,6 +111,32 @@ object Dash {
                 val id = row.getLong("id")
                 if (id > 0) api.post("/timers/$id/${row.getString("action")}", JSONObject())
             }
+            Outbox.DRINK -> {
+                val answer = api.post(
+                    "/health/water/drinks",
+                    JSONObject().put("kind", row.getString("drink")).put("logged_at", Instant.ofEpochMilli(row.getLong("at")).toString()).put("client_id", row.getString("uid")),
+                )
+                synchronized(lock) { state.saveWater(answer) }
+            }
+            Outbox.BOWEL -> {
+                val entry = api.post("/health/bowel", Bowel.body(row)).getJSONObject("entry")
+                synchronized(lock) {
+                    // An older time picked by hand is not the newest one.
+                    val told = Bowel.last(state.bowelEntry, emptyList())
+                    if (told == null || row.getLong("logged") >= told.at) state.bowelEntry = entry.put("tap", row.getString("uid"))
+                }
+            }
+            Outbox.UNDO -> {
+                val body = JSONObject().put("client_id", row.getString("tap"))
+                if (row.getString("drink").isEmpty()) {
+                    api.post("/health/bowel/undo", body)
+                    if (state.bowelEntry?.optString("tap") == row.getString("tap")) state.bowelEntry = null
+                    readBowel(api, state)
+                } else {
+                    val answer = api.post("/health/water/drinks/undo", body)
+                    synchronized(lock) { state.saveWater(answer) }
+                }
+            }
             Outbox.READ -> try {
                 api.post("/notifications/${row.getLong("id")}/read", JSONObject())
             } catch (error: ApiException) {
@@ -119,6 +158,19 @@ object Dash {
             if (state.outbox.items().none { it.getString("kind") in setOf(Outbox.NEW_TIMER, Outbox.ACTION) }) {
                 state.timers = DashTimer.fromAnswer(timers, DashTimer.middle(asked, answered))
             }
+        }
+    }
+
+    /** Not having an answer here is no reason to hold up the rest. The last one known stays. */
+    private fun readBowel(api: DashboardApi, state: PhoneState) {
+        try {
+            val last = api.get("/health/bowel/latest").optJSONObject("last")
+            val known = state.bowelEntry
+            // Keep the tap's own id, so it can still be undone.
+            if (last != null && known != null && last.optLong("id") == known.optLong("id")) last.put("tap", known.optString("tap"))
+            synchronized(lock) { state.bowelEntry = last }
+        } catch (error: ApiException) {
+            if (error.code !in 300..499) throw error
         }
     }
 
@@ -151,6 +203,38 @@ object Dash {
     fun addWater(context: Context, ml: Int) {
         val state = PhoneState(context)
         push(context, state, JSONObject().put("kind", Outbox.WATER).put("ml", ml).put("date", state.today())) {}
+    }
+
+    /** One AG1 or coffee, now. A second AG1 on the same day is not a new one. */
+    fun addDrink(context: Context, drink: String) {
+        val state = PhoneState(context)
+        val drinks = state.drinks()
+        if (drink == Drinks.AG1 && drinks.ag1At != null) return
+        val row = JSONObject().put("kind", Outbox.DRINK).put("drink", drink).put("ml", drinks.ml(drink)).put("date", state.today())
+        push(context, state, row) { state.lastTap = row }
+    }
+
+    fun addBowel(context: Context, type: Int, at: Long = System.currentTimeMillis(), tags: List<String> = emptyList(), notes: String = "") {
+        val state = PhoneState(context)
+        val row = JSONObject().put("kind", Outbox.BOWEL).put("type", type).put("logged", at).put("tags", JSONArray(tags)).put("notes", notes)
+        push(context, state, row) { state.lastTap = row }
+    }
+
+    /**
+     * Take back the last drink or bowel tap. The dashboard is told even when the tap still waits here,
+     * because it may be on its way out. An id the dashboard never saw removes nothing.
+     */
+    fun undo(context: Context) {
+        val state = PhoneState(context)
+        val tap = state.lastTap ?: return
+        val uid = tap.getString("uid")
+        val waits = state.outbox.items().any { it.getString("uid") == uid }
+        val row = JSONObject().put("kind", Outbox.UNDO).put("tap", uid).put("drink", tap.optString("drink")).put("sent", !waits)
+            .put("date", tap.optString("date")).put("ml", if (waits) 0 else -tap.optInt("ml"))
+        push(context, state, row) {
+            state.outbox = state.outbox.without(uid)
+            state.lastTap = null
+        }
     }
 
     /** start, pause, stop, or snooze. */

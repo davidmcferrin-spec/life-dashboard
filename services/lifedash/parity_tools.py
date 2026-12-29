@@ -33,6 +33,11 @@ ALERT = {
 }
 
 
+TAGS = {"type": "array", "items": {"type": "string", "enum": ["strained", "urgent", "incomplete", "smelly", "blood"]}}
+BRISTOL = {"type": "integer", "minimum": 1, "maximum": 7}
+BOWEL = {"logged_at": STR, "bristol_type": BRISTOL, "tags": TAGS, "notes": STR}
+
+
 @dataclass(frozen=True)
 class Entry:
     name: str
@@ -265,10 +270,40 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("mark_notification_read", "POST", "/api/v1/notifications/{notification_id}/read", "Mark one notification read. It leaves the phone too. Requires notifications:write.",
           {"notification_id": INT}, sample={"notification_id": 1}),
     Entry("mark_all_notifications_read", "POST", "/api/v1/notifications/read", "Mark every notification read. Requires notifications:write."),
-    Entry("get_water", "GET", "/api/v1/health/water", "Today's water and the goal, in ml, and water_unit, the unit the person sees. Requires health:read."),
+    Entry("get_water", "GET", "/api/v1/health/water", "Today's water and the goal, in ml, water_unit, the unit the person sees, and today's AG1 and coffees. Requires health:read."),
     Entry("log_water", "POST", "/api/v1/health/water",
           "Add water in ml to the water_ml tracker, or take some back with a negative amount. The same client_id is counted once. date is YYYY-MM-DD within the last 7 days. Requires health:write.",
           {"ml": INT, "client_id": STR, "date": STR}, ("ml",), sample={"ml": 250}),
+    Entry("list_drinks", "GET", "/api/v1/health/water/drinks",
+          "AG1 and coffee over the last days (1 to 365, default 30), with today's water. ag1 has days_taken, streak in days, and usual_time. "
+          "water_ml is what a drink added to the day's water. Requires health:read.",
+          {"days": INT}, sample={"days": 30}),
+    Entry("log_drink", "POST", "/api/v1/health/water/drinks",
+          "Log AG1 or a coffee. AG1 is once a day, and logging it again returns the first with repeated true. AG1 and the first two coffees of a day are added "
+          "to that day's water here, so do not also call log_water. A later coffee is logged and adds no water. logged_at defaults to now, and a time with no offset is "
+          "the person's local time, within the last 7 days. ml defaults to the serving size in their settings. Requires health:write.",
+          {"kind": {"type": "string", "enum": ["ag1", "coffee"]}, "logged_at": STR, "ml": INT}, ("kind",), sample={"kind": "ag1"}),
+    Entry("update_drink", "POST", "/api/v1/health/water/drinks/{drink_id}/update",
+          "Change when a drink was had, or its size in ml. The day's water follows. Requires health:write.",
+          {"drink_id": INT, "logged_at": STR, "ml": INT}, sample={"drink_id": 1, "ml": 240}),
+    Entry("delete_drink", "POST", "/api/v1/health/water/drinks/{drink_id}/delete",
+          "Remove an AG1 or a coffee, and take back the water it added. Requires health:write.", {"drink_id": INT}, sample={"drink_id": 1}),
+    Entry("log_bowel_movement", "POST", "/api/v1/health/bowel",
+          "Log a bowel movement. bristol_type: 1 hard lumps, 2 lumpy, 3 cracked, 4 smooth and soft, 5 soft pieces, 6 mushy, 7 watery. Ask which it was if the person did not say. "
+          "logged_at defaults to now, and a time with no offset is the person's local time. Requires health:write.",
+          BOWEL, ("bristol_type",), sample={"bristol_type": 4}),
+    Entry("list_bowel_movements", "GET", "/api/v1/health/bowel",
+          "Bowel movements between two local days (YYYY-MM-DD), newest first, and gaps, the runs of 3 or more whole days with none. The default is the last 30 days. Requires health:read.",
+          {"from": STR, "to": STR}, sample={"from": "2026-01-01"}),
+    Entry("bowel_summary", "GET", "/api/v1/health/bowel/summary",
+          "Days since the last bowel movement, and the count and average Bristol type over the last days (1 to 365, default 7). flags holds a gentle note when it has been "
+          "more than 3 days, or when blood was tagged in the last week. Pass a note on calmly and do not diagnose. Requires health:read.",
+          {"days": INT}, sample={"days": 7}),
+    Entry("update_bowel_movement", "POST", "/api/v1/health/bowel/{entry_id}/update",
+          "Change one bowel movement. Fields left out stay. tags replaces the whole list. Requires health:write.",
+          {"entry_id": INT, **BOWEL}, sample={"entry_id": 1, "tags": ["strained"]}),
+    Entry("delete_bowel_movement", "POST", "/api/v1/health/bowel/{entry_id}/delete",
+          "Remove one bowel movement logged by mistake. Requires health:write.", {"entry_id": INT}, sample={"entry_id": 1}),
     Entry("rename_shopping_list", "POST", "/api/v1/shopping/lists/{list_id}", "Rename a shopping list. Requires shopping:write.",
           {"list_id": INT, "name": STR}, ("list_id", "name"), sample={"list_id": 3, "name": "Costco"}),
     Entry("delete_shopping_list", "POST", "/api/v1/shopping/lists/{list_id}/delete",

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="24dp"
+        android:paddingTop="8dp">
+
+        <Button
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:id="@+id/bowel_time"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:text="@string/bowel_now" />
+
+        <CheckBox
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:id="@+id/tag_strained"
+            android:minHeight="48dp"
+            android:text="@string/tag_strained" />
+
+        <CheckBox
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:id="@+id/tag_urgent"
+            android:minHeight="48dp"
+            android:text="@string/tag_urgent" />
+
+        <CheckBox
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:id="@+id/tag_incomplete"
+            android:minHeight="48dp"
+            android:text="@string/tag_incomplete" />
+
+        <CheckBox
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:id="@+id/tag_smelly"
+            android:minHeight="48dp"
+            android:text="@string/tag_smelly" />
+
+        <CheckBox
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:id="@+id/tag_blood"
+            android:minHeight="48dp"
+            android:text="@string/tag_blood" />
+
+        <EditText
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:id="@+id/bowel_notes"
+            android:hint="@string/notes"
+            android:importantForAutofill="no"
+            android:inputType="textCapSentences"
+            android:maxLength="1000"
+            android:minHeight="48dp" />
+    </LinearLayout>
+</ScrollView>

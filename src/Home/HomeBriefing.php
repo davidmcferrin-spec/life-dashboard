@@ -9,6 +9,7 @@ use Dashboard\Assist\FactAccess;
 use Dashboard\DB\Database;
 use Dashboard\Health\HealthDays;
 use Dashboard\Health\HealthDisplay;
+use Dashboard\Health\DrinkLog;
 use Dashboard\Health\WaterLog;
 use Dashboard\Health\WaterUnit;
 use Dashboard\Homelab\Catalog;
@@ -299,7 +300,7 @@ final class HomeBriefing
     /**
      * Mood and water, the two things worth logging from Home.
      *
-     * @return array{mood: array{id: int, min: int, max: int, value: int|null, labels: array<int|string, string>}|null, water: array{key: string, value: float, goal: float, unit: string, text: string, buttons: list<array{amount: int, label: string}>}|null}|null
+     * @return array{mood: array{id: int, min: int, max: int, value: int|null, labels: array<int|string, string>}|null, water: array{key: string, value: float, goal: float, unit: string, text: string, buttons: list<array{amount: int, label: string}>, drinks?: array<string, mixed>}|null}|null
      */
     private function quickLog(int $userId, string $today): ?array
     {
@@ -336,7 +337,7 @@ final class HomeBriefing
      * Value, goal, and button amounts are in the tracker's own unit. text and label are what to show.
      *
      * @param array<string, mixed> $item
-     * @return array{key: string, value: float, goal: float, unit: string, text: string, buttons: list<array{amount: int, label: string}>}
+     * @return array{key: string, value: float, goal: float, unit: string, text: string, buttons: list<array{amount: int, label: string}>, drinks?: array<string, mixed>}
      */
     private function water(int $userId, array $item): array
     {
@@ -353,7 +354,8 @@ final class HomeBriefing
             $buttons = array_map(static fn (int $amount): array => ['amount' => $amount, 'label' => $amount . ' ' . $unit], $unit === 'ml' ? [250, 500] : [8, 16]);
         }
 
-        return ['key' => (string) $item['key'], 'value' => $value, 'goal' => $goal, 'unit' => $unit, 'text' => $text, 'buttons' => $buttons];
+        return ['key' => (string) $item['key'], 'value' => $value, 'goal' => $goal, 'unit' => $unit, 'text' => $text, 'buttons' => $buttons]
+            + ($item['key'] === WaterLog::KEY ? ['drinks' => (new DrinkLog($this->svc))->today($userId)['drinks']] : []);
     }
 
     /**

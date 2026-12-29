@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Life dashboard</string>
     <string name="privacy_title">Why this app reads Health Connect</string>
-    <string name="privacy_body">This app reads Health Connect records on this phone, including activity, body measurements, vitals, nutrition, and sessions. Cycle records are not read. It sends those readings, the water you log, and the timers you start only to the dashboard address you type in the app, with the token you paste there. It does not include a built-in server address. Nothing is shown to anyone else on the phone. You can revoke the Health Connect permission in the system settings.</string>
+    <string name="privacy_body">This app reads Health Connect records on this phone, including activity, body measurements, vitals, nutrition, and sessions. Cycle records are not read. It sends those readings, the water, drinks, and bowel movements you log, and the timers you start only to the dashboard address you type in the app, with the token you paste there. It does not include a built-in server address. Nothing is shown to anyone else on the phone. You can revoke the Health Connect permission in the system settings.</string>
     <string name="settings">Settings</string>
     <string name="back">Back</string>
     <string name="water">Water</string>
@@ -10,7 +10,7 @@
     <string name="timer">Timer</string>
     <string name="health">Health</string>
     <string name="setup_title">Connect your dashboard</string>
-    <string name="setup_body">Add the dashboard address and a token from Settings, Health. The health sync, water, and timers all use it.</string>
+    <string name="setup_body">Add the dashboard address and a token from Settings, Health. Everything in this app uses it.</string>
     <string name="setup_button">Open settings</string>
     <string name="open_dashboard">Open dashboard</string>
     <string name="sync_now">Sync now</string>
@@ -80,8 +80,50 @@
     <string name="notes_refused">This token cannot read notifications. Update the dashboard, or add notifications to the token on the dashboard under Settings, AI connections.</string>
     <string name="dismiss_named">Dismiss %1$s</string>
     <string name="health_granted">Health Connect access: %1$d of %2$d.</string>
-    <string name="water_widget">Today\'s water with two quick add buttons</string>
+    <string name="water_widget">Today\'s water with quick buttons for water, AG1, and coffee</string>
     <string name="timer_widget">The next timer to finish, or three quick starts</string>
+    <string name="ag1">AG1</string>
+    <string name="ag1_at">AG1 %1$s</string>
+    <string name="coffee">Coffee</string>
+    <string name="coffee_count">Coffee, %1$d</string>
+    <string name="undo">Undo</string>
+    <string name="bowel">Bowel log</string>
+    <string name="bowel_none">Tap a type to log it</string>
+    <string name="bowel_scale">1 hard · 4 smooth · 7 watery</string>
+    <string name="bowel_title">Type %1$d: %2$s</string>
+    <string name="bowel_now">Now</string>
+    <string name="bowel_today">Today at %1$s</string>
+    <string name="bowel_yesterday">Yesterday at %1$s</string>
+    <string name="bowel_widget">Log a bowel movement with one tap, Bristol type 1 to 7</string>
+    <string name="notes">Notes</string>
+    <string name="tag_strained">Strained</string>
+    <string name="tag_urgent">Urgent</string>
+    <string name="tag_incomplete">Incomplete</string>
+    <string name="tag_smelly">Smelly</string>
+    <string name="tag_blood">Blood</string>
+    <string-array name="bristol">
+        <item>Hard lumps</item>
+        <item>Lumpy</item>
+        <item>Cracked</item>
+        <item>Smooth and soft</item>
+        <item>Soft pieces</item>
+        <item>Mushy</item>
+        <item>Watery</item>
+    </string-array>
+    <string name="bowel_1" translatable="false">1</string>
+    <string name="bowel_log_1">Log type 1, hard lumps</string>
+    <string name="bowel_2" translatable="false">2</string>
+    <string name="bowel_log_2">Log type 2, lumpy</string>
+    <string name="bowel_3" translatable="false">3</string>
+    <string name="bowel_log_3">Log type 3, cracked</string>
+    <string name="bowel_4" translatable="false">4</string>
+    <string name="bowel_log_4">Log type 4, smooth and soft</string>
+    <string name="bowel_5" translatable="false">5</string>
+    <string name="bowel_log_5">Log type 5, soft pieces</string>
+    <string name="bowel_6" translatable="false">6</string>
+    <string name="bowel_log_6">Log type 6, mushy</string>
+    <string name="bowel_7" translatable="false">7</string>
+    <string name="bowel_log_7">Log type 7, watery</string>
     <plurals name="snooze_for">
         <item quantity="one">Snooze %1$d minute</item>
         <item quantity="other">Snooze %1$d minutes</item>

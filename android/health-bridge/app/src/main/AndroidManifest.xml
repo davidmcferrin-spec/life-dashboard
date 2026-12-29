@@ -112,6 +112,16 @@
         </receiver>
 
         <receiver
+            android:name=".BowelWidget"
+            android:exported="false"
+            android:label="@string/bowel">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_bowel" />
+        </receiver>
+
+        <receiver
             android:name=".TimerWidget"
             android:exported="false"
             android:label="@string/timers">

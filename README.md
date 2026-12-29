@@ -569,7 +569,9 @@ life-dashboard phases use an **L** prefix to avoid confusion with personal-dashb
 
 ## Phone app and Strava
 
-Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. Water shows in the unit picked on Settings → Health (oz, ml, or L), on every page, the phone app, and its widget. It also logs water, starts and rings timers, and has a widget for each. Behind Cloudflare Access it needs `/api/v1/health/ingest`, `/api/v1/health/water`, and `/api/v1/timers` with the paths under it. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
+Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. Water shows in the unit picked on Settings → Health (oz, ml, or L), on every page, the phone app, and its widget. It also logs water, AG1, coffee, and bowel movements, starts and rings timers, and has widgets for all of them. Behind Cloudflare Access it needs `/api/v1/health/ingest`, `/api/v1/health/water`, `/api/v1/health/bowel`, `/api/v1/timers`, and `/api/v1/notifications` with the paths under it. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
+
+**Bowel log** (`/health/bowel`) records a Bristol type from 1 to 7 with one tap, and the time, tags, and notes after. It shows the time since the last one, the count and average type over 7 days, and 30 days by type with gaps of 3 or more days marked. A note appears after more than 3 days, or when blood is tagged. AG1 and coffee are on Health and on Home's Quick log. AG1 is once a day, and it and the first two coffees of a day count as water. Their serving sizes are on Settings → Health, 8 oz each to start.
 
 ## Platform API (`/api/v1`)
 

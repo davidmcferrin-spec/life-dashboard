@@ -1,12 +1,14 @@
 package com.lifedash.healthbridge
 
 import android.Manifest
+import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.format.DateFormat
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -28,8 +30,11 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
-/** Water, timers, and the health sync. Everything that is set once lives in SettingsActivity. */
+/** Water, drinks, the bowel log, timers, and the health sync. Everything that is set once lives in SettingsActivity. */
 class MainActivity : AppCompatActivity() {
     private val store by lazy { SettingsStore(this) }
     private val state by lazy { PhoneState(this) }
@@ -49,6 +54,11 @@ class MainActivity : AppCompatActivity() {
         click(R.id.sync) { sync() }
         click(R.id.update_button) { update() }
         click(R.id.water_custom) { askWater() }
+        click(R.id.drink_ag1) { drink(Drinks.AG1) }
+        click(R.id.drink_coffee) { drink(Drinks.COFFEE) }
+        click(R.id.drink_undo) { undo() }
+        click(R.id.bowel_undo) { undo() }
+        Widgets.BOWEL_CELLS.forEachIndexed { index, id -> click(id) { askBowel(index + 1) } }
         click(R.id.new_timer) { askTimer() }
         click(R.id.quick_focus) { startTimer(getString(R.string.focus_name), 25 * 60) }
         click(R.id.quick_break) { startTimer(getString(R.string.break_name), 5 * 60) }
@@ -89,6 +99,7 @@ class MainActivity : AppCompatActivity() {
         paintUpdate()
         show(R.id.setup_card, !ready)
         show(R.id.water_card, ready)
+        show(R.id.bowel_card, ready)
         show(R.id.timer_card, ready)
         show(R.id.health_card, ready)
         show(R.id.open_dashboard, ready)
@@ -98,6 +109,7 @@ class MainActivity : AppCompatActivity() {
         }
         paintNotes()
         paintWater()
+        paintBowel()
         paintTimers()
         paintProblem()
         if (!syncing) text(R.id.status, store.statusText())
@@ -199,6 +211,52 @@ class MainActivity : AppCompatActivity() {
         val waiting = state.outbox.waterFor(state.today())
         show(R.id.water_note, waiting != 0)
         text(R.id.water_note, getString(R.string.water_waiting, Water.amount(waiting, unit)))
+        val drinks = state.drinks()
+        text(R.id.drink_ag1, Widgets.ag1(this, drinks))
+        findViewById<View>(R.id.drink_ag1).isEnabled = drinks.ag1At == null
+        text(R.id.drink_coffee, Widgets.coffee(this, drinks))
+        show(R.id.drink_undo, state.lastTap?.getString("kind") == Outbox.DRINK)
+    }
+
+    private fun paintBowel() {
+        text(R.id.bowel_last, state.bowelLast()?.let { Bowel.said(it, System.currentTimeMillis()) } ?: getString(R.string.bowel_none))
+        show(R.id.bowel_undo, state.lastTap?.getString("kind") == Outbox.BOWEL)
+    }
+
+    private fun drink(kind: String) {
+        Dash.addDrink(this, kind)
+        paintWater()
+    }
+
+    private fun undo() {
+        Dash.undo(this)
+        paintWater()
+        paintBowel()
+    }
+
+    /** The type is already picked, so Save is the second and last tap. */
+    private fun askBowel(type: Int) {
+        val view = layoutInflater.inflate(R.layout.dialog_bowel, null)
+        val time = view.findViewById<Button>(R.id.bowel_time)
+        var at: Long? = null
+        time.setOnClickListener {
+            val zone = ZoneId.systemDefault()
+            val shown = Instant.ofEpochMilli(at ?: System.currentTimeMillis()).atZone(zone)
+            TimePickerDialog(this, { _, hour, minute ->
+                val picked = Bowel.pick(hour, minute, System.currentTimeMillis(), zone)
+                at = picked
+                val yesterday = Instant.ofEpochMilli(picked).atZone(zone).toLocalDate() != LocalDate.now(zone)
+                time.text = getString(if (yesterday) R.string.bowel_yesterday else R.string.bowel_today, Drinks.clock(picked, zone))
+            }, shown.hour, shown.minute, DateFormat.is24HourFormat(this)).show()
+        }
+        val boxes = listOf(R.id.tag_strained, R.id.tag_urgent, R.id.tag_incomplete, R.id.tag_smelly, R.id.tag_blood)
+        val title = getString(R.string.bowel_title, type, resources.getStringArray(R.array.bristol)[type - 1])
+        form(title, R.string.save, view) {
+            val tags = Bowel.TAGS.filterIndexed { index, _ -> view.findViewById<CheckBox>(boxes[index]).isChecked }
+            Dash.addBowel(this, type, at ?: System.currentTimeMillis(), tags, view.findViewById<EditText>(R.id.bowel_notes).text.toString().trim())
+            paintBowel()
+            true
+        }
     }
 
     private fun addWater(ml: Int) {
@@ -267,7 +325,7 @@ class MainActivity : AppCompatActivity() {
         val amount = view.findViewById<EditText>(R.id.amount)
         val unit = state.waterUnit
         amount.hint = Water.label(unit)
-        form(R.string.log_water, R.string.add, view) {
+        form(getString(R.string.log_water), R.string.add, view) {
             val ml = amount.text.toString().toDoubleOrNull()?.let { Water.toMl(it, unit) } ?: 0
             if (ml !in -3000..3000 || ml == 0) {
                 amount.error = getString(R.string.water_range)
@@ -286,7 +344,7 @@ class MainActivity : AppCompatActivity() {
             this, android.R.layout.simple_spinner_dropdown_item,
             listOf(R.string.tone_chime, R.string.tone_bell, R.string.tone_beep, R.string.tone_none).map { getString(it) },
         )
-        form(R.string.new_timer, R.string.start, view) {
+        form(getString(R.string.new_timer), R.string.start, view) {
             fun number(id: Int) = view.findViewById<EditText>(id).text.toString().toLongOrNull() ?: 0
             val seconds = number(R.id.hours) * 3600 + number(R.id.minutes) * 60 + number(R.id.seconds)
             if (seconds !in 1..86_400) {
@@ -308,7 +366,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** A dialog that stays open until what was typed is usable. */
-    private fun form(title: Int, button: Int, view: View, save: () -> Boolean) {
+    private fun form(title: String, button: Int, view: View, save: () -> Boolean) {
         val dialog = MaterialAlertDialogBuilder(this).setTitle(title).setView(view)
             .setNegativeButton(R.string.cancel, null).setPositiveButton(button, null).create()
         dialog.setOnShowListener {

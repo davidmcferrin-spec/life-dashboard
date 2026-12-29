@@ -59,6 +59,14 @@ require __DIR__ . '/_shell-top.php';
                     <input class="input" id="health-goal-water" name="goal_water" type="number" min="0" step="any" value="<?= e((string) WaterUnit::value((float) $display['goal_water_ml'], $waterUnit)) ?>">
                     <input type="hidden" name="goal_water_unit" value="<?= e($waterUnit) ?>">
                 </div>
+                <?php foreach (['ag1' => 'AG1 serving', 'coffee' => 'Coffee cup'] as $drink => $label): ?>
+                <div class="settings-field">
+                    <label class="settings-label" for="health-<?= $drink ?>"><?= $label ?>, <?= e(WaterUnit::label($waterUnit)) ?></label>
+                    <input class="input" id="health-<?= $drink ?>" name="<?= $drink ?>" type="number" min="0" step="any" value="<?= e((string) WaterUnit::value((float) $display[$drink . '_ml'], $waterUnit)) ?>">
+                    <input type="hidden" name="<?= $drink ?>_unit" value="<?= e($waterUnit) ?>">
+                </div>
+                <?php endforeach; ?>
+                <p class="platform-lead">AG1 and the first <?= \Dashboard\Health\DrinkLog::COFFEES_THAT_COUNT ?> coffees of a day count as water. A change here is for drinks logged from now on.</p>
                 <label class="platform-meta"><input type="checkbox" name="show_stale" value="1"<?= !empty($display['show_stale']) ? ' checked' : '' ?>> Show stale readings</label>
                 <button class="btn-primary" type="submit">Save display</button>
             </form>

@@ -243,6 +243,8 @@ final class ToolSettings
                 ['name' => 'goal_sleep_hours', 'label' => 'Sleep, hours', 'type' => 'number'],
                 ['name' => 'water_unit', 'label' => 'Show water in', 'type' => 'select', 'options' => \Dashboard\Health\WaterUnit::NAMES],
                 ['name' => 'goal_water_ml', 'label' => 'Water goal, ml', 'type' => 'number'],
+                ['name' => 'ag1_ml', 'label' => 'AG1 serving, ml', 'type' => 'number'],
+                ['name' => 'coffee_ml', 'label' => 'Coffee cup, ml', 'type' => 'number'],
                 ['name' => 'show_stale', 'label' => 'Show stale readings', 'type' => 'checkbox'],
             ],
             'todos' => [
