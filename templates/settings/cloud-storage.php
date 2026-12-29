@@ -33,12 +33,12 @@ require __DIR__ . '/_shell-top.php';
                 <p class="text-muted text-sm mb-4">Folder name created in each user’s cloud account and per-user cloud quota.</p>
                 <div class="grid sm:grid-cols-2 gap-3 max-w-2xl text-sm">
                     <label class="block">
-                        <span class="text-faint text-xs mono uppercase tracking-wider">Root folder name</span>
+                        <span class="text-faint text-xs">Root folder name</span>
                         <input type="text" id="cloud-root-folder" class="input mono w-full mt-1" maxlength="128"
                             placeholder="PersonalDashboard">
                     </label>
                     <label class="block">
-                        <span class="text-faint text-xs mono uppercase tracking-wider">Cloud quota (bytes)</span>
+                        <span class="text-faint text-xs">Cloud quota (bytes)</span>
                         <input type="text" id="cloud-quota-bytes" class="input mono w-full mt-1" inputmode="numeric"
                             placeholder="5368709120">
                         <span class="text-faint text-xs mono">Default 5 GB (5368709120)</span>

@@ -27,6 +27,7 @@
     function paint(summary) {
         const body = document.getElementById('money-ledger-body');
         if (!body || !summary) return;
+        document.dispatchEvent(new CustomEvent('money:ledger', { detail: summary }));
         const fresh = summary.freshness || {};
         const food = summary.food_week || {};
         const util = summary.utilization && summary.utilization.overall ? summary.utilization.overall : {};
@@ -58,13 +59,6 @@
                 + inflows.length + ' expected inflow' + (inflows.length === 1 ? '' : 's') + '</p>',
             payRows ? '<div class="fin-bills">' + payRows + '</div>' : '<p class="fin-note">No scheduled or pending payments.</p>',
         ].join('');
-
-        const options = document.getElementById('money-options');
-        if (options && fresh.threshold_hours) {
-            options.elements.stale_hours.value = fresh.threshold_hours;
-        }
-        if (options && food.groceries) options.elements.groceries_weekly.value = food.groceries.target;
-        if (options && food.eating_out) options.elements.eating_out_weekly.value = food.eating_out.target;
 
         const potList = document.getElementById('money-pots');
         if (potList) {
@@ -101,21 +95,7 @@
         paint(summary);
     }
 
-    document.getElementById('money-options').addEventListener('submit', async (event) => {
-        event.preventDefault();
-        clearError('money-options-error');
-        const data = new FormData(event.target);
-        try {
-            await api.post('/money/options', {
-                stale_hours: Number(data.get('stale_hours')),
-                groceries_weekly: Number(data.get('groceries_weekly')),
-                eating_out_weekly: Number(data.get('eating_out_weekly')),
-            });
-            await load();
-        } catch (err) {
-            showError('money-options-error', err);
-        }
-    });
+    document.addEventListener('money:reload', () => { load().catch(() => {}); });
 
     document.getElementById('money-pot-form').addEventListener('submit', async (event) => {
         event.preventDefault();

@@ -10,9 +10,9 @@ if (!function_exists('grok_connection_intro')) {
     function grok_connection_intro(): void
     {
         $pageEyebrow = 'Connections';
-        $pageHeading = 'Connect your digital world.';
+        $pageHeading = 'Grok';
         require __DIR__ . '/../partials/page-heading.php';
-        echo '<p class="text-muted text-sm mt-1 mb-6">Add service URLs and credentials without touching a config file.</p>';
+        echo '<p class="text-muted text-sm mt-1 mb-6">The address and API secret for Grok.</p>';
     }
 
     function grok_connection_url_field(string $url): void

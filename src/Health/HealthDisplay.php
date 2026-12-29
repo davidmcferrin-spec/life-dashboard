@@ -99,6 +99,12 @@ final class HealthDisplay
             [$userId, $units, $ranges, $steps, $sleep, $water, $stale ? 't' : 'f']
         );
 
+        // The Steps tracker shows the same goal.
+        $this->db->execute(
+            "UPDATE metrics SET config = jsonb_set(COALESCE(config, '{}'::jsonb), '{goal}', to_jsonb(?::int)) WHERE user_id = ? AND key = 'steps'",
+            [$steps, $userId]
+        );
+
         return $this->get($userId);
     }
 

@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace Dashboard\Support;
 
 /**
- * Saved JARVIS accent. The calm default is the shared teal. A stored value
+ * Saved JARVIS accent. The default is the glass blue. A stored value
  * still tints JARVIS links and gauges. Ink is whichever of the two faces
  * clears more contrast on that fill.
  */
 final class JarvisAccent
 {
-    public const DEFAULT = '#1aa6a6';
+    public const DEFAULT = '#2f7bf0';
 
-    /** Previous HUD default. Read back as the calm teal so old rows match the token. */
-    public const LEGACY_CYAN = '#00e5ff';
+    /** Earlier defaults. A row that still holds one reads as today's default. */
+    public const LEGACY = ['#00e5ff', '#1aa6a6'];
 
     public static function isValid(string $raw): bool
     {
@@ -106,7 +106,7 @@ final class JarvisAccent
     {
         $hex = self::normalize($hex);
 
-        return $hex === self::LEGACY_CYAN ? self::DEFAULT : $hex;
+        return in_array($hex, self::LEGACY, true) ? self::DEFAULT : $hex;
     }
 
     /**

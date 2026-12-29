@@ -114,8 +114,6 @@
     if (!root || !window.LD) return;
 
     const errorEl = document.getElementById('fitness-error');
-    const dialog = document.getElementById('fitness-error-dialog');
-    const dialogText = document.getElementById('fitness-error-text');
     let savedDay = {};
     let savedBenchmarks = { day1: null, day29: null };
     let logDirty = false;
@@ -126,63 +124,57 @@
     let cycleDirty = false;
     let programDays = [];
 
-    function showError(message) {
-        const text = message || 'Something went wrong.';
-        if (errorEl) {
-            errorEl.textContent = text;
-            errorEl.classList.remove('hidden');
-        }
-        if (dialog && dialogText) {
-            dialogText.textContent = text;
-            dialog.hidden = false;
-            dialog.classList.remove('hidden');
-        }
-        if (window.DashboardToast) window.DashboardToast.show(text, 'error');
+    function showError(err) {
+        window.GlassShell.fail(errorEl, err);
     }
 
     function clearError() {
-        if (errorEl) {
-            errorEl.textContent = '';
-            errorEl.classList.add('hidden');
-        }
-        if (dialog) {
-            dialog.hidden = true;
-            dialog.classList.add('hidden');
-        }
+        errorEl.textContent = '';
+        errorEl.classList.add('hidden');
     }
 
-    if (dialog) {
-        dialog.querySelectorAll('[data-fitness-dismiss]').forEach((btn) => {
-            btn.addEventListener('click', clearError);
-        });
+    function word(value) {
+        const text = String(value || '').replace(/_/g, ' ');
+        return text.charAt(0).toUpperCase() + text.slice(1);
     }
 
+    function row(label, value) {
+        return '<div class="g-row"><div>' + LD.esc(label) + '</div><span class="end">' + LD.esc(value) + '</span></div>';
+    }
+
+    /** A save closes its form and says so. */
     function toastOk(message) {
-        if (window.DashboardToast) window.DashboardToast.show(message, 'ok');
+        document.querySelectorAll('.g-form-modal:not(.hidden)').forEach(function (modal) {
+            const line = modal.querySelector('.g-form-error');
+            if (line) line.hidden = true;
+            window.GlassShell.closeModal(modal.id);
+        });
+        window.GlassShell.banner(message, 'ok');
     }
 
     function renderToday(today) {
         const el = document.getElementById('fitness-today');
         const session = today.session || {};
         const daily = today.daily3 || {};
-        el.innerHTML = '<p class="platform-kicker">Today</p>'
-            + '<p class="platform-score">' + LD.esc(today.challenge_day ? ('Day ' + today.challenge_day) : 'No cycle') + '</p>'
-            + '<p>' + LD.esc(session.session_text || 'Save a profile with a Day 1 date to start a cycle.') + '</p>'
-            + '<p class="platform-meta">Floor: ' + LD.esc(today.floor || '10 minute walk') + '</p>'
-            + '<p class="platform-meta">Focus: ' + LD.esc(today.focus || '') + '</p>'
-            + '<p class="platform-meta">Daily 3: move ' + LD.esc(daily.move || 'unknown')
-            + ', fuel ' + LD.esc(daily.fuel || 'unknown')
-            + ', recover ' + LD.esc(daily.recover || 'unknown') + '</p>'
-            + '<p class="platform-meta">Readiness: ' + LD.esc(today.readiness == null ? '—' : String(today.readiness)) + '</p>'
-            + (today.milestone ? '<p class="platform-meta">Milestone day</p>' : '');
+        const tone = { yes: ' ok', no: ' bad' };
+        if (!today.challenge_day) {
+            el.innerHTML = '<div class="g-empty">No cycle is running. Pick a start date to get a 30-day plan.<br><button type="button" class="g-btn" data-modal-open="fitness-cycle-modal">Start a cycle</button></div>';
+            return;
+        }
+        el.innerHTML = '<p class="g-big">Day ' + LD.esc(today.challenge_day) + '</p>'
+            + '<p>' + LD.esc(session.session_text || 'Nothing planned.') + '</p>'
+            + '<p class="g-cap">At least: ' + LD.esc(today.floor || '10 minute walk') + (today.focus ? '. Focus: ' + LD.esc(today.focus) : '') + '</p>'
+            + '<div class="g-actions">' + ['move', 'fuel', 'recover'].map((key) => '<span class="g-chip' + (tone[daily[key]] || '') + '">' + word(key) + ': '
+                + LD.esc({ yes: 'done', no: 'missed' }[daily[key]] || 'not logged') + '</span>').join('')
+            + (today.readiness == null ? '' : '<span class="g-chip info">Readiness ' + LD.esc(today.readiness) + '</span>')
+            + (today.milestone ? '<span class="g-chip info">Milestone day</span>' : '') + '</div>';
     }
 
     function renderGrid(grid) {
         const el = document.getElementById('fitness-grid');
         const rows = grid.rows || [];
-        let html = '<p class="platform-kicker">Grid</p>'
-            + '<p class="platform-meta">Streak ' + LD.esc(String(grid.streak || 0))
-            + (grid.warning ? ' · one blank day is a warning' : '') + '</p>';
+        let html = '<p class="g-cap">' + LD.esc(String(grid.streak || 0)) + (Number(grid.streak) === 1 ? ' day' : ' days') + ' in a row'
+            + (grid.warning ? '. Yesterday is blank, so log today to keep it.' : '') + '</p>';
         rows.forEach((row) => {
             html += '<div class="fitness-grid">';
             row.forEach((cell) => {
@@ -194,10 +186,14 @@
         el.innerHTML = html;
     }
 
+    function sessionName(type) {
+        return type === 'zone2' ? 'Zone 2' : word(type);
+    }
+
     function renderProgram(program) {
         const el = document.getElementById('fitness-program');
         programDays = program.days || [];
-        let html = '<p class="platform-kicker">Program</p>';
+        let html = '';
         let week = '';
         programDays.forEach((day) => {
             const label = FitnessPage.weekLabel(day.day);
@@ -206,19 +202,23 @@
                 html += '<p class="fitness-week platform-meta">' + LD.esc(label) + '</p>';
             }
             html += '<button type="button" class="platform-row fitness-day-pick" data-day="' + LD.esc(String(day.day)) + '"><span>Day '
-                + LD.esc(String(day.day)) + ' · ' + LD.esc(day.session_type) + '</span><span>'
+                + LD.esc(String(day.day)) + ', ' + LD.esc(sessionName(day.session_type)) + '</span><span>'
                 + LD.esc(day.session_text) + '</span></button>';
         });
-        html += '<p class="platform-kicker">Change log</p>';
+        html += '<h3 class="g-sub">Changes</h3>';
         (program.changes || []).forEach((change) => {
             html += '<p class="fitness-change">' + LD.esc(change.changed_on + ': ' + change.reason) + '</p>';
         });
         if (!(program.changes || []).length) {
             html += '<p class="platform-meta">No edits yet.</p>';
         }
+        if (!programDays.length) html = '<p class="g-empty">Start a cycle to fill this in.</p>';
         el.innerHTML = html;
         el.querySelectorAll('[data-day]').forEach((btn) => {
-            btn.addEventListener('click', () => fillProgramDay(Number(btn.getAttribute('data-day'))));
+            btn.addEventListener('click', () => {
+                fillProgramDay(Number(btn.getAttribute('data-day')));
+                window.GlassShell.openModal('fitness-program-modal');
+            });
         });
     }
 
@@ -243,50 +243,40 @@
     function renderBenchmarks(data) {
         const el = document.getElementById('fitness-benchmarks');
         const cmp = data.comparison;
-        let html = '<p class="platform-kicker">Benchmarks</p>';
-        html += '<p class="platform-meta">Day 1 vs Day 29</p>';
-        if (!cmp) {
-            html += '<p class="platform-meta">Save both tests to compare.</p>';
-        } else {
-            ['pushups', 'sit_to_stand', 'plank_sec', 'mile_avg_hr'].forEach((key) => {
-                const row = cmp[key] || {};
-                html += '<div class="platform-row"><span>' + LD.esc(key) + '</span><span>'
-                    + LD.esc(String(row.day1 ?? '—')) + ' → ' + LD.esc(String(row.day29 ?? '—')) + '</span></div>';
-            });
-        }
+        const names = { pushups: 'Pushups', sit_to_stand: 'Sit to stand in 60 s', plank_sec: 'Plank, seconds', mile_avg_hr: 'Mile average heart rate' };
+        const html = !cmp ? '<p class="g-empty">Save both tests to compare them.</p>' : '<div class="g-home-list">' + Object.keys(names).map((key) => {
+            const pair = cmp[key] || {};
+            return row(names[key], (pair.day1 ?? '—') + ' then ' + (pair.day29 ?? '—'));
+        }).join('') + '</div>';
         el.innerHTML = html;
     }
 
     function renderTrends(trends) {
         const el = document.getElementById('fitness-trends');
-        let html = '<p class="platform-kicker">Trends</p>';
-        ['sleep', 'hrv', 'resting_hr', 'readiness', 'weight', 'protein', 'steps', 'sessions', 'zone2_min'].forEach((key) => {
-            const row = trends[key] || {};
-            const avg28 = row.avg_7_only ? '7-day only' : (row.avg_28 == null ? '—' : row.avg_28);
-            html += '<div class="platform-row"><span>' + LD.esc(key) + '</span><span>7d '
-                + LD.esc(row.avg_7 == null ? '—' : String(row.avg_7))
-                + ' · 28d ' + LD.esc(String(avg28))
-                + ' · ' + LD.esc(row.direction || '—') + '</span></div>';
-        });
+        const names = {
+            sleep: 'Sleep', hrv: 'HRV', resting_hr: 'Resting heart rate', readiness: 'Readiness', weight: 'Weight',
+            protein: 'Protein', steps: 'Steps', sessions: 'Sessions', zone2_min: 'Zone 2 minutes',
+        };
+        const known = Object.keys(names).filter((key) => trends[key] && trends[key].avg_7 != null);
+        const html = !known.length ? '<p class="g-empty">Averages show here once a few days are logged.</p>' : '<div class="g-table-wrap"><table class="g-table"><thead><tr><th>Average</th><th>7 days</th><th>28 days</th><th>Trend</th></tr></thead><tbody>'
+            + known.map((key) => {
+                const item = trends[key];
+                return '<tr><td>' + names[key] + '</td><td>' + LD.esc(LD.fmt.number(item.avg_7)) + '</td><td>' + (item.avg_7_only || item.avg_28 == null ? '—' : LD.esc(LD.fmt.number(item.avg_28))) + '</td><td>' + LD.esc(word(item.direction) || '—') + '</td></tr>';
+            }).join('') + '</tbody></table></div>';
         el.innerHTML = html;
     }
 
     function renderFlags(data) {
         const el = document.getElementById('fitness-flags');
-        let html = '<p class="platform-kicker">Coach flags</p>';
-        (data.flags || []).forEach((flag) => {
-            html += '<p class="fitness-change">' + LD.esc(flag.day + ' ' + flag.slot + ' ' + flag.status + ' · ' + flag.topic + ': ' + flag.gist) + '</p>';
-        });
-        if (!(data.flags || []).length) {
-            html += '<p class="platform-meta">No flags yet.</p>';
-        }
+        const html = '<div class="g-home-list">' + ((data.flags || []).map((flag) => '<div class="g-row"><div><b>' + LD.esc(flag.topic) + '</b><small>' + LD.esc(LD.fmt.monthDay(flag.day) + ', ' + flag.slot)
+            + '</small><p class="g-row-note">' + LD.esc(flag.gist) + '</p></div><span class="g-chip' + (flag.status === 'held' ? ' warn' : '') + '">' + LD.esc(word(flag.status)) + '</span></div>').join('') || '<p class="g-empty">Nothing from the coach yet.</p>') + '</div>';
         el.innerHTML = html;
     }
 
     function renderProvenance(day) {
         const el = document.getElementById('fitness-provenance');
         const lines = FitnessPage.provenanceLines(day && day.provenance);
-        el.innerHTML = '<p class="platform-kicker">Sources</p>'
+        el.innerHTML = '<h3 class="g-sub">Where the filled-in values came from</h3>'
             + (lines.length
                 ? lines.map((line) => '<p class="platform-meta">' + LD.esc(line) + '</p>').join('')
                 : '<p class="platform-meta">No prefilled values yet.</p>');
@@ -370,7 +360,7 @@
                 fillBenchmarkForm();
             }
         } catch (err) {
-            showError(err.message);
+            showError(err);
         }
     }
 
@@ -388,7 +378,7 @@
         try {
             await loadDay(document.getElementById('fitness-log-form').date.value);
         } catch (err) {
-            showError(err.message);
+            showError(err);
         }
     });
 
@@ -425,7 +415,7 @@
             profileDirty = false;
             await load();
         } catch (err) {
-            showError(err.message);
+            showError(err);
         }
     });
 
@@ -438,7 +428,7 @@
             logDirty = false;
             await load();
         } catch (err) {
-            showError(err.message);
+            showError(err);
         }
     });
 
@@ -460,7 +450,7 @@
             programDirty = false;
             await load();
         } catch (err) {
-            showError(err.message);
+            showError(err);
         }
     });
 
@@ -473,7 +463,7 @@
             cycleDirty = false;
             await load();
         } catch (err) {
-            showError(err.message);
+            showError(err);
         }
     });
 
@@ -486,7 +476,7 @@
             benchmarkDirty = false;
             await load();
         } catch (err) {
-            showError(err.message);
+            showError(err);
         }
     });
 
@@ -507,7 +497,7 @@
             form.gist.value = '';
             await load();
         } catch (err) {
-            showError(err.message);
+            showError(err);
         }
     });
 
@@ -522,7 +512,7 @@
                 ? 'That topic was sent in the last ' + (data.recent.days || 3) + ' days.'
                 : 'That topic was not sent in the last ' + ((data.recent && data.recent.days) || 3) + ' days.';
         } catch (err) {
-            showError(err.message);
+            showError(err);
         }
     });
 
@@ -540,7 +530,7 @@
                 : 'That workout is not handled yet.';
             if (action === 'mark') toastOk('Workout marked handled.');
         } catch (err) {
-            showError(err.message);
+            showError(err);
         }
     });
 

@@ -5,8 +5,8 @@
 
 const THEME_STORAGE_KEY = 'dashboard_theme';
 const VALID_PREFS = ['jarvis', 'light', 'dark', 'system'];
-const ACCENT_DEFAULT = '#1aa6a6';
-const ACCENT_LEGACY = '#00e5ff';
+const ACCENT_DEFAULT = '#2f7bf0';
+const ACCENT_LEGACY = ['#00e5ff', '#1aa6a6'];
 
 function isLocalOnly() {
     return document.documentElement.getAttribute('data-theme-local') === '1';
@@ -216,7 +216,7 @@ function accentInk(hex) {
 
 function calmAccent(hex) {
     const color = parseHex(hex);
-    if (!color || color === ACCENT_LEGACY) {
+    if (!color || ACCENT_LEGACY.includes(color)) {
         return ACCENT_DEFAULT;
     }
     return color;

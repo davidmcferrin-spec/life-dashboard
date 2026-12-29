@@ -1916,7 +1916,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "set_category_cap",
         "description": (
             "Set a weekly and/or monthly spending cap for a category, starting on effective_from (YYYY-MM-DD). "
-            "Earlier weeks keep the older cap. A weekly-only change does not clear the monthly cap."
+            "Earlier weeks keep the older cap. A weekly-only change does not clear the monthly cap. "
+            "The weekly caps for Groceries and Eating out are the Money options and start now."
         ),
         "inputSchema": {
             "type": "object",

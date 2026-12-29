@@ -257,7 +257,7 @@ $router->get('/brief', function () use ($auth): void {
     require VIEWS_DIR . '/brief.php';
 });
 
-$router->get('/handoffs', function () use ($auth): void {
+$router->get('/handoffs', function () use ($auth, $db): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/handoffs.php';
 });
@@ -272,7 +272,7 @@ $router->get('/calls', function () use ($auth): void {
     require VIEWS_DIR . '/calls.php';
 });
 
-$router->get('/videos', function () use ($auth): void {
+$router->get('/videos', function () use ($auth, $db): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/videos.php';
 });

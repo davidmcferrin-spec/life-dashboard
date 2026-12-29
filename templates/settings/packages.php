@@ -6,7 +6,7 @@
  * @var string $assetVer
  */
 
-$pageTitle = 'Package tracking';
+$pageTitle = 'Packages';
 $glassCrumb = 'Packages';
 $extraStyles = ['/assets/css/lifedash.css'];
 ?>
@@ -14,18 +14,17 @@ $extraStyles = ['/assets/css/lifedash.css'];
 <body class="page glass-shell ld-shell-page min-h-screen">
 <?php require __DIR__ . '/../partials/glass-shell-open.php'; ?>
 <main class="dash-main mx-auto px-4 py-6">
-            <header class="mb-4">
-                <?php $pageEyebrow = 'Travel'; $pageHeading = 'Package tracking'; require __DIR__ . '/../partials/page-heading.php'; ?>
+            <header class="mb-4 g-page-head">
+                <div>
+                <?php $pageEyebrow = 'Travel'; $pageHeading = 'Packages'; require __DIR__ . '/../partials/page-heading.php'; ?>
                 <p class="text-muted text-sm mt-1">
                     Live status via UPS, FedEx, and DHL (checked every 2 hours).
                     USPS, Amazon, OnTrac, and LaserShip are link-only.
                     Carrier keys are saved in <a href="/settings/setup" class="link">Setup</a>.
                 </p>
-            </header>
-
-            <p class="mb-4">
+                </div>
                 <button type="button" id="package-add-open" class="btn-primary">Add package</button>
-            </p>
+            </header>
 
             <div id="package-add-modal" class="app-modal hidden" role="dialog" aria-modal="true" aria-labelledby="package-add-title">
                 <div class="app-modal-backdrop" data-close aria-hidden="true"></div>

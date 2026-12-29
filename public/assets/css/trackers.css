@@ -311,8 +311,6 @@
 .ld-digest-mini .ld-digest-badge {
     font-family: var(--font-mono);
     font-size: 11px;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
 }
 .ld-digest-mini h4 { font-size: 14px; font-weight: 500; line-height: 1.4; margin: 8px 0; }
 .ld-digest-row {

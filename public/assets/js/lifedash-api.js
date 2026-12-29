@@ -162,6 +162,12 @@
             return dt.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
         },
 
+        /** First letter of the weekday. The day number comes first in some locales. */
+        weekdayLetter(ymd) {
+            const [y, m, d] = String(ymd).split('-').map(Number);
+            return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString(undefined, { weekday: 'narrow', timeZone: 'UTC' });
+        },
+
         monthDay(ymd) {
             const [y, m, d] = String(ymd).split('-').map(Number);
             const dt = new Date(Date.UTC(y, m - 1, d, 12));

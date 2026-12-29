@@ -172,6 +172,7 @@
 
     function paint(accounts, transactions, summary, end) {
         const rows = transactions || [];
+        document.dispatchEvent(new CustomEvent('money:transactions', { detail: rows }));
         const capped = rows.length >= 500;
         let earliest = '';
         rows.forEach((row) => {

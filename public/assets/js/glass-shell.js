@@ -21,6 +21,7 @@
     let paletteTimer = 0;
     let paletteSeq = 0;
     let paletteAbort = null;
+    let paletteData = {};
     let lastFocus = null;
 
     function csrfHeaders(json) {
@@ -122,11 +123,22 @@
         moreBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
     }
 
-    function showBanner(text, tone) {
+    function showBanner(text, tone, action) {
         if (!banner || !text) return;
         banner.hidden = false;
         banner.innerHTML = '<div class="g-alert' + (tone === 'ok' ? ' ok' : '') + '" role="status"><span class="msg"></span><button type="button" class="g-btn" data-banner-dismiss>Dismiss</button></div>';
         banner.querySelector('.msg').textContent = text;
+        if (action) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'g-btn';
+            btn.textContent = action.label;
+            btn.addEventListener('click', function () {
+                banner.hidden = true;
+                action.run();
+            });
+            banner.querySelector('.g-alert').insertBefore(btn, banner.querySelector('[data-banner-dismiss]'));
+        }
     }
 
     function showError(text) {
@@ -148,54 +160,70 @@
         restoreFocus();
     }
 
-    function promoteAlerts() {
-        const nodes = document.querySelectorAll('.ld-error, .platform-error, .settings-error, [data-inline-alert], [role="alert"], .ld-field-error, [data-add-note], [data-homelab-status], .homelab-form-note, .text-danger, .flight-error');
-        nodes.forEach(function (node) {
-            if (node.closest('#glass-banner, #glass-error-modal, .g-overlay, .g-dialog')) return;
-            if (node.getAttribute('data-promoted') === '1') return;
-            if (node.matches('button, a, input, select, textarea')) return;
-            const text = (node.textContent || '').trim();
-            if (!text || node.classList.contains('hidden') || node.hidden) return;
-            if (/^(Loading|Ready|Saved|OK|Revoked)\b/i.test(text)) return;
-            if (node.hasAttribute('data-homelab-status')) return;
-            const style = window.getComputedStyle(node);
-            if (style.display === 'none' || style.visibility === 'hidden') return;
-            showError(text);
-            node.setAttribute('data-promoted', '1');
-        });
+    // A question goes to the assistant. A name goes to the page. "money" is a name.
+    function looksLikeQuestion(q) {
+        const text = String(q || '').trim();
+        if (text === '') return false;
+        if (/\?$/.test(text)) return true;
+        return /^(what|whats|what's|when|where|who|why|how|which|is|are|am|do|does|did|can|could|should|will|would|tell|summarize|summarise|explain|give me|show me)\b/i.test(text)
+            && text.split(/\s+/).length > 1;
+    }
+
+    // First row wins on Enter: a page the person named, else the assistant for a
+    // question, else whatever matched. Adding a todo is never the first row.
+    function paletteOrder(q, data) {
+        const groups = [];
+        const goto = { title: 'Go to', rows: data.goto || [], kind: 'goto' };
+        const settings = { title: 'Settings', rows: data.settings || [], kind: 'goto' };
+        const found = {
+            title: 'Found',
+            rows: (data.hits || []).map(function (hit) {
+                return { label: hit.title, hint: datasetName(hit.dataset), href: hit.url };
+            }),
+            kind: 'goto'
+        };
+        const ask = { title: 'Ask', rows: q === '' ? [] : [{ label: 'Ask: ' + q, hint: 'Assistant' }], kind: 'ask' };
+        const act = { title: 'Do', rows: data.actions || [], kind: 'action' };
+        if (looksLikeQuestion(q)) {
+            groups.push(ask, goto, settings, found, act);
+        } else {
+            groups.push(goto, settings, found, ask, act);
+        }
+        return groups.filter(function (group) { return group.rows.length > 0; });
+    }
+
+    function datasetName(value) {
+        const names = { todos: 'Todo', pages: 'Vault', bookmarks: 'Bookmark', clipboards: 'Clipboard', shopping: 'Shopping', pantry: 'Pantry' };
+        const key = String(value || '');
+        return names[key] || (key ? key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ') : '');
     }
 
     function renderPalette(data) {
         if (!paletteResults) return;
+        paletteData = data || {};
         paletteRows = [];
+        const q = paletteInput ? paletteInput.value.trim() : '';
+        const answer = paletteData.answer || null;
         const parts = [];
-        const answerText = data.answer && data.answer.text ? String(data.answer.text) : '';
-        const answerOk = answerText !== '' && !/could not answer|No configured provider|No answer yet/i.test(answerText);
-        if (answerOk) {
-            parts.push('<div class="g-palette-answer"><p></p><div class="g-palette-actions"></div></div>');
+        if (answer) {
+            parts.push('<div class="g-palette-answer' + (answer.ok === false ? ' is-off' : '') + '" role="status"><p></p><div class="g-palette-actions"></div></div>');
         }
-        function addGroup(title, rows, kind) {
-            if (!rows || !rows.length) return;
-            parts.push('<p class="g-palette-label">' + title + '</p>');
-            rows.forEach(function (row) {
+        paletteOrder(q, paletteData).forEach(function (group) {
+            if (answer && group.kind === 'ask') return;
+            parts.push('<p class="g-palette-label">' + group.title + '</p>');
+            group.rows.forEach(function (row) {
                 const i = paletteRows.length;
-                paletteRows.push({ kind: kind, row: row });
-                const hint = row.hint || row.group || row.dataset || '';
+                paletteRows.push({ kind: group.kind, row: row });
+                const hint = row.hint || row.group || '';
                 parts.push('<button type="button" class="g-palette-row" data-i="' + i + '"><span>' + escapeHtml(row.label || row.title || '') + '</span><small>' + escapeHtml(hint) + '</small></button>');
             });
-        }
-        addGroup('Go to', data.goto || [], 'goto');
-        addGroup('Settings', data.settings || [], 'settings');
-        addGroup('Do', data.actions || [], 'action');
-        addGroup('Found', (data.hits || []).map(function (hit) {
-            return { label: hit.title, hint: hit.dataset, href: hit.url };
-        }), 'goto');
+        });
         paletteResults.innerHTML = parts.join('');
-        if (answerOk) {
+        if (answer) {
             const box = paletteResults.querySelector('.g-palette-answer p');
-            if (box) box.textContent = answerText;
+            if (box) box.textContent = answer.text || 'No answer yet.';
             const actions = paletteResults.querySelector('.g-palette-actions');
-            (data.answer.actions || []).forEach(function (action) {
+            (answer.actions || []).forEach(function (action) {
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'g-btn' + (action.id === 'move_overdue_friday' ? ' primary' : '');
@@ -208,6 +236,15 @@
         markPalette();
     }
 
+    function askPalette() {
+        const q = paletteInput ? paletteInput.value.trim() : '';
+        if (q === '') return;
+        window.clearTimeout(paletteTimer);
+        paletteData = Object.assign({}, paletteData, { answer: { text: 'Thinking…', actions: [] } });
+        renderPalette(paletteData);
+        runPalette(q, true);
+    }
+
     function escapeHtml(value) {
         return String(value).replace(/[&<>"']/g, function (ch) {
             return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
@@ -218,7 +255,11 @@
         if (!paletteResults) return;
         paletteResults.querySelectorAll('.g-palette-row').forEach(function (row, i) {
             row.classList.toggle('on', i === paletteIndex);
+            if (i === paletteIndex && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
         });
+        const enter = document.getElementById('glass-palette-enter');
+        const item = paletteRows[paletteIndex];
+        if (enter) enter.textContent = item && item.kind === 'ask' ? 'Enter to ask' : (item && item.kind === 'action' ? 'Enter to do it' : 'Enter to open');
     }
 
     function runPalette(q, askNow) {
@@ -228,33 +269,91 @@
         const url = '/api/v1/search/palette?q=' + encodeURIComponent(q || '') + (askNow ? '&ask=1' : '');
         fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: paletteAbort ? paletteAbort.signal : undefined })
             .then(function (res) { return res.ok ? res.json() : null; })
-            .then(function (data) { if (seq === paletteSeq && data) renderPalette(data); })
-            .catch(function () {});
+            .then(function (data) {
+                if (seq !== paletteSeq) return;
+                if (data) {
+                    renderPalette(data);
+                } else if (askNow) {
+                    renderPalette(Object.assign({}, paletteData, { answer: { ok: false, text: 'The assistant could not answer that.', actions: [] } }));
+                }
+            })
+            .catch(function (err) {
+                if (seq !== paletteSeq || (err && err.name === 'AbortError') || !askNow) return;
+                renderPalette(Object.assign({}, paletteData, { answer: { ok: false, text: 'The dashboard could not be reached.', actions: [] } }));
+            });
     }
 
-    function runAction(id) {
-        fetch('/api/v1/search/palette', {
+    function runAction(id, extra) {
+        const typed = paletteInput ? paletteInput.value.trim() : '';
+        return fetch('/api/v1/search/palette', {
             method: 'POST',
             credentials: 'same-origin',
             headers: csrfHeaders(true),
-            body: JSON.stringify({ id: id, q: paletteInput ? paletteInput.value : '' })
+            body: JSON.stringify(Object.assign({ id: id, q: typed }, extra || {}))
         }).then(function (res) {
             return res.json().catch(function () { return {}; }).then(function (data) {
                 return { ok: res.ok, data: data };
             });
         }).then(function (result) {
             if (!result.ok) {
+                closePalette();
                 showBanner((result.data && result.data.error) || 'That action did not finish.');
                 return;
             }
-            if (result.data && result.data.href) window.location.href = result.data.href;
-        }).catch(function () { showBanner('That action did not finish.'); });
+            finishAction(id, result.data || {});
+        }).catch(function () {
+            closePalette();
+            showBanner('That action did not finish.');
+        });
+    }
+
+    // Adding or moving a todo keeps the person where they are and offers the way back.
+    function finishAction(id, data) {
+        if (id === 'move_overdue_friday') {
+            const moved = Array.isArray(data.moved) ? data.moved : [];
+            closePalette();
+            if (!moved.length) {
+                showBanner('Nothing was overdue.', 'ok');
+                return;
+            }
+            showBanner('Moved ' + moved.length + (moved.length === 1 ? ' todo' : ' todos') + ' to Friday.', 'ok', {
+                label: 'Undo',
+                run: function () { runAction('undo_move', { moved: moved }); }
+            });
+            announceTodos();
+            return;
+        }
+        if (id === 'undo_move') {
+            showBanner('Put back ' + (data.restored || 0) + (data.restored === 1 ? ' due date.' : ' due dates.'), 'ok');
+            announceTodos();
+            return;
+        }
+        if (id === 'add_todo') {
+            closePalette();
+            showBanner('Added “' + ((data.todo && data.todo.title) || 'todo') + '”.', 'ok', {
+                label: 'Open todos',
+                run: function () { window.location.href = '/todos'; }
+            });
+            announceTodos();
+            return;
+        }
+        if (id === 'save_note') {
+            const page = data.page || {};
+            window.location.href = page.id ? '/brain?page=' + encodeURIComponent(page.id) : '/brain';
+            return;
+        }
+        if (data.href) window.location.href = data.href;
+    }
+
+    function announceTodos() {
+        paintTodoCount();
+        document.dispatchEvent(new CustomEvent('lifedash:todos-changed'));
     }
 
     function activatePalette() {
         const item = paletteRows[paletteIndex];
-        if (!item) {
-            if (paletteInput && paletteInput.value.trim() !== '') runPalette(paletteInput.value, true);
+        if (!item || item.kind === 'ask') {
+            askPalette();
             return;
         }
         if (item.kind === 'action') {
@@ -276,6 +375,9 @@
                 html += '<option value="' + escapeHtml(key) + '"' + (String(value) === String(key) ? ' selected' : '') + '>' + escapeHtml(field.options[key]) + '</option>';
             });
             return html + '</select></label>';
+        }
+        if (field.type === 'textarea') {
+            return '<label class="g-fld">' + escapeHtml(field.label) + '<textarea name="' + name + '" rows="5" maxlength="2000">' + escapeHtml(value == null ? '' : value) + '</textarea></label>';
         }
         const type = field.type === 'number' ? 'number' : 'text';
         return '<label class="g-fld">' + escapeHtml(field.label) + '<input name="' + name + '" type="' + type + '" value="' + escapeHtml(value == null ? '' : value) + '"></label>';
@@ -342,18 +444,21 @@
         }
         if (event.key === 'Enter' && document.activeElement === paletteInput) {
             event.preventDefault();
-            if (paletteInput.value.trim() !== '' && (!paletteRows.length || event.shiftKey)) {
-                runPalette(paletteInput.value, true);
-            } else {
-                activatePalette();
+            if (event.isComposing) return;
+            if (event.ctrlKey || event.metaKey) {
+                if (paletteInput.value.trim() !== '') runAction('add_todo');
+                return;
             }
+            // The list lags the typing by a moment, so a question is judged on the text itself.
+            if (paletteIndex === 0 && looksLikeQuestion(paletteInput.value)) askPalette();
+            else activatePalette();
         }
     });
     if (paletteInput) {
         paletteInput.addEventListener('input', function () {
             window.clearTimeout(paletteTimer);
             paletteTimer = window.setTimeout(function () {
-                runPalette(paletteInput.value, paletteInput.value.trim().length > 2);
+                runPalette(paletteInput.value, false);
             }, 180);
         });
     }
@@ -378,7 +483,7 @@
         toolForm.addEventListener('submit', function (event) {
             event.preventDefault();
             const body = {};
-            toolForm.querySelectorAll('input, select').forEach(function (input) {
+            toolForm.querySelectorAll('input, select, textarea').forEach(function (input) {
                 if (!input.name) return;
                 body[input.name] = input.type === 'checkbox' ? input.checked : input.value;
             });
@@ -388,11 +493,26 @@
                 credentials: 'same-origin',
                 headers: csrfHeaders(true),
                 body: JSON.stringify(body)
-            }).then(function (res) { return res.ok ? res.json() : Promise.reject(); })
-                .then(function () { closeDrawer(); showBanner('Settings saved.', 'ok'); })
-                .catch(function () { showError('Those settings did not save.'); });
+            }).then(function (res) {
+                return res.json().catch(function () { return {}; }).then(function (data) {
+                    if (!res.ok) throw new Error(data.error || 'Those settings did not save.');
+                    return data;
+                });
+            }).then(function (data) {
+                closeDrawer();
+                showBanner('Settings saved.', 'ok');
+                applyToolSettings(body);
+                document.dispatchEvent(new CustomEvent('lifedash:tool-settings', { detail: { tool: tool, values: data.values || {} } }));
+            }).catch(function (err) { showError(err && err.message ? err.message : 'Those settings did not save.'); });
         });
     }
+    // The theme is also cached in this browser, so a save has to update both.
+    function applyToolSettings(values) {
+        if (tool !== 'home' || !values.theme) return;
+        try { localStorage.setItem('dashboard_theme', values.theme); } catch (err) { return; }
+        window.setTimeout(function () { window.location.reload(); }, 400);
+    }
+    if (/[?&]settings=1\b/.test(location.search)) openDrawer();
     if (moreBtn) moreBtn.addEventListener('click', function () { openMore(morePanel && morePanel.hidden); });
     const moreClose = document.getElementById('glass-more-close');
     if (moreClose) moreClose.addEventListener('click', function () { openMore(false); });
@@ -414,7 +534,7 @@
                 const text = event.results[0] && event.results[0][0] ? event.results[0][0].transcript : '';
                 if (paletteInput) {
                     paletteInput.value = text;
-                    runPalette(text, true);
+                    askPalette();
                 }
             };
             rec.start();
@@ -427,35 +547,67 @@
         const now = window.DashboardTime && typeof window.DashboardTime.now === 'function'
             ? window.DashboardTime.now()
             : new Date();
-        clockEl.textContent = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        // The same clock as Focus clock: this device's zone when that is on, else the saved zone.
+        const auto = clockEl.dataset.auto === '1';
+        clockEl.textContent = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: auto ? undefined : (clockEl.dataset.zone || undefined) });
+        const greeting = document.getElementById('home-greeting');
+        if (!greeting) return;
+        const hour = Number(now.toLocaleTimeString('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: auto ? undefined : (clockEl.dataset.zone || undefined) }));
+        greeting.textContent = hour < 12 ? 'Good morning' : (hour < 17 ? 'Good afternoon' : 'Good evening');
     }
     paintClock();
     setInterval(paintClock, 1000);
 
-    const count = document.getElementById('glass-todo-count');
-    if (count) {
+    function paintTodoCount() {
+        const count = document.getElementById('glass-todo-count');
+        if (!count) return;
         fetch('/api/todos/widget', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
             .then(function (res) { return res.ok ? res.json() : null; })
             .then(function (data) {
                 const n = data && Array.isArray(data.items) ? data.items.length : 0;
-                if (n) count.textContent = String(n);
+                count.textContent = n ? String(n) : '';
             })
             .catch(function () {});
     }
+    paintTodoCount();
 
-    document.querySelectorAll('.g-nav[href*="#"]').forEach(function (link) {
-        const href = link.getAttribute('href') || '';
-        const hash = href.split('#')[1] || '';
-        if (hash && location.pathname === '/homelab' && location.hash === '#' + hash) {
-            link.classList.add('active');
+    // A form opens from its button, so a page starts with its information.
+    function setModal(modal, on) {
+        if (!modal) return;
+        modal.classList.toggle('hidden', !on);
+        document.body.classList.toggle('app-modal-open', !!document.querySelector('.app-modal:not(.hidden)'));
+    }
+    document.addEventListener('click', function (event) {
+        const opener = event.target.closest('[data-modal-open]');
+        if (opener) {
+            event.preventDefault();
+            setModal(document.getElementById(opener.getAttribute('data-modal-open')), true);
+            return;
         }
+        const close = event.target.closest('.g-form-modal [data-close]');
+        if (close) setModal(close.closest('.g-form-modal'), false);
     });
-    window.addEventListener('hashchange', function () {
-        document.querySelectorAll('.g-nav[href*="#"]').forEach(function (link) {
-            const href = link.getAttribute('href') || '';
-            link.classList.toggle('active', location.pathname === '/homelab' && href.endsWith(location.hash));
-        });
-    });
+    /** Puts an error in the open form, or on the page when no form is open. */
+    function showFailure(pageLine, err) {
+        const text = Object.values((err && err.fields) || {})[0] || (err && err.message) || String(err || 'That did not work.');
+        const line = document.querySelector('.g-form-modal:not(.hidden) .g-form-error');
+        if (line) {
+            line.textContent = text;
+            line.hidden = false;
+        } else if (pageLine) {
+            pageLine.textContent = text;
+            pageLine.classList.remove('hidden');
+            pageLine.hidden = false;
+        }
+    }
+
+    window.GlassShell = {
+        fail: showFailure,
+        openModal: function (id) { setModal(document.getElementById(id), true); },
+        closeModal: function (id) { setModal(document.getElementById(id), false); },
+        banner: showBanner,
+        error: showError
+    };
 
     const find = document.getElementById('settings-find');
     if (find) {
@@ -472,7 +624,18 @@
         });
     }
 
-    promoteAlerts();
-    const observer = new MutationObserver(function () { promoteAlerts(); });
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+    // The save bar says so only after something on the form changed.
+    document.querySelectorAll('[data-dirty-for]').forEach(function (note) {
+        const form = document.getElementById(note.dataset.dirtyFor);
+        if (!form) return;
+        const show = function () { note.hidden = false; };
+        form.addEventListener('input', show);
+        form.addEventListener('change', show);
+        form.addEventListener('reset', function () { note.hidden = true; });
+    });
+
+    // The saved Travel page leaves with the session.
+    document.addEventListener('click', function (event) {
+        if (event.target.closest('a[href="/logout"]') && window.caches) window.caches.delete('lifedash-travel-v1');
+    });
 })();

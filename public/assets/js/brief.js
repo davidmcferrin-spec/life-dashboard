@@ -7,15 +7,19 @@
     const history = document.getElementById('brief-history');
 
     function fail(err) {
-        error.textContent = err && err.message ? err.message : 'The brief did not load.';
-        error.classList.remove('hidden');
+        window.GlassShell.fail(error, err);
+    }
+
+    function when(stamp) {
+        const at = new Date(String(stamp).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(stamp) ? '' : 'Z'));
+        return Number.isNaN(at.getTime()) ? String(stamp) : at.toLocaleString([], { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     }
 
     function paint(data) {
         const rows = (data && data.briefs) || [];
         history.innerHTML = rows.length ? rows.map(function (row) {
-            return '<article class="platform-card"><p class="platform-meta">' + esc(row.composed_at) + '</p><p class="platform-pre">' + esc(row.body) + '</p></article>';
-        }).join('') : '<p class="platform-meta">No briefs yet.</p>';
+            return '<article class="platform-card"><p class="platform-meta">' + esc(when(row.composed_at)) + '</p><p class="platform-pre">' + esc(row.body) + '</p></article>';
+        }).join('') : '<div class="platform-card"><p class="g-empty">No briefs yet. Ask for one now, or set a time each morning.</p></div>';
     }
 
     function load() {
@@ -25,11 +29,14 @@
         }).catch(fail);
     }
 
-    document.getElementById('brief-now').addEventListener('click', function () {
+    document.getElementById('brief-now').addEventListener('click', function (event) {
+        const button = event.currentTarget;
+        button.disabled = true;
         window.LD.api.post('/brief', {}).then(function (data) {
             out.textContent = data.brief && data.brief.body ? data.brief.body : '';
-            return load();
-        }).catch(fail);
+            out.hidden = out.textContent === '';
+            return load().then(function () { out.hidden = true; });
+        }).catch(fail).finally(function () { button.disabled = false; });
     });
     document.getElementById('brief-schedule').addEventListener('submit', function (event) {
         event.preventDefault();
@@ -39,6 +46,8 @@
             local_time: data.get('local_time'),
         }).then(function () {
             error.classList.add('hidden');
+            window.GlassShell.closeModal('brief-modal');
+            window.GlassShell.banner('Schedule saved.', 'ok');
         }).catch(fail);
     });
     window.LD.api.get('/brief/schedule').then(function (data) {

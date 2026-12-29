@@ -27,7 +27,7 @@ body.glass-shell .bp-read { display: flex; align-items: baseline; gap: 8px; }
 body.glass-shell .bp-read b { font-size: 32px; font-weight: 300; }
 body.glass-shell .bp-scale { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; }
 body.glass-shell .bp-line { display: grid; grid-template-columns: 30px 1fr; gap: 8px; align-items: center; font-size: 11px; color: var(--text-3); }
-body.glass-shell .bp-track { position: relative; height: 8px; border-radius: 5px; display: flex; background: rgba(255, 255, 255, .05); }
+body.glass-shell .bp-track { position: relative; height: 8px; border-radius: 5px; display: flex; background: rgb(var(--tint) / .05); }
 body.glass-shell .bp-track i { height: 8px; display: block; opacity: .75; }
 body.glass-shell .habit { width: 100%; border-collapse: separate; border-spacing: 0 4px; font-size: 12px; }
 body.glass-shell .habit th { font-weight: 500; color: var(--text-3); font-size: 11px; text-align: center; }
@@ -36,18 +36,18 @@ body.glass-shell .habit td { text-align: center; padding: 3px 0; }
 body.glass-shell .hdot { display: inline-block; width: 16px; height: 16px; border-radius: 50%; }
 body.glass-shell .hdot.met { background: var(--ok); }
 body.glass-shell .hdot.miss { background: rgba(245, 196, 81, .18); box-shadow: inset 0 0 0 1.5px rgba(245, 196, 81, .8); }
-body.glass-shell .hdot.none { background: rgba(255, 255, 255, .04); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+body.glass-shell .hdot.none { background: rgb(var(--tint) / .04); box-shadow: inset 0 0 0 1px rgb(var(--tint) / .16); }
 body.glass-shell .hdot.logged { background: var(--accent); }
 body.glass-shell .rem-row { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--glass-border-soft); }
-body.glass-shell .chk { width: 18px; height: 18px; border-radius: 6px; border: 1.5px solid rgba(255, 255, 255, .3); display: grid; place-items: center; }
-body.glass-shell .chk.done { background: var(--ok); border-color: var(--ok); color: #06101f; }
+body.glass-shell .chk { width: 18px; height: 18px; border-radius: 6px; border: 1.5px solid rgb(var(--tint) / .3); display: grid; place-items: center; }
+body.glass-shell .chk.done { background: var(--ok); border-color: var(--ok); color: var(--ok-ink); }
 body.glass-shell .health-log { margin-top: 4px; }
 body.glass-shell .health-log summary { cursor: pointer; list-style: none; }
 body.glass-shell .health-log-stack { display: flex; flex-direction: column; gap: 12px; }
 body.glass-shell .health-log-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 body.glass-shell .health-log-form { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
 body.glass-shell .health-log-form select,
-body.glass-shell .health-log-form input { height: 36px; padding: 0 10px; border-radius: 8px; color: var(--text); background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .10); }
+body.glass-shell .health-log-form input { height: 36px; padding: 0 10px; border-radius: 8px; color: var(--text); background: rgb(var(--tint) / .05); border: 1px solid rgb(var(--tint) / .10); }
 body.glass-shell .health-log-actions { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
 body.glass-shell .health-log .g-row { grid-template-columns: 1fr auto; padding: 8px 0; }
 body.glass-shell .g-modal .health-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -81,7 +81,7 @@ body.glass-shell .m-day { display: none; }
   body.glass-shell .g-days { display: none; }
   body.glass-shell .m-day {
     display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; padding: 10px 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, .05); cursor: pointer;
+    border-bottom: 1px solid rgb(var(--tint) / .05); cursor: pointer;
   }
   body.glass-shell .m-day .vals { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--text-2); }
   body.glass-shell .health-log-grid, body.glass-shell .modal-split { grid-template-columns: 1fr; }

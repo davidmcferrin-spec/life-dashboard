@@ -21,7 +21,7 @@ $extraStyles   = ['/assets/css/remaining-pages.css'];
 
 <main class="max-w-4xl mx-auto px-4 py-8 space-y-4">
     <header>
-        <?php $pageEyebrow = 'Intelligence'; $pageHeading = 'News reader'; require __DIR__ . '/partials/page-heading.php'; ?>
+        <?php $pageEyebrow = 'Intelligence'; $pageHeading = 'News'; require __DIR__ . '/partials/page-heading.php'; ?>
         <p class="ld-page-lead">
             All built-in and custom RSS sources. Filter by category or provider, or pin sources to the
             <a href="/settings/feeds" class="link">dashboard news widget</a>.

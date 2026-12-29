@@ -176,15 +176,9 @@
             + '<small class="fin-bill-meta">' + esc(debt.due_on) + ' · Minimum not already a bill</small></span>'
             + '<span class="mono">' + esc(fmt.money(debt.amount)) + '</span><span></span></div>'
         ).join('');
-        const food = p.food_week;
-        const foodHtml = food
-            ? '<p class="fin-note">Food this week ' + esc(fmt.money(food.spent)) + ' of ' + esc(fmt.money(food.cap))
-                + ' (' + esc(food.from) + ' – ' + esc(food.to) + '). Not an envelope, and not part of the leftover.</p>'
-            : '';
         root.innerHTML = stats
             + (billRows ? '<div class="fin-group"><h3>Bills that pull</h3>' + billRows + '</div>' : '<p class="fin-note">No bills pull before the next payday.</p>')
-            + (debtsHtml ? '<div class="fin-group"><h3>Debt minimums</h3>' + debtsHtml + '</div>' : '')
-            + foodHtml;
+            + (debtsHtml ? '<div class="fin-group"><h3>Debt minimums</h3>' + debtsHtml + '</div>' : '');
     }
 
     function stat(label, value) {
@@ -303,6 +297,7 @@
     }
 
     function render() {
+        document.dispatchEvent(new CustomEvent('money:pressure', { detail: pressure || {} }));
         renderPressure();
         renderBills();
         renderEnvelopes();
@@ -630,4 +625,5 @@
             if (root) root.innerHTML = '<p class="fin-note">' + esc(err.message || 'Could not load bills.') + '</p>';
         });
     }
+    if (/[?&]payday=1\b/.test(window.location.search)) openPayday();
 })();

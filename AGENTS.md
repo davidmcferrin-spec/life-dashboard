@@ -13,6 +13,21 @@ Self-hosted life dashboard. PHP renders pages, vanilla JS and plain CSS run in t
 - `tests/` — PHPUnit under `tests/Unit` and `tests/Integration`. Vault JS checks are `tests/js/`.
 - `scripts/` — migrate, seed, SQL lint. `deploy/` and `cron/` are for the home server.
 
+## Page layout
+
+- `body.glass-shell` with `glass.css` (tokens, shell, shared `g-*` parts) and `glass-pages.css` (page and settings rules). Both load last. Use the tokens, not fixed colors. No uppercase labels or extra letter spacing.
+- `src/Shell/NavMap.php` owns the sidebar, the tabs, and each page's settings link. A new page goes there. Page names match it.
+- A page shows information first. Forms open in a modal (`templates/partials/modal-open.php` and `modal-close.php`). `GlassShell.fail(line, err)` puts an error in the open form, or else on the page.
+- Per-tool settings are `src/Settings/ToolPrefs.php`. A settings page sets `$settingsFormId` for the save bar.
+- `/api/preferences` accepts named preferences only and answers 422 to any other key.
+
+## One place for each fact
+
+- A sinking fund is a `money_envelopes` row with `job_type` `sinking` (migration 0086). `money_sinking_funds` is unread.
+- Weekly limits for Groceries and Eating out are in `money.options`. `set_category_cap` writes there for those two, and a future date is refused. Other categories use dated caps.
+- The step goal on Health and on the Steps tracker are saved together.
+- A trip's packing list is the `# Packing` section of its vault page.
+
 ## Run and test
 
 ```bash

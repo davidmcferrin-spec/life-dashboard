@@ -11,7 +11,7 @@
         <p class="page-eyebrow" style="margin:0 0 4px; font-family:'DM Mono', ui-monospace, monospace; font-size:11px; letter-spacing:0.14em; text-transform:uppercase; color:#8b979e;">Dashboard</p>
         <h1 class="page-title" style="margin:0; font-size:32px; line-height:36px; font-weight:500;">Something went wrong</h1>
         <p style="margin:16px 0 0; font-size:15px; line-height:22px; color:#b7c2c7;">The dashboard could not finish this request.</p>
-        <p style="margin:16px 0 0;"><a href="/" style="color:#1aa6a6;">Back to Dashboard</a></p>
+        <p style="margin:16px 0 0;"><a href="/" style="color:#2f7bf0;">Back to Dashboard</a></p>
     </div>
 </body>
 </html>

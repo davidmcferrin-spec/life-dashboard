@@ -328,8 +328,6 @@ input[type="radio"] {
     color: var(--accent);
     font-family: var(--font-mono);
     font-size: 0.75rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
 }
 
 .nav-meta {
@@ -389,8 +387,6 @@ input[type="radio"] {
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: 0.75rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
 }
 
 .page-heading {
@@ -410,10 +406,8 @@ input[type="radio"] {
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.14em;
     line-height: 1.2;
     margin: 0;
-    text-transform: uppercase;
 }
 
 .page-title {
@@ -826,8 +820,6 @@ select.input {
     color: var(--text-faint);
     font-family: var(--font-mono);
     font-size: 0.75rem;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
 }
 
 /* Theme switcher (nav) */
@@ -1477,8 +1469,6 @@ html[data-theme="jarvis"] .feed-tag-10 { border-color: rgba(244, 114, 182, 0.35)
     color: var(--text-faint);
     font-family: var(--font-mono);
     font-size: 11px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
 }
 
 .search-input:focus-visible {
@@ -1497,8 +1487,6 @@ html[data-theme="jarvis"] .feed-tag-10 { border-color: rgba(244, 114, 182, 0.35)
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: 0.75rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
 }
 
 .clock-hover {
@@ -1555,8 +1543,6 @@ html[data-theme="jarvis"] .feed-tag-10 { border-color: rgba(244, 114, 182, 0.35)
     color: var(--accent);
     font-family: var(--font-mono);
     font-size: 0.75rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
     cursor: pointer;
     transition: background 0.15s ease, color 0.15s ease;
 }

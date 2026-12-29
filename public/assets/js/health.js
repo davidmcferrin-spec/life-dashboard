@@ -77,7 +77,7 @@
     function ring(item) {
         const r = 38, c = 2 * Math.PI * r;
         const off = c * (1 - Math.max(0, Math.min(1, item.pct || 0)));
-        return '<div class="g-ring-stat"><div class="g-ring"><svg viewBox="0 0 92 92"><circle cx="46" cy="46" r="' + r + '" stroke="rgba(255,255,255,.10)" stroke-width="7" fill="none"/><circle cx="46" cy="46" r="' + r + '" stroke="rgba(214,226,246,.78)" stroke-width="7" fill="none" stroke-linecap="round" stroke-dasharray="' + c.toFixed(2) + '" stroke-dashoffset="' + off.toFixed(2) + '"/></svg><div class="c"><b>' + esc(item.value) + '</b><small>' + esc(item.sub) + '</small></div></div><div class="lbl">' + esc(item.label) + '</div><div class="dl' + (item.delta_tone === 'warn' ? ' warn' : '') + '">' + esc(item.delta) + '</div></div>';
+        return '<div class="g-ring-stat"><div class="g-ring"><svg viewBox="0 0 92 92"><circle cx="46" cy="46" r="' + r + '" style="stroke:rgb(var(--tint) / .10)" stroke-width="7" fill="none"/><circle cx="46" cy="46" r="' + r + '" style="stroke:var(--ring)" stroke-width="7" fill="none" stroke-linecap="round" stroke-dasharray="' + c.toFixed(2) + '" stroke-dashoffset="' + off.toFixed(2) + '"/></svg><div class="c"><b>' + esc(item.value) + '</b><small>' + esc(item.sub) + '</small></div></div><div class="lbl">' + esc(item.label) + '</div><div class="dl' + (item.delta_tone === 'warn' ? ' warn' : '') + '">' + esc(item.delta) + '</div></div>';
     }
 
     function showBanner(message, retry) {

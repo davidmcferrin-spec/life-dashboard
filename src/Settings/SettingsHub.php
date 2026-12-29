@@ -10,6 +10,7 @@ use Dashboard\Homelab\Catalog;
 use Dashboard\Homelab\HomelabService;
 use Dashboard\Money\PlaidSettings;
 use Dashboard\Ollama\OllamaService;
+use Dashboard\Shell\PaletteRank;
 use Dashboard\Support\Clock;
 
 /**
@@ -25,7 +26,6 @@ final class SettingsHub
         $you = [
             ['key' => 'appearance', 'label' => 'Appearance and home', 'hint' => 'Theme, accent, layout', 'href' => '/settings/appearance'],
             ['key' => 'account', 'label' => 'Account', 'hint' => 'Password and sign-in', 'href' => '/settings/account'],
-            ['key' => 'notifications', 'label' => 'Notifications', 'hint' => 'What reaches you', 'href' => '/settings/pings'],
             ['key' => 'life', 'label' => 'Life', 'hint' => 'Daily defaults', 'href' => '/settings/life'],
             ['key' => 'trackers', 'label' => 'Habits and trackers', 'hint' => 'Names and goals', 'href' => '/settings/trackers'],
             ['key' => 'todos', 'label' => 'Todo lists', 'hint' => 'Sharing and defaults', 'href' => '/settings/todos'],
@@ -42,14 +42,13 @@ final class SettingsHub
             ['key' => 'grok', 'label' => 'Grok', 'hint' => 'Cloud model key', 'href' => '/settings/grok', 'admin' => true],
         ];
         $finance = [
-            ['key' => 'plaid', 'label' => 'Bank connection', 'hint' => 'Link and map accounts', 'href' => '/money'],
-            ['key' => 'budget', 'label' => 'Budget rules', 'hint' => 'Caps and paydays', 'href' => '/money'],
+            ['key' => 'plaid', 'label' => 'Bank connection', 'hint' => 'Link and map accounts', 'href' => '/money?view=setup'],
+            ['key' => 'budget', 'label' => 'Budget rules', 'hint' => 'Weekly limits', 'href' => '/money?settings=1'],
             ['key' => 'stock-sheet', 'label' => 'Stock sheet', 'hint' => 'Google Sheet source', 'href' => '/settings/stock-sheet'],
         ];
         $health = [
             ['key' => 'health', 'label' => 'Phone health data', 'hint' => 'Bridge and Strava', 'href' => '/settings/health', 'admin' => true],
-            ['key' => 'fitness', 'label' => 'Fitness', 'hint' => 'Program and units', 'href' => '/fitness'],
-            ['key' => 'habits', 'label' => 'Habits', 'hint' => 'Names and order', 'href' => '/settings/trackers'],
+            ['key' => 'fitness', 'label' => 'Fitness', 'hint' => 'Program and units', 'href' => '/fitness?settings=1'],
         ];
         $servers = [
             ['key' => 'homelab', 'label' => 'Homelab', 'hint' => 'Apps on the LAN', 'href' => '/settings/homelab'],
@@ -66,7 +65,7 @@ final class SettingsHub
         $travel = [
             ['key' => 'flights', 'label' => 'Flight data', 'hint' => 'Provider and key', 'href' => '/settings/flight-provider', 'admin' => true],
             ['key' => 'weather', 'label' => 'Weather', 'hint' => 'Location and units', 'href' => '/settings/weather'],
-            ['key' => 'packages', 'label' => 'Packages', 'hint' => 'Carriers', 'href' => '/packages'],
+            ['key' => 'packages', 'label' => 'Packages', 'hint' => 'Carrier keys', 'href' => '/settings/setup', 'admin' => true],
             ['key' => 'feeds', 'label' => 'News feeds', 'hint' => 'Sources', 'href' => '/settings/feeds'],
             ['key' => 'reddit', 'label' => 'Reddit', 'hint' => 'Subreddits', 'href' => '/settings/reddit'],
             ['key' => 'spotify', 'label' => 'Spotify', 'hint' => 'Account connection', 'href' => '/settings/spotify'],
@@ -155,7 +154,7 @@ final class SettingsHub
             $total = $ready + $down;
             $out['homelab'] = $total === 0
                 ? 'No services saved'
-                : $total . ' service' . ($total === 1 ? '' : 's') . ($down > 0 ? ', ' . $down . ' down' : '');
+                : $total . ' service' . ($total === 1 ? '' : 's') . ($down > 0 ? ', ' . $down . ' off' : '');
         } catch (\Throwable) {
             $out['homelab'] = 'No services saved';
         }
@@ -181,21 +180,19 @@ final class SettingsHub
         $ranked = [];
         foreach (self::sections($admin) as $group) {
             foreach ($group['rows'] as $row) {
-                $label = mb_strtolower($row['label']);
                 $hint = mb_strtolower($row['hint'] . ' ' . $row['key']);
-                $groupName = mb_strtolower($group['title']);
-                $rank = 3;
-                if ($q === '' || $label === $q) {
-                    $rank = 0;
-                } elseif (str_contains($label, $q)) {
-                    $rank = 1;
-                } elseif (str_contains($hint, $q)) {
-                    $rank = 2;
-                } elseif ($groupName !== $q) {
+                $score = PaletteRank::score($row['label'], '', $q);
+                if ($score === 0 && $q !== '' && str_contains($hint, $q)) {
+                    $score = 20;
+                }
+                if ($score === 0 && mb_strtolower($group['title']) === $q) {
+                    $score = 10;
+                }
+                if ($score === 0) {
                     continue;
                 }
                 $ranked[] = [
-                    'rank' => $rank,
+                    'rank' => -$score,
                     'hit' => [
                         'key' => $row['key'],
                         'label' => $row['label'],

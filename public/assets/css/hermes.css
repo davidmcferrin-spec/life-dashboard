@@ -45,9 +45,7 @@ body.hermes-chat .app-content {
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
-    letter-spacing: 0.04em;
     margin: 0;
-    text-transform: uppercase;
 }
 
 .hermes-title {

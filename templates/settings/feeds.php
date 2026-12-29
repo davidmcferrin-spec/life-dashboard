@@ -81,7 +81,7 @@ require __DIR__ . '/_shell-top.php';
                         <?php if (empty($feedsByCategory[$catKey])) {
                             continue;
                         } ?>
-                    <h4 class="text-muted text-xs mono uppercase tracking-wide mb-2 mt-4 first:mt-0">
+                    <h4 class="text-muted text-xs mb-2 mt-4 first:mt-0">
                         <?= e($feedCategoryLabels[$catKey] ?? $catKey) ?>
                     </h4>
                     <div class="grid sm:grid-cols-2 gap-2 mb-2">

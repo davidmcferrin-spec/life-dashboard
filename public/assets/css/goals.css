@@ -63,11 +63,9 @@
     color: var(--text-primary);
     font-size: 0.78rem;
     font-weight: 600;
-    letter-spacing: 0.06em;
     line-height: 1.1;
     overflow: hidden;
     text-overflow: ellipsis;
-    text-transform: uppercase;
     white-space: nowrap;
 }
 .ld-goal-nums {
@@ -154,10 +152,8 @@
 .ld-goal-dow {
     color: var(--text-secondary);
     font-size: 0.55rem;
-    letter-spacing: 0.04em;
     line-height: 1;
     padding-top: 0.12rem;
-    text-transform: uppercase;
 }
 .ld-goal-cap {
     color: var(--text-primary);
@@ -232,9 +228,7 @@ html[data-theme="jarvis"] .ld-goal-pop {
     color: var(--accent);
     font-family: var(--font-mono);
     font-size: 0.62rem;
-    letter-spacing: 0.12em;
     margin-top: 0.35rem;
-    text-transform: uppercase;
 }
 .ld-shop-row { align-items: center; display: flex; gap: 0.4rem; padding: 0.12rem 0; }
 .ld-shop-row.is-bought { opacity: 0.55; }
@@ -334,9 +328,7 @@ html[data-theme="jarvis"] .ld-shop-tab.is-on {
     border-radius: 999px;
     font-family: var(--font-mono);
     font-size: 0.62rem;
-    letter-spacing: 0.06em;
     padding: 0.05rem 0.4rem;
-    text-transform: uppercase;
 }
 .ld-call-badge.is-urgent, .ld-call-row.is-urgent .ld-call-name { color: var(--warn, #f59e0b); }
 .ld-call-badge.is-debt.is-suspicious, .ld-call-badge.is-debt.is-known_scam { color: var(--danger, #f87171); }

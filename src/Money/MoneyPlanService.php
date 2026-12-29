@@ -250,13 +250,21 @@ final class MoneyPlanService
         }
     }
 
+    /** A sinking fund is an envelope with job type sinking. A linked account's balance wins, as it does for envelopes. */
+    private const FUND_SELECT = 'SELECT e.id, e.name, e.job_type, e.target_amount, COALESCE(a.balance, e.funded_amount) AS balance,
+                    e.target_on AS due_on, e.notes, e.archived_at
+             FROM money_envelopes e
+             LEFT JOIN money_accounts a ON a.id = e.account_id AND a.user_id = e.user_id AND a.archived_at IS NULL';
+
     /**
      * @return list<array<string, mixed>>
      */
     public function sinkingFunds(int $userId): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT * FROM money_sinking_funds WHERE user_id = ? AND archived_at IS NULL ORDER BY due_on NULLS LAST, name ASC',
+            self::FUND_SELECT . "
+             WHERE e.user_id = ? AND e.archived_at IS NULL AND e.job_type = 'sinking'
+             ORDER BY e.target_on NULLS LAST, e.name ASC",
             [$userId]
         );
         return array_map(fn (array $row): array => $this->formatFund($row), $rows);
@@ -290,20 +298,25 @@ final class MoneyPlanService
                 : null;
         }
         if ($existing === null) {
-            $id = (int) $this->db->fetchScalar(
-                'INSERT INTO money_sinking_funds (user_id, name, target_amount, balance, due_on, notes)
-                 VALUES (?, ?, ?, ?, ?, ?)
+            $saved = $this->db->fetchScalar(
+                "INSERT INTO money_envelopes (user_id, name, job_type, target_amount, funded_amount, target_on, notes)
+                 VALUES (?, ?, 'sinking', ?, ?, ?, ?)
                  ON CONFLICT (user_id, name) DO UPDATE SET
-                    target_amount = EXCLUDED.target_amount, balance = EXCLUDED.balance,
-                    due_on = COALESCE(EXCLUDED.due_on, money_sinking_funds.due_on),
-                    notes = COALESCE(EXCLUDED.notes, money_sinking_funds.notes),
-                    updated_at = (now() AT TIME ZONE \'UTC\')
-                 RETURNING id',
+                    target_amount = EXCLUDED.target_amount, funded_amount = EXCLUDED.funded_amount,
+                    target_on = COALESCE(EXCLUDED.target_on, money_envelopes.target_on),
+                    notes = COALESCE(EXCLUDED.notes, money_envelopes.notes),
+                    updated_at = (now() AT TIME ZONE 'UTC')
+                 WHERE money_envelopes.job_type = 'sinking'
+                 RETURNING id",
                 [$userId, $name, $target, $balance, $due, $notes]
             );
+            if ($saved === null || $saved === false) {
+                throw ValidationException::withFields(['name' => 'An envelope with that name already exists.']);
+            }
+            $id = (int) $saved;
         } else {
             $this->db->execute(
-                'UPDATE money_sinking_funds SET name = ?, target_amount = ?, balance = ?, due_on = ?, notes = ?, updated_at = (now() AT TIME ZONE \'UTC\')
+                'UPDATE money_envelopes SET name = ?, target_amount = ?, funded_amount = ?, target_on = ?, notes = ?, updated_at = (now() AT TIME ZONE \'UTC\')
                  WHERE id = ? AND user_id = ?',
                 [$name, $target, $balance, $due, $notes, $id, $userId]
             );
@@ -326,7 +339,7 @@ final class MoneyPlanService
     {
         $this->fundRow($userId, $id);
         $this->db->execute(
-            "UPDATE money_sinking_funds SET archived_at = (now() AT TIME ZONE 'UTC'), updated_at = (now() AT TIME ZONE 'UTC') WHERE id = ? AND user_id = ?",
+            "UPDATE money_envelopes SET archived_at = (now() AT TIME ZONE 'UTC'), updated_at = (now() AT TIME ZONE 'UTC') WHERE id = ? AND user_id = ?",
             [$id, $userId]
         );
         return $this->formatFund($this->fundRow($userId, $id));
@@ -355,14 +368,25 @@ final class MoneyPlanService
         $monthly = $monthly !== null ? round($monthly, 2) : null;
         $from = $this->money->cleanDate($effectiveFrom);
         $categoryId = $this->money->ensureCategory($userId, $category, -1, 'expense');
-        $this->db->execute(
-            'INSERT INTO money_category_caps (user_id, category_id, weekly_cap, monthly_cap, effective_from)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT (user_id, category_id, effective_from) DO UPDATE SET
-                weekly_cap = COALESCE(EXCLUDED.weekly_cap, money_category_caps.weekly_cap),
-                monthly_cap = COALESCE(EXCLUDED.monthly_cap, money_category_caps.monthly_cap)',
-            [$userId, $categoryId, $weekly, $monthly, $from]
-        );
+        $option = MoneyOptions::weeklyKey($category);
+        if ($option !== null && $weekly !== null) {
+            // Money options are the only store for these two weekly limits, and they have no history.
+            if ($from > $this->clock->today()) {
+                throw ValidationException::withFields(['effective_from' => $category . ' has one weekly limit, which starts now. Use today or an earlier date.']);
+            }
+            MoneyOptions::save($this->db, $userId, [$option => $weekly]);
+            $weekly = null;
+        }
+        if ($weekly !== null || $monthly !== null) {
+            $this->db->execute(
+                'INSERT INTO money_category_caps (user_id, category_id, weekly_cap, monthly_cap, effective_from)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT (user_id, category_id, effective_from) DO UPDATE SET
+                    weekly_cap = COALESCE(EXCLUDED.weekly_cap, money_category_caps.weekly_cap),
+                    monthly_cap = COALESCE(EXCLUDED.monthly_cap, money_category_caps.monthly_cap)',
+                [$userId, $categoryId, $weekly, $monthly, $from]
+                );
+        }
         return [
             'category'       => $category,
             'weekly_cap'     => $this->weeklyCap($userId, $category, $from),
@@ -373,6 +397,11 @@ final class MoneyPlanService
 
     public function weeklyCap(int $userId, string $category, string $asOf): ?float
     {
+        $option = MoneyOptions::weeklyKey($category);
+        if ($option !== null) {
+            return (float) MoneyOptions::read($this->db, $userId)[$option];
+        }
+
         return $this->capValue($userId, $category, $asOf, 'weekly_cap');
     }
 
@@ -807,7 +836,10 @@ final class MoneyPlanService
     /** @return array<string, mixed> */
     private function fundRow(int $userId, int $id): array
     {
-        $row = $this->db->fetchOne('SELECT * FROM money_sinking_funds WHERE id = ? AND user_id = ?', [$id, $userId]);
+        $row = $this->db->fetchOne(
+            self::FUND_SELECT . " WHERE e.id = ? AND e.user_id = ? AND e.job_type = 'sinking'",
+            [$id, $userId]
+        );
         if ($row === null) {
             throw new NotFoundException('Sinking fund not found.');
         }

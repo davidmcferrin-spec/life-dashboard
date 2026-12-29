@@ -1,0 +1,108 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dashboard\Settings;
+
+use Dashboard\DB\Database;
+use Dashboard\Support\ValidationException;
+
+/**
+ * Small per-user settings for the tools that have no settings page of their own.
+ * One JSON row per tool, so a new option is one line in FIELDS.
+ */
+final class ToolPrefs
+{
+    public const MAX_TEXT = 2000;
+
+    /**
+     * @var array<string, list<array{name: string, label: string, type: string, default: mixed, min?: int, max?: int}>>
+     */
+    public const FIELDS = [
+        'trips' => [
+            ['name' => 'leave_minutes', 'label' => 'Leave this many minutes before a flight', 'type' => 'number', 'default' => 120, 'min' => 0, 'max' => 720],
+            ['name' => 'packing', 'label' => 'Packing list for new trips, one item per line', 'type' => 'textarea', 'default' => ''],
+            ['name' => 'away_salvo', 'label' => 'Wake Hub salvo to run when you leave', 'type' => 'text', 'default' => ''],
+        ],
+        'calls' => [
+            ['name' => 'show_home', 'label' => 'Show calls to return on Home', 'type' => 'checkbox', 'default' => true],
+        ],
+        'videos' => [
+            ['name' => 'channel', 'label' => 'Channel for new videos', 'type' => 'text', 'default' => 'Disney trivia'],
+        ],
+        'handoffs' => [
+            ['name' => 'show_finished', 'label' => 'Show done and cancelled columns', 'type' => 'checkbox', 'default' => false],
+        ],
+    ];
+
+    public static function has(string $tool): bool
+    {
+        return isset(self::FIELDS[$tool]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function read(Database $db, int $userId, string $tool): array
+    {
+        $saved = (new SettingsRegistry($db))->getUserJson($userId, self::key($tool)) ?? [];
+        $out = [];
+        foreach (self::FIELDS[$tool] ?? [] as $field) {
+            $value = $saved[$field['name']] ?? $field['default'];
+            $out[$field['name']] = match ($field['type']) {
+                'checkbox' => (bool) $value,
+                'number' => (int) $value,
+                default => (string) $value,
+            };
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    public static function save(Database $db, int $userId, string $tool, array $input): void
+    {
+        $next = self::read($db, $userId, $tool);
+        foreach (self::FIELDS[$tool] ?? [] as $field) {
+            if (array_key_exists($field['name'], $input)) {
+                $next[$field['name']] = self::clean($field, $input[$field['name']]);
+            }
+        }
+        (new SettingsRegistry($db))->setUserJson($userId, self::key($tool), $next, 'tool_settings_save');
+    }
+
+    /**
+     * @param array{name: string, label: string, type: string, default: mixed, min?: int, max?: int} $field
+     */
+    private static function clean(array $field, mixed $value): mixed
+    {
+        if ($field['type'] === 'checkbox') {
+            return in_array($value, [true, 1, '1', 'on', 'true'], true);
+        }
+        if ($field['type'] === 'number') {
+            $min = $field['min'] ?? 0;
+            $max = $field['max'] ?? PHP_INT_MAX;
+            if (!is_numeric($value) || (int) $value < $min || (int) $value > $max) {
+                throw ValidationException::withFields([$field['name'] => $field['label'] . ' must be ' . $min . ' to ' . $max . '.']);
+            }
+
+            return (int) $value;
+        }
+        if (!is_scalar($value)) {
+            throw ValidationException::withFields([$field['name'] => 'Enter text.']);
+        }
+        $text = trim(str_replace("\r\n", "\n", (string) $value));
+        if (mb_strlen($text) > self::MAX_TEXT) {
+            throw ValidationException::withFields([$field['name'] => 'Keep this under ' . self::MAX_TEXT . ' characters.']);
+        }
+
+        return $text;
+    }
+
+    private static function key(string $tool): string
+    {
+        return 'tool.' . $tool;
+    }
+}

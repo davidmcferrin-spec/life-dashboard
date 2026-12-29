@@ -7,6 +7,10 @@
  */
 
 $pageTitle = 'Money';
+$moneyView = (string) ($_GET['view'] ?? 'overview');
+if (!in_array($moneyView, ['overview', 'transactions', 'bills', 'setup'], true)) {
+    $moneyView = 'overview';
+}
 
 $finIcon = static function (string $name): void {
     $path = __DIR__ . '/../public/assets/vendor/lucide/' . $name . '.svg';
@@ -24,16 +28,29 @@ $finIcon = static function (string $name): void {
     <template id="fin-icon-funnel"><?php $finIcon('funnel'); ?></template>
     <template id="fin-icon-ellipsis"><?php $finIcon('ellipsis'); ?></template>
 
-    <header class="fin-head">
+    <header class="g-page-head">
         <div>
-            <p class="fin-eyebrow">Financial intelligence</p>
-            <h1 class="fin-title">Money</h1>
-            <p class="fin-lead">Accounts, this cycle’s bills, and envelopes. A negative amount is money out. The debt snowball stays its own list.</p>
+            <h1 class="g-page-title">Money</h1>
         </div>
-        <button type="button" id="money-account-open" class="btn-primary fin-add">
-            <span class="fin-upload-icon" aria-hidden="true"><?php $finIcon('plus'); ?></span>
-            Add account
-        </button>
+        <div class="g-head-actions">
+            <nav class="g-seg" id="money-tabs" aria-label="Money sections">
+                <?php foreach (['overview' => 'Overview', 'transactions' => 'Transactions', 'bills' => 'Bills and debt'] as $key => $label): ?>
+                <a href="/money<?= $key === 'overview' ? '' : '?view=' . $key ?>" data-tab="<?= e($key) ?>" class="<?= $moneyView === $key ? 'on' : '' ?>"<?= $moneyView === $key ? ' aria-current="page"' : '' ?>><?= e($label) ?></a>
+                <?php endforeach; ?>
+                <a href="/investing">Investing</a>
+                <a href="/money?view=setup" data-tab="setup" class="<?= $moneyView === 'setup' ? 'on' : '' ?>"<?= $moneyView === 'setup' ? ' aria-current="page"' : '' ?>>Setup</a>
+            </nav>
+            <details class="g-menu">
+                <summary class="btn-primary"><span class="fin-upload-icon" aria-hidden="true"><?php $finIcon('plus'); ?></span>Add</summary>
+                <div class="g-menu-list">
+                    <button type="button" data-open-bill>Bill</button>
+                    <button type="button" data-open-envelope>Envelope</button>
+                    <button type="button" id="money-account-open">Account</button>
+                    <button type="button" data-modal-open="money-inflow-modal">Money coming in</button>
+                    <button type="button" data-modal-open="money-pot-modal">FSA or HSA</button>
+                </div>
+            </details>
+        </div>
     </header>
 
     <div id="money-account-modal" class="app-modal hidden" role="dialog" aria-modal="true" aria-labelledby="money-account-title">
@@ -85,27 +102,28 @@ $finIcon = static function (string $name): void {
         </div>
     </div>
 
-    <div id="money-stats" class="fin-stats" aria-live="polite"></div>
-
-    <div class="fin-grid">
-        <section class="fin-card" aria-labelledby="money-chart-title">
-            <header class="fin-card-head">
-                <div class="fin-card-title">
-                    <span class="fin-icon" aria-hidden="true"><?php $finIcon('chart-column'); ?></span>
-                    <div>
-                        <span class="fin-eyebrow">Last 6 months</span>
-                        <h2 id="money-chart-title">Cash flow</h2>
-                    </div>
-                </div>
-            </header>
-            <div id="money-chart" class="fin-chart"></div>
+    <div class="g-view g-cols" data-view="overview"<?= $moneyView === 'overview' ? '' : ' hidden' ?>>
+        <section class="g-panel" aria-labelledby="money-safe-title">
+            <div class="g-panel-head"><h2 class="g-panel-title" id="money-safe-title">Safe to spend</h2></div>
+            <div class="g-panel-body" id="money-safe" aria-live="polite"><p class="g-empty">Loading…</p></div>
+        </section>
+        <section class="g-panel" aria-labelledby="money-limits-title">
+            <div class="g-panel-head"><h2 class="g-panel-title" id="money-limits-title">This week’s limits</h2><button type="button" class="g-head-link g-linkbtn" id="money-limits-edit">Change</button></div>
+            <div class="g-panel-body" id="money-limits"><p class="g-empty">Loading…</p></div>
+        </section>
+        <section class="g-panel" aria-labelledby="money-due-title">
+            <div class="g-panel-head"><h2 class="g-panel-title" id="money-due-title">Bills before payday</h2><a class="g-head-link" href="/money?view=bills" data-tab="bills">All bills</a></div>
+            <div class="g-home-list" id="money-due"><p class="g-empty">Loading…</p></div>
+        </section>
+        <section class="g-panel" aria-labelledby="money-latest-title">
+            <div class="g-panel-head"><h2 class="g-panel-title" id="money-latest-title">Latest transactions</h2><a class="g-head-link" href="/money?view=transactions" data-tab="transactions">See all</a></div>
+            <div class="g-home-list" id="money-latest"><p class="g-empty">Loading…</p></div>
         </section>
         <section class="fin-card" aria-labelledby="money-accounts-title">
             <header class="fin-card-head">
                 <div class="fin-card-title">
                     <span class="fin-icon" aria-hidden="true"><?php $finIcon('wallet-cards'); ?></span>
                     <div>
-                        <span class="fin-eyebrow">Balances</span>
                         <h2 id="money-accounts-title">Accounts</h2>
                     </div>
                 </div>
@@ -114,15 +132,37 @@ $finIcon = static function (string $name): void {
             <p id="money-refresh-status" class="fin-status" role="status"></p>
             <div id="money-accounts"></div>
         </section>
+    <section class="fin-card" id="money-ledger" aria-labelledby="money-ledger-title">
+        <header class="fin-card-head">
+            <div class="fin-card-title">
+                <div>
+                    <h2 id="money-ledger-title">Where you stand</h2>
+                </div>
+            </div>
+        </header>
+        <div id="money-ledger-body" aria-live="polite"></div>
+    </section>
     </div>
 
+    <div class="g-view" data-view="transactions"<?= $moneyView === 'transactions' ? '' : ' hidden' ?>>
+        <div id="money-stats" class="fin-stats" aria-live="polite"></div>
+        <section class="fin-card" aria-labelledby="money-chart-title">
+            <header class="fin-card-head">
+                <div class="fin-card-title">
+                    <span class="fin-icon" aria-hidden="true"><?php $finIcon('chart-column'); ?></span>
+                    <div>
+                        <h2 id="money-chart-title">Cash flow</h2>
+                    </div>
+                </div>
+            </header>
+            <div id="money-chart" class="fin-chart"></div>
+        </section>
     <section class="fin-card" aria-labelledby="money-tx-title">
         <header class="fin-card-head">
             <div class="fin-card-title">
                 <span class="fin-icon" aria-hidden="true"><?php $finIcon('list-filter'); ?></span>
                 <div>
-                    <span class="fin-eyebrow">Latest</span>
-                    <h2 id="money-tx-title">Recent transactions</h2>
+                    <h2 id="money-tx-title">Transactions</h2>
                 </div>
             </div>
             <div class="fin-table-actions">
@@ -131,7 +171,7 @@ $finIcon = static function (string $name): void {
                     <span class="fin-filter-icon" aria-hidden="true"><?php $finIcon('funnel'); ?></span>
                     Filter
                 </button>
-                <button type="button" id="money-review" class="btn">Write weekly review</button>
+                <button type="button" id="money-review" class="btn">Write weekly review to the vault</button>
             </div>
         </header>
         <div class="fin-filter-row" id="money-filter-row" hidden>
@@ -140,27 +180,14 @@ $finIcon = static function (string $name): void {
         <p class="fin-note">A pending charge that the bank later posts stays stored and is hidden here. Show replaced lists it. It is left out of totals.</p>
         <div id="money-tx"></div>
     </section>
+    </div>
 
-    <section class="fin-card" aria-labelledby="money-pressure-title">
-        <header class="fin-card-head">
-            <div class="fin-card-title">
-                <span class="fin-icon" aria-hidden="true"><?php $finIcon('calendar-days'); ?></span>
-                <div>
-                    <span class="fin-eyebrow">Before the next check</span>
-                    <h2 id="money-pressure-title">Payday pressure</h2>
-                </div>
-            </div>
-            <button type="button" class="btn" data-open-payday>Payday settings</button>
-        </header>
-        <div id="money-pressure" aria-live="polite"></div>
-    </section>
-
+    <div class="g-view" data-view="bills"<?= $moneyView === 'bills' ? '' : ' hidden' ?>>
     <section class="fin-card" aria-labelledby="money-bills-title">
         <header class="fin-card-head">
             <div class="fin-card-title">
                 <span class="fin-icon" aria-hidden="true"><?php $finIcon('landmark'); ?></span>
                 <div>
-                    <span class="fin-eyebrow">This cycle</span>
                     <h2 id="money-bills-title">Bills and autopays</h2>
                 </div>
             </div>
@@ -169,13 +196,23 @@ $finIcon = static function (string $name): void {
         <p class="fin-note">Grouped by the account that pays them. A bill linked to a debt is this cycle’s payment. The balance stays on the snowball.</p>
         <div id="money-bills" aria-live="polite"></div>
     </section>
-
+    <section class="fin-card" aria-labelledby="money-pressure-title">
+        <header class="fin-card-head">
+            <div class="fin-card-title">
+                <span class="fin-icon" aria-hidden="true"><?php $finIcon('calendar-days'); ?></span>
+                <div>
+                    <h2 id="money-pressure-title">How the payday number is made</h2>
+                </div>
+            </div>
+            <button type="button" class="btn" data-open-payday>Payday settings</button>
+        </header>
+        <div id="money-pressure" aria-live="polite"></div>
+    </section>
     <section class="fin-card" aria-labelledby="money-envelopes-title">
         <header class="fin-card-head">
             <div class="fin-card-title">
                 <span class="fin-icon" aria-hidden="true"><?php $finIcon('piggy-bank'); ?></span>
                 <div>
-                    <span class="fin-eyebrow">Named jobs</span>
                     <h2 id="money-envelopes-title">Envelopes</h2>
                 </div>
             </div>
@@ -185,13 +222,11 @@ $finIcon = static function (string $name): void {
         <div id="money-proposal"></div>
         <div id="money-envelopes" aria-live="polite"></div>
     </section>
-
     <section class="fin-card" aria-labelledby="money-snowball-title">
         <header class="fin-card-head">
             <div class="fin-card-title">
                 <span class="fin-icon" aria-hidden="true"><?php $finIcon('landmark'); ?></span>
                 <div>
-                    <span class="fin-eyebrow">Payoff plan</span>
                     <h2 id="money-snowball-title">Debt snowball</h2>
                 </div>
             </div>
@@ -199,6 +234,127 @@ $finIcon = static function (string $name): void {
         <p class="fin-note">Balances, APR, and payoff order. This list is not bills and not envelopes.</p>
         <div id="money-snowball" aria-live="polite"></div>
     </section>
+    <section class="fin-card" aria-labelledby="money-inflows-title">
+        <header class="fin-card-head">
+            <div class="fin-card-title">
+                <div>
+                    <h2 id="money-inflows-title">Money coming in</h2>
+                </div>
+            </div>
+            <button type="button" class="btn" data-modal-open="money-inflow-modal">Add inflow</button>
+        </header>
+        <div id="money-inflows" aria-live="polite"></div>
+    </section>
+    <section class="fin-card" aria-labelledby="money-pots-title">
+        <header class="fin-card-head">
+            <div class="fin-card-title">
+                <div>
+                    <h2 id="money-pots-title">Benefit pots</h2>
+                </div>
+            </div>
+            <button type="button" class="btn" data-modal-open="money-pot-modal">Add pot</button>
+        </header>
+        <div id="money-pots" aria-live="polite"></div>
+    </section>
+    </div>
+
+    <div class="g-view" data-view="setup"<?= $moneyView === 'setup' ? '' : ' hidden' ?>>
+    <section class="fin-card" id="money-plaid" aria-labelledby="money-plaid-title">
+        <header class="fin-card-head">
+            <div class="fin-card-title">
+                <div>
+                    <h2 id="money-plaid-title">Bank connection</h2>
+                </div>
+            </div>
+            <button type="button" class="btn" id="money-plaid-link" hidden>Link a bank</button>
+        </header>
+        <p class="fin-note">The client id and secret are stored encrypted. Leave a field blank to keep the saved value. Link, then map each bank account. Refresh reads the balance after that.</p>
+        <form id="money-plaid-settings" class="space-y-3">
+            <?php
+            $secretId = 'plaid-client-id';
+            $secretName = 'client_id';
+            $secretLabel = 'Client id';
+            $secretHint = '';
+            $secretValue = '';
+            $secretPlaceholder = '';
+            $secretAutocomplete = 'off';
+            $secretHidden = false;
+            require __DIR__ . '/partials/secret-field.php';
+            $secretId = 'plaid-secret';
+            $secretName = 'secret';
+            $secretLabel = 'Secret';
+            $secretHint = '';
+            $secretValue = '';
+            $secretPlaceholder = '';
+            $secretAutocomplete = 'new-password';
+            $secretHidden = false;
+            require __DIR__ . '/partials/secret-field.php';
+            ?>
+            <label class="block ld-field"><span>Environment</span>
+                <select name="environment" class="input w-full">
+                    <option value="sandbox">Sandbox</option>
+                    <option value="development">Development</option>
+                    <option value="production">Production</option>
+                </select>
+            </label>
+            <button type="submit" class="btn">Save Plaid keys</button>
+            <p id="money-plaid-settings-error" class="ld-field-error hidden" role="alert"></p>
+        </form>
+        <div id="money-plaid-items" aria-live="polite"></div>
+    </section>
+    <section class="fin-card" aria-labelledby="money-import-title">
+        <header class="fin-card-head">
+            <div class="fin-card-title">
+                <div>
+                    <h2 id="money-import-title">Import</h2>
+                </div>
+            </div>
+        </header>
+        <p class="fin-note">Columns: Date, Amount, Merchant, Category, Account.</p>
+        <div class="fin-tools">
+            <label class="btn fin-upload">
+                <span class="fin-upload-icon" aria-hidden="true"><?php $finIcon('upload'); ?></span>
+                Import CSV
+                <input id="money-csv" class="fin-file" type="file" accept=".csv,text/csv">
+            </label>
+        </div>
+        <p id="money-import-status" class="fin-status" role="status"></p>
+    </section>
+    </div>
+    <?php $modalId = 'money-pot-modal'; $modalTitle = 'Add a benefit pot'; require __DIR__ . '/partials/modal-open.php'; ?>
+        <form id="money-pot-form" class="g-form">
+            <label>Kind
+                <select name="kind" class="input">
+                    <option value="fsa">FSA</option>
+                    <option value="hsa">HSA</option>
+                </select>
+            </label>
+            <label>Name<input name="name" class="input" maxlength="80" required></label>
+            <label>Balance<input name="balance" type="number" min="0" step="0.01" class="input" value="0"></label>
+            <label>Plan year<input name="plan_year" type="number" min="2000" max="2100" class="input" required></label>
+            <label>Deadline<input name="deadline" type="date" class="input"></label>
+            <label>Use it or lose it<input name="use_it_or_lose_it" type="number" min="0" step="0.01" class="input"></label>
+            <p id="money-pot-error" class="ld-field-error hidden" role="alert"></p>
+            <div class="g-form-actions"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn-primary">Add pot</button></div>
+        </form>
+    <?php require __DIR__ . '/partials/modal-close.php'; ?>
+    <?php $modalId = 'money-inflow-modal'; $modalTitle = 'Add money coming in'; require __DIR__ . '/partials/modal-open.php'; ?>
+        <form id="money-inflow-form" class="g-form">
+            <label>Kind
+                <select name="kind" class="input">
+                    <option value="reimbursement">Reimbursement</option>
+                    <option value="paycheck">Paycheck</option>
+                    <option value="refund">Refund</option>
+                    <option value="other">Other</option>
+                </select>
+            </label>
+            <label>Source<input name="source" class="input" maxlength="160" required></label>
+            <label>Amount<input name="amount" type="number" min="0" step="0.01" class="input" required></label>
+            <label>Expected<input name="expected_on" type="date" class="input" required></label>
+            <p id="money-inflow-error" class="ld-field-error hidden" role="alert"></p>
+            <div class="g-form-actions"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn-primary">Add inflow</button></div>
+        </form>
+    <?php require __DIR__ . '/partials/modal-close.php'; ?>
 
     <div id="money-bill-modal" class="app-modal hidden" role="dialog" aria-modal="true" aria-labelledby="money-bill-title">
         <div class="app-modal-backdrop" data-close aria-hidden="true"></div>
@@ -352,155 +508,17 @@ $finIcon = static function (string $name): void {
         </div>
     </div>
 
-    <section class="fin-card" id="money-ledger" aria-labelledby="money-ledger-title">
-        <header class="fin-card-head">
-            <div class="fin-card-title">
-                <div>
-                    <span class="fin-eyebrow">One read</span>
-                    <h2 id="money-ledger-title">Summary</h2>
-                </div>
-            </div>
-        </header>
-        <div id="money-ledger-body" aria-live="polite"></div>
-        <form id="money-options" class="fin-tools">
-            <label class="ld-field">Stale after (hours)
-                <input name="stale_hours" type="number" min="1" max="8760" class="input" value="24">
-            </label>
-            <label class="ld-field">Groceries / week
-                <input name="groceries_weekly" type="number" min="0" step="0.01" class="input" value="150">
-            </label>
-            <label class="ld-field">Eating out / week
-                <input name="eating_out_weekly" type="number" min="0" step="0.01" class="input" value="125">
-            </label>
-            <button type="submit" class="btn">Save targets</button>
-            <p id="money-options-error" class="ld-field-error hidden" role="alert"></p>
-        </form>
-    </section>
 
-    <section class="fin-card" aria-labelledby="money-pots-title">
-        <header class="fin-card-head">
-            <div class="fin-card-title">
-                <div>
-                    <span class="fin-eyebrow">FSA and HSA</span>
-                    <h2 id="money-pots-title">Benefit pots</h2>
-                </div>
-            </div>
-        </header>
-        <form id="money-pot-form" class="fin-tools">
-            <label class="ld-field">Kind
-                <select name="kind" class="input">
-                    <option value="fsa">FSA</option>
-                    <option value="hsa">HSA</option>
-                </select>
-            </label>
-            <label class="ld-field">Name<input name="name" class="input" maxlength="80" required></label>
-            <label class="ld-field">Balance<input name="balance" type="number" min="0" step="0.01" class="input" value="0"></label>
-            <label class="ld-field">Plan year<input name="plan_year" type="number" min="2000" max="2100" class="input" required></label>
-            <label class="ld-field">Deadline<input name="deadline" type="date" class="input"></label>
-            <label class="ld-field">Use it or lose it<input name="use_it_or_lose_it" type="number" min="0" step="0.01" class="input"></label>
-            <button type="submit" class="btn-primary">Add pot</button>
-            <p id="money-pot-error" class="ld-field-error hidden" role="alert"></p>
-        </form>
-        <div id="money-pots" aria-live="polite"></div>
-    </section>
 
-    <section class="fin-card" aria-labelledby="money-inflows-title">
-        <header class="fin-card-head">
-            <div class="fin-card-title">
-                <div>
-                    <span class="fin-eyebrow">Expected</span>
-                    <h2 id="money-inflows-title">Money coming in</h2>
-                </div>
-            </div>
-        </header>
-        <form id="money-inflow-form" class="fin-tools">
-            <label class="ld-field">Kind
-                <select name="kind" class="input">
-                    <option value="reimbursement">Reimbursement</option>
-                    <option value="paycheck">Paycheck</option>
-                    <option value="refund">Refund</option>
-                    <option value="other">Other</option>
-                </select>
-            </label>
-            <label class="ld-field">Source<input name="source" class="input" maxlength="160" required></label>
-            <label class="ld-field">Amount<input name="amount" type="number" min="0" step="0.01" class="input" required></label>
-            <label class="ld-field">Expected<input name="expected_on" type="date" class="input" required></label>
-            <button type="submit" class="btn-primary">Add inflow</button>
-            <p id="money-inflow-error" class="ld-field-error hidden" role="alert"></p>
-        </form>
-        <div id="money-inflows" aria-live="polite"></div>
-    </section>
 
-    <section class="fin-card" id="money-plaid" aria-labelledby="money-plaid-title">
-        <header class="fin-card-head">
-            <div class="fin-card-title">
-                <div>
-                    <span class="fin-eyebrow">Plaid</span>
-                    <h2 id="money-plaid-title">Bank connection</h2>
-                </div>
-            </div>
-            <button type="button" class="btn" id="money-plaid-link" hidden>Link a bank</button>
-        </header>
-        <p class="fin-note">The client id and secret are stored encrypted. Leave a field blank to keep the saved value. Link, then map each bank account. Refresh reads the balance after that.</p>
-        <form id="money-plaid-settings" class="space-y-3">
-            <?php
-            $secretId = 'plaid-client-id';
-            $secretName = 'client_id';
-            $secretLabel = 'Client id';
-            $secretHint = '';
-            $secretValue = '';
-            $secretPlaceholder = '';
-            $secretAutocomplete = 'off';
-            $secretHidden = false;
-            require __DIR__ . '/partials/secret-field.php';
-            $secretId = 'plaid-secret';
-            $secretName = 'secret';
-            $secretLabel = 'Secret';
-            $secretHint = '';
-            $secretValue = '';
-            $secretPlaceholder = '';
-            $secretAutocomplete = 'new-password';
-            $secretHidden = false;
-            require __DIR__ . '/partials/secret-field.php';
-            ?>
-            <label class="block ld-field"><span>Environment</span>
-                <select name="environment" class="input w-full">
-                    <option value="sandbox">Sandbox</option>
-                    <option value="development">Development</option>
-                    <option value="production">Production</option>
-                </select>
-            </label>
-            <button type="submit" class="btn">Save Plaid keys</button>
-            <p id="money-plaid-settings-error" class="ld-field-error hidden" role="alert"></p>
-        </form>
-        <div id="money-plaid-items" aria-live="polite"></div>
-    </section>
 
-    <section class="fin-card" aria-labelledby="money-import-title">
-        <header class="fin-card-head">
-            <div class="fin-card-title">
-                <div>
-                    <span class="fin-eyebrow">CSV</span>
-                    <h2 id="money-import-title">Import</h2>
-                </div>
-            </div>
-        </header>
-        <p class="fin-note">Columns: Date, Amount, Merchant, Category, Account.</p>
-        <div class="fin-tools">
-            <label class="btn fin-upload">
-                <span class="fin-upload-icon" aria-hidden="true"><?php $finIcon('upload'); ?></span>
-                Import CSV
-                <input id="money-csv" class="fin-file" type="file" accept=".csv,text/csv">
-            </label>
-        </div>
-        <p id="money-import-status" class="fin-status" role="status"></p>
-    </section>
 </main>
 
 <?php require __DIR__ . '/partials/app-shell-close.php'; ?>
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
 <script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/fin-table.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/money-overview.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/settings-money.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/money-bills.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/money-ledger.js?v=<?= e($assetVer) ?>"></script>

@@ -53,7 +53,7 @@ final class OverviewCards
     public static function actions(): array
     {
         return [
-            ['title' => 'Brief my day', 'line' => 'Grok Digest', 'href' => '/digest'],
+            ['title' => 'Brief my day', 'line' => 'Release notes', 'href' => '/digest'],
             ['title' => 'Analyze systems', 'line' => 'System status', 'href' => '/settings/pings'],
             ['title' => 'Optimize energy', 'line' => 'Sleep, steps, and exercise', 'href' => '/settings/life'],
         ];

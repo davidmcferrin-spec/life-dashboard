@@ -88,13 +88,11 @@
     color: var(--accent);
     font-family: var(--font-mono);
     font-size: var(--fs-2xs, 11px);
-    letter-spacing: 0.08em;
     max-width: 6rem;
     overflow: hidden;
     padding: 0;
     text-align: center;
     text-overflow: ellipsis;
-    text-transform: uppercase;
     width: 6rem;
 }
 

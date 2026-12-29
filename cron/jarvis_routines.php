@@ -13,8 +13,11 @@ require dirname(__DIR__) . '/bootstrap.php';
 use Dashboard\DB\Database;
 use Dashboard\Jarvis\Wizard;
 use Dashboard\Support\Clock;
+use Dashboard\Todo\TodoReminder;
 
 $counts = (new Wizard(Database::getInstance(), Clock::fromConfig()))->runDue();
 
+$reminded = (new TodoReminder(Database::getInstance(), Clock::fromConfig()))->run();
+
 echo '[' . date('Y-m-d H:i:s') . '] jarvis routines: '
-    . $counts['ran'] . ' ran, ' . $counts['waiting'] . ' waiting' . PHP_EOL;
+    . $counts['ran'] . ' ran, ' . $counts['waiting'] . ' waiting, ' . $reminded . ' reminded' . PHP_EOL;

@@ -12,10 +12,9 @@ $homelabJson = json_encode($homelabServices, JSON_THROW_ON_ERROR | JSON_HEX_TAG 
 <body class="page glass-shell min-h-screen">
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main homelab-page py-6 platform-page">
-    <?php $pageEyebrow = 'LAN'; $pageHeading = 'Homelab'; require __DIR__ . '/partials/page-heading.php'; ?>
-    <p class="platform-lead">Sonarr, Radarr, Prowlarr, qBittorrent, Unraid, Jellyfin, and Plex. Deletes, and anything that stops a container, a VM, or the array, ask before they run.</p>
+    <?php $pageEyebrow = ''; $pageHeading = 'Homelab'; require __DIR__ . '/partials/page-heading.php'; ?>
     <div data-homelab="page">
-        <div class="homelab-tabs" role="tablist">
+        <div class="homelab-tabs g-seg" role="tablist">
             <?php $first = true; foreach ($homelabServices as $service => $meta): ?>
             <button type="button" class="homelab-tab<?= $first ? ' is-active' : '' ?>" role="tab" data-tab="<?= e((string) $service) ?>" aria-selected="<?= $first ? 'true' : 'false' ?>">
                 <?= e((string) $meta['label']) ?>
@@ -24,11 +23,11 @@ $homelabJson = json_encode($homelabServices, JSON_THROW_ON_ERROR | JSON_HEX_TAG 
         </div>
         <?php $first = true; foreach ($homelabServices as $service => $meta): ?>
         <section class="homelab-panel<?= $first ? '' : ' is-hidden' ?>" data-panel="<?= e((string) $service) ?>" role="tabpanel"<?= $first ? '' : ' hidden' ?>>
-            <p class="homelab-status mono text-xs" data-homelab-status>Loading…</p>
+            <p class="homelab-status" data-homelab-status>Loading…</p>
             <div class="homelab-split" data-homelab-body></div>
             <?php if ($service === 'sonarr' || $service === 'radarr'): ?>
-            <form class="homelab-add platform-card" data-add="<?= e((string) $service) ?>">
-                <h3 class="section-title">Add <?= $service === 'sonarr' ? 'a series' : 'a movie' ?></h3>
+            <details class="homelab-more platform-card"><summary>Add <?= $service === 'sonarr' ? 'a series' : 'a movie' ?></summary>
+            <form class="homelab-add" data-add="<?= e((string) $service) ?>">
                 <div class="homelab-add-grid">
                     <label class="settings-field">Look up
                         <input class="input" name="term" autocomplete="off" placeholder="<?= $service === 'sonarr' ? 'Series title' : 'Movie title' ?>">
@@ -50,7 +49,7 @@ $homelabJson = json_encode($homelabServices, JSON_THROW_ON_ERROR | JSON_HEX_TAG 
                 </div>
                 <button type="submit" class="btn-primary">Add</button>
                 <p class="homelab-form-note text-xs text-muted" data-add-note></p>
-            </form>
+            </form></details>
             <?php elseif ($service === 'prowlarr'): ?>
             <form class="homelab-add platform-card" data-prowlarr-search>
                 <h3 class="section-title">Search indexers</h3>
@@ -85,8 +84,8 @@ $homelabJson = json_encode($homelabServices, JSON_THROW_ON_ERROR | JSON_HEX_TAG 
                 <div data-plex-hits></div>
             </form>
             <?php elseif ($service === 'qbittorrent'): ?>
-            <form class="homelab-add platform-card" data-qbit-add>
-                <h3 class="section-title">Add a torrent</h3>
+            <details class="homelab-more platform-card"><summary>Add a torrent</summary>
+            <form class="homelab-add" data-qbit-add>
                 <div class="homelab-add-grid">
                     <label class="settings-field">Magnet or URL
                         <input class="input" name="urls" autocomplete="off" spellcheck="false" placeholder="magnet:?xt=urn:btih:…">
@@ -97,7 +96,7 @@ $homelabJson = json_encode($homelabServices, JSON_THROW_ON_ERROR | JSON_HEX_TAG 
                 </div>
                 <button type="submit" class="btn-primary">Add</button>
                 <p class="homelab-form-note text-xs text-muted" data-add-note></p>
-            </form>
+            </form></details>
             <?php endif; ?>
         </section>
         <?php $first = false; endforeach; ?>

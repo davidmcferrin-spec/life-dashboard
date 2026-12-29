@@ -20,7 +20,7 @@ if (!function_exists('settings_nav_groups')) {
         if ($admin) {
             $tracking['flight-provider'] = ['Flight provider', '/settings/flight-provider'];
         }
-        $tracking['packages'] = ['Package tracking', '/packages'];
+        $tracking['packages'] = ['Packages', '/packages'];
 
         $groups = [
             'Account' => [
@@ -50,7 +50,7 @@ if (!function_exists('settings_nav_groups')) {
                 'reddit'     => ['Reddit', '/settings/reddit'],
                 'spotify'    => ['Spotify', '/settings/spotify'],
                 'bookmarks'  => ['Bookmarks', '/settings/bookmarks'],
-                'clipboards' => ['Cloud clipboards', '/settings/clipboards'],
+                'clipboards' => ['Clipboard', '/settings/clipboards'],
                 'agents-link' => ['AI connections', '/settings/agents'],
                 'health'     => ['Health', '/settings/health'],
                 'home'       => ['Home Assistant', '/settings/home'],
@@ -95,13 +95,13 @@ if (!function_exists('settings_nav_groups')) {
             ['Agents', '/agents'],
             ['Repos', '/repos'],
             ['Links', '/graph'],
-            ['Grok Digest', '/digest'],
+            ['Release notes', '/digest'],
             ['Knowledge vault', '/brain'],
             ['Brain view', '/brain/graph'],
-            ['News reader', '/news'],
+            ['News', '/news'],
             ['Reddit reader', '/reddit'],
             ['Playlists', '/spotify'],
-            ['Todo lists', '/todos'],
+            ['Todos', '/todos'],
             ['Configure JARVIS', '/settings/jarvis'],
             ['Hermes', '/hermes'],
         ];

@@ -46,12 +46,23 @@ final class NavMapTest extends TestCase
             }
         }
         self::assertNotNull($servers);
-        $labels = array_column($servers['pages'], 'label');
+        self::assertContains('Homelab', array_column($servers['pages'], 'label'));
+        // The apps are tabs on /homelab, so the sidebar stays short.
+        $labels = array_column(NavMap::tabs()['/homelab'], 'label');
+        self::assertSame([], array_values(array_intersect($labels, array_column($servers['pages'], 'label'))));
         foreach (['Unraid', 'qBittorrent', 'Sonarr', 'Radarr', 'Jellyfin', 'Plex', 'Prowlarr'] as $tool) {
             self::assertContains($tool, $labels);
         }
         self::assertFalse(NavMap::active('/homelab#unraid', '/homelab'));
         self::assertTrue(NavMap::active('/homelab', '/homelab'));
+    }
+
+    public function testATabHighlightsThePageThatOwnsIt(): void
+    {
+        self::assertSame('/news', NavMap::parent('/reddit'));
+        self::assertSame('/investing', NavMap::parent('/stocks'));
+        self::assertSame('/money', NavMap::parent('/money'));
+        self::assertSame('Knowledge', NavMap::spaceOf('/digest'));
     }
 
     public function testPinnedAndMobileDestinationsStayOnTheMap(): void

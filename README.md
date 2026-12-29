@@ -68,6 +68,14 @@ These frames use a fictional demo account. Nothing in them is from a live server
 - **Multi-user ready** — per-user preferences, feed toggles, bookmarks
 - **Appearance** — JARVIS is the default. Light, Dark, and Auto stay available. The accent color is per user under Settings → Dashboard → Appearance (synced across devices)
 
+### Layout
+
+Every signed-in page uses one glass layout. The sidebar groups tools into spaces. Tabs join pages that belong together (Investing and Stocks, News and its feeds, the Homelab apps). `Ctrl+K` opens the bar at the top: type to find a page or a note, ask a question, or add a todo. The slider button beside the page name opens that tool's own settings. Everything else is on `/settings`.
+
+- **Home** shows what needs you today, then habits, quick log, money, shopping, and servers. Your widgets are below.
+- **Travel** (`/trips`) shows the next trip, its flights, and a packing list. The list is the `# Packing` section of the trip's vault page. The last copy of the page opens offline and is removed when you sign out.
+- **Money** has Overview, Transactions, Bills and debt, and Setup. One **Add** menu holds every form.
+
 ## Stack
 
 | Layer | Technology |
@@ -526,6 +534,8 @@ Built-in feeds (`feed_sources.category`):
 Default dashboard pins (new users): tech + developer + mobile + hardware + enterprise (IT Pro, TechRadar Pro) + broadcast + NewsNation. Mainstream news, Microsoft, Tesla/EVs, and AI/Development feeds are opt-in on `/settings/feeds`. Run `php scripts/migrate.php` after deploy to seed new sources and repair categories.
 
 ## Todo lists
+
+A reminder at 8:00 AM (server time zone) names what is due today and what is overdue. It is sent once a day by `cron/jarvis_routines.php`, and not after noon. Turn it off in the Todos settings.
 
 Grid dashboard widget + full page at `/todos`. Default lists: Work, Personal, Home.
 

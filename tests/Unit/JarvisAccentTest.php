@@ -9,9 +9,9 @@ use PHPUnit\Framework\TestCase;
 
 final class JarvisAccentTest extends TestCase
 {
-    public function testNormalizeAcceptsHexAndFallsBackToTheCalmTeal(): void
+    public function testNormalizeAcceptsHexAndFallsBackToTheDefault(): void
     {
-        self::assertSame('#1aa6a6', JarvisAccent::DEFAULT);
+        self::assertSame('#2f7bf0', JarvisAccent::DEFAULT);
         self::assertSame('#00e5ff', JarvisAccent::normalize('#00E5FF'));
         self::assertSame('#00e5ff', JarvisAccent::normalize('00e5ff'));
         self::assertSame('#c45c26', JarvisAccent::normalize('  #C45C26 '));
@@ -19,7 +19,8 @@ final class JarvisAccentTest extends TestCase
         self::assertSame(JarvisAccent::DEFAULT, JarvisAccent::normalize('red'));
         self::assertSame(JarvisAccent::DEFAULT, JarvisAccent::normalize('#fff'));
         self::assertSame(JarvisAccent::DEFAULT, JarvisAccent::normalize('#00e5ff00'));
-        self::assertSame('#1aa6a6', JarvisAccent::calm('#00e5ff'));
+        self::assertSame('#2f7bf0', JarvisAccent::calm('#00e5ff'));
+        self::assertSame('#2f7bf0', JarvisAccent::calm('#1aa6a6'));
         self::assertSame('#c45c26', JarvisAccent::calm('#c45c26'));
     }
 

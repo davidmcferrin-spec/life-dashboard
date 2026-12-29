@@ -1602,7 +1602,7 @@
     window.addEventListener('keydown', (event) => {
         const key = String(event.key || '').toLowerCase();
         if (historyHotkey(event)) return;
-        if ((event.metaKey || event.ctrlKey) && !event.altKey && (key === 'k' || key === 'p') && optional('brain-switcher')) {
+        if ((event.metaKey || event.ctrlKey) && !event.altKey && key === 'p' && optional('brain-switcher')) {
             event.preventDefault();
             const sw = optional('brain-switcher');
             if (sw && sw.hidden === false) closeSwitcher();

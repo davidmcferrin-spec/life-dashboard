@@ -47,8 +47,6 @@
 .ld-mk-now small {
     color: var(--accent);
     font-size: var(--fs-2xs, 11px);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
 }
 
 .ld-mk-now p,

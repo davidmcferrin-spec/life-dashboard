@@ -48,8 +48,6 @@
     display: flex;
     font-size: 11px;
     justify-content: space-between;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
 }
 
 .handoff-card {
@@ -132,9 +130,7 @@
 .handoff-widget-late {
     color: var(--danger);
     font-size: 11px;
-    letter-spacing: 0.08em;
     margin: var(--sp-2) 0 0;
-    text-transform: uppercase;
 }
 
 .handoff-widget-empty {

@@ -1,13 +1,12 @@
 <?php
 /** @var array<string, mixed> $user */
-$pageTitle = 'Wake Hub';
+$pageTitle = 'Wake';
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
 <body class="page glass-shell min-h-screen">
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main mx-auto py-6 platform-page">
-    <?php $pageEyebrow = 'LAN'; $pageHeading = 'Wake Hub'; require __DIR__ . '/partials/page-heading.php'; ?>
-    <p class="platform-lead">Wake-on-LAN devices, AMT, PDUs and outlets, plugs, JetKVM, UPS, and Roku. A plug that reports watts shows that reading. Power log is that plug's history from Wake Hub. Wake sends a magic packet. Off, cycle, reboot, and shutdown ask before they run.</p>
+    <?php $pageEyebrow = 'LAN'; $pageHeading = 'Wake'; require __DIR__ . '/partials/page-heading.php'; ?>
     <section class="platform-card wake-hub-page">
         <?php require __DIR__ . '/partials/wake-hub-card.php'; ?>
     </section>

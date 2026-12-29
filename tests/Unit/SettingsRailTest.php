@@ -85,7 +85,7 @@ final class SettingsRailTest extends TestCase
         self::assertStringContainsString('Find a setting', $hub);
     }
 
-    private function assertWorkspaceWithoutSettingsRail(string $html, string $uri, string $heading = 'Cloud clipboards'): void
+    private function assertWorkspaceWithoutSettingsRail(string $html, string $uri, string $heading = 'Clipboard'): void
     {
         self::assertStringContainsString('id="app-sidebar"', $html, $uri);
         self::assertStringContainsString('Clipboard', $html, $uri);

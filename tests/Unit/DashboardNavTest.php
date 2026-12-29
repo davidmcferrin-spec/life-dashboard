@@ -21,7 +21,7 @@ final class DashboardNavTest extends TestCase
         self::assertStringContainsString('id="brain-show-map"', $html);
         self::assertStringContainsString('href="/logout"', $html);
         $labels = array_column(NavMap::pages(true), 'label');
-        foreach (['Music', 'Investing', 'Stocks', 'Pantry', 'Meal prep', 'Brain', 'Clipboard', 'CloudPad', 'Focus clock', 'Flights', 'Feeds', 'Grok Digest'] as $label) {
+        foreach (['Music', 'Investing', 'Stocks', 'Pantry', 'Meal prep', 'Brain', 'Clipboard', 'CloudPad', 'Focus clock', 'Flights', 'Feeds', 'Release notes'] as $label) {
             self::assertContains($label, $labels);
         }
         $retired = (string) file_get_contents(VIEWS_DIR . '/partials/app-shell-open.php');

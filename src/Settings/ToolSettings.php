@@ -77,7 +77,7 @@ final class ToolSettings
             'pantry', 'meals' => $this->savePantry($userId, $input),
             'homelab' => $this->saveHomelab($userId, $input),
             'wake' => $this->saveWake($userId, $input),
-            default => throw ValidationException::withFields(['tool' => 'This tool has no drawer fields.']),
+            default => ToolPrefs::save($this->db, $userId, $tool, $input),
         };
 
         return $this->get($userId, $tool, $scopes);
@@ -88,6 +88,9 @@ final class ToolSettings
      */
     private function read(int $userId, string $tool): array
     {
+        if (ToolPrefs::has($tool)) {
+            return ToolPrefs::read($this->db, $userId, $tool);
+        }
         $prefs = new PreferenceService($this->db);
         if ($tool === 'health') {
             return (new HealthDisplay($this->db))->get($userId);
@@ -199,6 +202,15 @@ final class ToolSettings
         return $tool;
     }
 
+    /**
+     * Whether the settings button opens the drawer. Without fields it links to the
+     * tool's settings page, or the shell leaves it out when there is no page either.
+     */
+    public static function hasDrawer(string $tool): bool
+    {
+        return in_array($tool, ['feeds', 'pantry', 'meals', 'homelab'], true) || self::fields($tool) !== [];
+    }
+
     public static function title(string $tool): string
     {
         return match ($tool) {
@@ -229,7 +241,7 @@ final class ToolSettings
                 ['name' => 'default_list', 'label' => 'New todos go to', 'type' => 'text'],
                 ['name' => 'start_view', 'label' => 'Start in', 'type' => 'select', 'options' => ['list' => 'List view', 'board' => 'Board view']],
                 ['name' => 'show_overdue_home', 'label' => 'Show overdue on Home', 'type' => 'checkbox'],
-                ['name' => 'remind_morning', 'label' => 'Remind me at 8:00 AM', 'type' => 'checkbox'],
+                ['name' => 'remind_morning', 'label' => 'Morning reminder at 8:00 AM', 'type' => 'checkbox'],
             ],
             'home' => [
                 ['name' => 'theme', 'label' => 'Theme', 'type' => 'select', 'options' => ['jarvis' => 'JARVIS', 'light' => 'Light', 'dark' => 'Dark', 'system' => 'System']],
@@ -280,7 +292,10 @@ final class ToolSettings
             'wake' => [
                 ['name' => 'base_url', 'label' => 'Wake Hub URL', 'type' => 'text'],
             ],
-            default => [],
+            default => array_map(
+                static fn (array $field): array => ['name' => $field['name'], 'label' => $field['label'], 'type' => $field['type']],
+                ToolPrefs::FIELDS[$tool] ?? []
+            ),
         };
     }
 

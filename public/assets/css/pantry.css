@@ -107,9 +107,7 @@ html[data-theme="light"] .ld-pantry-card {
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.08em;
     line-height: 1.3;
-    text-transform: uppercase;
 }
 .ld-pantry-kicker, .ld-pantry-label { margin: 0 0 4px; }
 .ld-pantry-group { margin-top: 16px; }
@@ -125,9 +123,7 @@ html[data-theme="light"] .ld-pantry-card {
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.08em;
     padding: 10px 12px;
-    text-transform: uppercase;
 }
 .ld-pantry-table td {
     border-top: 1px solid var(--border-soft);
@@ -162,10 +158,8 @@ html[data-theme="light"] .ld-pantry-card {
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.04em;
     line-height: 1.2;
     padding: 4px 8px;
-    text-transform: uppercase;
 }
 .ld-pantry-chip.ld-pantry-fresh { color: var(--ok); }
 .ld-pantry-chip.ld-pantry-soon, .ld-pantry-soon { color: var(--warn); }
@@ -270,8 +264,6 @@ html[data-theme="light"] .ld-pantry-card {
     color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: 11px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
 }
 .ld-pantry-date .flex { flex-wrap: wrap; }
 .ld-pantry-date input { width: 4.5rem; }
@@ -426,9 +418,7 @@ button.ld-meal-row { cursor: pointer; }
     color: var(--accent);
     font-family: var(--font-mono);
     font-size: 11px;
-    letter-spacing: 0.04em;
     margin-left: 8px;
-    text-transform: uppercase;
 }
 .ld-meal-drawer-row .ld-meal-chip { margin-top: 8px; }
 #pantry-app.is-meals { padding-bottom: 3rem; transition: padding-bottom 180ms ease; }
@@ -457,9 +447,7 @@ button.ld-meal-row { cursor: pointer; }
         display: block;
         font-family: var(--font-mono);
         font-size: 11px;
-        letter-spacing: 0.08em;
         margin-bottom: 4px;
-        text-transform: uppercase;
     }
     .ld-meal-actions .btn, .ld-meal-actions .btn-primary, .ld-meal-actions .input,
     .ld-meal-prep .ld-meal-actions label, .ld-meal-prep .input, .ld-meal-prep .btn, .ld-meal-prep .btn-primary {

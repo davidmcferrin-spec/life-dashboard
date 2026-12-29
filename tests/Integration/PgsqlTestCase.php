@@ -50,6 +50,27 @@ abstract class PgsqlTestCase extends TestCase
     protected function tearDown(): void
     {
         Database::reset();
+        $this->releaseProperties();
+    }
+
+    /**
+     * PHPUnit keeps every test object until the run ends. A property that still
+     * holds a service holds its connection too, and a full run then uses up the
+     * server's connection limit.
+     */
+    private function releaseProperties(): void
+    {
+        foreach ((new \ReflectionObject($this))->getProperties() as $property) {
+            $class = $property->getDeclaringClass()->getName();
+            if ($property->isStatic() || str_starts_with($class, 'PHPUnit\\')) {
+                continue;
+            }
+            $name = $property->getName();
+            \Closure::bind(function () use ($name): void {
+                unset($this->{$name});
+            }, $this, $class)();
+        }
+        gc_collect_cycles();
     }
 
     protected function migrate(): void
