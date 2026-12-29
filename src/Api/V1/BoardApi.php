@@ -28,6 +28,7 @@ final class BoardApi
 
             return $this->travel()->read($u, $scopes === null || Scope::allows($scopes, 'flights:read'));
         }));
+        $r->get('/api/v1/trips/{id}/packing', fn (array $p) => $this->run(fn (int $u) => $this->travel()->packing($u, self::id($p, 'That trip was not found.'))));
         $r->post('/api/v1/trips/{id}/packing', fn (array $p) => $this->run(fn (int $u) => $this->travel()->pack(
             $u,
             self::id($p, 'That trip was not found.'),

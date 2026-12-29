@@ -35,8 +35,9 @@ final class CommandRouter
                 return ['id' => $id, 'query' => ''];
             }
         }
+        $topic = FactTopics::direct($raw);
 
-        return null;
+        return $topic === null ? null : ['id' => 'facts', 'query' => $topic];
     }
 
     private static function normalize(string $raw): string

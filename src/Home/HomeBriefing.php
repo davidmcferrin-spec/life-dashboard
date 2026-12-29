@@ -130,7 +130,7 @@ final class HomeBriefing
         $facts = $this->factLines($brief);
         $prompt = "Write two short sentences for a home briefing. Use only these facts. Do not invent numbers.\n" . implode("\n", $facts);
         try {
-            $answer = (new AssistService($this->db))->ask($userId, $prompt, 'command', $access);
+            $answer = (new AssistService($this->db))->ask($userId, $prompt, 'command', $access, false);
             $text = trim((string) ($answer['text'] ?? ''));
             if ($text === '' || empty($answer['ok'])) {
                 return [

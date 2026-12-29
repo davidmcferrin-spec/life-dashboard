@@ -20,6 +20,7 @@ final class CommandBrief
             'todos_overdue' => self::todos($data, 'overdue'),
             'vault'         => self::vault($data),
             'dashboard'     => self::dashboard($data),
+            'facts'         => implode(' ', array_filter($data['lines'] ?? [], 'is_string')),
             default         => 'I do not have a shortcut for that.',
         };
 

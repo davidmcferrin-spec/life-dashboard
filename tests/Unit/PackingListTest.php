@@ -35,6 +35,13 @@ final class PackingListTest extends TestCase
         self::assertNull(PackingList::mark(self::PAGE, 999, 'Charger', true));
     }
 
+    public function testFindsAnItemByItsTextWhenOnlyOneHasIt(): void
+    {
+        self::assertSame(PackingList::read(self::PAGE)[1], PackingList::find(self::PAGE, ' badge '));
+        self::assertNull(PackingList::find(self::PAGE, 'Not packing'));
+        self::assertNull(PackingList::find(PackingList::add(self::PAGE, ['Charger']), 'Charger'));
+    }
+
     public function testAddsAfterTheLastItemAndMakesTheSection(): void
     {
         self::assertSame(['Charger', 'Badge', 'Boots'], array_column(PackingList::read(PackingList::add(self::PAGE, [' Boots ', ''])), 'text'));

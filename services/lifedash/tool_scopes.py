@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
+from .parity_tools import PARITY_SAMPLES
 from .tool_aliases import ALIASES, canonical_name
 
 AREAS = (
@@ -331,6 +332,8 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "update_ping": {"ping_id": 1},
     "delete_ping": {"ping_id": 1},
 }
+
+SAMPLES.update(PARITY_SAMPLES)
 
 
 def sample_args(name: str) -> dict[str, Any]:

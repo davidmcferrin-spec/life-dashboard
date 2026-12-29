@@ -72,6 +72,10 @@ These frames use a fictional demo account. Nothing in them is from a live server
 
 Every signed-in page uses one glass layout. The sidebar groups tools into spaces. Tabs join pages that belong together (Investing and Stocks, News and its feeds, the Homelab apps). `Ctrl+K` opens the bar at the top: type to find a page or a note, ask a question, or add a todo. The slider button beside the page name opens that tool's own settings. Everything else is on `/settings`.
 
+The bar answers plain questions about your own data from the database, without a model: net worth, cash, debts, bills, the food week, sinking funds, the next trip, the packing list, health, habits, and shopping. For anything else the local model gets the few facts the question is about. Those facts are never sent to Grok or another outside provider.
+
+Anything you can see or do on a page also has an MCP tool. A test fails when a new API route has none. Files and storage, notifications, saved preferences, the tunnel, feeds, and bookmark icons still work only in the browser.
+
 - **Home** shows what needs you today, then habits, quick log, money, shopping, and servers. Your widgets are below.
 - **Travel** (`/trips`) shows the next trip, its flights, and a packing list. The list is the `# Packing` section of the trip's vault page. The last copy of the page opens offline and is removed when you sign out.
 - **Money** has Overview, Transactions, Bills and debt, and Setup. One **Add** menu holds every form.

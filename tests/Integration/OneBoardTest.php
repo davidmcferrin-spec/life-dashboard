@@ -102,6 +102,52 @@ final class OneBoardTest extends PgsqlTestCase
         ));
     }
 
+    public function testFundsHiddenByAnEnvelopeOfTheSameNameComeBack(): void
+    {
+        $bills = $this->svc->bills;
+        $bills->saveEnvelope($this->user, ['name' => 'Deep clean', 'job_type' => 'deep_clean', 'target_amount' => 250, 'notes' => 'Mine']);
+        $bills->saveEnvelope($this->user, ['name' => 'Taxes', 'job_type' => 'escrow', 'target_amount' => 900, 'funded_amount' => 20]);
+        $gone = $bills->saveEnvelope($this->user, ['name' => 'Roof', 'job_type' => 'other', 'target_amount' => 1]);
+        $bills->saveEnvelope($this->user, ['name' => 'Closed', 'job_type' => 'other', 'target_amount' => 7]);
+        $bills->saveEnvelope($this->user, ['name' => 'Cushion', 'job_type' => 'buffer', 'target_amount' => 5]);
+        $this->db->execute("UPDATE money_envelopes SET archived_at = (now() AT TIME ZONE 'UTC') WHERE id = ?", [$gone['id']]);
+        foreach ([['Deep clean', 250, 0, '2027-01-15', false], ['Taxes', 100, 5, null, false], ['Roof', 100, 50, null, false], ['Closed', 100, 50, null, true]] as [$name, $target, $balance, $due, $archived]) {
+            $this->db->execute(
+                'INSERT INTO money_sinking_funds (user_id, name, target_amount, balance, due_on, archived_at) VALUES (?, ?, ?, ?, ?, ?)',
+                [$this->user, $name, $target, $balance, $due, $archived ? '2026-01-01 00:00:00' : null]
+            );
+        }
+        $sql = (string) file_get_contents(dirname(__DIR__, 2) . '/database/pgsql/0087_restore_sinking_funds.sql');
+        $sql = rtrim(trim($sql), ';');
+        self::assertSame(3, $this->db->execute($sql));
+        self::assertSame(0, $this->db->execute($sql));
+
+        $funds = array_column($this->svc->plan->sinkingFunds($this->user), null, 'name');
+        self::assertEqualsCanonicalizing(['Deep clean', 'Taxes', 'Roof'], array_keys($funds));
+        self::assertSame([250.0, 0.0, '2027-01-15', 'Mine'], [$funds['Deep clean']['target_amount'], $funds['Deep clean']['balance'], $funds['Deep clean']['due_on'], $funds['Deep clean']['notes']]);
+        self::assertSame([900.0, 20.0], [$funds['Taxes']['target_amount'], $funds['Taxes']['balance']]);
+        self::assertStringContainsString('the envelope had 20 of 900, the sinking fund had 5 of 100.', (string) $funds['Taxes']['notes']);
+        self::assertSame([100.0, 50.0], [$funds['Roof']['target_amount'], $funds['Roof']['balance']]);
+    }
+
+    public function testAnyTripsPackingListCanBeReadAndCheckedByText(): void
+    {
+        ToolPrefs::save($this->db, $this->user, 'trips', ['packing' => "Charger\nBadge"]);
+        $day = (new \DateTimeImmutable($this->svc->clock->today()))->modify('+40 days')->format('Y-m-d');
+        $trip = $this->svc->trips->create($this->user, ['name' => 'Later', 'status' => 'planning', 'start_date' => $day, 'template' => true], 't', false)['trip'];
+        $bare = $this->svc->trips->create($this->user, ['name' => 'Bare', 'status' => 'idea'], 't', false)['trip'];
+        $travel = new TravelBoard($this->db, $this->svc->clock, $this->svc->trips, $this->svc->pages);
+        self::assertSame(2, $travel->packing($this->user, (int) $trip['id'])['left']);
+        self::assertSame([], $travel->packing($this->user, (int) $bare['id'])['packing']);
+        $travel->pack($this->user, (int) $trip['id'], ['text' => 'charger', 'done' => true], 't', true);
+        $list = $travel->packing($this->user, (int) $trip['id']);
+        self::assertSame([true, false], array_column($list['packing'], 'done'));
+        self::assertSame(1, $list['left']);
+
+        $this->expectException(ValidationException::class);
+        $travel->pack($this->user, (int) $trip['id'], ['text' => 'Kayak', 'done' => true], 't', true);
+    }
+
     public function testStepsHasOneGoal(): void
     {
         $steps = $this->svc->metrics->create($this->user, ['key' => 'steps', 'name' => 'Steps', 'kind' => 'number', 'config' => ['goal' => 8000]]);

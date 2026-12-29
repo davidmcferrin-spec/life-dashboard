@@ -49,6 +49,7 @@ from .repo_tools import REPO_TOOLS, resolve_repo
 from .spotify_tools import SPOTIFY_TOOLS, resolve_spotify
 from .fitness_tools import FITNESS_TOOLS, resolve_fitness
 from .gap_tools import GAP_TOOLS, resolve_gap
+from .parity_tools import PARITY_TOOLS, resolve_parity
 from .tool_aliases import (
     ALIASES,
     mark_alias_descriptions,
@@ -3071,6 +3072,7 @@ TOOLS.extend(WAKEHUB_TOOLS)
 TOOLS.extend(HOMELAB_TOOLS)
 TOOLS.extend(FITNESS_TOOLS)
 TOOLS.extend(GAP_TOOLS)
+TOOLS.extend(PARITY_TOOLS)
 TOOLS.extend([
     {
         "name": "list_digest_items",
@@ -3562,6 +3564,10 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if name in ALIASES:
         args = prepare_alias(name, args)
         name = ALIASES[name]
+    # First, because some of the resolvers below refuse any other name with their prefix.
+    mapped = resolve_parity(name, args)
+    if mapped is not None:
+        return mapped
     if name == "list_metrics":
         query = ("?" + urlencode({"kind": args["kind"]})) if args.get("kind") else ""
         return "GET", "/api/v1/metrics" + query, None

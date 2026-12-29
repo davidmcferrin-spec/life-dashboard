@@ -45,22 +45,27 @@ final class AssistService
     }
 
     /**
+     * $ground gives the local model the dashboard facts the question is about. A
+     * caller whose prompt already holds its facts turns it off.
+     *
      * @return array<string, mixed>
      */
-    public function ask(int $userId, string $text, string $channel = 'command', ?FactAccess $access = null): array
+    public function ask(int $userId, string $text, string $channel = 'command', ?FactAccess $access = null, bool $ground = true): array
     {
         $channel = $this->channel($channel);
         $clip = $this->clip($text);
-        $match = CommandRouter::match($clip);
+        $access ??= FactAccess::session(false);
+        $match = $ground ? CommandRouter::match($clip) : null;
         if ($match !== null) {
-            return $this->shortcut($userId, $clip, $channel, $match, $access ?? FactAccess::session(false));
+            return $this->shortcut($userId, $clip, $channel, $match, $access);
         }
+        $facts = $ground ? $this->factsFor($userId, $clip, $access) : [];
         $config = (new AssistSettings($this->db))->get();
         $caller = new ModelCaller($this->transport ?? new StreamModelTransport(), $this->slots ?? new PgSlotStore($this->db), $this->resolved ?? $this->providers($config));
-        $result = (new ProviderChain())->run($config->chain(), static fn (array $provider): array => $caller->complete($provider, $clip));
+        $result = (new ProviderChain())->run($config->chain(), static fn (array $provider): array => $caller->complete($provider, $clip, $ground ? ModelBrief::system($provider['id'], $facts) : ''));
         $spoken = $result['ok']
             ? $result['text']
-            : 'No configured provider answered.';
+            : ($facts !== [] ? 'The assistant did not answer. Here is what the dashboard has: ' . implode(' ', $facts) : 'No configured provider answered.');
         $this->turns()->write($userId, $channel, $clip, 'model', null, $result['provider'], $result['fallback_reason']);
 
         return [
@@ -73,6 +78,20 @@ final class AssistService
             'fallback_reason' => $result['fallback_reason'],
             'ok'              => $result['ok'],
         ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function factsFor(int $userId, string $text, FactAccess $access): array
+    {
+        $topics = FactTopics::about($text);
+        if ($topics === []) {
+            return [];
+        }
+        $data = ($this->facts ?? new LiveFacts($this->db))->load($userId, ['id' => 'facts', 'query' => implode(',', $topics)], $access);
+
+        return array_values(array_filter($data['lines'] ?? [], 'is_string'));
     }
 
     /**

@@ -37,6 +37,7 @@ final class LiveFacts implements FactSource
                 'todos_open'    => $this->todos($userId, false, $access),
                 'todos_overdue' => $this->todos($userId, true, $access),
             ],
+            'facts'         => ['lines' => (new DashboardFacts($this->db))->lines($userId, explode(',', $match['query']), $access)],
             default         => [],
         };
     }
