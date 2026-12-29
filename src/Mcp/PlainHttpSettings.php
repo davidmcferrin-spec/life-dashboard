@@ -6,6 +6,7 @@ namespace Dashboard\Mcp;
 
 use Dashboard\Config;
 use Dashboard\DB\Database;
+use Dashboard\Settings\SettingsRegistry;
 
 /**
  * Reads and writes the dashboard override for plain HTTP MCP access.
@@ -31,23 +32,13 @@ final class PlainHttpSettings
 
     public function save(bool $allowed, int $userId): void
     {
-        $this->db->execute(
-            "INSERT INTO server_flags (flag_key, enabled, updated_by_user_id)
-             VALUES ('mcp_plain_http', ?, ?)
-             ON CONFLICT (flag_key) DO UPDATE
-             SET enabled = EXCLUDED.enabled,
-                 updated_at = (now() AT TIME ZONE 'UTC'),
-                 updated_by_user_id = EXCLUDED.updated_by_user_id",
-            [$allowed ? 1 : 0, $userId]
-        );
+        (new SettingsRegistry($this->db))->setFlag('mcp_plain_http', $allowed, $userId);
     }
 
     private function stored(): ?int
     {
         try {
-            $value = $this->db->fetchScalar(
-                "SELECT enabled FROM server_flags WHERE flag_key = 'mcp_plain_http'"
-            );
+            $value = (new SettingsRegistry($this->db))->flag('mcp_plain_http');
         } catch (\Throwable) {
             return null;
         }

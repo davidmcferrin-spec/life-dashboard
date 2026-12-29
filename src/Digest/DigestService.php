@@ -58,14 +58,14 @@ final class DigestService
         $found = $this->db->fetchAll(
             'SELECT e.id, e.title, e.published_on, e.url, e.summary, e.brief, e.first_seen_at, e.edited_at, e.version_text,
                     s.product, s.label AS source_label, s.id AS source_id,
-                    (SELECT COUNT(DISTINCT e2.source_id) FROM digest_entries e2 WHERE e2.user_id = e.user_id AND e2.url = e.url) AS source_count,
+                    (SELECT COUNT(DISTINCT e2.source_id) FROM digests e2 WHERE e2.kind = \'grok\' AND e2.user_id = e.user_id AND e2.url = e.url) AS source_count,
                     (SELECT COALESCE(json_agg(json_build_object(\'id\', t.id, \'label\', t.label, \'slug\', t.slug) ORDER BY t.label), \'[]\'::json)
                      FROM digest_entry_topics et
                      JOIN digest_topics t ON t.id = et.topic_id
-                     WHERE et.entry_id = e.id) AS topics
-             FROM digest_entries e
+                     WHERE et.digest_id = e.id) AS topics
+             FROM digests e
              JOIN digest_sources s ON s.id = e.source_id
-             WHERE e.user_id = ?
+             WHERE e.kind = \'grok\' AND e.user_id = ?
                AND (? = 0 OR s.product = ?)
                AND (? = 0 OR (e.published_on IS NOT NULL AND e.published_on >= ?) OR (e.published_on IS NULL AND e.first_seen_at >= ?))
                AND (? = 0 OR e.title ILIKE ? OR e.summary ILIKE ? OR e.brief ILIKE ?)
@@ -73,7 +73,7 @@ final class DigestService
                AND (? = 0 OR EXISTS (
                     SELECT 1 FROM digest_entry_topics etf
                     JOIN digest_topics tpf ON tpf.id = etf.topic_id
-                    WHERE etf.entry_id = e.id AND tpf.slug = ?
+                    WHERE etf.digest_id = e.id AND tpf.slug = ?
                ))
              ORDER BY COALESCE(e.published_on, CAST(e.first_seen_at AS date)) DESC, e.first_seen_at DESC, e.id DESC
              LIMIT ? OFFSET ?',
@@ -220,8 +220,8 @@ final class DigestService
         }
         $topicId = (int) $topic['id'];
         $this->db->execute(
-            'INSERT INTO digest_entry_topics (user_id, entry_id, topic_id) VALUES (?, ?, ?)
-             ON CONFLICT (entry_id, topic_id) DO NOTHING',
+            'INSERT INTO digest_entry_topics (user_id, digest_id, topic_id) VALUES (?, ?, ?)
+             ON CONFLICT (digest_id, topic_id) WHERE digest_id IS NOT NULL DO NOTHING',
             [$userId, $entryId, $topicId]
         );
         return [
@@ -241,7 +241,7 @@ final class DigestService
     {
         $this->ownedEntry($userId, $entryId);
         $this->db->execute(
-            'DELETE FROM digest_entry_topics WHERE user_id = ? AND entry_id = ? AND topic_id = ?',
+            'DELETE FROM digest_entry_topics WHERE user_id = ? AND digest_id = ? AND topic_id = ?',
             [$userId, $entryId, $topicId]
         );
         $this->dropUnusedTopics($userId);
@@ -274,10 +274,7 @@ final class DigestService
 
     public function ensureSeeded(int $userId): void
     {
-        $flag = $this->db->fetchScalar(
-            'SELECT pref_value FROM user_preferences WHERE user_id = ? AND pref_key = ?',
-            [$userId, DigestCatalog::SEED_FLAG]
-        );
+        $flag = (new \Dashboard\Settings\PreferenceService($this->db))->get($userId, DigestCatalog::SEED_FLAG);
         if ($flag !== null) {
             return;
         }
@@ -288,11 +285,10 @@ final class DigestService
                 [$userId, $seed['product'], $seed['label'], $seed['url']]
             );
         }
-        $this->db->execute(
-            'INSERT INTO user_preferences (user_id, pref_key, pref_value) VALUES (?, ?, ?)
-             ON CONFLICT (user_id, pref_key) DO NOTHING',
-            [$userId, DigestCatalog::SEED_FLAG, '1']
-        );
+        $prefs = new \Dashboard\Settings\PreferenceService($this->db);
+        if ($prefs->get($userId, DigestCatalog::SEED_FLAG) === null) {
+            $prefs->set($userId, DigestCatalog::SEED_FLAG, '1');
+        }
     }
 
     /** Pull a date glued onto a stored note. A date-only cleanup leaves edited_at alone. */
@@ -300,7 +296,7 @@ final class DigestService
     {
         $rows = $this->db->fetchAll(
             'SELECT id, title, published_on, summary, brief, brief_kind, content_hash
-             FROM digest_entries WHERE user_id = ?',
+             FROM digests WHERE kind = \'grok\' AND user_id = ?',
             [$userId]
         );
         foreach ($rows as $row) {
@@ -318,9 +314,9 @@ final class DigestService
                 continue;
             }
             $this->db->execute(
-                'UPDATE digest_entries
+                'UPDATE digests
                  SET summary = ?, published_on = ?, brief = ?, brief_kind = ?, content_hash = ?
-                 WHERE id = ? AND content_hash = ?',
+                 WHERE kind = \'grok\' AND id = ? AND content_hash = ?',
                 [
                     $fixed['summary'],
                     $fixed['published_on'],
@@ -343,15 +339,15 @@ final class DigestService
     {
         $cursor = $this->cursor($userId);
         return (int) $this->db->fetchScalar(
-            'SELECT COUNT(*) FROM digest_entries e
+            'SELECT COUNT(*) FROM digests e
              JOIN digest_sources s ON s.id = e.source_id
-             WHERE e.user_id = ?
+             WHERE e.kind = \'grok\' AND e.user_id = ?
                AND (? = 0 OR s.product = ?)
                AND (? = 0 OR e.first_seen_at > ? OR (e.edited_at IS NOT NULL AND e.edited_at > ?))
                AND (? = 0 OR EXISTS (
                     SELECT 1 FROM digest_entry_topics etf
                     JOIN digest_topics tpf ON tpf.id = etf.topic_id
-                    WHERE etf.entry_id = e.id AND tpf.slug = ?
+                    WHERE etf.digest_id = e.id AND tpf.slug = ?
                ))',
             [
                 $userId,
@@ -443,9 +439,9 @@ final class DigestService
         $product = DigestCatalog::product($product);
         $rows = $this->db->fetchAll(
             'SELECT version_text, MIN(version_sort) AS version_sort
-             FROM digest_entries e
+             FROM digests e
              JOIN digest_sources s ON s.id = e.source_id
-             WHERE e.user_id = ? AND s.product = ? AND version_text IS NOT NULL
+             WHERE e.kind = \'grok\' AND e.user_id = ? AND s.product = ? AND version_text IS NOT NULL
              GROUP BY version_text
              ORDER BY MIN(version_sort)',
             [$userId, $product]
@@ -497,11 +493,7 @@ final class DigestService
         if ($days < 1 || $days > 3650) {
             throw ValidationException::withFields(['days' => 'Keep snapshots between 1 and 3650 days.']);
         }
-        $this->db->execute(
-            'INSERT INTO user_preferences (user_id, pref_key, pref_value) VALUES (?, ?, ?)
-             ON CONFLICT (user_id, pref_key) DO UPDATE SET pref_value = EXCLUDED.pref_value',
-            [$userId, self::RETENTION_KEY, (string) $days]
-        );
+        (new \Dashboard\Settings\PreferenceService($this->db))->set($userId, self::RETENTION_KEY, (string) $days);
         $this->db->execute(
             'DELETE FROM digest_snapshots
              WHERE user_id = ? AND captured_on < (CAST((now() AT TIME ZONE \'UTC\') AS date) - CAST(? AS integer))',
@@ -650,9 +642,9 @@ final class DigestService
         $flag = $product === null ? 0 : 1;
         $args = [$userId, $flag, $product ?? '', $from, $to, $from, $to, $from, $to];
         $total = (int) $this->db->fetchScalar(
-            'SELECT COUNT(*) FROM digest_entries e
+            'SELECT COUNT(*) FROM digests e
              JOIN digest_sources s ON s.id = e.source_id
-             WHERE e.user_id = ?
+             WHERE e.kind = \'grok\' AND e.user_id = ?
                AND (? = 0 OR s.product = ?)
                AND (
                     (e.published_on IS NOT NULL AND e.published_on >= ? AND e.published_on <= ?)
@@ -662,9 +654,9 @@ final class DigestService
             $args
         );
         $counts = $this->db->fetchAll(
-            'SELECT s.product, COUNT(*) AS n FROM digest_entries e
+            'SELECT s.product, COUNT(*) AS n FROM digests e
              JOIN digest_sources s ON s.id = e.source_id
-             WHERE e.user_id = ?
+             WHERE e.kind = \'grok\' AND e.user_id = ?
                AND (? = 0 OR s.product = ?)
                AND (
                     (e.published_on IS NOT NULL AND e.published_on >= ? AND e.published_on <= ?)
@@ -677,14 +669,14 @@ final class DigestService
         $found = $this->db->fetchAll(
             'SELECT e.id, e.title, e.published_on, e.url, e.summary, e.brief, e.first_seen_at, e.edited_at, e.version_text,
                     s.product, s.label AS source_label, s.id AS source_id,
-                    (SELECT COUNT(DISTINCT e2.source_id) FROM digest_entries e2 WHERE e2.user_id = e.user_id AND e2.url = e.url) AS source_count,
+                    (SELECT COUNT(DISTINCT e2.source_id) FROM digests e2 WHERE e2.kind = \'grok\' AND e2.user_id = e.user_id AND e2.url = e.url) AS source_count,
                     (SELECT COALESCE(json_agg(json_build_object(\'id\', t.id, \'label\', t.label, \'slug\', t.slug) ORDER BY t.label), \'[]\'::json)
                      FROM digest_entry_topics et
                      JOIN digest_topics t ON t.id = et.topic_id
-                     WHERE et.entry_id = e.id) AS topics
-             FROM digest_entries e
+                     WHERE et.digest_id = e.id) AS topics
+             FROM digests e
              JOIN digest_sources s ON s.id = e.source_id
-             WHERE e.user_id = ?
+             WHERE e.kind = \'grok\' AND e.user_id = ?
                AND (? = 0 OR s.product = ?)
                AND (
                     (e.published_on IS NOT NULL AND e.published_on >= ? AND e.published_on <= ?)
@@ -748,23 +740,23 @@ final class DigestService
         }
         $args = [$userId, $product, $from['version_sort'], $to['version_sort']];
         $total = (int) $this->db->fetchScalar(
-            'SELECT COUNT(*) FROM digest_entries e
+            'SELECT COUNT(*) FROM digests e
              JOIN digest_sources s ON s.id = e.source_id
-             WHERE e.user_id = ? AND s.product = ? AND e.version_sort IS NOT NULL
+             WHERE e.kind = \'grok\' AND e.user_id = ? AND s.product = ? AND e.version_sort IS NOT NULL
                AND e.version_sort >= ? AND e.version_sort <= ?',
             $args
         );
         $found = $this->db->fetchAll(
             'SELECT e.id, e.title, e.published_on, e.url, e.summary, e.brief, e.first_seen_at, e.edited_at, e.version_text,
                     s.product, s.label AS source_label, s.id AS source_id,
-                    (SELECT COUNT(DISTINCT e2.source_id) FROM digest_entries e2 WHERE e2.user_id = e.user_id AND e2.url = e.url) AS source_count,
+                    (SELECT COUNT(DISTINCT e2.source_id) FROM digests e2 WHERE e2.kind = \'grok\' AND e2.user_id = e.user_id AND e2.url = e.url) AS source_count,
                     (SELECT COALESCE(json_agg(json_build_object(\'id\', t.id, \'label\', t.label, \'slug\', t.slug) ORDER BY t.label), \'[]\'::json)
                      FROM digest_entry_topics et
                      JOIN digest_topics t ON t.id = et.topic_id
-                     WHERE et.entry_id = e.id) AS topics
-             FROM digest_entries e
+                     WHERE et.digest_id = e.id) AS topics
+             FROM digests e
              JOIN digest_sources s ON s.id = e.source_id
-             WHERE e.user_id = ? AND s.product = ? AND e.version_sort IS NOT NULL
+             WHERE e.kind = \'grok\' AND e.user_id = ? AND s.product = ? AND e.version_sort IS NOT NULL
                AND e.version_sort >= ? AND e.version_sort <= ?
              ORDER BY e.version_sort ASC, e.published_on ASC NULLS LAST, e.id ASC
              LIMIT ?',
@@ -809,10 +801,7 @@ final class DigestService
 
     private function retentionDays(int $userId): int
     {
-        $value = $this->db->fetchScalar(
-            'SELECT pref_value FROM user_preferences WHERE user_id = ? AND pref_key = ?',
-            [$userId, self::RETENTION_KEY]
-        );
+        $value = (new \Dashboard\Settings\PreferenceService($this->db))->get($userId, self::RETENTION_KEY);
         if ($value === null || !ctype_digit((string) $value)) {
             return self::RETENTION_DEFAULT;
         }
@@ -872,7 +861,7 @@ final class DigestService
             'SELECT t.id, t.label, t.slug
              FROM digest_entry_topics et
              JOIN digest_topics t ON t.id = et.topic_id
-             WHERE et.user_id = ? AND et.entry_id = ?
+             WHERE et.user_id = ? AND et.digest_id = ?
              ORDER BY t.label, t.id',
             [$userId, $entryId]
         );
@@ -932,7 +921,7 @@ final class DigestService
     private function ownedEntry(int $userId, int $entryId): void
     {
         $row = $this->db->fetchOne(
-            'SELECT id FROM digest_entries WHERE user_id = ? AND id = ?',
+            'SELECT id FROM digests WHERE kind = \'grok\' AND user_id = ? AND id = ?',
             [$userId, $entryId]
         );
         if ($row === null) {

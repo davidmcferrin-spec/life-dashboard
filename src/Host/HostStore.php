@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Host;
 
 use Dashboard\DB\Database;
+use Dashboard\Settings\SettingsRegistry;
 
 /**
  * Samples and the one options row. Retention deletes old samples in the collector.
@@ -18,22 +19,23 @@ final class HostStore
      */
     public function options(): array
     {
-        $row = $this->db->fetchOne(
-            'SELECT sample_interval_minutes, retention_days, hidden_sensors, tunnel_name, tunnel_hostnames, tunnel_metrics_url, tunnel_state
-             FROM host_monitor_options WHERE id = 1'
-        );
+        $row = (new SettingsRegistry($this->db))->getServerJson('host.options');
         if ($row === null) {
+            $row = (new SettingsRegistry($this->db))->getServer('host.options');
+            $row = is_string($row) ? json_decode($row, true) : null;
+        }
+        if (!is_array($row)) {
             return HostReadings::defaults();
         }
 
         return [
-            'sample_interval_minutes' => (int) $row['sample_interval_minutes'],
-            'retention_days' => (int) $row['retention_days'],
-            'hidden_sensors' => $this->jsonList($row['hidden_sensors']),
-            'tunnel_name' => (string) $row['tunnel_name'],
-            'tunnel_hostnames' => $this->jsonList($row['tunnel_hostnames']),
-            'tunnel_metrics_url' => (string) $row['tunnel_metrics_url'],
-            'tunnel_state' => (string) $row['tunnel_state'],
+            'sample_interval_minutes' => (int) ($row['sample_interval_minutes'] ?? 5),
+            'retention_days' => (int) ($row['retention_days'] ?? 90),
+            'hidden_sensors' => $this->jsonList($row['hidden_sensors'] ?? []),
+            'tunnel_name' => (string) ($row['tunnel_name'] ?? ''),
+            'tunnel_hostnames' => $this->jsonList($row['tunnel_hostnames'] ?? []),
+            'tunnel_metrics_url' => (string) ($row['tunnel_metrics_url'] ?? ''),
+            'tunnel_state' => (string) ($row['tunnel_state'] ?? ''),
         ];
     }
 
@@ -42,20 +44,20 @@ final class HostStore
      */
     public function save(array $options): void
     {
-        $this->db->execute(
-            'UPDATE host_monitor_options
-             SET sample_interval_minutes = ?, retention_days = ?, hidden_sensors = ?::jsonb,
-                 tunnel_name = ?, tunnel_hostnames = ?::jsonb, tunnel_metrics_url = ?,
-                 updated_at = (now() AT TIME ZONE \'UTC\')
-             WHERE id = 1',
-            [
-                $options['sample_interval_minutes'],
-                $options['retention_days'],
-                json_encode($options['hidden_sensors'], JSON_THROW_ON_ERROR),
-                $options['tunnel_name'],
-                json_encode($options['tunnel_hostnames'], JSON_THROW_ON_ERROR),
-                $options['tunnel_metrics_url'],
-            ]
+        $current = $this->options();
+        (new SettingsRegistry($this->db))->setServer(
+            'host.options',
+            json_encode([
+                'sample_interval_minutes' => $options['sample_interval_minutes'],
+                'retention_days' => $options['retention_days'],
+                'hidden_sensors' => $options['hidden_sensors'],
+                'tunnel_name' => $options['tunnel_name'],
+                'tunnel_hostnames' => $options['tunnel_hostnames'],
+                'tunnel_metrics_url' => $options['tunnel_metrics_url'],
+                'tunnel_state' => $current['tunnel_state'],
+            ], JSON_THROW_ON_ERROR),
+            'host',
+            'json'
         );
     }
 
@@ -66,7 +68,14 @@ final class HostStore
 
     public function setState(string $state): void
     {
-        $this->db->execute('UPDATE host_monitor_options SET tunnel_state = ? WHERE id = 1', [$state]);
+        $current = $this->options();
+        $current['tunnel_state'] = $state;
+        (new SettingsRegistry($this->db))->setServer(
+            'host.options',
+            json_encode($current, JSON_THROW_ON_ERROR),
+            'host',
+            'json'
+        );
     }
 
     public function latestAt(): ?int

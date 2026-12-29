@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Jarvis;
 
 use Dashboard\DB\Database;
+use Dashboard\Settings\SettingsRegistry;
 use Dashboard\Support\Clock;
 use Dashboard\Support\ValidationException;
 use DateTimeImmutable;
@@ -252,16 +253,14 @@ final class Wizard
     public function saveIdentity(int $userId, string $displayName, string $assistantName, string $style, string $username): array
     {
         $clean = self::checkedIdentity($displayName, $assistantName, $style);
-        $this->db->execute(
-            "INSERT INTO jarvis_profiles (user_id, display_name, assistant_name, style, voice_profile)
-             VALUES (?, ?, ?, ?, '')
-             ON CONFLICT (user_id) DO UPDATE
-             SET display_name = EXCLUDED.display_name,
-                 assistant_name = EXCLUDED.assistant_name,
-                 style = EXCLUDED.style,
-                 updated_at = (now() AT TIME ZONE 'UTC')",
-            [$userId, $clean['display_name'], $clean['assistant_name'], $clean['style']]
-        );
+        $current = $this->profile($userId) ?? [];
+        (new SettingsRegistry($this->db))->setUserJson($userId, 'jarvis.profile', [
+            'display_name' => $clean['display_name'],
+            'assistant_name' => $clean['assistant_name'],
+            'style' => $clean['style'],
+            'voice_profile' => (string) ($current['voice_profile'] ?? ''),
+            'initialized_at' => $current['initialized_at'] ?? null,
+        ], 'jarvis');
 
         return $this->state($userId, $username);
     }
@@ -275,12 +274,9 @@ final class Wizard
         if ($this->profile($userId) === null) {
             throw ValidationException::withFields(['profile' => 'Save your name first.']);
         }
-        $this->db->execute(
-            "UPDATE jarvis_profiles
-             SET voice_profile = ?, updated_at = (now() AT TIME ZONE 'UTC')
-             WHERE user_id = ?",
-            [$profile, $userId]
-        );
+        $current = $this->profile($userId) ?? [];
+        $current['voice_profile'] = $profile;
+        (new SettingsRegistry($this->db))->setUserJson($userId, 'jarvis.profile', $current, 'jarvis');
 
         return $this->state($userId, $username);
     }
@@ -339,13 +335,11 @@ final class Wizard
         if ($this->profile($userId) === null) {
             throw ValidationException::withFields(['identity' => 'Save your name first.']);
         }
-        $this->db->execute(
-            "UPDATE jarvis_profiles
-             SET initialized_at = COALESCE(initialized_at, (now() AT TIME ZONE 'UTC')),
-                 updated_at = (now() AT TIME ZONE 'UTC')
-             WHERE user_id = ?",
-            [$userId]
-        );
+        $current = $this->profile($userId) ?? [];
+        if (($current['initialized_at'] ?? null) === null || (string) $current['initialized_at'] === '') {
+            $current['initialized_at'] = gmdate('Y-m-d H:i:s');
+        }
+        (new SettingsRegistry($this->db))->setUserJson($userId, 'jarvis.profile', $current, 'jarvis');
 
         return $this->state($userId, $username);
     }
@@ -544,8 +538,8 @@ final class Wizard
         $since = $this->clock->now()->modify('-36 hours')->format('Y-m-d H:i:s');
         $parts = [];
         $digest = $this->column($this->db->fetchAll(
-            'SELECT title FROM digest_entries WHERE user_id = ? AND first_seen_at >= ? ORDER BY first_seen_at DESC LIMIT 5',
-            [$userId, $since]
+            'SELECT title FROM digests WHERE kind = ? AND user_id = ? AND first_seen_at >= ? ORDER BY first_seen_at DESC LIMIT 5',
+            ['grok', $userId, $since]
         ));
         if ($digest !== []) {
             $parts[] = 'Digest: ' . implode('; ', $digest);
@@ -720,11 +714,7 @@ final class Wizard
      */
     private function profile(int $userId): ?array
     {
-        return $this->db->fetchOne(
-            'SELECT display_name, assistant_name, style, voice_profile, initialized_at
-             FROM jarvis_profiles WHERE user_id = ?',
-            [$userId]
-        );
+        return (new SettingsRegistry($this->db))->getUserJson($userId, 'jarvis.profile');
     }
 
     /**

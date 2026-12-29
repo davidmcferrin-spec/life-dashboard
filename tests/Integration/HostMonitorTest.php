@@ -73,7 +73,7 @@ final class HostMonitorTest extends PgsqlTestCase
         $audit = $this->db->fetchOne('SELECT resource, detail FROM audit_events WHERE user_id = ?', [$this->admin]);
         self::assertSame('/settings/host', $audit['resource']);
 
-        $this->db->execute("UPDATE host_monitor_options SET tunnel_state = 'up' WHERE id = 1");
+        (new \Dashboard\Host\HostStore($this->db))->setState('up');
         $this->db->execute('DELETE FROM host_samples');
         $result = $monitor->sample();
         self::assertFalse($result['skipped']);

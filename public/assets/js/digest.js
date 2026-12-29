@@ -773,7 +773,7 @@
     window.addEventListener('lifedash:poll', () => load(true));
     window.addEventListener('lifedash:event', (event) => {
         const table = event.detail && event.detail.table;
-        if (table === 'digest_entries' || table === 'digest_sources' || table === 'digest_cursors' || table === 'digest_topics' || table === 'digest_entry_topics') {
+        if (table === 'digests' || table === 'digest_entries' || table === 'digest_sources' || table === 'digest_cursors' || table === 'digest_topics' || table === 'digest_entry_topics') {
             load(true);
         }
     });

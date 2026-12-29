@@ -156,7 +156,7 @@ class Database
     public static function isMissingSettingsTable(\Throwable $e): bool
     {
         $message = $e->getMessage();
-        if (!str_contains($message, 'system_settings')) {
+        if (!str_contains($message, 'system_settings') && !str_contains($message, 'settings_registry')) {
             return false;
         }
         $code = (string) $e->getCode();

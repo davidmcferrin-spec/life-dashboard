@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Money;
 
 use Dashboard\DB\Database;
+use Dashboard\Settings\SettingsRegistry;
 use Dashboard\Support\ValidationException;
 
 /**
@@ -24,18 +25,15 @@ final class MoneyOptions
      */
     public static function read(Database $db, int $userId): array
     {
-        $row = $db->fetchOne(
-            'SELECT stale_hours, groceries_weekly, eating_out_weekly FROM money_user_options WHERE user_id = ?',
-            [$userId]
-        );
+        $row = (new SettingsRegistry($db))->getUserJson($userId, 'money.options');
         if ($row === null) {
             return self::defaults();
         }
 
         return [
-            'stale_hours'        => (int) $row['stale_hours'],
-            'groceries_weekly'   => (float) $row['groceries_weekly'],
-            'eating_out_weekly'  => (float) $row['eating_out_weekly'],
+            'stale_hours'        => (int) ($row['stale_hours'] ?? self::DEFAULT_STALE_HOURS),
+            'groceries_weekly'   => (float) ($row['groceries_weekly'] ?? self::DEFAULT_GROCERIES),
+            'eating_out_weekly'  => (float) ($row['eating_out_weekly'] ?? self::DEFAULT_EATING_OUT),
         ];
     }
 
@@ -65,16 +63,11 @@ final class MoneyOptions
         $eating = array_key_exists('eating_out_weekly', $input)
             ? self::money($input['eating_out_weekly'], 'eating_out_weekly')
             : $current['eating_out_weekly'];
-        $db->execute(
-            'INSERT INTO money_user_options (user_id, stale_hours, groceries_weekly, eating_out_weekly)
-             VALUES (?, ?, ?, ?)
-             ON CONFLICT (user_id) DO UPDATE SET
-                stale_hours = EXCLUDED.stale_hours,
-                groceries_weekly = EXCLUDED.groceries_weekly,
-                eating_out_weekly = EXCLUDED.eating_out_weekly,
-                updated_at = (now() AT TIME ZONE \'UTC\')',
-            [$userId, $hours, $groceries, $eating]
-        );
+        (new SettingsRegistry($db))->setUserJson($userId, 'money.options', [
+            'stale_hours' => $hours,
+            'groceries_weekly' => $groceries,
+            'eating_out_weekly' => $eating,
+        ], 'money');
 
         return self::read($db, $userId);
     }

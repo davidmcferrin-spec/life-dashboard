@@ -453,14 +453,13 @@ final class WidgetService
         foreach (self::WIDE_COLUMNS as $columns) {
             $keys[self::layoutPrefKey($columns)] = $columns;
         }
-        $rows = $this->db->fetchAll(
-            'SELECT pref_key, pref_value FROM user_preferences WHERE user_id = ? AND pref_key IN ('
-            . implode(', ', array_fill(0, count($keys), '?')) . ')',
-            array_merge([$userId], array_keys($keys))
-        );
+        $prefs = new PreferenceService($this->db);
         $byKey = [];
-        foreach ($rows as $row) {
-            $byKey[(string) $row['pref_key']] = (string) $row['pref_value'];
+        foreach (array_keys($keys) as $key) {
+            $value = $prefs->get($userId, $key);
+            if ($value !== null) {
+                $byKey[$key] = $value;
+            }
         }
         $out = [];
         foreach (self::WIDE_COLUMNS as $columns) {
@@ -509,10 +508,7 @@ final class WidgetService
     private static function clearWideLayouts(Database $db, int $userId): void
     {
         $keys = array_map([self::class, 'layoutPrefKey'], self::WIDE_COLUMNS);
-        $db->execute(
-            'DELETE FROM user_preferences WHERE user_id = ? AND pref_key IN (' . implode(', ', array_fill(0, count($keys), '?')) . ')',
-            array_merge([$userId], $keys)
-        );
+        (new \Dashboard\Settings\SettingsRegistry($db))->deleteUserKeys($userId, $keys);
     }
 
     /**

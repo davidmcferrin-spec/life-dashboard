@@ -144,49 +144,17 @@ final class PreferenceService
      */
     public function all(int $userId): array
     {
-        $rows = $this->db->fetchAll(
-            'SELECT pref_key, pref_value FROM user_preferences WHERE user_id = ?',
-            [$userId]
-        );
-
-        $prefs = [];
-        foreach ($rows as $row) {
-            $prefs[(string) $row['pref_key']] = (string) $row['pref_value'];
-        }
-
-        return $prefs;
+        return (new SettingsRegistry($this->db))->allUser($userId);
     }
 
     public function get(int $userId, string $key, ?string $default = null): ?string
     {
-        $value = $this->db->fetchScalar(
-            'SELECT pref_value FROM user_preferences WHERE user_id = ? AND pref_key = ?',
-            [$userId, $key]
-        );
-
-        return $value !== null ? (string) $value : $default;
+        return (new SettingsRegistry($this->db))->getUser($userId, $key, $default);
     }
 
     public function set(int $userId, string $key, string $value): void
     {
-        $existing = $this->db->fetchOne(
-            'SELECT id FROM user_preferences WHERE user_id = ? AND pref_key = ?',
-            [$userId, $key]
-        );
-
-        if ($existing !== null) {
-            $this->db->execute(
-                'UPDATE user_preferences SET pref_value = ?, updated_at = CURRENT_TIMESTAMP
-                 WHERE user_id = ? AND pref_key = ?',
-                [$value, $userId, $key]
-            );
-            return;
-        }
-
-        $this->db->execute(
-            'INSERT INTO user_preferences (user_id, pref_key, pref_value) VALUES (?, ?, ?)',
-            [$userId, $key, $value]
-        );
+        (new SettingsRegistry($this->db))->setUser($userId, $key, $value);
     }
 
     public function getSearchEngine(int $userId): string
@@ -390,10 +358,7 @@ final class PreferenceService
 
     public function resetWidgetHeight(int $userId): void
     {
-        $this->db->execute(
-            'DELETE FROM user_preferences WHERE user_id = ? AND pref_key = ?',
-            [$userId, self::KEY_WIDGET_HEIGHT],
-        );
+        (new SettingsRegistry($this->db))->deleteUser($userId, self::KEY_WIDGET_HEIGHT);
     }
 
     public function getWidgetColumns(int $userId): string

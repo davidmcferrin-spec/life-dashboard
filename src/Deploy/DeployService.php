@@ -6,6 +6,7 @@ namespace Dashboard\Deploy;
 
 use Dashboard\DB\Database;
 use Dashboard\DB\Schema;
+use Dashboard\Settings\SettingsRegistry;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
 
@@ -77,9 +78,7 @@ final class DeployService
             return false;
         }
         try {
-            $value = $this->db->fetchScalar(
-                "SELECT enabled FROM server_flags WHERE flag_key = 'mcp_updates'"
-            );
+            $value = (new SettingsRegistry($this->db))->flag('mcp_updates');
         } catch (\Throwable) {
             return false;
         }
@@ -99,15 +98,7 @@ final class DeployService
             return ['mcp_updates' => $enabled, 'changed' => false, 'previous' => $previous];
         }
         $flag = $enabled ? 1 : 0;
-        $this->db->execute(
-            "INSERT INTO server_flags (flag_key, enabled, updated_by_user_id)
-             VALUES ('mcp_updates', ?, ?)
-             ON CONFLICT (flag_key) DO UPDATE
-             SET enabled = EXCLUDED.enabled,
-                 updated_at = (now() AT TIME ZONE 'UTC'),
-                 updated_by_user_id = EXCLUDED.updated_by_user_id",
-            [$flag, $userId]
-        );
+        (new SettingsRegistry($this->db))->setFlag('mcp_updates', $enabled, $userId);
         return ['mcp_updates' => $enabled, 'changed' => true, 'previous' => $previous];
     }
 

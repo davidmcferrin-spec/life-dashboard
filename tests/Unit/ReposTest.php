@@ -1311,9 +1311,9 @@ final class RepoMemoryDatabase extends Database
             ];
         }
         $key = (string) ($params[0] ?? '');
-        if (str_contains($sql, 'system_settings') && isset($this->rows[$key])) {
-            if (str_contains($sql, 'value_encrypted')) {
-                return ['value_encrypted' => $this->rows[$key]];
+        if ((str_contains($sql, 'settings_registry') || str_contains($sql, 'system_settings')) && isset($this->rows[$key])) {
+            if (str_contains($sql, 'value_encrypted') || str_contains($sql, 'settings_registry')) {
+                return ['value_type' => 'secret', 'value_text' => null, 'value_encrypted' => $this->rows[$key]];
             }
 
             return ['id' => 1];
@@ -1334,8 +1334,13 @@ final class RepoMemoryDatabase extends Database
     public function execute(string $sql, array $params = []): int
     {
         $sql = ltrim($sql);
-        if (str_starts_with($sql, 'INSERT') && str_contains($sql, 'system_settings')) {
-            $this->rows[(string) $params[0]] = (string) $params[1];
+        if (str_starts_with($sql, 'INSERT') && (str_contains($sql, 'settings_registry') || str_contains($sql, 'system_settings'))) {
+            $this->rows[(string) $params[0]] = (string) ($params[4] ?? $params[1]);
+
+            return 1;
+        }
+        if (str_starts_with($sql, 'DELETE') && str_contains($sql, 'settings_registry')) {
+            unset($this->rows[(string) ($params[0] ?? '')]);
 
             return 1;
         }

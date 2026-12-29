@@ -154,15 +154,26 @@ final class SearchIndex
             $add('metrics', (string) $row['id'], (string) $row['name'], trim((string) $row['key'] . ' ' . (string) ($row['unit'] ?? '')), '/settings/trackers');
         }
         foreach ($this->db->fetchAll(
-            'SELECT d.id, m.name, d.note
+            "SELECT d.id, m.name, d.note
              FROM datapoints d
              JOIN metrics m ON m.id = d.metric_id
-             WHERE d.user_id = ? AND d.note IS NOT NULL AND btrim(d.note) <> \'\'
+             WHERE d.user_id = ? AND d.note IS NOT NULL AND btrim(d.note) <> ''
+               AND m.key NOT IN ('water_ml', 'hydration', 'steps', 'sleep_hours', 'sleep', 'exercise_min', 'weight', 'body', 'hrv', 'hrv_ms', 'resting_hr', 'protein_g')
              ORDER BY d.id DESC
-             LIMIT 500',
+             LIMIT 500",
             [$userId]
         ) as $row) {
             $add('metrics', 'note-' . $row['id'], (string) $row['name'], (string) $row['note'], '/settings/trackers');
+        }
+        foreach ($this->db->fetchAll(
+            'SELECT p.id, p.metric, p.note
+             FROM health_points p
+             WHERE p.user_id = ? AND p.note IS NOT NULL AND btrim(p.note) <> \'\'
+             ORDER BY p.id DESC
+             LIMIT 500',
+            [$userId]
+        ) as $row) {
+            $add('metrics', 'health-note-' . $row['id'], (string) $row['metric'], (string) $row['note'], '/health');
         }
 
         foreach ($this->db->fetchAll(

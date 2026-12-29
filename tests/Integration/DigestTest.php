@@ -41,9 +41,9 @@ final class DigestTest extends PgsqlTestCase
         $added = $digest->add($userId, 'grok', 'Harbor notes', 'https://example.com/harbor-notes');
         $sourceId = (int) $added['source']['id'];
         $this->db->execute(
-            'INSERT INTO digest_entries (user_id, source_id, entry_key, title, published_on, url, summary, content_hash)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [$userId, $sourceId, 'harbor', 'North Harbor Lights', '2026-10-02', 'https://example.com/harbor-notes#harbor', 'Sample Ensemble', str_repeat('a', 64)]
+            'INSERT INTO digests (user_id, source, title, digest_date, items, kind, source_id, entry_key, published_on, url, summary, content_hash, first_seen_at, body)
+             VALUES (?, \'grok\', ?, ?, \'[]\'::jsonb, \'grok\', ?, ?, ?, ?, ?, ?, (now() AT TIME ZONE \'UTC\'), ?)',
+            [$userId, 'North Harbor Lights', '2026-10-02', $sourceId, 'harbor', '2026-10-02', 'https://example.com/harbor-notes#harbor', 'Sample Ensemble', str_repeat('a', 64), 'Sample Ensemble']
         );
         $feed = $digest->items($userId, ['product' => 'grok', 'q' => 'Harbor']);
         self::assertSame(1, $feed['new_count']);
@@ -57,7 +57,7 @@ final class DigestTest extends PgsqlTestCase
         self::assertSame([], $after['items']);
 
         $this->db->execute(
-            'UPDATE digest_entries SET summary = ?, content_hash = ?, edited_at = (
+            'UPDATE digests SET summary = ?, content_hash = ?, edited_at = (
                 SELECT read_through_at + INTERVAL \'1 second\' FROM digest_cursors WHERE user_id = ?
              ) WHERE entry_key = ?',
             ['Rewritten bridge', str_repeat('b', 64), $userId, 'harbor']
@@ -88,7 +88,7 @@ final class DigestTest extends PgsqlTestCase
 
         $long = 'Sample Ensemble kept the bridge quiet. The lights stayed low. A third sentence belongs in the full note and not in the card line that people scan first while deciding whether to open it.';
         $this->db->execute(
-            'UPDATE digest_entries SET summary = ? WHERE user_id = ? AND entry_key = ?',
+            'UPDATE digests SET summary = ? WHERE user_id = ? AND entry_key = ?',
             [$long, $userId, 'harbor']
         );
         $shown = $digest->items($userId, ['q' => 'Harbor', 'limit' => 12]);
@@ -97,13 +97,13 @@ final class DigestTest extends PgsqlTestCase
         self::assertSame('2026-10-02', $shown['items'][0]['day']);
         self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}$/', $shown['today']);
         $this->db->execute(
-            "UPDATE digest_entries SET brief = ?, brief_kind = 'ollama' WHERE user_id = ? AND entry_key = ?",
+            "UPDATE digests SET brief = ?, brief_kind = 'ollama' WHERE user_id = ? AND entry_key = ?",
             ['A stored line about the harbor.', $userId, 'harbor']
         );
         $stored = $digest->items($userId, ['q' => 'lantern']);
         self::assertSame([], $stored['items']);
         $this->db->execute(
-            'UPDATE digest_entries SET brief = ? WHERE user_id = ? AND entry_key = ?',
+            'UPDATE digests SET brief = ? WHERE user_id = ? AND entry_key = ?',
             ['A stored line about the lantern.', $userId, 'harbor']
         );
         $foundBrief = $digest->items($userId, ['q' => 'lantern']);
@@ -111,9 +111,9 @@ final class DigestTest extends PgsqlTestCase
 
         for ($i = 0; $i < 12; $i++) {
             $this->db->execute(
-                'INSERT INTO digest_entries (user_id, source_id, entry_key, title, published_on, url, summary, content_hash)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                [$userId, $sourceId, 'extra-' . $i, 'Extra ' . $i, '2026-10-03', 'https://example.com/extra-' . $i, 'Line', hash('sha256', 'extra-' . $i)]
+                'INSERT INTO digests (user_id, source, title, digest_date, items, kind, source_id, entry_key, published_on, url, summary, content_hash, first_seen_at, body)
+                 VALUES (?, \'grok\', ?, ?, \'[]\'::jsonb, \'grok\', ?, ?, ?, ?, ?, ?, (now() AT TIME ZONE \'UTC\'), ?)',
+                [$userId, 'Extra ' . $i, '2026-10-03', $sourceId, 'extra-' . $i, '2026-10-03', 'https://example.com/extra-' . $i, 'Line', hash('sha256', 'extra-' . $i), 'Line']
             );
         }
         $page = $digest->items($userId, ['limit' => 12]);
@@ -150,7 +150,7 @@ final class DigestTest extends PgsqlTestCase
         $this->entry($userId, $cursorId, 'c20', 'Cursor 2.0', '2026-10-20', '2.0');
         $this->entry($userId, $cursorId, 'old', 'Old Harbor', '2026-01-01', null);
         $this->db->execute(
-            'UPDATE digest_entries SET edited_at = ? WHERE user_id = ? AND entry_key = ?',
+            'UPDATE digests SET edited_at = ? WHERE user_id = ? AND entry_key = ?',
             ['2026-10-15 12:00:00', $userId, 'old']
         );
         $this->entry($userId, $cursorId, 'aug', 'August note', '2026-08-01', null);
@@ -225,11 +225,11 @@ final class DigestTest extends PgsqlTestCase
         $sourceId = $this->sourceId($userId, 'grok');
         $glued = 'We are releasing the model Grok-1. Mar 17, 2024';
         $this->db->execute(
-            'INSERT INTO digest_entries (user_id, source_id, entry_key, title, url, summary, brief, brief_kind, content_hash)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO digests (user_id, source, title, digest_date, items, kind, source_id, entry_key, url, summary, brief, brief_kind, content_hash, first_seen_at, body)
+             VALUES (?, \'grok\', ?, CAST((now() AT TIME ZONE \'UTC\') AS date), \'[]\'::jsonb, \'grok\', ?, ?, ?, ?, ?, ?, ?, (now() AT TIME ZONE \'UTC\'), ?)',
             [
-                $userId, $sourceId, 'sample-1', 'Open Release of Grok-1', 'https://example.com/sample-1',
-                $glued, $glued, 'ollama', str_repeat('c', 64),
+                $userId, 'Open Release of Grok-1', $sourceId, 'sample-1', 'https://example.com/sample-1',
+                $glued, $glued, 'ollama', str_repeat('c', 64), $glued,
             ]
         );
         $feed = $digest->items($userId, ['q' => 'Grok-1']);
@@ -239,7 +239,7 @@ final class DigestTest extends PgsqlTestCase
         self::assertSame('We are releasing the model Grok-1.', $feed['items'][0]['summary']);
         self::assertStringNotContainsString('Mar 17', $feed['items'][0]['summary']);
         $row = $this->db->fetchOne(
-            'SELECT published_on, summary, brief, brief_kind, content_hash, edited_at FROM digest_entries WHERE user_id = ? AND entry_key = ?',
+            'SELECT published_on, summary, brief, brief_kind, content_hash, edited_at FROM digests WHERE kind = \'grok\' AND user_id = ? AND entry_key = ?',
             [$userId, 'sample-1']
         );
         self::assertNotNull($row);
@@ -250,17 +250,17 @@ final class DigestTest extends PgsqlTestCase
         self::assertSame($feed['items'][0]['body'], $again['items'][0]['body']);
         self::assertSame('2024-03-17', $again['items'][0]['published_on']);
         $edited = $this->db->fetchScalar(
-            'SELECT edited_at FROM digest_entries WHERE user_id = ? AND entry_key = ?',
+            'SELECT edited_at FROM digests WHERE kind = \'grok\' AND user_id = ? AND entry_key = ?',
             [$userId, 'sample-1']
         );
         self::assertNull($edited);
 
         $this->db->execute(
-            'INSERT INTO digest_entries (user_id, source_id, entry_key, title, url, summary, content_hash)
-             VALUES (?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO digests (user_id, source, title, digest_date, items, kind, source_id, entry_key, url, summary, content_hash, first_seen_at, body)
+             VALUES (?, \'grok\', ?, CAST((now() AT TIME ZONE \'UTC\') AS date), \'[]\'::jsonb, \'grok\', ?, ?, ?, ?, ?, (now() AT TIME ZONE \'UTC\'), ?)',
             [
-                $userId, $sourceId, 'undated', 'Harbor sketch', 'https://example.com/undated',
-                'Sample Ensemble', str_repeat('d', 64),
+                $userId, 'Harbor sketch', $sourceId, 'undated', 'https://example.com/undated',
+                'Sample Ensemble', str_repeat('d', 64), 'Sample Ensemble',
             ]
         );
         $found = $digest->items($userId, ['q' => 'sketch']);
@@ -288,12 +288,15 @@ final class DigestTest extends PgsqlTestCase
         $bot = $this->sourceId($userId, 'grok_bot');
         $shared = 'https://notes.example.com/shared-harbor';
         $this->db->execute(
-            'INSERT INTO digest_entries (user_id, source_id, entry_key, title, published_on, url, summary, content_hash)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO digests (user_id, source, title, digest_date, items, kind, source_id, entry_key, published_on, url, summary, content_hash, first_seen_at, body)
+             VALUES
+               (?, \'grok\', ?, ?, \'[]\'::jsonb, \'grok\', ?, ?, ?, ?, ?, ?, (now() AT TIME ZONE \'UTC\'), ?),
+               (?, \'grok\', ?, ?, \'[]\'::jsonb, \'grok\', ?, ?, ?, ?, ?, ?, (now() AT TIME ZONE \'UTC\'), ?),
+               (?, \'grok\', ?, ?, \'[]\'::jsonb, \'grok\', ?, ?, ?, ?, ?, ?, (now() AT TIME ZONE \'UTC\'), ?)',
             [
-                $userId, $grok, 'shared-a', 'Harbor Lights', '2026-10-02', $shared, 'Sample Ensemble', hash('sha256', 'shared-a'),
-                $userId, $bot, 'shared-b', 'Harbor Lights copy', '2026-10-02', $shared, 'Sample Ensemble', hash('sha256', 'shared-b'),
-                $userId, $grok, 'solo', 'Solo note', '2026-10-03', 'https://notes.example.com/solo', 'Sample Ensemble', hash('sha256', 'solo'),
+                $userId, 'Harbor Lights', '2026-10-02', $grok, 'shared-a', '2026-10-02', $shared, 'Sample Ensemble', hash('sha256', 'shared-a'), 'Sample Ensemble',
+                $userId, 'Harbor Lights copy', '2026-10-02', $bot, 'shared-b', '2026-10-02', $shared, 'Sample Ensemble', hash('sha256', 'shared-b'), 'Sample Ensemble',
+                $userId, 'Solo note', '2026-10-03', $grok, 'solo', '2026-10-03', 'https://notes.example.com/solo', 'Sample Ensemble', hash('sha256', 'solo'), 'Sample Ensemble',
             ]
         );
         $feed = $digest->items($userId, ['q' => 'Harbor']);
@@ -362,13 +365,14 @@ final class DigestTest extends PgsqlTestCase
     {
         $parsed = $version === null ? null : DigestVersion::parse($version);
         $this->db->execute(
-            'INSERT INTO digest_entries (user_id, source_id, entry_key, title, published_on, url, summary, content_hash, version_text, version_sort)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO digests (user_id, source, title, digest_date, items, kind, source_id, entry_key, published_on, url, summary, content_hash, version_text, version_sort, first_seen_at, body)
+             VALUES (?, \'grok\', ?, ?, \'[]\'::jsonb, \'grok\', ?, ?, ?, ?, ?, ?, ?, ?, (now() AT TIME ZONE \'UTC\'), ?)',
             [
-                $userId, $sourceId, $key, $title, $day, 'https://notes.example.com/' . $key, 'Sample Ensemble',
+                $userId, $title, $day, $sourceId, $key, $day, 'https://notes.example.com/' . $key, 'Sample Ensemble',
                 str_repeat('e', 64),
                 $parsed['version_text'] ?? null,
                 $parsed['version_sort'] ?? null,
+                'Sample Ensemble',
             ]
         );
     }

@@ -202,9 +202,9 @@ final class NotificationsTest extends PgsqlTestCase
         );
         $sourceId = (int) ($source['id'] ?? 0);
         $this->db->execute(
-            'INSERT INTO digest_entries (user_id, source_id, entry_key, title, url, summary, content_hash, first_seen_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [$this->user, $sourceId, 'g1', 'Grok note', 'https://docs.x.ai/developers/release-notes', 'A note.', str_repeat('a', 64), '2026-10-20 12:00:00']
+            'INSERT INTO digests (user_id, source, title, digest_date, items, kind, source_id, entry_key, url, summary, content_hash, first_seen_at, body)
+             VALUES (?, \'grok\', ?, \'2026-10-20\', \'[]\'::jsonb, \'grok\', ?, ?, ?, ?, ?, ?, ?)',
+            [$this->user, 'Grok note', $sourceId, 'g1', 'https://docs.x.ai/developers/release-notes', 'A note.', str_repeat('a', 64), '2026-10-20 12:00:00', 'A note.']
         );
         $digest = new DigestService($this->db);
         self::assertSame(1, $digest->unreadCount($this->user));

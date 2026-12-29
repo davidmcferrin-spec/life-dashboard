@@ -107,15 +107,12 @@ final class PlaidSettings
      */
     private function read(int $userId): array
     {
-        $row = $this->db->fetchOne(
-            'SELECT pref_value FROM user_preferences WHERE user_id = ? AND pref_key = ?',
-            [$userId, self::PREF_KEY]
-        );
-        if ($row === null || trim((string) $row['pref_value']) === '') {
+        $raw = (new \Dashboard\Settings\PreferenceService($this->db))->get($userId, self::PREF_KEY);
+        if ($raw === null || trim($raw) === '') {
             return [];
         }
         try {
-            $decoded = CredentialCrypto::decryptJson((string) $row['pref_value']);
+            $decoded = CredentialCrypto::decryptJson($raw);
         } catch (\RuntimeException) {
             return [];
         }
@@ -128,21 +125,6 @@ final class PlaidSettings
      */
     private function write(int $userId, array $value): void
     {
-        $encrypted = CredentialCrypto::encryptJson($value);
-        $existing = $this->db->fetchOne(
-            'SELECT id FROM user_preferences WHERE user_id = ? AND pref_key = ?',
-            [$userId, self::PREF_KEY]
-        );
-        if ($existing === null) {
-            $this->db->execute(
-                'INSERT INTO user_preferences (user_id, pref_key, pref_value) VALUES (?, ?, ?)',
-                [$userId, self::PREF_KEY, $encrypted]
-            );
-            return;
-        }
-        $this->db->execute(
-            'UPDATE user_preferences SET pref_value = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND pref_key = ?',
-            [$encrypted, $userId, self::PREF_KEY]
-        );
+        (new \Dashboard\Settings\PreferenceService($this->db))->set($userId, self::PREF_KEY, CredentialCrypto::encryptJson($value));
     }
 }
