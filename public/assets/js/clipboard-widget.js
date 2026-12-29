@@ -172,10 +172,10 @@ function initClipboardWidget() {
         updateClipViewAccess();
         const summary = boards.find(b => b.id === board.id);
         if (shareLink && summary?.slug) {
-            shareLink.href = `/settings/clipboards?board=${encodeURIComponent(summary.slug)}#sharing`;
+            shareLink.href = `/clipboards?board=${encodeURIComponent(summary.slug)}#sharing`;
             shareLink.classList.remove('hidden');
         } else if (shareLink) {
-            shareLink.href = '/settings/clipboards#sharing';
+            shareLink.href = '/clipboards#sharing';
         }
         renderTabs();
         setStatus(canWrite ? 'Synced' : 'Read-only');

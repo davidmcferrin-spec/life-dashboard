@@ -11,15 +11,16 @@ use Dashboard\Settings\PreferenceService;
 $prefService   = new PreferenceService(Database::getInstance());
 $themePref     = $prefService->getTheme((int) $user['id']);
 $starfieldPref = $prefService->getStarfield((int) $user['id']);
+$todoStartView = $prefService->get((int) $user['id'], 'todo_start_view', 'list') ?? 'list';
 $pageTitle     = 'Todo Lists';
 $extraStyles   = ['/assets/css/remaining-pages.css'];
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page ld-shell-page min-h-screen">
+<body class="page glass-shell ld-shell-page min-h-screen">
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 
-<main class="todo-page mx-auto px-4 py-8 space-y-4" id="todo-main">
+<main class="todo-page mx-auto px-4 py-8 space-y-4" id="todo-main" data-start-view="<?= e($todoStartView === 'board' ? 'board' : 'list') ?>">
     <header>
         <?php $pageEyebrow = 'Schedule'; $pageHeading = 'Todo lists'; require __DIR__ . '/partials/page-heading.php'; ?>
         <p class="ld-page-lead">
@@ -30,6 +31,11 @@ $extraStyles   = ['/assets/css/remaining-pages.css'];
 
     <section class="surface p-4 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
+            <button type="button" class="g-iconbtn g-settings-open" data-glass-settings aria-label="Todos settings"><?php
+                $glassIconName = 'sliders-horizontal';
+                $glassIconClass = '';
+                require __DIR__ . '/partials/glass-icon.php';
+            ?></button>
             <div class="flex flex-wrap items-center gap-2">
                 <span class="text-faint mono text-xs">List</span>
                 <select id="todo-page-list" class="input mono text-sm min-w-[10rem]" aria-label="Todo list"></select>

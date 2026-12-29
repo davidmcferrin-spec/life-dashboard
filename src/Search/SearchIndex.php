@@ -186,7 +186,7 @@ final class SearchIndex
             'SELECT id, name, content FROM user_clipboards WHERE user_id = ?',
             [$userId]
         ) as $row) {
-            $add('clipboards', (string) $row['id'], (string) $row['name'], (string) $row['content'], '/settings/clipboards');
+            $add('clipboards', (string) $row['id'], (string) $row['name'], (string) $row['content'], '/clipboards');
         }
 
         foreach ($this->db->fetchAll(
@@ -231,7 +231,7 @@ final class SearchIndex
             'SELECT id, original_name FROM user_files WHERE user_id = ?',
             [$userId]
         ) as $row) {
-            $add('files', (string) $row['id'], (string) $row['original_name'], (string) $row['original_name'], '/settings/clipboards?tab=files');
+            $add('files', (string) $row['id'], (string) $row['original_name'], (string) $row['original_name'], '/clipboards?tab=files');
         }
 
         foreach ($this->db->fetchAll(
@@ -245,7 +245,7 @@ final class SearchIndex
             'SELECT id, name FROM user_cloudpad_canvases WHERE user_id = ?',
             [$userId]
         ) as $row) {
-            $add('cloudpad', (string) $row['id'], (string) $row['name'], (string) $row['name'], '/settings/clipboards?tab=cloudpad');
+            $add('cloudpad', (string) $row['id'], (string) $row['name'], (string) $row['name'], '/cloudpad');
         }
 
         foreach ($this->db->fetchAll(

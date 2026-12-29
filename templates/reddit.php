@@ -22,7 +22,7 @@ foreach ($posts as $post) {
 }
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page ld-shell-page min-h-screen">
+<body class="page glass-shell ld-shell-page min-h-screen">
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 
@@ -54,7 +54,7 @@ foreach ($posts as $post) {
             <span class="mono text-xs text-faint"><?= e($sub['sort']) ?><?= $sub['include'] !== '' ? ' · ' . e($sub['include']) : '' ?></span>
         </div>
         <?php if (!empty($sub['last_error'])): ?>
-        <p class="text-danger mb-2"><?= e($sub['last_error']) ?></p>
+        <p class="text-danger mb-2" role="alert"><?= e($sub['last_error']) ?></p>
         <?php endif; ?>
         <?php $rows = $grouped[$sub['name']] ?? []; ?>
         <?php if ($rows === []): ?>

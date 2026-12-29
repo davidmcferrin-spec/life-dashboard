@@ -336,11 +336,20 @@ final class AssistTest extends TestCase
         self::assertSame('assist:read', Scope::forPath('/api/v1/assist/commands', false));
         self::assertSame('assist:write', Scope::forPath('/api/v1/assist/ask', true));
         self::assertContains('assist', Scope::auditEntityAllow(['assist:read'], null));
-        require_once VIEWS_DIR . '/settings/_nav.php';
-        $admin = \settings_nav_groups(true);
-        $member = \settings_nav_groups(false);
-        self::assertSame(['Assist', '/settings/assist'], $admin['Administration']['assist']);
-        self::assertArrayNotHasKey('assist', $member['Administration'] ?? []);
+        $adminKeys = [];
+        foreach (\Dashboard\Settings\SettingsHub::sections(true) as $group) {
+            foreach ($group['rows'] as $row) {
+                $adminKeys[$row['key']] = $row['href'];
+            }
+        }
+        $memberKeys = [];
+        foreach (\Dashboard\Settings\SettingsHub::sections(false) as $group) {
+            foreach ($group['rows'] as $row) {
+                $memberKeys[$row['key']] = $row['href'];
+            }
+        }
+        self::assertSame('/settings/assist', $adminKeys['assist']);
+        self::assertArrayNotHasKey('assist', $memberKeys);
     }
 
     /**

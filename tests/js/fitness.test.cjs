@@ -27,7 +27,7 @@ test('fitness page helpers split lists, weeks, and square classes', () => {
 
 test('fitness page and widget use css squares and lucide activity, not drawn icons', () => {
     const page = fs.readFileSync(path.join(root, 'templates/fitness.php'), 'utf8');
-    const nav = fs.readFileSync(path.join(root, 'templates/partials/app-shell-open.php'), 'utf8');
+    const nav = fs.readFileSync(path.join(root, 'src/Shell/NavMap.php'), 'utf8');
     const render = fs.readFileSync(path.join(root, 'public/assets/js/lifedash-renderers.js'), 'utf8');
     assert.match(page, /id="fitness-app"/);
     assert.match(page, /id="fitness-error-dialog"/);
@@ -38,7 +38,7 @@ test('fitness page and widget use css squares and lucide activity, not drawn ico
     assert.match(page, /id="fitness-flag-form"/);
     assert.match(page, /id="fitness-workout-form"/);
     assert.match(page, /id="fitness-provenance"/);
-    assert.match(nav, /\['Fitness', '\/fitness', 'activity'\]/);
+    assert.match(nav, /\['label' => 'Fitness', 'href' => '\/fitness', 'icon' => 'activity'\]/);
     assert.match(render, /function fitness\(ctx\)/);
     assert.doesNotMatch(page, /<svg/);
     assert.equal(fs.existsSync(path.join(root, 'public/assets/vendor/lucide/activity.svg')), true);

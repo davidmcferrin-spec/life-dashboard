@@ -542,6 +542,18 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "inputSchema": _EMPTY,
     },
     {
+        "name": "home_briefing",
+        "description": (
+            "Home briefing from stored habits, todos, health, money, trips, servers, and playback. "
+            "Missing sources are omitted. take true asks the assistant for a short summary that cites those sources."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"take": {"type": "boolean"}},
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "mail_status",
         "description": "Mail is not connected on this server. This reports that fact.",
         "inputSchema": _EMPTY,
@@ -795,6 +807,13 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
     if name == "home_status":
         _empty(name, args)
         return "GET", "/api/v1/home/status", None
+    if name == "home_briefing":
+        _only(name, args, {"take"})
+        take = args.get("take", False)
+        if not isinstance(take, bool):
+            raise ValueError("take must be true or false.")
+        suffix = "?take=1" if take else ""
+        return "GET", "/api/v1/home/briefing" + suffix, None
     if name == "mail_status":
         _empty(name, args)
         return "GET", "/api/v1/mail/status", None

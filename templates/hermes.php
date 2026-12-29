@@ -8,7 +8,7 @@
 $pageTitle = 'Hermes';
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page hermes-chat min-h-screen">
+<body class="page glass-shell hermes-chat min-h-screen">
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 

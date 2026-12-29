@@ -412,7 +412,7 @@ final class StorageHandler
             $params['cloud_provider'] = $provider;
         }
 
-        redirect('/settings/clipboards?' . http_build_query($params));
+        redirect('/clipboards?' . http_build_query($params));
     }
 
     private function streamMeta(\Dashboard\CloudStorage\StreamMeta $meta, bool $inline): never

@@ -31,7 +31,7 @@ $digestIcon = static function (string $name): void {
 };
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page min-h-screen">
+<body class="page glass-shell min-h-screen">
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 

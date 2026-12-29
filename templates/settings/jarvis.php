@@ -48,7 +48,7 @@ $savedSteps = [
 ];
 ?>
 <?php require __DIR__ . '/../partials/head.php'; ?>
-<body class="page ld-shell-page min-h-screen" data-page="settings-jarvis">
+<body class="page glass-shell ld-shell-page min-h-screen" data-page="settings-jarvis">
 
 <?php require __DIR__ . '/../partials/app-shell-open.php'; ?>
 

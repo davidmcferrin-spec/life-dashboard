@@ -15,22 +15,10 @@
             ?>
             </div>
             <div class="settings-footer">
-                <?php if (!empty($settingsPrev)): ?>
-                <a class="btn settings-back" href="<?= e($settingsPrev['href']) ?>">
-                    <span class="settings-back-icon" aria-hidden="true"><?php settings_shell_icon('chevron-left'); ?></span>
-                    Back
-                </a>
-                <?php else: ?>
-                <span class="btn settings-back is-disabled" aria-disabled="true">
-                    <span class="settings-back-icon" aria-hidden="true"><?php settings_shell_icon('chevron-left'); ?></span>
-                    Back
-                </span>
-                <?php endif; ?>
+                <a class="btn settings-back" href="/settings">All settings</a>
                 <p class="settings-footer-note"><?= e($settingsFooterNote) ?></p>
                 <?php if ($settingsFormId !== ''): ?>
                 <button type="submit" class="btn-primary settings-primary" form="<?= e($settingsFormId) ?>"><?= e($settingsSubmitLabel) ?></button>
-                <?php elseif (!empty($settingsNext)): ?>
-                <a class="btn-primary settings-primary" href="<?= e($settingsNext['href']) ?>">Next</a>
                 <?php endif; ?>
             </div>
         </div>

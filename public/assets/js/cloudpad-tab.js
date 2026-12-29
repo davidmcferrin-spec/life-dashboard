@@ -117,7 +117,7 @@
         if (canvasId > 0) {
             params.set('canvas', String(canvasId));
         }
-        history.replaceState(null, '', `/settings/clipboards?${params}`);
+        history.replaceState(null, '', `/cloudpad?${params}`);
     }
 
     function loadBundle() {

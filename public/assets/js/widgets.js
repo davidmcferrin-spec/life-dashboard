@@ -107,7 +107,7 @@ if (!window.LD.catalog) {
             'legacy.pings': { href: '/settings/pings', label: 'Add a target' },
             'legacy.todos': { href: '/settings/todos', label: 'Open todos' },
             'legacy.bookmarks': { href: '/settings/bookmarks', label: 'Open bookmarks' },
-            'legacy.clipboards': { href: '/settings/clipboards', label: 'Open clipboards' },
+            'legacy.clipboards': { href: '/clipboards', label: 'Open clipboards' },
             'legacy.news': { href: '/settings/feeds', label: 'Open feeds' },
             pages: { href: '/brain', label: 'Open the vault' },
             spotify: { href: '/settings/spotify', label: 'Connect Spotify' },

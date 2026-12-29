@@ -5,7 +5,7 @@ $pageTitle = 'Project';
 $slug = isset($projectSlug) ? (string) $projectSlug : '';
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page ld-shell-page min-h-screen">
+<body class="page glass-shell ld-shell-page min-h-screen">
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="project-page mx-auto px-4 py-8 space-y-4" id="projects-app" data-page="hub" data-slug="<?= e($slug) ?>">
     <?php $pageEyebrow = 'Work'; $pageHeading = 'Project'; $pageHeadingId = 'project-heading'; require __DIR__ . '/partials/page-heading.php'; ?>

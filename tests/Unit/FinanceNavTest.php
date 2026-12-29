@@ -4,49 +4,42 @@ declare(strict_types=1);
 
 namespace Dashboard\Tests\Unit;
 
+use Dashboard\Shell\NavMap;
 use PHPUnit\Framework\TestCase;
 
 final class FinanceNavTest extends TestCase
 {
     public function testMoneyInvestingAndStocksAreTopLevelNavItems(): void
     {
-        $html = file_get_contents(VIEWS_DIR . '/partials/app-shell-open.php');
-        self::assertIsString($html);
-        foreach ([
-            "['Money', '/money', 'wallet-cards']",
-            "['Investing', '/investing', 'trending-up']",
-            "['Stocks', '/stocks', 'chart-column']",
-        ] as $needle) {
-            self::assertStringContainsString($needle, $html);
-        }
+        $hrefs = array_column(NavMap::pages(false), 'href');
+        self::assertContains('/money', $hrefs);
+        self::assertContains('/investing', $hrefs);
+        self::assertContains('/stocks', $hrefs);
+        $pinned = (string) file_get_contents(VIEWS_DIR . '/partials/glass-shell-open.php');
+        self::assertStringContainsString('href="/money"', $pinned);
     }
 
     public function testOlderSettingsUrlsRedirectToTheNewPages(): void
     {
-        $routes = file_get_contents(ROOT_DIR . '/public/index.php');
-        self::assertIsString($routes);
+        $routes = (string) file_get_contents(ROOT_DIR . '/public/index.php');
         self::assertStringContainsString("redirect('/money')", $routes);
         self::assertStringContainsString("redirect('/investing')", $routes);
         self::assertStringContainsString("redirect('/stocks')", $routes);
-
-        self::assertSame("<?php\n\ndeclare(strict_types=1);\n\nredirect('/money');\n", (string) file_get_contents(VIEWS_DIR . '/settings/money.php'));
-        self::assertSame("<?php\n\ndeclare(strict_types=1);\n\nredirect('/investing');\n", (string) file_get_contents(VIEWS_DIR . '/settings/investing.php'));
-        self::assertSame("<?php\n\ndeclare(strict_types=1);\n\nredirect('/stocks');\n", (string) file_get_contents(VIEWS_DIR . '/settings/stocks.php'));
+        self::assertFileDoesNotExist(VIEWS_DIR . '/settings/money.php');
+        self::assertFileDoesNotExist(VIEWS_DIR . '/settings/investing.php');
+        self::assertFileDoesNotExist(VIEWS_DIR . '/settings/stocks.php');
     }
 
     public function testCreatorLabelAssetVersionAndFunnelIconStayExact(): void
     {
-        $money = file_get_contents(ROOT_DIR . '/public/assets/js/settings-money.js');
-        self::assertIsString($money);
+        $money = (string) file_get_contents(ROOT_DIR . '/public/assets/js/settings-money.js');
         self::assertStringContainsString('Creator subscription', $money);
 
-        $head = file_get_contents(VIEWS_DIR . '/partials/head.php');
-        self::assertIsString($head);
+        $head = (string) file_get_contents(VIEWS_DIR . '/partials/head.php');
         self::assertStringContainsString('AssetStamp::current()', $head);
         self::assertStringNotContainsString("\$assetVer = '20261023bs';", $head);
 
-        $funnel = file_get_contents(ROOT_DIR . '/public/assets/vendor/lucide/funnel.svg');
-        self::assertIsString($funnel);
+        $funnel = (string) file_get_contents(ROOT_DIR . '/public/assets/vendor/lucide/funnel.svg');
         self::assertStringContainsString('lucide-static v1.61.0 - ISC', $funnel);
         self::assertStringContainsString('class="lucide lucide-funnel"', $funnel);
     }

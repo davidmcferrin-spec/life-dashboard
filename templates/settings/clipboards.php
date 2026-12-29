@@ -10,28 +10,26 @@ $tabParam    = trim((string) ($_GET['tab'] ?? ''));
 $initialTab  = in_array($tabParam, ['files', 'cloudpad'], true) ? $tabParam : 'boards';
 $initialCanvasId = ($initialTab === 'cloudpad') ? max(0, (int) ($_GET['canvas'] ?? 0)) : 0;
 
-$pageTitle            = 'Cloud clipboards';
-$active               = 'clipboards';
+$pageTitle            = $initialTab === 'cloudpad' ? 'CloudPad' : 'Cloud clipboards';
 $extraStyles          = ['/assets/css/remaining-pages.css'];
-$settingsMainClass    = 'w-full px-4 py-6';
-$settingsContentClass = 'flex-1 min-w-0';
-$settingsWide         = true;
-$settingsHideRail     = true;
-
-require __DIR__ . '/_shell-top.php';
+$glassCrumb           = $initialTab === 'cloudpad' ? 'CloudPad' : 'Clipboard';
 ?>
+<?php require __DIR__ . '/../partials/head.php'; ?>
+<body class="page glass-shell ld-shell-page min-h-screen">
+<?php require __DIR__ . '/../partials/glass-shell-open.php'; ?>
+<main class="dash-main mx-auto px-4 py-6">
             <div class="ld-shell-page">
-            <?php $pageEyebrow = 'Connections'; $pageHeading = 'Cloud clipboards'; require __DIR__ . '/../partials/page-heading.php'; ?>
+            <?php $pageEyebrow = 'Knowledge'; $pageHeading = $pageTitle; require __DIR__ . '/../partials/page-heading.php'; ?>
 <?php if ($initialTab === 'cloudpad'): ?>
 <link rel="stylesheet" href="/assets/css/cloudpad.css?v=<?= e($assetVer) ?>">
 <?php endif; ?>
 
             <div class="flex gap-2 mb-4 border-b border-chrome pb-2">
-                <a href="/settings/clipboards" id="clip-tab-boards"
+                <a href="/clipboards" id="clip-tab-boards"
                    class="clipboards-page-tab px-3 py-1.5 rounded mono text-sm<?= $initialTab === 'boards' ? ' clip-tab-active' : ' clip-tab' ?>">Boards</a>
-                <a href="/settings/clipboards?tab=files" id="clip-tab-files"
+                <a href="/clipboards?tab=files" id="clip-tab-files"
                    class="clipboards-page-tab px-3 py-1.5 rounded mono text-sm<?= $initialTab === 'files' ? ' clip-tab-active' : ' clip-tab' ?>">Files</a>
-                <a href="/settings/clipboards?tab=cloudpad" id="clip-tab-cloudpad"
+                <a href="/cloudpad" id="clip-tab-cloudpad"
                    class="clipboards-page-tab px-3 py-1.5 rounded mono text-sm<?= $initialTab === 'cloudpad' ? ' clip-tab-active' : ' clip-tab' ?>">CloudPad</a>
             </div>
 
@@ -528,16 +526,16 @@ require __DIR__ . '/_shell-top.php';
                 window.CLOUDPAD_BUNDLE_VER = <?= json_encode($assetVer ?? '1', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
             </script>
             </div>
-
-<?php
-$settingsScripts = [
-    '/assets/js/clipboard-markdown.js?v=' . ($assetVer ?? '1'),
-    '/assets/js/clipboards.js?v=' . ($assetVer ?? '1'),
-    '/assets/js/files.js?v=' . ($assetVer ?? '1'),
-    '/assets/js/files-cloud.js?v=' . ($assetVer ?? '1'),
-];
-if ($initialTab === 'cloudpad') {
-    $settingsScripts[] = '/assets/js/cloudpad-canvas.bundle.js?v=' . ($assetVer ?? '1');
-}
-$settingsScripts[] = '/assets/js/cloudpad-tab.js?v=' . ($assetVer ?? '1');
-require __DIR__ . '/_shell-bottom.php';
+</main>
+<?php require __DIR__ . '/../partials/glass-shell-close.php'; ?>
+<?php require __DIR__ . '/../partials/appearance-scripts.php'; ?>
+<script src="/assets/js/clipboard-markdown.js?v=<?= e($assetVer ?? '1') ?>"></script>
+<script src="/assets/js/clipboards.js?v=<?= e($assetVer ?? '1') ?>"></script>
+<script src="/assets/js/files.js?v=<?= e($assetVer ?? '1') ?>"></script>
+<script src="/assets/js/files-cloud.js?v=<?= e($assetVer ?? '1') ?>"></script>
+<?php if ($initialTab === 'cloudpad'): ?>
+<script src="/assets/js/cloudpad-canvas.bundle.js?v=<?= e($assetVer ?? '1') ?>"></script>
+<?php endif; ?>
+<script src="/assets/js/cloudpad-tab.js?v=<?= e($assetVer ?? '1') ?>"></script>
+</body>
+</html>

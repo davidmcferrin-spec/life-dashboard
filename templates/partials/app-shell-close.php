@@ -1,6 +1,3 @@
 <?php
-/** Closes the content column, main column, and shell opened by app-shell-open.php. */
-?>
-</div>
-</div>
-</div>
+/** Retired close. Pages that still include this land on the glass shell close. */
+require __DIR__ . '/glass-shell-close.php';

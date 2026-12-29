@@ -18,7 +18,7 @@ $canvasId      = (int) ($canvasId ?? 0);
 ?>
 <?php require __DIR__ . '/../partials/head.php'; ?>
 <link rel="stylesheet" href="/assets/css/cloudpad.css?v=<?= e($assetVer) ?>">
-<body class="page ld-shell-page cloudpad-page min-h-screen">
+<body class="page glass-shell ld-shell-page cloudpad-page min-h-screen">
 
 <?php require __DIR__ . '/../partials/app-shell-open.php'; ?>
 

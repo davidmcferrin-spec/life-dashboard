@@ -185,7 +185,8 @@ function initBoardControls() {
         return;
     }
     const params = new URLSearchParams(window.location.search);
-    activeView = window.TodoKanban.chooseView(params.get('view'), window.TodoKanban.readStored(sessionStorage));
+    const startView = document.getElementById('todo-main')?.getAttribute('data-start-view') || '';
+    activeView = window.TodoKanban.chooseView(params.get('view'), startView || window.TodoKanban.readStored(sessionStorage));
     activeGroup = params.get('group') === 'project' ? 'project' : 'status';
     activeProject = params.get('project_id') || '';
     const group = document.getElementById('todo-group');

@@ -8,6 +8,20 @@
 $pageTitle = 'Todo lists';
 $active    = 'todos';
 
+$todoPrefs = new \Dashboard\Settings\PreferenceService(\Dashboard\DB\Database::getInstance());
+$todoUserId = (int) $user['id'];
+$todoDefaultList = (string) ($todoPrefs->get($todoUserId, \Dashboard\Settings\PreferenceService::KEY_TODO_WIDGET_LIST_ID, '') ?? '');
+$todoStartView = (string) ($todoPrefs->get($todoUserId, 'todo_start_view', 'list') ?? 'list');
+$todoShowOverdue = ($todoPrefs->get($todoUserId, 'todo_show_overdue_home', '1') ?? '1') !== '0';
+$todoRemindMorning = ($todoPrefs->get($todoUserId, 'todo_remind_morning', '1') ?? '1') !== '0';
+$todoLists = [];
+try {
+    $todoLists = \Dashboard\Todo\TodoService::fromDatabase(\Dashboard\DB\Database::getInstance())->listSummaries($todoUserId);
+} catch (\Throwable) {
+    $todoLists = [];
+}
+$settingsFormId = 'todo-display-form';
+
 require __DIR__ . '/_shell-top.php';
 ?>
 
@@ -18,6 +32,35 @@ require __DIR__ . '/_shell-top.php';
                     Up to 10 lists per account.
                 </p>
             </header>
+
+            <form id="todo-display-form" method="post" action="/settings/todos/display" class="settings-block mb-6">
+                <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
+                <h2 class="section-title mb-3">Display</h2>
+                <label class="block mb-3">
+                    <span class="mono text-xs text-faint">New todos go to</span>
+                    <select name="default_list" class="input mt-1">
+                        <?php foreach ($todoLists as $list): ?>
+                        <option value="<?= e((string) $list['id']) ?>"<?= (string) $list['id'] === $todoDefaultList ? ' selected' : '' ?>><?= e((string) $list['name']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+                <label class="block mb-3">
+                    <span class="mono text-xs text-faint">Start in</span>
+                    <select name="start_view" class="input mt-1">
+                        <option value="list"<?= $todoStartView !== 'board' ? ' selected' : '' ?>>List view</option>
+                        <option value="board"<?= $todoStartView === 'board' ? ' selected' : '' ?>>Board view</option>
+                    </select>
+                </label>
+                <label class="flex items-center gap-2 mb-2">
+                    <input type="checkbox" name="show_overdue_home" value="1"<?= $todoShowOverdue ? ' checked' : '' ?>>
+                    Show overdue on Home
+                </label>
+                <label class="flex items-center gap-2">
+                    <input type="checkbox" name="remind_morning" value="1"<?= $todoRemindMorning ? ' checked' : '' ?>>
+                    Remind me at 8:00 AM
+                </label>
+            </form>
+
 
             <p class="mb-4">
                 <button type="button" id="todo-list-add-open" class="btn-primary">Add list</button>

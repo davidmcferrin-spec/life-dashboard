@@ -35,7 +35,7 @@ final class PageHeadingTest extends TestCase
         self::assertIsString($html);
         self::assertStringNotContainsString('page-heading.php', $html);
         self::assertStringNotContainsString('timezone-bar', $html);
-        self::assertStringContainsString('id="search-form"', $html);
+        self::assertStringContainsString('home-briefing.php', $html);
 
         $clock = file_get_contents(VIEWS_DIR . '/clock.php');
         self::assertIsString($clock);

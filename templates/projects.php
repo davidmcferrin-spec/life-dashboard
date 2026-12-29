@@ -3,7 +3,7 @@
 $pageTitle = 'Projects';
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page ld-shell-page min-h-screen">
+<body class="page glass-shell ld-shell-page min-h-screen">
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="project-page mx-auto px-4 py-8 space-y-4" id="projects-app" data-page="index">
     <?php $pageEyebrow = 'Work'; $pageHeading = 'Projects'; require __DIR__ . '/partials/page-heading.php'; ?>

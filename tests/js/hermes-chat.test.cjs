@@ -234,7 +234,7 @@ function key(extra) {
 }
 
 test('the hermes page keeps the composer on screen and describes Ctrl+Enter', () => {
-    assert.match(page, /class="page hermes-chat/);
+    assert.match(page, /class="page glass-shell hermes-chat/);
     assert.match(page, /data-page="/);
     assert.match(page, /id="hermes-hint"/);
     assert.equal(page.includes('localStorage'), false);

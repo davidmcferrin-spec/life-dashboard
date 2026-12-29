@@ -244,6 +244,9 @@ final class Scope
         if (str_contains($path, '/api/v1/graph')) {
             return 'pages:' . ($write ? 'write' : 'read');
         }
+        if (str_contains($path, '/api/v1/settings/tool')) {
+            return 'life:' . ($write ? 'write' : 'read');
+        }
         if (str_contains($path, '/api/v1/brief')) {
             return 'digest:' . ($write ? 'write' : 'read');
         }

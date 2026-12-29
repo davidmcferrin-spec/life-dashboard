@@ -89,26 +89,12 @@ if (!isset($themePref) && !empty($user['id'])) {
 }
 ?>
 <?php require __DIR__ . '/../partials/head.php'; ?>
-<body class="page min-h-screen">
+<body class="page glass-shell min-h-screen">
 
 <?php require __DIR__ . '/../partials/app-shell-open.php'; ?>
 
 <main class="<?= e($settingsMainClass) ?>">
-    <?php if (!$settingsHideRail): ?>
-    <button type="button" class="settings-rail-toggle" id="settings-rail-toggle" aria-expanded="false" aria-controls="settings-rail">Sections</button>
-    <button type="button" class="settings-rail-backdrop" id="settings-rail-backdrop" hidden aria-label="Close sections"></button>
-    <?php endif; ?>
-
-    <div class="<?= e($settingsLayoutClass) ?>">
-        <?php if (!$settingsHideRail): ?>
-        <?php
-        $settingsRenderNav = true;
-        include __DIR__ . '/_nav.php';
-        ?>
-        <?php endif; ?>
-
+    <p class="g-settings-back"><a class="g-link" href="/settings">All settings</a></p>
+    <div class="settings-stage">
         <div class="<?= e($settingsContentClass) ?>">
-            <?php if ($settingsCurrent !== null): ?>
-            <p class="settings-kicker">Step <?= e(sprintf('%02d', $settingsCurrent['number'])) ?> of <?= e(sprintf('%02d', $settingsStepTotal)) ?></p>
-            <?php endif; ?>
             <div class="settings-body">

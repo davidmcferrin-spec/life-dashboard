@@ -508,11 +508,23 @@
                 });
             });
         });
-        var first = page.querySelector('[data-panel]');
-        if (first) {
-            first.dataset.loaded = '1';
-            loadPanel(first);
+        function openHash() {
+            var hash = (location.hash || '').replace('#', '');
+            var hashed = hash ? page.querySelector('[data-tab="' + hash + '"]') : null;
+            if (hashed) {
+                hashed.click();
+                return true;
+            }
+            return false;
         }
+        if (!openHash()) {
+            var first = page.querySelector('[data-panel]');
+            if (first) {
+                first.dataset.loaded = '1';
+                loadPanel(first);
+            }
+        }
+        window.addEventListener('hashchange', openHash);
         page.addEventListener('click', function (event) {
             var lookup = event.target.closest('[data-lookup]');
             if (lookup) {

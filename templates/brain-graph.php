@@ -18,7 +18,7 @@ $icon = static function (string $name): void {
 };
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
-<body class="page brain-page brain-screen min-h-screen">
+<body class="page glass-shell brain-page brain-screen min-h-screen">
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 
