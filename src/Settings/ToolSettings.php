@@ -35,6 +35,9 @@ final class ToolSettings
     {
         $tool = self::normalize($tool);
         $part = $this->part($tool, $part);
+        if ($tool === 'house') {
+            $this->assertHouseAdmin($userId);
+        }
         $fields = $part !== '' ? $this->homelabFields($userId, $part) : $this->fieldsFor($userId, $tool);
         $values = $part !== '' ? $this->homelabValues($userId, $part) : $this->read($userId, $tool);
         if ($scopes !== null && $tool === 'homelab') {
@@ -63,6 +66,9 @@ final class ToolSettings
     {
         $tool = self::normalize($tool);
         $part = $this->part($tool, $part);
+        if ($tool === 'house') {
+            $this->assertHouseAdmin($userId);
+        }
         if ($this->fieldsFor($userId, $tool) === []) {
             throw ValidationException::withFields(['tool' => 'This tool has no drawer fields.']);
         }
@@ -699,7 +705,20 @@ final class ToolSettings
      */
     private function saveHouse(int $userId, array $input): void
     {
-        (new \Dashboard\Home\HomeSettings($this->db))->save($input, $userId);
+        try {
+            (new \Dashboard\Home\HomeSettings($this->db))->save($input, $userId);
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\InvalidArgumentException $e) {
+            throw ValidationException::withFields(['base_url' => $e->getMessage()]);
+        }
+    }
+
+    private function assertHouseAdmin(int $userId): void
+    {
+        if ((int) $this->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]) !== 1) {
+            throw new ForbiddenException('Only an admin can use Home Assistant.');
+        }
     }
 
     /**

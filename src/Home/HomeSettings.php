@@ -8,6 +8,7 @@ use Dashboard\DB\Database;
 use Dashboard\Health\HealthSettings;
 use Dashboard\Settings\SecretMask;
 use Dashboard\Settings\SystemSettingsRepository;
+use Dashboard\Support\ValidationException;
 
 /**
  * Home Assistant URL, token, timeout, call allowlist, and optional dashboard entities.
@@ -27,13 +28,18 @@ final class HomeSettings
     public function save(array $input, int $userId): void
     {
         $stored = $this->read();
+        $previous = (string) ($stored['base_url'] ?? '');
         $url = HealthSettings::url((string) ($input['base_url'] ?? ''));
+        $secret = trim((string) ($input['api_secret'] ?? $input['token'] ?? ''));
+        // A token belongs to one Home Assistant. A new origin without a new token would send the old one there.
+        if ($url !== '' && $previous !== '' && self::origin($url) !== self::origin($previous) && $secret === '') {
+            throw ValidationException::withFields(['api_secret' => 'Enter the token again. The Home Assistant address changed.']);
+        }
         if ($url === '') {
-            unset($stored['base_url']);
+            unset($stored['base_url'], $stored['token']);
         } else {
             $stored['base_url'] = $url;
         }
-        $secret = trim((string) ($input['api_secret'] ?? $input['token'] ?? ''));
         if ($secret !== '') {
             HealthSettings::assertSecret($secret);
             $stored['token'] = $secret;
@@ -100,6 +106,20 @@ final class HomeSettings
     public function shown(): array
     {
         return $this->ids($this->read()['entities'] ?? '');
+    }
+
+    /** Scheme, host, and port. A path change on the same Home Assistant keeps the token. */
+    public static function origin(string $url): string
+    {
+        $parts = parse_url($url);
+        if (!is_array($parts)) {
+            return '';
+        }
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $port = isset($parts['port']) ? (int) $parts['port'] : ($scheme === 'https' ? 443 : 80);
+
+        return $scheme . '://' . $host . ':' . $port;
     }
 
     /**

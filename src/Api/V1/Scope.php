@@ -322,6 +322,7 @@ final class Scope
             'fitness' => 'fitness',
             'spotify' => 'spotify',
             'wake' => 'wakehub',
+            'house' => 'homeassistant',
             'money' => 'money',
             'todos' => 'todos',
             'pantry', 'meals' => 'pantry',

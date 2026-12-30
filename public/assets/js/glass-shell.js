@@ -520,6 +520,8 @@
         toolForm.addEventListener('submit', function (event) {
             event.preventDefault();
             const body = {};
+            const line = document.getElementById('tool-settings-error');
+            if (line) { line.hidden = true; line.textContent = ''; }
             toolForm.querySelectorAll('input, select, textarea').forEach(function (input) {
                 if (!input.name) return;
                 body[input.name] = input.type === 'checkbox' ? input.checked : input.value;
@@ -532,7 +534,11 @@
                 body: JSON.stringify(body)
             }).then(function (res) {
                 return res.json().catch(function () { return {}; }).then(function (data) {
-                    if (!res.ok) throw new Error(data.error || 'Those settings did not save.');
+                    if (!res.ok) {
+                        const err = new Error(data.error || 'Those settings did not save.');
+                        err.fields = data.fields;
+                        throw err;
+                    }
                     return data;
                 });
             }).then(function (data) {
@@ -540,7 +546,15 @@
                 showBanner('Settings saved.', 'ok');
                 applyToolSettings(body);
                 document.dispatchEvent(new CustomEvent('lifedash:tool-settings', { detail: { tool: tool, values: data.values || {} } }));
-            }).catch(function (err) { showError(err && err.message ? err.message : 'Those settings did not save.'); });
+            }).catch(function (err) {
+                const text = Object.values((err && err.fields) || {})[0] || (err && err.message) || 'Those settings did not save.';
+                if (line) {
+                    line.textContent = text;
+                    line.hidden = false;
+                    return;
+                }
+                showError(text);
+            });
         });
     }
     function applyToolSettings(values) {

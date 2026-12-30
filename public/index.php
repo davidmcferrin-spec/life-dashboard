@@ -2164,6 +2164,8 @@ $router->post('/settings/home', function () use ($auth, $db): void {
             'entities'   => (string) ($_POST['entities'] ?? ''),
         ], (int) $user['id']);
         \Dashboard\Support\SettingsFlash::ok('Home Assistant connection saved.');
+    } catch (\Dashboard\Support\ValidationException $e) {
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
     } catch (\InvalidArgumentException $e) {
         \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }

@@ -424,6 +424,7 @@ def _tool_settings_scope(tool: str, write: bool) -> str | list[str]:
         "fitness": "fitness",
         "spotify": "spotify",
         "wake": "wakehub",
+        "house": "homeassistant",
         "money": "money",
         "todos": "todos",
         "pantry": "pantry",

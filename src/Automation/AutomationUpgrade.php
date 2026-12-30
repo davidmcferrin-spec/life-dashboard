@@ -22,55 +22,7 @@ final class AutomationUpgrade
             ]);
         }
 
-        foreach ($db->fetchAll('SELECT id, steps FROM automations WHERE steps IS NOT NULL') as $row) {
-            $steps = json_decode((string) $row['steps'], true);
-            $next = is_array($steps) ? self::confirmHa($steps) : $steps;
-            if ($next !== $steps) {
-                $db->execute('UPDATE automations SET steps = ?::jsonb WHERE id = ?', [AutomationRules::json($next), (int) $row['id']]);
-            }
-        }
-        foreach ($db->fetchAll('SELECT id, steps FROM automation_blocks') as $row) {
-            $steps = json_decode((string) $row['steps'], true);
-            $next = is_array($steps) ? self::confirmHa($steps) : $steps;
-            if ($next !== $steps) {
-                $db->execute('UPDATE automation_blocks SET steps = ?::jsonb WHERE id = ?', [AutomationRules::json($next), (int) $row['id']]);
-            }
-        }
-
         return count($rows);
-    }
-
-    /**
-     * Steps saved before confirm was required keep running. New saves must set it.
-     *
-     * @param list<array<string, mixed>> $steps
-     * @return list<array<string, mixed>>
-     */
-    private static function confirmHa(array $steps): array
-    {
-        foreach ($steps as &$one) {
-            if (!is_array($one)) {
-                continue;
-            }
-            if (($one['do'] ?? '') === 'if') {
-                foreach ($one['cases'] ?? [] as &$case) {
-                    if (isset($case['steps']) && is_array($case['steps'])) {
-                        $case['steps'] = self::confirmHa($case['steps']);
-                    }
-                }
-                unset($case);
-                if (isset($one['else']) && is_array($one['else'])) {
-                    $one['else'] = self::confirmHa($one['else']);
-                }
-            } elseif (in_array($one['do'] ?? '', ['repeat', 'until'], true) && isset($one['steps']) && is_array($one['steps'])) {
-                $one['steps'] = self::confirmHa($one['steps']);
-            } elseif (($one['do'] ?? '') === 'home' || str_starts_with((string) ($one['do'] ?? ''), 'ha_')) {
-                $one['confirm'] = true;
-            }
-        }
-        unset($one);
-
-        return $steps;
     }
 
     /**
