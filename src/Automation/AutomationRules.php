@@ -290,6 +290,8 @@ final class AutomationRules
     public function options(int $userId, callable $can, string $find = '', int $most = PHP_INT_MAX): array
     {
         $admin = $this->facts->admin($userId);
+        $sun = $this->facts->sun($userId);
+        $clock = fn (int $at): string => (new \DateTimeImmutable('@' . $at))->setTimezone($this->facts->clock->timezone())->format('g:i A');
         $problems = [];
         $ask = static function (string $what, callable $read, array $empty = []) use (&$problems): array {
             try {
@@ -327,6 +329,7 @@ final class AutomationRules
         return [
             'triggers' => Triggers::KINDS,
             'conditions' => Conditions::KINDS,
+            'sun' => $sun === null ? null : ['rise' => $clock($sun[0]), 'set' => $clock($sun[1])],
             'actions' => array_map(static fn (string $do, array $one): array => ['do' => $do, 'label' => $one['label'], 'can' => $can($one['scope'] === '' ? 'automations:write' : $one['scope']) && (!($one['admin'] ?? false) || $admin), 'asks' => Actions::asks(['do' => $do, 'method' => 'POST']), 'fields' => array_map(static fn (array $field): array => ['key' => $field[0], 'label' => $field[1], 'type' => is_array($field[2]) ? 'choice' : $field[2], 'choices' => is_array($field[2]) ? $field[2] : null, 'need' => $field[3]], $one['fields'])], array_keys(Actions::KINDS), Actions::KINDS),
             'places' => array_map(static fn (array $one): array => ['id' => $one['id'], 'name' => $one['name'], 'kind' => $one['kind']], $this->facts->location()->places($userId)),
             'alerts' => array_map(static fn (array $one): array => ['id' => (int) $one['id'], 'name' => (string) $one['name']], $this->db->fetchAll('SELECT id, name FROM alert_rules WHERE user_id = ? ORDER BY lower(name)', [$userId])),

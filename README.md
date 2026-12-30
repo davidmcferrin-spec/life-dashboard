@@ -93,7 +93,7 @@ Money has accounts, transactions, budget, debt snowball, recurring bills, envelo
 `/automations` is for anything the dashboard can see and anything it can do. Each automation has three parts:
 
 - **When any of these happens:** you or the car arrives or leaves, any Home Assistant entity or attribute changes or passes a number, a Wake Hub, uptime, server, or health reading, an alert, a time, sunrise or sunset, every so often, a calendar event, a finished timer, a Home Assistant event, or a call to the automation's own web address. Most can be asked to stay so for some minutes first.
-- **Only if:** conditions in groups of all, any, or none, as deep as needed.
+- **Only if:** conditions in groups of all, any, or none, as deep as needed. One of them is day or night by the sun at Home, where each end can be moved up to 240 minutes, such as from 5 minutes before sunset to 5 minutes after sunrise.
 - **Do:** steps in order, with if, or else if, and otherwise, wait, wait until, repeat, and stop. A step can send a notification, call any Home Assistant service, run a Wake Hub salvo or device, control Spotify, start a timer, add a todo or something to buy, write in the vault, log water, ask the assistant, act on an Unraid container or VM, or call another address of the dashboard's own API.
 
 A **block** is steps under one name. Change it once and it changes in every automation that uses it. A text can hold live values, such as `{trigger.value}` or `{ha|sensor.office|state}`.

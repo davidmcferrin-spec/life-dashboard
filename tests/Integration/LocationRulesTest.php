@@ -819,4 +819,28 @@ final class LocationRulesTest extends PgsqlTestCase
         $this->rules()->save($this->user, $free, ['name' => 'Front porch'], static fn (): bool => true);
         self::assertContains('Front porch', array_column($this->rules()->onPhone($this->user), 'name'));
     }
+
+    public function testNightStartsAndEndsAsManyMinutesFromTheSunAsAsked(): void
+    {
+        $this->places();
+        $facts = fn (int $at): Facts => Facts::fromDatabase($this->db, new Clock('America/Chicago', new \DateTimeImmutable('@' . $at)), $this->home());
+        [$rise, $set] = $facts($this->clock('2027-01-04 12:00')->now()->getTimestamp())->sun($this->user);
+        $night = ['kind' => 'sun', 'is' => 'down', 'sunset_offset' => -5, 'sunrise_offset' => 5];
+        $holds = fn (array $one, int $at): ?bool => \Dashboard\Automation\Conditions::holds($one, $facts($at), $this->user, static fn (): string => '');
+        $early = ['sunrise_offset' => -10] + $night;
+        foreach ([[$night, $set - 301, false], [$night, $set - 299, true], [$night, $rise + 299, true], [$night, $rise + 301, false], [$early, $rise - 601, true], [$early, $rise - 599, false],
+            [['is' => 'up'] + $night, $set - 301, true], [['is' => 'up'] + $night, $set - 299, false], [['kind' => 'sun', 'is' => 'down'], $set - 1, false], [['kind' => 'sun', 'is' => 'down'], $set, true]] as $i => [$one, $at, $want]) {
+            self::assertSame($want, $holds($one, $at), 'case ' . $i);
+        }
+        // A day that ends late can end after midnight, and it is still that day.
+        $this->db->execute("UPDATE places SET longitude = longitude - 60 WHERE kind = 'home'");
+        [, $late] = $facts($this->clock('2027-06-20 12:00')->now()->getTimestamp())->sun($this->user);
+        self::assertTrue($holds(['kind' => 'sun', 'is' => 'up', 'sunset_offset' => 240], $late + 239 * 60));
+
+        $input = ['triggers' => [], 'steps' => [['do' => 'notify', 'title' => 'x']]];
+        self::assertSame('it is between 5 minutes before sunset and 5 minutes after sunrise', $this->rule($input + ['only_if' => $night])['only']);
+        self::assertSame('it is between sunrise and sunset', $this->rule($input + ['only_if' => ['kind' => 'sun', 'is' => 'up']])['only']);
+        $this->expectException(ValidationException::class);
+        $this->rule($input + ['only_if' => ['sunset_offset' => 241] + $night]);
+    }
 }

@@ -66,10 +66,9 @@ final class Conditions
             case 'days':
                 return in_array((int) $facts->local()->format('N'), $one['days'], true);
             case 'sun':
-                $sun = $facts->sun($userId);
-                $now = $facts->clock->now()->getTimestamp();
+                $up = $facts->daylight($userId, ($one['sunrise_offset'] ?? 0) * 60, ($one['sunset_offset'] ?? 0) * 60);
 
-                return $sun === null ? null : ($now >= $sun[0] && $now < $sun[1]) === ($one['is'] === 'up');
+                return $up === null ? null : $up === ($one['is'] === 'up');
             default:
                 $left = $value($one['left']);
                 if (!is_scalar($left) || $left === '') {
@@ -153,8 +152,15 @@ final class Conditions
                     throw $bad('is must be up or down.');
                 }
                 $known->home($field);
+                $out = ['kind' => 'sun', 'is' => $input['is']];
+                foreach (['sunrise_offset', 'sunset_offset'] as $key) {
+                    $out[$key] = filter_var($input[$key] ?? 0, FILTER_VALIDATE_INT);
+                    if ($out[$key] === false || abs($out[$key]) > 240) {
+                        throw $bad($key . ' must be -240 to 240 minutes. Minus is before.');
+                    }
+                }
 
-                return ['kind' => 'sun', 'is' => $input['is']];
+                return $out;
             default:
                 $left = is_string($input['left'] ?? null) ? trim($input['left'], " {}\t\n") : '';
                 $op = $input['op'] ?? 'is';
@@ -192,7 +198,10 @@ final class Conditions
             case 'days':
                 return 'it is' . (Known::dayWords($one['days']) ?: ' any day');
             case 'sun':
-                return 'the sun is ' . $one['is'];
+                $rise = Known::beside((int) ($one['sunrise_offset'] ?? 0), 'sunrise');
+                $set = Known::beside((int) ($one['sunset_offset'] ?? 0), 'sunset');
+
+                return 'it is between ' . ($one['is'] === 'up' ? $rise . ' and ' . $set : $set . ' and ' . $rise);
             default:
                 return $one['left'] . ' ' . self::WORDS[$one['op']] . ' "' . $one['value'] . '"';
         }
