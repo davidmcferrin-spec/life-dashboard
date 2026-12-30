@@ -7,6 +7,7 @@ namespace Dashboard\Tests\Integration;
 use Dashboard\Config;
 use Dashboard\Notification\NotificationService;
 use Dashboard\Notification\PushRelay;
+use Dashboard\Phone\PhoneLive;
 use Dashboard\Phone\PhoneService;
 use Dashboard\Support\Clock;
 use Dashboard\Support\ValidationException;
@@ -151,5 +152,23 @@ final class PhoneTest extends PgsqlTestCase
         $this->status = 403;
         $this->expectException(ValidationException::class);
         $relay->test($this->user);
+    }
+
+    public function testTheHeldQuestionIsAnsweredWhenSomethingChanges(): void
+    {
+        $live = new PhoneLive($this->db);
+        $notes = new NotificationService($this->db);
+        $first = $live->wait($this->user, 'token:1', '', 0.2);
+        self::assertTrue($first['changed']);
+        self::assertSame(['mark' => $first['mark'], 'changed' => false], $live->wait($this->user, 'token:1', $first['mark'], 0.2));
+
+        $notes->create($this->user, 'Only on the web', phone: false);
+        self::assertFalse($live->wait($this->user, 'token:1', $first['mark'], 0.2)['changed']);
+
+        $note = $notes->create($this->user, 'Garage is open');
+        $second = $live->wait($this->user, 'token:1', $first['mark'], 0.2);
+        self::assertTrue($second['changed']);
+        $notes->markRead($this->user, (int) $note['id']);
+        self::assertTrue($live->wait($this->user, 'token:1', $second['mark'], 0.2)['changed']);
     }
 }

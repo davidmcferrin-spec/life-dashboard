@@ -244,4 +244,11 @@ class DashTest {
         assertEquals(Awake.FREE, Awake.of(false, true, minute, 1500 * minute))
         assertEquals(Awake.FREE, Awake.of(false, true, 0, minute))
     }
+
+    @Test
+    fun waitsLongerAfterEachFailedConnection() {
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 300_000L), listOf(1, 2, 3, 40).map { Live.pause(null, it) })
+        assertEquals(5_000L, Live.pause(502, 1))
+        assertEquals(900_000L, Live.pause(403, 1))
+    }
 }

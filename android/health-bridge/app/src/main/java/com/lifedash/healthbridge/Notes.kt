@@ -163,6 +163,7 @@ class NoteReceiver : BroadcastReceiver() {
             Notes.CHECK -> {
                 PhoneState(context).checkRan = System.currentTimeMillis()
                 Notes.arm(context)
+                Live.start(context)
                 Dash.sendSoon(context)
                 Where.tick(context)
             }

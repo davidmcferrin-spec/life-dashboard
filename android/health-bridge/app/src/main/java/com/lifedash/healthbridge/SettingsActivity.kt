@@ -17,8 +17,12 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 
@@ -61,6 +65,22 @@ class SettingsActivity : AppCompatActivity() {
             if (Build.VERSION.SDK_INT >= 33 && !Alarms.allowed(this)) noticeRequest.launch(Manifest.permission.POST_NOTIFICATIONS) else openNoticeSettings()
         }
         click(R.id.awake_allow) { allowAwake() }
+        findViewById<MaterialSwitch>(R.id.live).apply {
+            isChecked = PhoneState(this@SettingsActivity).live
+            setOnCheckedChangeListener { _, on ->
+                PhoneState(this@SettingsActivity).live = on
+                if (on) Live.start(this@SettingsActivity) else Live.stop(this@SettingsActivity)
+                paintLive()
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    paintLive()
+                    delay(1_000)
+                }
+            }
+        }
         findViewById<View>(R.id.save).setOnClickListener { save() }
         val every = findViewById<Spinner>(R.id.where_every)
         every.adapter = ArrayAdapter(
@@ -84,6 +104,10 @@ class SettingsActivity : AppCompatActivity() {
         super.onResume()
         paintWhere()
         paintAwake()
+    }
+
+    private fun paintLive() {
+        findViewById<TextView>(R.id.live_note).setText(if (PhoneState(this).live) LiveService.said(Live.link) else R.string.live_help)
     }
 
     private fun paintAwake() {
@@ -168,6 +192,9 @@ class SettingsActivity : AppCompatActivity() {
         field(R.id.interval).setText(store.intervalMinutes.toString())
         SyncWorker.schedule(this, store.intervalMinutes.toLong())
         Dash.watch(this)
+        // A new address or token needs a new connection.
+        Live.stop(this)
+        Live.start(this)
         note(getString(R.string.checking))
         lifecycleScope.launch {
             val problem = Dash.refresh(this@SettingsActivity)

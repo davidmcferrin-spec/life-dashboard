@@ -111,6 +111,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         if (ready()) Dash.watch(this)
+        Live.start(this)
         paint()
         lifecycleScope.launch {
             Updates.check(this@MainActivity)

@@ -177,6 +177,7 @@ class BootReceiver : BroadcastReceiver() {
         Alarms.sync(context)
         Widgets.update(context)
         Dash.watch(context)
+        Live.start(context)
         Dash.sendSoon(context)
     }
 }

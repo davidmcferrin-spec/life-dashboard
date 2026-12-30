@@ -22,7 +22,7 @@ $pageTitle = 'Alerts';
             <label class="phone-all"><input type="checkbox" id="phone-all" disabled> Alerts on the phone</label></header>
         <div class="g-home-list" id="phone-list"><p class="g-empty">Loading…</p></div>
     </section>
-    <p class="g-page-sub">Web is the bell on the dashboard. Pod says it out loud on the voice pod, and quiet hours on the pod hold it unless the phone is set to pop up. Checked every 5 minutes. The phone app looks about every 10 minutes.</p>
+    <p class="g-page-sub">Web is the bell on the dashboard. Pod says it out loud on the voice pod, and quiet hours on the pod hold it unless the phone is set to pop up. Checked every 5 minutes. The phone app looks about every 10 minutes, or hears at once when that is on in its settings.</p>
 
     <?php $modalId = 'alert-modal'; $modalTitle = 'Alert'; require __DIR__ . '/partials/modal-open.php'; ?>
         <form id="alert-form" class="g-form" novalidate>
@@ -55,7 +55,7 @@ $pageTitle = 'Alerts';
 
     <?php $modalId = 'push-modal'; $modalTitle = 'Faster urgent alerts'; require __DIR__ . '/partials/modal-open.php'; ?>
         <form id="push-form" class="g-form" novalidate>
-            <p class="full g-row-note">The phone app looks about every 10 minutes. For an alert that cannot wait, such as a freezer, the dashboard can push it at once through your own ntfy server and the ntfy app. Only alerts set to pop up on the phone are sent.</p>
+            <p class="full g-row-note">The phone app looks about every 10 minutes, or hears at once when Alerts at once is on in its settings. The dashboard can also push an alert that cannot wait, such as a freezer, through your own ntfy server and the ntfy app. Only alerts set to pop up on the phone are sent.</p>
             <label class="full">Server<input class="input" name="url" maxlength="300" autocomplete="off" placeholder="https://ntfy.example.com"></label>
             <label>Topic<input class="input" name="topic" maxlength="64" autocomplete="off"></label>
             <label>Access token<input class="input" name="token" type="password" maxlength="200" autocomplete="off"></label>

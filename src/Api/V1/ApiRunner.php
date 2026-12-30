@@ -229,6 +229,10 @@ final class ApiRunner
         if ($this->usage === null || $this->principalKind === null || $this->principalId === null || str_contains($path, '/agent-prompt')) {
             return;
         }
+        // The phone asks this again as soon as it is answered, about a thousand times a day.
+        if ($path === '/api/v1/phone/live' && $status < 400) {
+            return;
+        }
         try {
             $actor = $this->actor();
             $this->usage->count(
@@ -347,7 +351,7 @@ final class ApiRunner
             }
         }
         // The pod and the phone read these every few seconds. Each start, stop, and tap is still logged.
-        return in_array($path, ['/api/v1/timers', '/api/v1/notifications', '/api/v1/health/water', '/api/v1/health/bowel/latest'], true);
+        return in_array($path, ['/api/v1/timers', '/api/v1/notifications', '/api/v1/health/water', '/api/v1/health/bowel/latest', '/api/v1/phone/live'], true);
     }
 
     /**

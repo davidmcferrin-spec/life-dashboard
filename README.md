@@ -98,7 +98,7 @@ Money has accounts, transactions, budget, debt snowball, recurring bills, envelo
 
 A **block** is steps under one name. Change it once and it changes in every automation that uses it. A text can hold live values, such as `{trigger.value}` or `{ha|sensor.office|state}`.
 
-Every step that does something asks first, on the dashboard and on the phone with Yes and No. No answer in time means no. Tick Just do it on a step to skip that. Sending a notification and asking the assistant never ask. Without an ntfy server the phone looks about every 10 minutes, so a question can take that long to reach it.
+Every step that does something asks first, on the dashboard and on the phone with Yes and No. No answer in time means no. Tick Just do it on a step to skip that. Sending a notification and asking the assistant never ask. The phone app looks about every 10 minutes, so a question can take that long to reach it. Turn on **Alerts at once** in the app's settings, or use an ntfy server, to get it within seconds.
 
 Try it shows which way each if goes now, and does nothing. What ran shows every step of each run. A test that cannot be answered stops the run; it never counts as otherwise. An automation that starts 30 times in 10 minutes is turned off and says so. Automations cannot reach money, files, code, settings, keys, or deploys, and hold no codes or passwords: set a lock's default code in Home Assistant.
 

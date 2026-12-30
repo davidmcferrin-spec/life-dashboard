@@ -292,6 +292,23 @@
                     android:id="@+id/awake_allow"
                     android:text="@string/awake_allow"
                     style="@style/Widget.Material3.Button.TonalButton" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/live"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/live"
+                    android:textAppearance="?attr/textAppearanceBodyLarge"
+                    android:textColor="@color/text" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:id="@+id/live_note"
+                    android:accessibilityLiveRegion="polite"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="@color/soft" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
