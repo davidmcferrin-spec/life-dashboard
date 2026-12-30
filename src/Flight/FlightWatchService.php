@@ -94,6 +94,8 @@ final class FlightWatchService
         ?string $arrivalAt = null,
         ?string $originIcao = null,
         ?string $destIcao = null,
+        ?string $departureLocal = null,
+        ?string $arrivalLocal = null,
     ): array {
         $this->ensureDefaults($userId);
 
@@ -102,11 +104,21 @@ final class FlightWatchService
             throw new \InvalidArgumentException('Flight ident is required.');
         }
 
+        $times = self::times([
+            'departure_at' => $departureAt,
+            'arrival_at' => $arrivalAt,
+            'departure_local' => $departureLocal,
+            'arrival_local' => $arrivalLocal,
+        ], ['origin_icao' => $originIcao, 'dest_icao' => $destIcao]);
+        if (!isset($times['departure_at'])) {
+            throw new \InvalidArgumentException('Enter when it leaves.');
+        }
+
         $id = $this->repo->insert([
             'user_id'      => $userId,
             'ident'        => $ident,
-            'departure_at' => $departureAt,
-            'arrival_at'   => $arrivalAt,
+            'departure_at' => $times['departure_at'],
+            'arrival_at'   => $times['arrival_at'] ?? null,
             'origin_icao'  => $originIcao !== null ? strtoupper(trim($originIcao)) : null,
             'dest_icao'    => $destIcao !== null ? strtoupper(trim($destIcao)) : null,
             'sort_order'   => $this->repo->nextSortOrder($userId),
@@ -131,12 +143,6 @@ final class FlightWatchService
         if (isset($fields['ident'])) {
             $allowed['ident'] = self::normalizeIdent((string) $fields['ident']);
         }
-        if (isset($fields['departure_at'])) {
-            $allowed['departure_at'] = (string) $fields['departure_at'];
-        }
-        if (array_key_exists('arrival_at', $fields)) {
-            $allowed['arrival_at'] = $fields['arrival_at'];
-        }
         if (isset($fields['origin_icao'])) {
             $allowed['origin_icao'] = strtoupper(trim((string) $fields['origin_icao'])) ?: null;
         }
@@ -145,6 +151,14 @@ final class FlightWatchService
         }
         if (array_key_exists('is_active', $fields)) {
             $allowed['is_active'] = $fields['is_active'] ? 1 : 0;
+        }
+
+        if (array_intersect_key($fields, ['departure_at' => 1, 'arrival_at' => 1, 'departure_local' => 1, 'arrival_local' => 1]) !== []) {
+            $now = $this->repo->findByIdForUser($id, $userId);
+            if ($now === null) {
+                return null;
+            }
+            $allowed += self::times($fields, array_merge($now, $allowed));
         }
 
         if ($allowed === []) {
@@ -156,6 +170,41 @@ final class FlightWatchService
         $row = $this->repo->findByIdForUser($id, $userId);
 
         return $row !== null ? $this->format($row) : null;
+    }
+
+    /**
+     * The times as they are stored. The _local ones are what the ticket says, in the time of that
+     * airport. The _at ones are the dashboard's time, unless they carry an offset.
+     *
+     * @param array<string, mixed> $given
+     * @param array<string, mixed> $flight its airports, and its times so far
+     * @return array{departure_at?: string, arrival_at?: ?string}
+     */
+    private static function times(array $given, array $flight): array
+    {
+        $out = [];
+        foreach (['departure' => ['origin', 'it leaves from'], 'arrival' => ['dest', 'it lands at']] as $which => [$end, $words]) {
+            $local = trim((string) ($given[$which . '_local'] ?? ''));
+            $at = trim((string) ($given[$which . '_at'] ?? ''));
+            if ($local !== '') {
+                $zone = FlightTimes::zone($flight[$end . '_icao'] ?? null, $flight[$end . '_display'] ?? null);
+                if ($zone === null) {
+                    throw new \InvalidArgumentException('Enter the code of the airport ' . $words . ', such as SFO or KSFO. Its time zone is needed to read the time on the ticket.');
+                }
+                $out[$which . '_at'] = FlightTimes::store($local, $zone);
+            } elseif ($at !== '') {
+                $out[$which . '_at'] = FlightTimes::store($at, FlightTimes::home());
+            } elseif ($which === 'arrival' && (array_key_exists('arrival_at', $given) || array_key_exists('arrival_local', $given))) {
+                $out['arrival_at'] = null;
+            }
+        }
+        $departs = $out['departure_at'] ?? $flight['departure_at'] ?? null;
+        $arrives = array_key_exists('arrival_at', $out) ? $out['arrival_at'] : ($flight['arrival_at'] ?? null);
+        if ($departs !== null && $arrives !== null && $arrives <= $departs) {
+            throw new \InvalidArgumentException('It would land before it leaves. Check the times, the dates, and the airports.');
+        }
+
+        return $out;
     }
 
     public function delete(int $id, int $userId): bool
@@ -315,7 +364,7 @@ final class FlightWatchService
             'last_checked_at' => $row['last_checked_at'] ?? null,
             'external_url'    => $this->buildExternalUrl($row),
             'timezone'        => $tz,
-        ];
+        ] + FlightTimes::of($row);
     }
 
     /**

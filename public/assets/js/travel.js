@@ -62,9 +62,13 @@
         error.classList.add('hidden');
     }
 
-    /** The time as written in the stamp, so a flight keeps its time in any device time zone. */
-    function clock(iso) {
-        return new Date(iso.slice(0, 16) + ':00Z').toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+    /** In the time of the airport it leaves from, which is where the person is by then. */
+    function leaves(flight, iso) {
+        return root.LD.flightTime(iso, flight.departs_zone, flight.departs_at.slice(0, 10));
+    }
+
+    function lands(flight) {
+        return root.LD.flightTime(flight.arrives_at, flight.arrives_zone, flight.departs_at.slice(0, 10));
     }
 
     function dates(trip) {
@@ -91,7 +95,7 @@
         if (trip.url) page.href = trip.url;
         const rows = trip.flights.map(function (flight) {
             const id = '<a href="' + esc(flight.url) + '" target="_blank" rel="noopener">' + esc(flight.ident) + '</a> ' + esc(route(flight));
-            return { at: flight.departs_at, html: step(fmt.monthDay(flight.departs_at.slice(0, 10)) + ', ' + clock(flight.departs_at), id, 'Leave home or hotel by ' + clock(flight.leave_at) + (flight.arrives_at ? ', lands ' + clock(flight.arrives_at) : ''), '<span class="g-chip info">' + esc(flight.status || 'Scheduled') + '</span>') };
+            return { html: step(fmt.monthDay(flight.departs_at.slice(0, 10)) + ', ' + leaves(flight, flight.departs_at), id, 'Leave home or hotel by ' + leaves(flight, flight.leave_at) + (flight.arrives_at ? ', lands ' + lands(flight) : ''), '<span class="g-chip info">' + esc(flight.status || 'Scheduled') + '</span>') };
         });
         el('travel-next').innerHTML = '<div class="g-trip-head"><div><p class="g-trip-name">' + esc(trip.name) + '</p><p class="g-cap">'
             + esc([trip.destination, dates(trip), whenText(trip.days_until)].filter(Boolean).join(', ')) + '</p></div>'
@@ -136,8 +140,8 @@
         const left = trip.packing.filter(function (item) { return !item.done; }).length;
         const flight = next.flight;
         box.innerHTML = '<section class="g-panel g-travel-day" aria-label="Next step"><div class="g-panel-body"><p class="g-big' + (next.late ? ' neg' : '') + '">' + esc(next.text) + '</p><p class="g-cap">'
-            + esc(flight.ident + (route(flight) ? ', ' + route(flight) : '')) + '</p><dl class="g-tiles"><div><dt>Leave by</dt><dd>' + esc(clock(flight.leave_at)) + '</dd></div><div><dt>Departs</dt><dd>'
-            + esc(clock(flight.departs_at)) + '</dd></div><div><dt>Still to pack</dt><dd>' + left + '</dd></div></dl></div></section>';
+            + esc(flight.ident + (route(flight) ? ', ' + route(flight) : '')) + '</p><dl class="g-tiles"><div><dt>Leave by</dt><dd>' + esc(leaves(flight, flight.leave_at)) + '</dd></div><div><dt>Departs</dt><dd>'
+            + esc(leaves(flight, flight.departs_at)) + '</dd></div><div><dt>Still to pack</dt><dd>' + left + '</dd></div></dl></div></section>';
     }
 
     function paintSaved(at) {

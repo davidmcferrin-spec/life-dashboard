@@ -161,19 +161,21 @@ final class TravelBoard
     {
         $out = [];
         foreach (FlightWatchService::fromDatabase($this->db)->listForDashboard($userId) as $flight) {
-            $stamp = (string) ($flight['departure_at'] ?? '');
-            $day = substr($stamp, 0, 10);
+            // A trip's dates are the days where it happens, so the airport's day counts.
+            $day = substr((string) $flight['departs_at'], 0, 10);
             if ($day < $start || $day > $end) {
                 continue;
             }
-            $zone = $this->clock->timezone();
-            $departs = new \DateTimeImmutable($stamp, $zone);
-            $arrives = !empty($flight['arrival_at']) ? new \DateTimeImmutable((string) $flight['arrival_at'], $zone) : null;
+            $departs = new \DateTimeImmutable((string) $flight['departs_at']);
             $out[] = [
                 'id' => (int) $flight['id'],
                 'ident' => (string) $flight['ident'],
-                'departs_at' => $departs->format(DATE_ATOM),
-                'arrives_at' => $arrives?->format(DATE_ATOM),
+                'departs_at' => $flight['departs_at'],
+                'departs_zone' => $flight['departs_zone'],
+                'departs_text' => $flight['departs_text'],
+                'arrives_at' => $flight['arrives_at'],
+                'arrives_zone' => $flight['arrives_zone'],
+                'arrives_text' => $flight['arrives_text'],
                 'leave_at' => $departs->modify('-' . $leaveMinutes . ' minutes')->format(DATE_ATOM),
                 'from' => (string) ($flight['origin_display'] ?? $flight['origin_icao'] ?? ''),
                 'to' => (string) ($flight['dest_display'] ?? $flight['dest_icao'] ?? ''),
@@ -181,7 +183,7 @@ final class TravelBoard
                 'url' => (string) ($flight['external_url'] ?? ''),
             ];
         }
-        usort($out, static fn (array $a, array $b): int => $a['departs_at'] <=> $b['departs_at']);
+        usort($out, static fn (array $a, array $b): int => strtotime($a['departs_at']) <=> strtotime($b['departs_at']));
 
         return $out;
     }

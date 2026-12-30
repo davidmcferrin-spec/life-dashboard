@@ -597,10 +597,12 @@ final class HomeBriefing
                     if ($dep === '' || substr($dep, 0, 10) < $today || $this->exampleFlight($flight)) {
                         continue;
                     }
+                    $leaves = $this->leaves($flight);
+                    $here = str_contains((string) $flight['departs_text'], '(') ? ' (' . \Dashboard\Flight\FlightTimes::atHome($leaves) . ')' : '';
                     $rows[] = [
                         'at' => $dep,
-                        'when' => $this->whenLabel($dep),
-                        'title' => trim('Flight ' . (string) $flight['ident'] . ' ' . (string) ($flight['status_label'] ?? '')),
+                        'when' => $this->whenLabel($leaves->format('Y-m-d H:i')) . strrchr(\Dashboard\Flight\FlightTimes::clock($leaves), ' '),
+                        'title' => trim('Flight ' . (string) $flight['ident'] . ' ' . (string) ($flight['status_label'] ?? '')) . $here,
                         'href' => '/flights',
                     ];
                 }
@@ -673,13 +675,13 @@ final class HomeBriefing
             $flights = \Dashboard\Flight\FlightWatchService::fromDatabase($this->db)->listForDashboard($userId);
             foreach ($flights as $flight) {
                 $dep = (string) ($flight['departure_at'] ?? '');
-                if ($this->exampleFlight($flight) || $dep === '' || !str_starts_with($dep, (string) $card['start_date'])) {
+                if ($this->exampleFlight($flight) || $dep === '' || !str_starts_with((string) $flight['departs_at'], (string) $card['start_date'])) {
                     continue;
                 }
-                $when = new \DateTimeImmutable($dep, $this->clock->timezone());
+                $when = $this->leaves($flight);
                 $card['flight'] = [
                     'ident' => (string) ($flight['ident'] ?? 'Flight'),
-                    'when' => $when->format('g:i A'),
+                    'when' => (string) $flight['departs_text'],
                     'status' => (string) ($flight['status_label'] ?? ''),
                     'gate' => (string) ($flight['gate'] ?? ''),
                 ];
@@ -942,6 +944,13 @@ final class HomeBriefing
         }
 
         return array_values(array_filter($lines, static fn (string $line): bool => trim($line) !== ''));
+    }
+
+    /** @param array<string, mixed> $flight */
+    private function leaves(array $flight): \DateTimeImmutable
+    {
+        // Named, so the zone reads PST and not -08:00.
+        return (new \DateTimeImmutable((string) $flight['departs_at']))->setTimezone(new \DateTimeZone((string) ($flight['departs_zone'] ?? $flight['timezone'])));
     }
 
     /** @param array<string, mixed> $flight */

@@ -308,7 +308,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "import_invest_activity": {"csv": "a"},
     "save_invest_wallet": {"address": "0xabc"},
     "save_invest_cash": {"cash": 1},
-    "create_flight": {"ident": "UA1", "departure_at": "2026-01-01T10:00:00"},
+    "create_flight": {"ident": "UA1", "departure_local": "2026-01-01 10:00", "origin_icao": "ORD"},
     "update_flight": {"flight_id": 1},
     "delete_flight": {"flight_id": 1},
     "create_package": {"tracking_number": "1Z"},

@@ -114,7 +114,7 @@ Set places such as Home on the same page. A room inside the house is too small f
 
 ### Travel
 
-`/trips` is the travel board: the next trip, its flights, and a packing list. The list is the `# Packing` section of the trip's vault page. Flight watches poll from 24 hours before departure. Package tracking uses UPS, FedEx, and DHL when those keys are saved, and link-only carriers otherwise.
+`/trips` is the travel board: the next trip, its flights, and a packing list. The list is the `# Packing` section of the trip's vault page. Flight watches poll from 24 hours before departure. A flight shows the local time at each airport, and your own time beside it when that differs. Enter times as they are on the ticket. Package tracking uses UPS, FedEx, and DHL when those keys are saved, and link-only carriers otherwise.
 
 `/trips/map` draws the places you flew to, the hotels you stayed at, and where the phone was, by year. A tracked flight is added about 12 hours after it lands, and older ones are added by hand from an airport code or city. The map and the airport list are files in this repo, so no position is sent to a map service. Where the phone was is kept 730 days by default, and can be deleted.
 
