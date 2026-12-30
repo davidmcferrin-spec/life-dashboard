@@ -1,6 +1,6 @@
 # Health bridge
 
-The Life Dashboard phone app. It sends Health Connect readings to the dashboard, logs water, AG1, coffee, and bowel movements, starts, shows, and rings timers, shows your todos and shopping list, saves what you share from other apps, and shows alerts and other notifications from the dashboard. It can also report where the phone is, when you turn that on.
+The Life Dashboard phone app. It sends Health Connect readings to the dashboard, logs water, AG1, coffee, and bowel movements, starts, shows, and rings timers, shows your todos and shopping list, runs automations you picked, saves what you share from other apps, and shows alerts and other notifications from the dashboard. It can also report where the phone is, when you turn that on.
 
 The dashboard address and the token are typed into the app. Neither is in this repo. The folder and the application id keep the old name, so an update installs over the old app.
 
@@ -8,7 +8,8 @@ The dashboard address and the token are typed into the app. Neither is in this r
 
 - The main screen has water with AG1 and coffee, todos and shopping, the bowel log, timers, the last health sync, and **Sync now**. **Open dashboard** opens the web app in the browser.
 - The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, Health Connect access, notifications, and location.
-- There are four widgets. **Water** shows today's total and has two quick add buttons, AG1, and Coffee. **Bowel log** has one button for each Bristol type, 1 (hard) to 7 (watery), and says when the last one was. **Timers** shows the next timer to finish with pause and stop, or three quick starts. **Todos and shopping** shows either list to check off, with Undo for 5 minutes and a plus that opens the app. Add them from the Home screen's widget list, under Life dashboard.
+- **Automations** opens the page with the automations picked for the phone.
+- There are five widgets. **Water** shows today's total and has two quick add buttons, AG1, and Coffee. **Bowel log** has one button for each Bristol type, 1 (hard) to 7 (watery), and says when the last one was. **Timers** shows the next timer to finish with pause and stop, or three quick starts. **Todos and shopping** shows either list to check off, with Undo for 5 minutes and a plus that opens the app. **Automations** is one 1x1 button for one automation, or for the page with all of them. Add them from the Home screen's widget list, under Life dashboard.
 
 ## Sideload
 
@@ -45,6 +46,16 @@ When the dashboard has not answered for 15 minutes and the phone is online, the 
 The two lists are the first 40 open todos and the first 40 things to buy. A line checked off leaves at once and is sent like every other tap. A new thing to buy goes on the first shopping list.
 
 **Save to dashboard** is in Android's share menu for text, links, and one photo. Text becomes a note on the vault page **Shared from phone**, a todo, or things to buy, one for each line. A photo goes to that vault page, made smaller to 1,600 pixels on its longest side. It waits in the app's private storage until the dashboard has it. If the dashboard refuses something for good, a notification says what it was.
+
+## Automations
+
+The app shows only the automations picked for it. On the dashboard, open Automations, edit one, and tick **Show in the phone app**. The token on the phone can run those and no others.
+
+**Automations** on the main screen opens their page. Each has a **Run** button and says how the last run went for 10 minutes. The widget asks what it does when you add it: one of the same automations, or the page. To change it later, hold the widget and pick its settings, where the Home screen offers that, or remove it and add it again.
+
+An automation whose steps all say Just do it runs at one tap. One with a step that asks shows its steps and asks first, also from the widget. As with **Run** on the dashboard, its Only if is not checked.
+
+A run is not saved for later like other taps. With no answer from the dashboard the app tries once more, then says that nothing ran, or that it does not know. A tap that Android held back for a minute is dropped. The dashboard has to be updated first.
 
 ## Location
 

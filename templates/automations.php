@@ -46,6 +46,7 @@ $pageTitle = 'Automations';
             <label class="full" data-block>What it is for<input class="input" name="about" maxlength="300"></label>
             <p class="full g-row-note" id="rule-problems"></p>
             <div class="full auto-editor" id="rule-editor"></div>
+            <label class="full check" data-rule><input type="checkbox" name="on_phone"> Show in the phone app, to run it by hand or from a widget</label>
             <details class="full auto-more" data-rule>
                 <summary>More</summary>
                 <div class="auto-fields">

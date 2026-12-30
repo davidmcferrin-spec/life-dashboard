@@ -36,7 +36,7 @@ DOCUMENT = {
 }
 PLACE = {"name": STR, "kind": {"type": "string", "enum": ["home", "office", "other"]}, "where": STR, "here": BOOL, "radius_m": INT}
 STAY = {"name": STR, "city": STR, "airport": STR, "check_in": STR, "check_out": STR, "where": STR, "notes": STR}
-AUTOMATION = {"name": STR, "enabled": BOOL, "triggers": OBJS, "only_if": OBJ, "steps": OBJS, "again": {"type": "string", "enum": ["skip", "restart"]}, "cooldown_minutes": INT, "ask_minutes": INT, "new_hook": BOOL}
+AUTOMATION = {"name": STR, "enabled": BOOL, "triggers": OBJS, "only_if": OBJ, "steps": OBJS, "again": {"type": "string", "enum": ["skip", "restart"]}, "cooldown_minutes": INT, "ask_minutes": INT, "new_hook": BOOL, "on_phone": BOOL}
 ALERT = {
     "name": STR, "reading": STR, "test": {"type": "string", "enum": ["above", "below", "is", "silent"]}, "threshold": NUM, "want": STR, "unit": STR,
     "for_minutes": INT, "repeat_minutes": INT, "urgent": BOOL, "web": BOOL, "phone": BOOL, "pod": BOOL, "tell_clear": BOOL, "enabled": BOOL,
@@ -386,12 +386,12 @@ ENTRIES: tuple[Entry, ...] = (
           "triggers, any of which starts it, and none for one run by hand: {kind: arrive or leave, who: me or car, place_id, for_minutes}, {kind: reading, key, op: is, is_not, over, under, or changes, value, for_minutes}, {kind: alert, alert_id, on, for_minutes}, {kind: time, at: \"17:30\", days}, "
           "{kind: sun, is: rise or set, offset_minutes, days}, {kind: every, minutes}, {kind: calendar, match, before_minutes}, {kind: timer, match}, {kind: webhook}, {kind: event, type, data} for a Home Assistant event. days are 1 Monday to 7 Sunday, and empty is every day. "
           "A key is ha|sensor.office|state (or an attribute's name in place of state), wake|plug:2|power_w, or health|steps|today; list_automation_options has them. "
-          "only_if is one condition or null: {kind: all, any, or not, of: [conditions]}, {kind: place, who, place_id, there}, {kind: reading, key, op, value}, {kind: alert, alert_id, on}, {kind: between, after, before}, {kind: days, days}, {kind: sun, is: up or down}, {kind: compare, left: trigger.value or ai.text, op, value}, where op may also be contains. "
+          "only_if is one condition or null: {kind: all, any, or not, of: [conditions]}, {kind: place, who, place_id, there}, {kind: reading, key, op, value}, {kind: alert, alert_id, on}, {kind: between, after, before}, {kind: days, days}, {kind: sun, is: up (sunrise to sunset) or down (sunset to sunrise), sunrise_offset, sunset_offset} with offsets in minutes where minus is before, {kind: compare, left: trigger.value or ai.text, op, value}, where op may also be contains. "
           "steps run in order: {do: if, cases: [{when: condition, steps}], else: steps}, {do: wait, seconds}, {do: until, when, seconds, then: stop or go_on}, {do: repeat, times, when, steps}, {do: block, block_id, with}, {do: stop}, "
           "{do: notify, title, body, web, phone, urgent, pod}, {do: home, service: light.turn_on, entity_id, data}, {do: salvo, slug}, {do: wake, target, action}, {do: music, command, uri, volume, device}, {do: timer, name, minutes}, {do: todo, title}, {do: shopping, title}, {do: note, page, text}, "
           "{do: water, ml}, {do: ai, ask, save_as}, {do: docker or vm, id, action}, {do: api, method, path, data, save_as} for another dashboard address. "
           "A step that changes something asks the person first and waits ask_minutes. just_do true skips that, so set it only when the person said so. A text can hold {trigger.value}, {trigger.name}, {now.time}, {ai.text}, {with.name}, or {a key}. "
-          "A webhook's address is in hook, once: give it to the person. again is what to do when it is set off while it still runs. Each step also needs its own scope. Requires automations:write.",
+          "A webhook's address is in hook, once: give it to the person. again is what to do when it is set off while it still runs. on_phone true lists it in the phone app, where the person can run it by hand or put it on a widget. Each step also needs its own scope. Requires automations:write.",
           AUTOMATION, ("steps",),
           sample={"triggers": [{"kind": "leave", "who": "car", "place_id": 1}], "steps": [{"do": "notify", "title": "The car left"}]}),
     Entry("update_automation", "POST", "/api/v1/automations/{automation_id}", "Change an automation, or turn it off with enabled false. Omitted fields stay. triggers, only_if, and steps are replaced whole. new_hook true makes a new web address and ends the old one. Requires automations:write.",

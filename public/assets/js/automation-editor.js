@@ -48,14 +48,14 @@ const AutomationDraft = (function () {
         const one = saved || {};
         return {
             name: one.name || '', about: one.about || '', triggers: (one.triggers || []).map((t) => Object.assign({}, t)), only_if: open(one.only_if), steps: walk(one.steps, open),
-            again: one.again || 'skip', cooldown_minutes: one.cooldown_minutes === undefined ? '' : String(one.cooldown_minutes), ask_minutes: String(one.ask_minutes || 60),
+            again: one.again || 'skip', cooldown_minutes: one.cooldown_minutes === undefined ? '' : String(one.cooldown_minutes), ask_minutes: String(one.ask_minutes || 60), on_phone: one.on_phone === true,
         };
     }
 
     function body(draft, block) {
         const steps = walk(draft.steps, close);
         if (block) return { name: draft.name, about: draft.about, steps: steps };
-        const out = { name: draft.name, triggers: draft.triggers, only_if: close(draft.only_if), steps: steps, again: draft.again, ask_minutes: Number(draft.ask_minutes) };
+        const out = { name: draft.name, triggers: draft.triggers, only_if: close(draft.only_if), steps: steps, again: draft.again, ask_minutes: Number(draft.ask_minutes), on_phone: draft.on_phone };
         if (draft.cooldown_minutes !== '') out.cooldown_minutes = Number(draft.cooldown_minutes);
         return out;
     }
@@ -112,7 +112,7 @@ const AutomationEditor = (function () {
         ['alert', 'An alert'], ['calendar', 'A calendar event'], ['timer', 'A timer finishes'], ['webhook', 'A web address is called'], ['event', 'A Home Assistant event'],
     ];
     const CONDITIONS = [
-        ['place', 'Where someone is'], ['reading', 'A sensor, device, or reading'], ['between', 'The time of day'], ['days', 'The day of the week'], ['sun', 'Sun up or down'],
+        ['place', 'Where someone is'], ['reading', 'A sensor, device, or reading'], ['between', 'The time of day'], ['days', 'The day of the week'], ['sun', 'Day or night, by the sun'],
         ['alert', 'An alert'], ['compare', 'A value from this run'], ['group', 'A group of conditions'],
     ];
     const LOGIC = [['if', 'If, or else'], ['wait', 'Wait'], ['until', 'Wait until'], ['repeat', 'Repeat'], ['block', 'Use a block'], ['stop', 'Stop here']];
@@ -277,13 +277,50 @@ const AutomationEditor = (function () {
         return field('For at least, in minutes', type(on, 'for_minutes', 0, { type: 'number' }));
     }
 
+    /** Minutes before or after something. Before is stored as a minus. */
+    function beside(on, key, what) {
+        const node = el('div', 'auto-span');
+        const saved = Number(on[key]) || 0;
+        const part = { n: String(Math.abs(saved)), side: saved > 0 ? 'after' : 'before' };
+        const write = () => { on[key] = Math.abs(Math.round(Number(part.n) || 0)) * (part.side === 'before' ? -1 : 1) || 0; };
+        const n = type(part, 'n', '0', { type: 'number' });
+        n.min = 0;
+        n.max = 240;
+        n.setAttribute('aria-label', 'Minutes before or after ' + what);
+        const side = pick(part, 'side', [['before', 'before ' + what], ['after', 'after ' + what]], 'before');
+        side.setAttribute('aria-label', 'Before or after ' + what);
+        node.append(n, side);
+        node.addEventListener('input', write);
+        node.addEventListener('change', write);
+        write();
+        return node;
+    }
+
+    function sunToday() {
+        return el('p', 'wide g-row-note', options.sun ? 'Today at Home the sun rises at ' + options.sun.rise + ' and sets at ' + options.sun.set + '.' : 'Add Home under Places first. Sunrise and sunset are worked out for it.');
+    }
+
+    /** Day or night, with its start and its end in the order they come. */
+    function sun(on) {
+        const box = el('div', 'auto-fields wide');
+        const draw = function () {
+            const which = pick(on, 'is', [['down', 'Night, from sunset to sunrise'], ['up', 'Day, from sunrise to sunset']], 'down', draw);
+            const rise = beside(on, 'sunrise_offset', 'sunrise');
+            const set = beside(on, 'sunset_offset', 'sunset');
+            const order = on.is === 'up' ? [rise, set] : [set, rise];
+            box.replaceChildren(field('It is', which, true), field('Starts, in minutes', order[0]), field('Ends, in minutes', order[1]), sunToday());
+        };
+        draw();
+        return box;
+    }
+
     function triggerFields(on) {
         switch (on.kind) {
             case 'arrive':
             case 'leave': return [field('Who', pick(on, 'who', WHO, 'me')), field('Place', place(on)), lasting(on)];
             case 'reading': return [reading(on, true)].concat(on.op === 'changes' ? [] : [lasting(on)]);
             case 'time': return [field('Time', type(on, 'at', '08:00', { type: 'time' })), days(on)];
-            case 'sun': return [field('When the sun', pick(on, 'is', [['rise', 'Rises'], ['set', 'Sets']], 'set')), field('Minutes after (minus is before)', type(on, 'offset_minutes', 0, { type: 'number' })), days(on)];
+            case 'sun': return [field('When the sun', pick(on, 'is', [['rise', 'Rises'], ['set', 'Sets']], 'set')), field('Minutes', beside(on, 'offset_minutes', 'it')), sunToday(), days(on)];
             case 'every': return [field('Every, in minutes', type(on, 'minutes', 60, { type: 'number' }))];
             case 'alert': return [field('Alert', alarm(on)), field('When it', either(on, 'on', 'Starts', 'Is over')), lasting(on)];
             case 'calendar': return [field('Title has (blank is any)', type(on, 'match', '')), field('Minutes before it starts', type(on, 'before_minutes', 0, { type: 'number' }))];
@@ -305,7 +342,7 @@ const AutomationEditor = (function () {
             case 'reading': return [reading(on, false)];
             case 'between': return [field('After', type(on, 'after', '08:00', { type: 'time' })), field('Before', type(on, 'before', '20:00', { type: 'time' }))];
             case 'days': return [days(on)];
-            case 'sun': return [field('The sun is', pick(on, 'is', [['up', 'Up'], ['down', 'Down']], 'down'))];
+            case 'sun': return [sun(on)];
             case 'alert': return [field('Alert', alarm(on)), field('State', either(on, 'on', 'On', 'Not on'))];
             default: return [
                 field('Value', pick(on, 'left', ['trigger.value', 'trigger.name'].concat(D.names(draft.steps)).map((name) => [name, name]), 'trigger.value')),

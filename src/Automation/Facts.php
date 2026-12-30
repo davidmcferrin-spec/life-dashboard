@@ -169,6 +169,24 @@ final class Facts
         return is_int($sun['sunrise']) && is_int($sun['sunset']) ? [$sun['sunrise'], $sun['sunset']] : null;
     }
 
+    /** Whether it is between sunrise and sunset at Home, each moved by some seconds. A moved one can fall on the day before or after. */
+    public function daylight(int $userId, int $rise, int $set): ?bool
+    {
+        if ($this->sun($userId) === null) {
+            return null;
+        }
+        $now = $this->clock->now()->getTimestamp();
+        $noon = $this->local()->setTime(12, 0);
+        foreach (['-1 day', '+0 day', '+1 day'] as $move) {
+            $sun = $this->sun($userId, $noon->modify($move)->format('Y-m-d'));
+            if ($sun !== null && $now >= $sun[0] + $rise && $now < $sun[1] + $set) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function local(): \DateTimeImmutable
     {
         return $this->clock->now()->setTimezone($this->clock->timezone());

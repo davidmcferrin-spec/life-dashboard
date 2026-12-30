@@ -225,6 +225,12 @@ final class Known
         };
     }
 
+    /** "5 minutes before sunset", or only "sunset". */
+    public static function beside(int $minutes, string $what): string
+    {
+        return $minutes === 0 ? $what : self::span(abs($minutes) * 60) . ($minutes < 0 ? ' before ' : ' after ') . $what;
+    }
+
     public static function span(int $seconds): string
     {
         foreach ([[86400, 'day'], [3600, 'hour'], [60, 'minute']] as [$size, $word]) {

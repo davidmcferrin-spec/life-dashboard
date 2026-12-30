@@ -51,6 +51,22 @@ final class AutomationRules
         return ['automation' => self::present($this->row($userId, $id), new Known($this->db, $userId))];
     }
 
+    /**
+     * The ones picked for the phone app. asks says that a step asks first, so the phone asks before it runs one.
+     *
+     * @return list<array{id: int, name: string, does: list<string>, asks: bool}>
+     */
+    public function onPhone(int $userId): array
+    {
+        $known = new Known($this->db, $userId);
+
+        return array_map(static function (array $row) use ($known): array {
+            $one = self::decode($row);
+
+            return ['id' => $one['id'], 'name' => (string) $one['name'], 'does' => Steps::say($one['steps'], $known), 'asks' => Steps::ask($one['steps'], $known)];
+        }, $this->db->fetchAll('SELECT * FROM automations WHERE user_id = ? AND on_phone AND steps IS NOT NULL ORDER BY lower(name), id', [$userId]));
+    }
+
     /** @return array{runs: list<array<string, mixed>>} */
     public function runs(int $userId, int $limit = 30, ?int $id = null): array
     {
@@ -119,6 +135,10 @@ final class AutomationRules
         }
         $again = $input['again'] ?? $old['again'] ?? 'skip';
         $enabled = $input['enabled'] ?? $old['enabled'] ?? true;
+        $onPhone = $input['on_phone'] ?? $old['on_phone'] ?? false;
+        if (!is_bool($onPhone)) {
+            throw ValidationException::withFields(['on_phone' => 'on_phone must be true or false.']);
+        }
         if (!in_array($again, ['skip', 'restart'], true) || !is_bool($enabled)) {
             throw ValidationException::withFields(['again' => 'again must be skip or restart, and enabled must be true or false.']);
         }
@@ -132,17 +152,17 @@ final class AutomationRules
         }
         $values = [
             mb_substr($name, 0, 80), (int) $enabled, self::json($clean['triggers']), $clean['only_if'] === null ? null : self::json($clean['only_if']), self::json($clean['steps']),
-            $again, $numbers['cooldown_minutes'], $numbers['ask_minutes'], $hash,
+            $again, $numbers['cooldown_minutes'], $numbers['ask_minutes'], $hash, (int) $onPhone,
         ];
         $id = $this->db->transaction(function () use ($userId, $id, $values, $old, $clean, $enabled): int {
             if ($id === null) {
                 return (int) $this->db->fetchScalar(
-                    'INSERT INTO automations (name, enabled, triggers, only_if, steps, again, cooldown_minutes, ask_minutes, hook_hash, user_id) VALUES (?, ?::int::boolean, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?) RETURNING id',
+                    'INSERT INTO automations (name, enabled, triggers, only_if, steps, again, cooldown_minutes, ask_minutes, hook_hash, on_phone, user_id) VALUES (?, ?::int::boolean, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?::int::boolean, ?) RETURNING id',
                     [...$values, $userId]
                 );
             }
             $this->db->execute(
-                "UPDATE automations SET name = ?, enabled = ?::int::boolean, triggers = ?::jsonb, only_if = ?::jsonb, steps = ?::jsonb, again = ?, cooldown_minutes = ?, ask_minutes = ?, hook_hash = ?, saved_at = (now() AT TIME ZONE 'UTC') WHERE id = ? AND user_id = ?",
+                "UPDATE automations SET name = ?, enabled = ?::int::boolean, triggers = ?::jsonb, only_if = ?::jsonb, steps = ?::jsonb, again = ?, cooldown_minutes = ?, ask_minutes = ?, hook_hash = ?, on_phone = ?::int::boolean, saved_at = (now() AT TIME ZONE 'UTC') WHERE id = ? AND user_id = ?",
                 [...$values, $id, $userId]
             );
             // Changed triggers start over, so one that was waiting does not run as the new one.
@@ -270,6 +290,8 @@ final class AutomationRules
     public function options(int $userId, callable $can, string $find = '', int $most = PHP_INT_MAX): array
     {
         $admin = $this->facts->admin($userId);
+        $sun = $this->facts->sun($userId);
+        $clock = fn (int $at): string => (new \DateTimeImmutable('@' . $at))->setTimezone($this->facts->clock->timezone())->format('g:i A');
         $problems = [];
         $ask = static function (string $what, callable $read, array $empty = []) use (&$problems): array {
             try {
@@ -307,6 +329,7 @@ final class AutomationRules
         return [
             'triggers' => Triggers::KINDS,
             'conditions' => Conditions::KINDS,
+            'sun' => $sun === null ? null : ['rise' => $clock($sun[0]), 'set' => $clock($sun[1])],
             'actions' => array_map(static fn (string $do, array $one): array => ['do' => $do, 'label' => $one['label'], 'can' => $can($one['scope'] === '' ? 'automations:write' : $one['scope']) && (!($one['admin'] ?? false) || $admin), 'asks' => Actions::asks(['do' => $do, 'method' => 'POST']), 'fields' => array_map(static fn (array $field): array => ['key' => $field[0], 'label' => $field[1], 'type' => is_array($field[2]) ? 'choice' : $field[2], 'choices' => is_array($field[2]) ? $field[2] : null, 'need' => $field[3]], $one['fields'])], array_keys(Actions::KINDS), Actions::KINDS),
             'places' => array_map(static fn (array $one): array => ['id' => $one['id'], 'name' => $one['name'], 'kind' => $one['kind']], $this->facts->location()->places($userId)),
             'alerts' => array_map(static fn (array $one): array => ['id' => (int) $one['id'], 'name' => (string) $one['name']], $this->db->fetchAll('SELECT id, name FROM alert_rules WHERE user_id = ? ORDER BY lower(name)', [$userId])),
@@ -336,6 +359,7 @@ final class AutomationRules
             $row[$key] = (int) $row[$key];
         }
         $row['enabled'] = self::truthy($row['enabled']);
+        $row['on_phone'] = self::truthy($row['on_phone']);
 
         return $row;
     }
@@ -369,7 +393,7 @@ final class AutomationRules
         $one = self::decode($row);
 
         return [
-            'id' => $one['id'], 'name' => (string) $one['name'], 'enabled' => $one['enabled'],
+            'id' => $one['id'], 'name' => (string) $one['name'], 'enabled' => $one['enabled'], 'on_phone' => $one['on_phone'],
             'triggers' => $one['triggers'], 'only_if' => $one['only_if'], 'steps' => $one['steps'],
             'again' => (string) $one['again'], 'cooldown_minutes' => $one['cooldown_minutes'], 'ask_minutes' => $one['ask_minutes'],
             'when' => array_map(static fn (array $trigger): string => Triggers::say($trigger, $known), $one['triggers']),

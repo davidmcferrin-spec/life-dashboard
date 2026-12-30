@@ -33,6 +33,7 @@ object Notes {
     private const val SILENT = "dash_silent"
     private const val SILENT_ID = 3
     private const val REFUSED_ID = 4
+    private const val NOT_RUN_ID = 9
     private const val EVERY_MS = 10 * 60_000L
 
     /** Show what is new, and take away what was read on another device. */
@@ -123,6 +124,9 @@ object Notes {
     fun refused(context: Context, what: String, why: String) = own(
         context, REFUSED_ID, NORMAL, context.getString(R.string.refused_title), listOf(what, why).filter { it.isNotBlank() }.joinToString("\n"),
     )
+
+    /** An automation started from a widget, where there is no room to say why. */
+    fun notRun(context: Context, name: String, why: String) = own(context, NOT_RUN_ID, NORMAL, context.getString(R.string.not_run_title, name), why)
 
     @SuppressLint("MissingPermission")
     private fun own(context: Context, id: Int, channel: String, title: String, body: String) {

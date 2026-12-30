@@ -217,8 +217,10 @@ object Dash {
     /** An older dashboard has no such path, and Cloudflare Access may still hold it. The rest of the app works without. */
     private fun readLists(api: DashboardApi, state: PhoneState) {
         try {
-            val answer = Lists.fromAnswer(api.get("/phone"))
-            synchronized(lock) { state.lists = answer }
+            val answer = api.get("/phone")
+            val lists = Lists.fromAnswer(answer)
+            synchronized(lock) { state.lists = lists }
+            state.automations = Autos.fromAnswer(answer)
             state.listsRefused = ""
         } catch (error: ApiException) {
             if (error.code !in 300..499) throw error

@@ -11,6 +11,7 @@ use Dashboard\Home\HomeStates;
 use Dashboard\Location\LocationService;
 use Dashboard\Notification\NotificationService;
 use Dashboard\Support\Clock;
+use Dashboard\Support\ConflictException;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
 
@@ -214,6 +215,36 @@ final class AutomationRunner
         $run = $this->open($rule, 'Run by hand', ['value' => '', 'name' => 'Run by hand'], $allowed);
 
         return $this->advance($run) ?? throw new \RuntimeException('It did not start.');
+    }
+
+    /**
+     * A tap in the phone app or on its widget. Only one picked for the phone runs, so the phone's key reaches no other.
+     * The phone sends the tap again until it is answered, so its client_id counts once.
+     *
+     * @param bool $sure the person was shown the steps and said yes. One that asks first does not run without it.
+     * @return array{ok: true, again: bool, run: array<string, mixed>|null}
+     */
+    public function fromPhone(int $userId, int $id, string $uid, bool $sure): array
+    {
+        if (preg_match('/^[A-Za-z0-9-]{8,64}$/', $uid) !== 1) {
+            throw ValidationException::withFields(['client_id' => 'client_id must be 8 to 64 letters, digits, or dashes.']);
+        }
+        $rule = (new AutomationRules($this->db, $this->facts))->find($userId, $id);
+        if (!$rule['on_phone']) {
+            throw new NotFoundException('That automation is not picked for the phone.');
+        }
+        if (!$sure && Steps::ask($rule['steps'], new Known($this->db, $userId))) {
+            throw new ConflictException('It has steps that ask first. Run it again and say yes.', 'needs_yes');
+        }
+        $run = $this->db->transaction(function () use ($userId, $uid, $rule): ?int {
+            if ($this->db->execute('INSERT INTO phone_taps (user_id, client_id) VALUES (?, ?) ON CONFLICT DO NOTHING', [$userId, $uid]) === 0) {
+                return null;
+            }
+
+            return $this->open($rule, 'Run from the phone', ['value' => '', 'name' => 'Run from the phone'], true);
+        });
+
+        return ['ok' => true, 'again' => $run === null, 'run' => $run === null ? null : $this->advance($run)];
     }
 
     /**

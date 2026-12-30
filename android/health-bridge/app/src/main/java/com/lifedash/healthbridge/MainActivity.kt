@@ -53,6 +53,7 @@ class MainActivity : AppCompatActivity() {
         click(R.id.open_settings) { startActivity(Intent(this, SettingsActivity::class.java)) }
         click(R.id.setup_button) { startActivity(Intent(this, SettingsActivity::class.java)) }
         click(R.id.open_dashboard) { openDashboard() }
+        click(R.id.open_automations) { startActivity(Intent(this, AutomationsActivity::class.java)) }
         click(R.id.sync) { sync() }
         click(R.id.update_button) { update() }
         click(R.id.list_todos) { showList(Lists.TODO) }
@@ -126,6 +127,7 @@ class MainActivity : AppCompatActivity() {
         paintUpdate()
         show(R.id.setup_card, !ready)
         show(R.id.water_card, ready)
+        show(R.id.open_automations, ready && state.automations != null)
         show(R.id.list_card, ready && state.lists != null)
         show(R.id.bowel_card, ready)
         show(R.id.timer_card, ready)

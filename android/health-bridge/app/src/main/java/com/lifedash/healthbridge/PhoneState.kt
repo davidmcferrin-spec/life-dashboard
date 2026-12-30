@@ -88,6 +88,27 @@ class PhoneState(context: Context) {
 
     fun lines(which: String): List<Line> = Lists.of(lists, outbox.items(), which)
 
+    /** The automations picked for the phone, or null before the first read and from an older dashboard. */
+    var automations: List<Auto>?
+        get() = if (prefs.contains("autos")) Autos.list(array("autos")) else null
+        set(value) = if (value == null) prefs.edit().remove("autos").apply() else put("autos", JSONArray(value.map { it.toJson() }))
+
+    fun run(id: Long): AutoRun? = saved("run_$id")?.let(AutoRun::fromJson)
+
+    fun saveRun(id: Long, run: AutoRun) = prefs.edit().putString("run_$id", run.toJson().toString()).apply()
+
+    /** False while it still runs, so a double tap runs it once. */
+    fun claimRun(id: Long, now: Long): Boolean = synchronized(LOCK) {
+        if (run(id)?.going(now) == true) return false
+        saveRun(id, AutoRun(now, AutoRun.GOING, ""))
+        true
+    }
+
+    /** What an automation widget runs. Its name stays with it, to show when the automation is gone. */
+    fun picked(widget: Int): Auto? = saved("pick_$widget")?.let { Autos.list(JSONArray().put(it)).first() }
+
+    fun pick(widget: Int, auto: Auto?) = prefs.edit().putString("pick_$widget", auto?.toJson()?.toString()).apply()
+
     /** Why the lists cannot be read, or blank. */
     var listsRefused: String
         get() = prefs.getString("lists_refused", "").orEmpty()
@@ -205,8 +226,11 @@ class PhoneState(context: Context) {
 
     private fun put(key: String, value: JSONArray) = prefs.edit().putString(key, value.toString()).apply()
 
-    private companion object {
-        const val UNDO_MS = 30 * 60_000L
-        const val UNCHECK_MS = 5 * 60_000L
+    companion object {
+        /** The pick that opens the page with all of them. */
+        const val ALL = -1L
+        private val LOCK = Any()
+        private const val UNDO_MS = 30 * 60_000L
+        private const val UNCHECK_MS = 5 * 60_000L
     }
 }
