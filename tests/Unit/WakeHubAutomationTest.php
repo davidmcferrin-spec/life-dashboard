@@ -40,7 +40,7 @@ final class WakeHubAutomationTest extends TestCase
             ['do' => 'tv_tune', 'target' => 'roku:6', 'channel' => '5.1', 'just_do' => true],
             ['do' => 'wake_read', 'what' => 'apps', 'target' => 'roku:6'],
             ['do' => 'wake_read', 'what' => 'settings'],
-            ['do' => 'wake', 'target' => 'roku:6', 'action' => 'off', 'confirm' => true, 'just_do' => true],
+            ['do' => 'wake', 'target' => 'roku:6', 'action' => 'off', 'just_do' => true],
         ];
         $saved = Steps::clean($steps, $known);
         self::assertSame('tv_tune', $saved[6]['do']);
@@ -120,36 +120,20 @@ final class WakeHubAutomationTest extends TestCase
         self::assertNull((new AlertReadings($this->db(), $blank, 1, false))->now('wake|roku:6|media'));
     }
 
-    public function testPowerKeysNeedConfirmOnSave(): void
+    public function testTurningATvOffAsksOnceAndRuns(): void
     {
         $calls = [];
-        [$known] = $this->ready($calls);
-        try {
-            Actions::clean(['do' => 'tv_key', 'target' => 'roku:6', 'key' => 'PowerOff'], $known);
-            self::fail('PowerOff without confirm');
-        } catch (ValidationException $e) {
-            self::assertStringContainsString('confirm', strtolower(implode(' ', $e->fields()) . $e->getMessage()));
+        [$known, $hub] = $this->ready($calls);
+        foreach ([['do' => 'tv_key', 'target' => 'roku:6', 'key' => 'PowerOff'], ['do' => 'wake', 'target' => 'roku:6', 'action' => 'off']] as $step) {
+            $saved = Actions::clean($step, $known);
+            self::assertArrayNotHasKey('confirm', $saved);
+            self::assertTrue(Actions::asks($saved));
+            (new Actions($this->db(), new Clock('UTC'), $hub))->run(1, $saved, 'test');
         }
-        $saved = Actions::clean(['do' => 'tv_key', 'target' => 'roku:6', 'key' => 'PowerOff', 'confirm' => true], $known);
-        self::assertTrue($saved['confirm']);
-        try {
-            Actions::clean(['do' => 'wake', 'target' => 'roku:6', 'action' => 'off'], $known);
-            self::fail('TV off without confirm');
-        } catch (ValidationException $e) {
-            self::assertStringContainsString('confirm', strtolower(implode(' ', $e->fields()) . $e->getMessage()));
-        }
-        try {
-            Actions::clean(['do' => 'tv_key', 'target' => 'samsung:2', 'key' => 'KEY_POWER'], $known);
-            self::fail('KEY_POWER');
-        } catch (ValidationException $e) {
-            self::assertNotSame('', $e->getMessage() . implode(' ', $e->fields()));
-        }
-        try {
-            Actions::clean(['do' => 'tv_key', 'target' => 'android_tv:3', 'keys' => 'Home,Sleep'], $known);
-            self::fail('Sleep');
-        } catch (ValidationException $e) {
-            self::assertNotSame('', $e->getMessage() . implode(' ', $e->fields()));
-        }
+        self::assertContains('/api/v1/rokus/6/key', array_column($calls, 1));
+        self::assertContains('/api/v1/rokus/6/power', array_column($calls, 1));
+        Actions::clean(['do' => 'tv_key', 'target' => 'samsung:2', 'key' => 'KEY_POWEROFF'], $known);
+        Actions::clean(['do' => 'tv_key', 'target' => 'android_tv:3', 'keys' => 'Home,Sleep'], $known);
     }
 
     public function testTvFactsReadPowerAppAndMedia(): void

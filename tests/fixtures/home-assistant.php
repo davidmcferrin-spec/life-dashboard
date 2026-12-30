@@ -12,7 +12,8 @@ $states = [
     ['entity_id' => 'lock.front', 'state' => 'locked', 'attributes' => ['friendly_name' => 'Front door'], 'last_changed' => '2026-12-29T00:00:00+00:00'],
     ['entity_id' => 'sensor.office', 'state' => '71.5', 'attributes' => ['friendly_name' => 'Office', 'unit_of_measurement' => '°F', 'device_class' => 'temperature']],
     ['entity_id' => 'camera.door', 'state' => 'idle', 'attributes' => ['friendly_name' => 'Door camera']],
-    ['entity_id' => 'person.ada', 'state' => 'home', 'attributes' => ['friendly_name' => 'Ada'], 'last_changed' => '2026-12-29T00:00:00+00:00'],
+    ['entity_id' => 'person.ada', 'state' => 'home', 'attributes' => ['friendly_name' => 'Ada', 'latitude' => 40.0, 'longitude' => -100.0, 'gps_accuracy' => 12], 'last_changed' => '2026-12-29T00:00:00+00:00', 'last_updated' => '2026-12-29T17:59:00+00:00'],
+    ['entity_id' => 'device_tracker.printer', 'state' => 'home', 'attributes' => ['friendly_name' => 'Printer'], 'last_changed' => '2026-12-29T00:00:00+00:00'],
     ['entity_id' => 'zone.home', 'state' => '1', 'attributes' => ['friendly_name' => 'Home'], 'last_changed' => '2026-12-29T00:00:00+00:00'],
     ['entity_id' => 'input_boolean.travel_mode', 'state' => 'off', 'attributes' => ['friendly_name' => 'Travel Mode'], 'last_changed' => '2026-12-29T00:00:00+00:00'],
 ];
@@ -94,8 +95,8 @@ while ($client = stream_socket_accept($server, 60)) {
         $path === '/api/states' => $states,
         $method === 'GET' && str_starts_with($path, '/api/states/') => array_column($states, null, 'entity_id')[substr($path, 12)] ?? false,
         $path === '/api/services' && $method === 'GET' => [['domain' => 'lock', 'services' => ['lock' => ['name' => 'Lock', 'fields' => []], 'unlock' => ['name' => 'Unlock', 'fields' => ['code' => []]]]], ['domain' => 'light', 'services' => ['turn_on' => ['name' => 'Turn on', 'fields' => ['brightness_pct' => []]], 'turn_off' => ['name' => 'Turn off', 'fields' => []]]]],
-        $path === '/api/template' && str_contains((string) ($body['template'] ?? ''), 'lifedash-states') => array_map(static fn (array $row): array => ['entity_id' => $row['entity_id'], 'state' => $row['state'], 'last_changed' => $row['last_changed'] ?? null, 'attributes' => ['friendly_name' => $row['attributes']['friendly_name'] ?? $row['entity_id'], 'unit_of_measurement' => $row['attributes']['unit_of_measurement'] ?? null, 'device_class' => $row['attributes']['device_class'] ?? null]], $states),
-        $path === '/api/template' && str_contains((string) ($body['template'] ?? ''), 'lifedash-summary') => ['count' => count($states), 'people' => ['person.ada'], 'trackers' => [], 'zones' => ['zone.home'], 'travel' => ['input_boolean.travel_mode']],
+        $path === '/api/template' && str_contains((string) ($body['template'] ?? ''), 'lifedash-states') => array_map(static fn (array $row): array => [$row['entity_id'], $row['state'], $row['last_changed'] ?? null, $row['attributes']['friendly_name'], $row['attributes']['unit_of_measurement'] ?? null, $row['attributes']['device_class'] ?? null], $states),
+        $path === '/api/template' && str_contains((string) ($body['template'] ?? ''), 'lifedash-summary') => ['count' => count($states)] + array_map(static fn (string $domain): array => array_values(array_map(static fn (array $row): array => ['entity_id' => $row['entity_id'], 'name' => $row['attributes']['friendly_name'], 'state' => $row['state']], array_filter($states, static fn (array $row): bool => str_starts_with($row['entity_id'], $domain . '.')))), ['people' => 'person', 'zones' => 'zone', 'travel' => 'input_boolean']),
         $path === '/api/template' => str_contains((string) ($body['template'] ?? ''), 'areas()') ? '[{"id":"kitchen","name":"Kitchen","entities":["light.kitchen"]},{"id":"hall","name":"Hall","entities":["lock.front"]}]' : 'It is ' . ($body['template'] ?? ''),
         str_starts_with($path, '/api/history/period/') => [[['entity_id' => 'lock.front', 'state' => 'locked', 'last_changed' => '2026-12-29T00:00:00+00:00'], ['state' => 'unlocked', 'last_changed' => '2026-12-29T01:00:00+00:00']]],
         str_starts_with($path, '/api/logbook/') => [['entity_id' => 'lock.front', 'state' => 'unlocked', 'message' => 'unlocked', 'when' => '2026-12-29T01:00:00+00:00']],
@@ -103,7 +104,7 @@ while ($client = stream_socket_accept($server, 60)) {
         $path === '/api/error_log' => "first\nurl?token=abc123\ngood-token here",
         str_starts_with($path, '/api/camera_proxy/') => base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),
         str_starts_with($path, '/api/services/') && isset($query['return_response']) => ['changed_states' => [], 'service_response' => ['ok' => true]],
-        str_starts_with($path, '/api/services/') => [['entity_id' => $body['entity_id'] ?? 'x.y', 'state' => 'done', 'attributes' => []]],
+        str_starts_with($path, '/api/services/') => [['entity_id' => ((array) ($body['entity_id'] ?? 'x.y'))[0], 'state' => 'done', 'attributes' => []]],
         default => ['method' => $method, 'path' => $path, 'query' => $query, 'raw' => $raw],
     };
     if ($out === null || $out === false) {

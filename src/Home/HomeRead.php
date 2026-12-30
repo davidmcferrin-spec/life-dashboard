@@ -15,9 +15,13 @@ final class HomeRead
 {
     public const MAX_BYTES = 8_000_000;
 
-    public const STATES = '{# lifedash-states #}[{% for state in states %}{{ {"entity_id": state.entity_id, "state": state.state, "last_changed": state.last_changed.isoformat() if state.last_changed else none, "attributes": {"friendly_name": state.name, "unit_of_measurement": state.attributes.unit_of_measurement | default(none), "device_class": state.attributes.device_class | default(none)}} | tojson }}{% if not loop.last %},{% endif %}{% endfor %}]';
+    /** Id, state, changed, name, unit, and class, without keys. Home Assistant refuses a template that renders more than 256 KB. */
+    public const STATES = '{# lifedash-states #}[{% for state in states %}{{ [state.entity_id, state.state, state.last_changed.isoformat() if state.last_changed else none, state.name, state.attributes.unit_of_measurement | default(none), state.attributes.device_class | default(none)] | tojson }}{% if not loop.last %},{% endif %}{% endfor %}]';
 
-    public const SUMMARY = '{# lifedash-summary #}{{ {"count": states | count, "people": states.person | map(attribute="entity_id") | list, "trackers": states.device_tracker | map(attribute="entity_id") | list, "zones": states.zone | map(attribute="entity_id") | list, "travel": states.input_boolean | selectattr("entity_id", "search", "travel") | map(attribute="entity_id") | list} | tojson }}';
+    /** The attributes that a compact row carries. Any other one needs entity(). */
+    public const CARRIED = ['friendly_name', 'unit_of_measurement', 'device_class'];
+
+    public const SUMMARY = '{# lifedash-summary #}{% macro rows(list) %}[{% for state in list %}{{ {"entity_id": state.entity_id, "name": state.name, "state": state.state} | tojson }}{% if not loop.last %},{% endif %}{% endfor %}]{% endmacro %}{"count": {{ states | count }}, "people": {{ rows(states.person | list) }}, "zones": {{ rows(states.zone | list) }}, "travel": {{ rows(states.input_boolean | selectattr("entity_id", "search", "travel") | list) }}}';
 
     public function __construct(
         private readonly string $base,
@@ -89,6 +93,9 @@ final class HomeRead
     {
         try {
             $rows = $this->templateJson(self::STATES);
+            if (is_array($rows)) {
+                $rows = array_map(self::row(...), array_values(array_filter($rows, static fn (mixed $one): bool => is_array($one) && count($one) === 6)));
+            }
         } catch (HomelabException $e) {
             if ($e->codeName !== 'bad_answer' && $e->codeName !== 'failed' && $e->codeName !== 'malformed') {
                 throw $e;
@@ -100,6 +107,18 @@ final class HomeRead
         }
 
         return array_values(array_filter($rows, 'is_array'));
+    }
+
+    /**
+     * @param list<mixed> $one
+     * @return array<string, mixed>
+     */
+    private static function row(array $one): array
+    {
+        return [
+            'entity_id' => $one[0], 'state' => $one[1], 'last_changed' => $one[2],
+            'attributes' => array_filter(['friendly_name' => $one[3], 'unit_of_measurement' => $one[4], 'device_class' => $one[5]], static fn (mixed $value): bool => $value !== null),
+        ];
     }
 
     /** @return array<string, mixed> */

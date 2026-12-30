@@ -74,13 +74,12 @@ $pageTitle = 'Automations';
         <form id="place-form" class="g-form" novalidate>
             <label>Name<input class="input" name="name" maxlength="80"></label>
             <label>Kind<select class="input" name="kind"><option value="home">Home</option><option value="office">Office</option><option value="other">Other</option></select></label>
-            <label class="full">Where<input class="input" name="where" maxlength="2000" autocomplete="off" list="city-list" placeholder="A city, a map link, or 34.73, -86.58"></label>
+            <label class="full">Where<input class="input" name="where" maxlength="2000" autocomplete="off" placeholder="A city, a map link, or 34.73, -86.58"></label>
             <label class="check full"><input type="checkbox" name="here"> Use where my phone was last</label>
             <label class="full">Counts as there within
                 <select class="input" name="radius_m"></select>
             </label>
             <p class="full g-row-note">Places can sit inside each other. At home you are also in the city around it.</p>
-            <datalist id="city-list"></datalist>
             <p class="g-form-error" role="alert" hidden></p>
             <div class="g-form-actions"><button type="button" class="btn-danger" id="place-delete">Delete</button><button type="button" class="btn" data-close>Cancel</button><button class="btn-primary" type="submit">Save</button></div>
         </form>
@@ -89,8 +88,8 @@ $pageTitle = 'Automations';
     <?php $modalId = 'source-modal'; $modalTitle = 'Location settings'; require __DIR__ . '/partials/modal-open.php'; ?>
         <form id="source-form" class="g-form" novalidate>
             <p class="full g-row-note">The phone app sends your location about once an hour when you turn that on in the app. Home Assistant is heard at once, so automations act sooner with it.</p>
-            <label class="full" data-admin>Me, in Home Assistant<select class="input" name="person_entity"></select></label>
-            <label class="full" data-admin>The car, in Home Assistant<select class="input" name="car_entity"></select></label>
+            <div class="full" data-admin id="source-person_entity"></div>
+            <div class="full" data-admin id="source-car_entity"></div>
             <label class="full">Keep location history for
                 <select class="input" name="keep_days"><option value="30">30 days</option><option value="365">1 year</option><option value="730">2 years</option><option value="1825">5 years</option><option value="0">Always</option></select>
             </label>
@@ -102,6 +101,7 @@ $pageTitle = 'Automations';
 <?php require __DIR__ . '/partials/app-shell-close.php'; ?>
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
 <script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/pick-list.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/automation-editor.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/automations.js?v=<?= e($assetVer) ?>"></script>
 </body>

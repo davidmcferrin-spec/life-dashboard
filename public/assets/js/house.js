@@ -70,7 +70,12 @@ const HouseView = (function () {
     /** "turn_on" is Turn on. */
     function title(service) { return service.charAt(0).toUpperCase() + service.slice(1).replace(/_/g, ' '); }
 
-    return { domain, when, words, quick, shown, rooms, count, title };
+    /** Who is where, and whether Travel Mode is on. */
+    function summary(sum) {
+        return (sum.people || []).concat(sum.travel || []).map((one) => one.name + ': ' + words(one)).join(' · ');
+    }
+
+    return { domain, when, words, quick, shown, rooms, count, title, summary };
 })();
 
 (function () {
@@ -139,7 +144,9 @@ const HouseView = (function () {
         });
         if (panels.length === 0) {
             const panel = el('section', 'g-panel');
-            panel.append(el('p', 'g-empty', states.length ? 'Nothing matches.' : 'Nothing came back from Home Assistant.'));
+            const body = el('div', 'g-panel-body');
+            body.append(el('p', 'g-empty', states.length ? 'Nothing matches.' : 'Nothing came back from Home Assistant.'));
+            panel.append(body);
             panels.push(panel);
         }
         $('house-rooms').replaceChildren.apply($('house-rooms'), panels);
@@ -148,7 +155,7 @@ const HouseView = (function () {
     function read() {
         const mine = ++turn;
         return Promise.all([
-            api.get('/homeassistant/states?areas=1&limit=5000'),
+            api.get('/homeassistant/states?areas=1&picked=1&limit=5000'),
             api.get('/homeassistant/summary').catch(function () { return null; }),
         ]).then(function (pair) {
             if (mine !== turn) return;
@@ -157,9 +164,7 @@ const HouseView = (function () {
             const sum = pair[1];
             const line = $('house-summary');
             if (sum && line) {
-                const people = (sum.people || []).map(function (one) { return one.name + ' ' + one.state; }).join(', ');
-                const travel = (sum.travel || []).map(function (one) { return one.name + ' ' + one.state; }).join(', ');
-                line.textContent = [people, travel, sum.entity_count ? sum.entity_count + ' entities' : ''].filter(Boolean).join(' · ');
+                line.textContent = HouseView.summary(sum);
             }
             draw();
         }).catch(function (err) {

@@ -415,10 +415,10 @@ body.glass-shell .rules-side .g-panel-head .btn { margin: 4px 10px 4px auto; }
 body.glass-shell #rule-form [hidden], body.glass-shell #place-form [hidden], body.glass-shell #source-form [hidden], body.glass-shell #stay-form [hidden] { display: none; }
 body.glass-shell #asks { margin-bottom: 14px; border-color: var(--warn); }
 body.glass-shell #rule-modal .app-modal-panel { width: min(860px, calc(100vw - 24px)); max-width: none; }
-body.glass-shell .auto-editor, body.glass-shell .auto-part, body.glass-shell .auto-flow, body.glass-shell .auto-group, body.glass-shell .auto-branches { display: grid; gap: 10px; min-width: 0; }
+body.glass-shell .auto-editor, body.glass-shell .auto-part, body.glass-shell .auto-flow, body.glass-shell .auto-group, body.glass-shell .auto-branches { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
 body.glass-shell .auto-editor { gap: 20px; }
 body.glass-shell .auto-part h3 { margin: 0; font-size: 15px; font-weight: 600; }
-body.glass-shell .auto-card { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-ctl); background: rgb(var(--tint) / .03); }
+body.glass-shell .auto-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-ctl); background: rgb(var(--tint) / .03); }
 body.glass-shell .auto-card-head, body.glass-shell .auto-branch-head { display: flex; align-items: center; gap: 6px; }
 body.glass-shell .auto-card-head b, body.glass-shell .auto-branch-head b { margin-right: auto; font-size: 14px; font-weight: 600; }
 body.glass-shell .auto-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: end; min-width: 0; }
@@ -431,6 +431,23 @@ body.glass-shell .auto-condition > :first-child { flex: 1; min-width: 0; }
 body.glass-shell .auto-condition .auto-group { padding-left: 12px; border-left: 2px solid var(--border); }
 body.glass-shell .g-form .auto-add { width: auto; max-width: 100%; justify-self: start; }
 body.glass-shell .auto-text { display: grid; gap: 6px; }
+/* A list to pick from. It is part of the form, so it pushes what is below it down and covers nothing. */
+body.glass-shell .pick { display: grid; gap: 5px; min-width: 0; font-size: 12px; color: var(--text-2); }
+body.glass-shell .pick-options { max-height: 288px; margin: 0; padding: 4px; overflow-y: auto; overscroll-behavior: contain; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-ctl); background: rgb(var(--sink) / .18); }
+body.glass-shell .pick-options[hidden] { display: none; }
+body.glass-shell .g-form > .pick-options { grid-column: 1 / -1; margin-top: -8px; }
+body.glass-shell .pick-group { padding: 10px 10px 4px; font-size: 12px; color: var(--text-3); }
+body.glass-shell .pick-option { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+body.glass-shell .pick-option:hover { background: rgb(var(--tint) / .06); }
+body.glass-shell .pick-option.is-at { background: rgb(var(--tint) / .1); box-shadow: inset 0 0 0 1px var(--accent); }
+body.glass-shell .pick-option[aria-selected="true"] b { color: var(--accent); }
+body.glass-shell .pick-about { flex: 1; min-width: 0; }
+body.glass-shell .pick-about b { display: block; font-size: 14px; font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
+body.glass-shell .pick-about small { display: block; font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
+body.glass-shell .pick-note { flex: none; max-width: 40%; font-size: 13px; color: var(--text-2); text-align: right; overflow-wrap: anywhere; }
+body.glass-shell .pick-chosen { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 5px 6px 5px 12px; border: 1px solid var(--border); border-radius: var(--radius-ctl); }
+body.glass-shell .pick-chosen .btn { flex: none; }
+body.glass-shell .pick-said { margin: 0; color: var(--text-3); }
 body.glass-shell .auto-span, body.glass-shell .auto-days, body.glass-shell .auto-ways { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 body.glass-shell .auto-span { flex-wrap: nowrap; gap: 6px; }
 body.glass-shell .auto-days { gap: 6px; }

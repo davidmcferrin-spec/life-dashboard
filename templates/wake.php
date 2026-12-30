@@ -6,7 +6,7 @@ $pageTitle = 'Wake';
 <body class="page glass-shell min-h-screen">
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main mx-auto py-6 platform-page">
-    <?php $pageEyebrow = 'LAN'; $pageHeading = 'Wake'; require __DIR__ . '/partials/page-heading.php'; ?>
+    <?php $pageEyebrow = ''; $pageHeading = 'Wake'; require __DIR__ . '/partials/page-heading.php'; ?>
     <section class="platform-card wake-hub-page">
         <?php $wakeRemote = true; require __DIR__ . '/partials/wake-hub-card.php'; ?>
     </section>

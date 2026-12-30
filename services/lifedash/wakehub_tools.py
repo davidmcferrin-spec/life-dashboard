@@ -34,7 +34,7 @@ _TV_WRITE = (
     "wake_hub_tv_pair",
     "wake_hub_tv_remote_pair",
 )
-_OFF_KEYS = frozenset({"PowerOff", "Power", "Sleep", "KEY_POWER"})
+_OFF_KEYS = frozenset({"PowerOff", "Power", "Sleep", "KEY_POWER", "KEY_POWEROFF"})
 
 WAKEHUB_TOOLS: list[dict[str, Any]] = [
     {
@@ -249,7 +249,7 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Send a remote key or key sequence to a Roku, Samsung TV, or Android TV. "
             "device_id is roku:5, samsung:2, or android_tv:3. Send key or keys. "
-            "PowerOff, Power, Sleep, and KEY_POWER are refused unless confirm is true. "
+            "PowerOff, Power, Sleep, KEY_POWER, and KEY_POWEROFF are refused unless confirm is true. "
             "Requires wakehub:write. The call is written to the audit log."
         ),
         "inputSchema": {

@@ -34,11 +34,6 @@ const AutomationView = (function () {
         return text + (one.ok ? (one.note ? ': ' + one.note.toLowerCase() : '') : ': ' + one.error);
     }
 
-    /** A saved value its menu does not list stays in the menu. */
-    function extra(pairs, value, label) {
-        return value === '' || pairs.some((pair) => pair[0] === value) ? pairs : pairs.concat([[value, label || value]]);
-    }
-
     const SIZES = [100, 200, 400, 800, 1609, 3219, 8047, 16093, 24140, 32187, 80467, 160934];
 
     /** Miles first, then meters or kilometers. */
@@ -49,7 +44,7 @@ const AutomationView = (function () {
         return m + (m === 1 ? ' mile (' : ' miles (') + metric + ')';
     }
 
-    return { RUNS, SIZES, distance, sentence, status, count, part, extra };
+    return { RUNS, SIZES, distance, sentence, status, count, part };
 })();
 
 (function () {
@@ -231,26 +226,29 @@ const AutomationView = (function () {
         menu(placeForm.elements.radius_m, all.map((one) => [String(one), V.distance(one)]), String(meters));
     }
 
-    let cities = [];
     let looking = 0;
-    placeForm.elements.where.addEventListener('input', function () {
-        const text = this.value.trim();
+    const where = placeForm.elements.where;
+    const found = PickList.attach(where, function (one) {
+        looking++;
+        where.value = one.text;
+        size(one.radius_m);
+        if (!placeForm.elements.name.value.trim()) placeForm.elements.name.value = one.name;
+        found.show([]);
+    }, function () {
+        const open = !found.list.hidden;
+        found.show([]);
+        return open;
+    });
+    where.closest('label').after(found.list);
+    where.addEventListener('input', function () {
+        const text = where.value.trim();
         const mine = ++looking;
-        const picked = cities.find((one) => one.label === text);
-        if (picked) {
-            size(picked.radius_m);
-            if (!placeForm.elements.name.value.trim()) placeForm.elements.name.value = picked.name;
-            return;
-        }
         // Coordinates and links are not looked up.
-        if (text.length < 2 || !/^\p{L}/u.test(text) || text.includes('://')) return;
+        if (text.length < 2 || !/^\p{L}/u.test(text) || text.includes('://')) { found.show([]); return; }
         setTimeout(function () {
             if (mine !== looking) return;
-            api.get('/location/cities?q=' + encodeURIComponent(text)).then(function (found) {
-                if (mine !== looking) return;
-                cities = found.cities;
-                const list = $('city-list');
-                list.replaceChildren.apply(list, cities.map((one) => new Option('', one.label)));
+            api.get('/location/cities?q=' + encodeURIComponent(text)).then(function (answer) {
+                if (mine === looking) found.show(answer.cities.map((one) => ({ id: one.label, text: one.label, name: one.name, radius_m: one.radius_m })));
             }).catch(() => {});
         }, 200);
     });
@@ -265,10 +263,14 @@ const AutomationView = (function () {
         f.kind.value = one ? one.kind : state.places.some((other) => other.kind === 'home') ? 'office' : 'home';
         f.where.value = one ? one.latitude + ', ' + one.longitude : '';
         f.where.disabled = false;
+        looking++;
+        found.show([]);
         f.here.disabled = state.people.every((person) => person.who !== 'me' || person.point_at === null);
         size(one ? one.radius_m : 200);
         GlassShell.openModal('place-modal');
     }
+
+    const sources = { person_entity: '', car_entity: '' };
 
     function openSource() {
         const f = sourceForm.elements;
@@ -283,7 +285,11 @@ const AutomationView = (function () {
         f.keep_days.value = keep;
         sourceForm.querySelectorAll('[data-admin]').forEach((node) => { node.hidden = !state.can_control; });
         function entities(list, note) {
-            ['person_entity', 'car_entity'].forEach((key) => menu(f[key], V.extra([['', note]].concat(list.map((one) => [one.id, one.name + ' (' + one.id + ')'])), s[key]), s[key]));
+            const items = [{ id: '', text: note }].concat(AutomationDraft.things(list));
+            [['person_entity', 'Me, in Home Assistant'], ['car_entity', 'The car, in Home Assistant']].forEach(function ([key, label]) {
+                sources[key] = s[key];
+                $('source-' + key).replaceChildren(PickList.create({ label: label, items: items, value: s[key], none: true, onPick: function (one) { sources[key] = one.id; } }));
+            });
         }
         entities([], 'Not used');
         GlassShell.openModal('source-modal');
@@ -305,7 +311,7 @@ const AutomationView = (function () {
     ruleForm.addEventListener('submit', function (event) { event.preventDefault(); saveRule(); });
     // A click beside the form would throw away what was built.
     $('rule-modal').querySelector('.app-modal-backdrop').removeAttribute('data-close');
-    placeForm.elements.here.addEventListener('change', function () { placeForm.elements.where.disabled = this.checked; });
+    placeForm.elements.here.addEventListener('change', function () { where.disabled = this.checked; looking++; found.show([]); });
     placeForm.addEventListener('submit', function (event) {
         event.preventDefault();
         const f = placeForm.elements;
@@ -317,7 +323,7 @@ const AutomationView = (function () {
         event.preventDefault();
         const f = sourceForm.elements;
         const body = { keep_days: Number(f.keep_days.value) };
-        if (state.can_control) Object.assign(body, { person_entity: f.person_entity.value, car_entity: f.car_entity.value });
+        if (state.can_control) Object.assign(body, sources);
         submit(sourceForm, 'source-modal', '/location/settings', body);
     });
     $('rule-delete').addEventListener('click', async function () {

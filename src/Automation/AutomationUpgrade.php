@@ -58,7 +58,7 @@ final class AutomationUpgrade
             'only_if' => $of === [] ? null : ['kind' => 'all', 'of' => $of],
             'steps' => array_map(static function (array $one): array {
                 if ($one['do'] === 'home') {
-                    return ['do' => 'home', 'entity_id' => $one['entity_id'], 'service' => strstr($one['entity_id'], '.', true) . '.' . $one['service']] + (isset($one['name']) ? ['name' => $one['name']] : []) + ['just_do' => true, 'confirm' => true];
+                    return ['do' => 'home', 'entity_id' => $one['entity_id'], 'service' => strstr($one['entity_id'], '.', true) . '.' . $one['service']] + (isset($one['name']) ? ['name' => $one['name']] : []) + ['just_do' => true];
                 }
 
                 return $one['do'] === 'notify' ? $one : $one + ['just_do' => true];

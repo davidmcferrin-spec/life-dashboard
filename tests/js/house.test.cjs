@@ -25,6 +25,11 @@ test('a row offers the one action that makes sense now', () => {
     assert.equal(House.quick(one('sensor.den', '4')), null);
 });
 
+test('the summary says who is where in words', () => {
+    assert.equal(House.summary({ people: [one('person.ada', 'not_home', { name: 'Ada' })], travel: [one('input_boolean.travel', 'off', { name: 'Travel Mode' })] }), 'Ada: Away · Travel Mode: Off');
+    assert.equal(House.summary({}), '');
+});
+
 test('devices are found and grouped by room, with no room last', () => {
     const all = [one('light.a', 'on', { area: '' }), one('light.b', 'off', { area: 'Office' }), one('sensor.c', '1', { area: 'Den' })];
     assert.deepEqual(House.shown(all, '', 'control').map((x) => x.entity_id), ['light.a', 'light.b']);
