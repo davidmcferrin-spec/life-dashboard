@@ -1409,8 +1409,17 @@
 
     function showWakeError(err) {
         var text = err && err.message ? err.message : 'Wake Hub did not answer.';
-        if (root.GlassShell && typeof root.GlassShell.error === 'function') {
-            root.GlassShell.error(text);
+        var line = document.querySelector('[data-wake-error]');
+        if (root.GlassShell && typeof root.GlassShell.fail === 'function' && line) {
+            root.GlassShell.fail(line, err && err.message ? err : new Error(text));
+            return;
+        }
+        if (line) {
+            line.textContent = text;
+            line.hidden = false;
+            if (line.classList && typeof line.classList.remove === 'function') {
+                line.classList.remove('hidden');
+            }
             return;
         }
         var banner = document.querySelector('[data-wake-status]');
@@ -1486,7 +1495,7 @@
             drawer.appendChild(apps);
             loadApps(host, device, apps);
         }
-        if (device.type === 'android_tv' || device.type === 'samsung') {
+        if (device.type === 'roku' || device.type === 'android_tv' || device.type === 'samsung') {
             drawer.appendChild(tuneRow(id));
         }
         if (device.type === 'roku') {

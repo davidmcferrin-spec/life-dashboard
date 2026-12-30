@@ -36,13 +36,14 @@ final class HomeSettings
             throw ValidationException::withFields(['api_secret' => 'Enter the token again. The Home Assistant address changed.']);
         }
         if ($url === '') {
+            // Clearing the address disconnects Home Assistant. A token in the same save would leave a secret with nowhere to send it.
             unset($stored['base_url'], $stored['token']);
         } else {
             $stored['base_url'] = $url;
-        }
-        if ($secret !== '') {
-            HealthSettings::assertSecret($secret);
-            $stored['token'] = $secret;
+            if ($secret !== '') {
+                HealthSettings::assertSecret($secret);
+                $stored['token'] = $secret;
+            }
         }
         if (array_key_exists('timeout', $input) && (string) $input['timeout'] !== '') {
             $timeout = filter_var($input['timeout'], FILTER_VALIDATE_INT);

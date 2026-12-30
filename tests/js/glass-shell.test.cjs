@@ -32,6 +32,14 @@ test('a drawer save error stays in the open form', function () {
     assert.match(js, /line\.hidden = false/);
 });
 
+test('reopening the drawer clears the last save error', function () {
+    const start = js.indexOf('    function openDrawer() {');
+    const source = js.slice(start, js.indexOf('    function closeDrawer() {', start));
+    assert.match(source, /tool-settings-error/);
+    assert.match(source, /line\.hidden = true/);
+    assert.match(source, /line\.textContent = ''/);
+});
+
 test('dialogs trap focus and restore the trigger', function () {
     assert.match(close, /id="tool-settings"[^>]*role="dialog"/);
     assert.match(close, /aria-modal="true"/);

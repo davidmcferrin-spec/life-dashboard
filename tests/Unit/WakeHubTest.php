@@ -911,8 +911,11 @@ PHP;
             if ($path === '/api/v1/rokus/6/key') {
                 return ['status' => 200, 'body' => '{"roku_id":6,"ok":true}'];
             }
-            if ($path === '/api/v1/rokus/7/device-info') {
-                return ['status' => 200, 'body' => '{"roku_id":7,"is_tv":false}'];
+            if ($path === '/api/v1/rokus/6/tune') {
+                return ['status' => 200, 'body' => '{"roku_id":6,"ok":true,"channel":"5.1"}'];
+            }
+            if ($path === '/api/v1/rokus/7/tune') {
+                return ['status' => 400, 'body' => '{"error":{"code":"invalid","message":"This device cannot tune channels"}}'];
             }
             if ($path === '/api/v1/android-tvs/3/key' || $path === '/api/v1/android-tvs/3/text') {
                 return ['status' => 200, 'body' => '{"android_tv_id":3,"ok":true}'];
@@ -932,24 +935,44 @@ PHP;
         } catch (ValidationException $e) {
             self::assertStringContainsString('Several apps match', implode(' ', $e->fields()));
         }
-        try {
-            $hub->tune(1, 'roku:6', ['channel' => '5.1'], 'ai', 'wake_hub_tv_tune_channel', []);
-            self::fail('roku tune');
-        } catch (ValidationException $e) {
-            self::assertSame('This device cannot tune channels', implode(' ', $e->fields()));
-        }
+        $tuned = $hub->tune(1, 'roku:6', ['channel' => '5.1'], 'ai', 'wake_hub_tv_tune_channel', []);
+        self::assertSame('5.1', $tuned['channel']);
+        self::assertSame('hub', $tuned['method']);
+        $rokuTune = array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/rokus/6/tune'));
+        self::assertSame('{"channel":"5.1"}', (string) $rokuTune[0][2]);
         self::assertSame([], array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/rokus/6/key')));
         try {
             $hub->tune(1, 'roku:7', ['channel' => '5'], 'ai', 'wake_hub_tv_tune_channel', []);
             self::fail('not a tv');
-        } catch (ValidationException $e) {
-            self::assertSame('This device cannot tune channels', implode(' ', $e->fields()));
+        } catch (WakeHubException $e) {
+            self::assertSame('This device cannot tune channels', $e->getMessage());
         }
         try {
             $hub->tune(1, 'plug:2', ['channel' => '5'], 'ai', 'wake_hub_tv_tune_channel', []);
             self::fail('plug');
         } catch (ValidationException $e) {
             self::assertSame('This device cannot tune channels', implode(' ', $e->fields()));
+        }
+        $old = new WakeHubService($db, new AuditLog($db), $settings, static fn (): array => [
+            'status' => 404,
+            'body' => '{"detail":"Not Found"}',
+        ]);
+        try {
+            $old->tune(1, 'roku:6', ['channel' => '5'], 'ai', 'wake_hub_tv_tune_channel', []);
+            self::fail('an older hub must ask for a Roku tune update');
+        } catch (WakeHubException $e) {
+            self::assertSame('wakehub_update', $e->codeName);
+            self::assertSame('Update Wake Hub to tune channels on Roku.', $e->getMessage());
+        }
+        $unknown = new WakeHubService($db, new AuditLog($db), $settings, static fn (): array => [
+            'status' => 400,
+            'body' => '{"error":{"code":"invalid","message":"Unknown action"}}',
+        ]);
+        try {
+            $unknown->tune(1, 'roku:6', ['channel' => '5'], 'ai', 'wake_hub_tv_tune_channel', []);
+            self::fail('an unknown action must ask for a Roku tune update');
+        } catch (WakeHubException $e) {
+            self::assertSame('Update Wake Hub to tune channels on Roku.', $e->getMessage());
         }
         $hub->tune(1, 'android_tv:3', ['channel' => '12'], 'ai', 'wake_hub_tv_tune_channel', []);
         $android = array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/android-tvs/3/key'));

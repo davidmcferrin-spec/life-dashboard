@@ -176,6 +176,13 @@ final class WakeHubRemoteTest extends TestCase
         } catch (ValidationException $e) {
             self::assertSame('This device cannot tune channels', implode(' ', $e->fields()));
         }
+        $cannot = new WakeHubException('This device cannot tune channels', 'invalid', 400, ['hub_status' => 400]);
+        self::assertFalse(WakeHubRemote::rokuTuneOlder($cannot));
+        $gone = new WakeHubException('Not Found', 'wakehub_error', 404, ['hub_status' => 404]);
+        self::assertTrue(WakeHubRemote::rokuTuneOlder($gone));
+        self::assertSame('Update Wake Hub to tune channels on Roku.', WakeHubRemote::rokuTuneMissing()->getMessage());
+        $unknown = new WakeHubException('Unknown action', 'invalid', 400, ['hub_status' => 400]);
+        self::assertTrue(WakeHubRemote::rokuTuneOlder($unknown));
         self::assertSame(['5', 'Enter'], WakeHubRemote::tuneKeys('android_tv', '5'));
         self::assertSame([], WakeHubRemote::tuneKeys('android_tv', '5.1'));
         self::assertSame(['KEY_5', 'KEY_MINUS', 'KEY_1', 'KEY_ENTER'], WakeHubRemote::tuneKeys('samsung', '5.1'));

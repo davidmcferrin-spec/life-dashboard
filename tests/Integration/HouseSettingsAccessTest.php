@@ -103,6 +103,19 @@ final class HouseSettingsAccessTest extends PgsqlTestCase
         self::assertSame('home-token-not-in-the-clear-99', $settings->connection()['token'] ?? null);
     }
 
+    public function testClearingTheAddressDoesNotStoreANewlySubmittedToken(): void
+    {
+        $settings = new HomeSettings($this->db);
+        $settings->save([
+            'base_url' => '',
+            'api_secret' => 'replacement-token-not-in-the-clear-77',
+        ], $this->admin);
+        self::assertSame('', $settings->view()['base_url']);
+        self::assertFalse($settings->view()['configured']);
+        self::assertNull($settings->connection());
+        self::assertSame('', $settings->view()['secret_hint']);
+    }
+
     public function testANonAdminCannotReadHouseSettingsEither(): void
     {
         $this->expectException(ForbiddenException::class);

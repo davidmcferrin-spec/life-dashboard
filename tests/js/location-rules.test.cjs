@@ -79,12 +79,12 @@ test('settings are typed as lines, and lengths in their biggest unit', () => {
     assert.deepEqual(Draft.names([{ do: 'ai' }, { do: 'if', cases: [{ steps: [{ do: 'api', save_as: 'todos' }] }] }]), ['ai.text', 'todos']);
 });
 
-test('tune offers only Android TV and Samsung', () => {
+test('tune offers Roku, Android TV, and Samsung, and keeps the Channel field', () => {
     const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'public/assets/js/automation-editor.js'), 'utf8');
     assert.equal(src.includes("on.do === 'tv_tune'"), true);
-    assert.equal(src.includes("one.type === 'android_tv' || one.type === 'samsung'"), true);
-    assert.equal(src.includes("tv.type === 'roku'"), true);
-    assert.equal(src.includes('delete on.channel'), true);
+    assert.equal(src.includes("one.type === 'roku' || one.type === 'android_tv' || one.type === 'samsung'"), true);
+    assert.equal(src.includes("tv.type === 'roku'"), false);
+    assert.equal(src.includes('delete on.channel'), false);
     assert.equal(src.includes("named(on, spec.key, list, on.do !== 'tv_tune')"), true);
     assert.equal(src.includes("pairs.unshift(['', 'Pick a TV'])"), true);
 });

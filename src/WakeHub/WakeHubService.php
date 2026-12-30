@@ -572,15 +572,25 @@ final class WakeHubService
     public function tune(int $userId, int|string $target, array $input, string $actor, ?string $tool, array $stamp): array
     {
         $parsed = WakeHubTarget::parse($target);
-        // Roku Lit_ keys type into an on-screen keyboard. The tuner path is launch tvinput.dtv?ch=,
-        // and Wake Hub's launch does not forward that, so a Roku cannot tune yet.
-        if (!in_array($parsed->kind, ['samsung', 'android_tv'], true)) {
+        if (!in_array($parsed->kind, ['roku', 'samsung', 'android_tv'], true)) {
             throw ValidationException::withFields(['device_id' => WakeHubRemote::CANNOT_TUNE]);
         }
         $channel = WakeHubRemote::channel($input['channel'] ?? '');
         $app = trim((string) ($input['app'] ?? $input['app_id'] ?? ''));
         if ($app !== '' && $parsed->kind !== 'samsung') {
             $this->launch($userId, $parsed->ref, ['app' => $app, 'app_id' => $app], $actor, $tool, $stamp);
+        }
+        if ($parsed->kind === 'roku') {
+            // Lit_ keys type into an on-screen keyboard. The hub launches tvinput.dtv with the channel.
+            try {
+                $result = $this->client($userId)->post('/api/v1/rokus/' . $parsed->id . '/tune', ['channel' => $channel], WakeHubClient::TIMEOUT_POWER);
+            } catch (WakeHubException $e) {
+                $this->record($userId, $actor, $tool, $parsed, 'tune', false, $stamp, $e->getMessage());
+                throw WakeHubRemote::rokuTuneOlder($e) ? WakeHubRemote::rokuTuneMissing() : $e;
+            }
+            $this->record($userId, $actor, $tool, $parsed, 'tune', true, $stamp, 'tune');
+
+            return ['device_id' => $parsed->ref, 'type' => $parsed->kind, 'hub_id' => $parsed->id] + $result + ['channel' => $channel, 'method' => 'hub'];
         }
         $keys = WakeHubRemote::tuneKeys($parsed->kind, $channel);
         if ($parsed->kind === 'android_tv' && str_contains($channel, '.')) {

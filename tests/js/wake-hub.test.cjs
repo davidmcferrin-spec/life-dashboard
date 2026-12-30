@@ -321,7 +321,7 @@ test('app icons stay on the dashboard and reject a bad payload', () => {
     assert.equal(card.nowApp({ app: { id: '12', name: 'News' } }), 'News');
     assert.equal(card.infoLine({ model: 'Q80', android_version: '12', manufacturer: 'Samsung' }), 'Q80 · 12 · Samsung');
     assert.equal(script.includes('textContent'), true);
-    assert.equal(script.includes('GlassShell.error'), true);
+    assert.equal(script.includes('GlassShell.fail'), true);
     assert.equal(/innerHTML\s*=\s*[^;]*app\.name/.test(script), false);
     assert.equal(script.includes('data-wake-remote'), true);
     assert.equal(script.includes('/install'), true);
@@ -329,11 +329,11 @@ test('app icons stay on the dashboard and reject a bad payload', () => {
     assert.equal(script.includes('/media'), true);
     assert.equal(script.includes('/channels'), true);
     assert.equal(script.includes('/tune'), true);
-    assert.equal(script.includes("device.type === 'android_tv' || device.type === 'samsung'"), true);
-    assert.equal(script.includes("device.type === 'roku' || device.type === 'android_tv' || device.type === 'samsung'"), false);
+    assert.equal(script.includes("device.type === 'roku' || device.type === 'android_tv' || device.type === 'samsung'"), true);
+    assert.equal(script.includes('data-wake-error'), true);
 });
 
-test('the remote drawer shows tune for Android TV and Samsung, and not for Roku', () => {
+test('the remote drawer shows tune for Roku, Android TV, and Samsung', () => {
     const { document } = fakeDom();
     const sandbox = {
         console,
@@ -362,9 +362,16 @@ test('the remote drawer shows tune for Android TV and Samsung, and not for Roku'
     card.paint(host, devices, '3 devices');
     card.openDrawers.set(host, new Set(['roku:6', 'samsung:2', 'android_tv:3']));
     card.paint(host, devices, '3 devices');
-    assert.equal(host.querySelector('[data-remote-tune="roku:6"]'), null);
+    assert.ok(host.querySelector('[data-remote-tune="roku:6"]'));
     assert.ok(host.querySelector('[data-remote-tune="samsung:2"]'));
     assert.ok(host.querySelector('[data-remote-tune="android_tv:3"]'));
+});
+
+test('a tune error stays on the page alert line', () => {
+    const card = fs.readFileSync(path.join(root, 'templates/partials/wake-hub-card.php'), 'utf8');
+    assert.match(card, /id="wake-error"[^>]*role="alert"/);
+    assert.equal(script.includes('GlassShell.fail'), true);
+    assert.equal(script.includes('data-wake-error'), true);
 });
 
 function fakeDom() {

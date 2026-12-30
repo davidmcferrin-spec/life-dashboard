@@ -26,6 +26,7 @@ if (empty($wakeIconsReady)) {
         </h2>
     </div>
     <p class="wake-hub-status mono text-xs" data-wake-status>Loading…</p>
+    <p class="ld-error hidden" id="wake-error" role="alert" data-wake-error></p>
     <a class="nav-link mono text-xs wake-hub-manage" href="/settings/wake-hub">Manage</a>
     <ul class="wake-hub-list" data-wake-list></ul>
 </div>

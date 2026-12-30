@@ -101,6 +101,8 @@
         }
         rememberFocus();
         node.hidden = false;
+        const line = document.getElementById('tool-settings-error');
+        if (line) { line.hidden = true; line.textContent = ''; }
         if (node === toolDrawer) loadToolSettings();
         const first = focusables(node)[0] || node;
         first.focus();
