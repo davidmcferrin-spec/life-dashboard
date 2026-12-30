@@ -79,11 +79,13 @@ $pageTitle = 'Rules';
         <form id="place-form" class="g-form" novalidate>
             <label>Name<input class="input" name="name" maxlength="80"></label>
             <label>Kind<select class="input" name="kind"><option value="home">Home</option><option value="office">Office</option><option value="other">Other</option></select></label>
-            <label class="full">Where<input class="input" name="where" maxlength="2000" autocomplete="off" placeholder="A map link, or 34.73, -86.58"></label>
+            <label class="full">Where<input class="input" name="where" maxlength="2000" autocomplete="off" list="city-list" placeholder="A city, a map link, or 34.73, -86.58"></label>
             <label class="check full"><input type="checkbox" name="here"> Use where my phone was last</label>
             <label class="full">Counts as there within
-                <select class="input" name="radius_m"><option value="100">100 meters</option><option value="200">200 meters</option><option value="400">400 meters</option><option value="1000">1 kilometer</option><option value="3000">3 kilometers</option></select>
+                <select class="input" name="radius_m"></select>
             </label>
+            <p class="full g-row-note">Places can sit inside each other. At home you are also in the city around it.</p>
+            <datalist id="city-list"></datalist>
             <p class="g-form-error" role="alert" hidden></p>
             <div class="g-form-actions"><button type="button" class="btn-danger" id="place-delete">Delete</button><button type="button" class="btn" data-close>Cancel</button><button class="btn-primary" type="submit">Save</button></div>
         </form>

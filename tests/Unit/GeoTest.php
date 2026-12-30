@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Tests\Unit;
 
 use Dashboard\Location\Airports;
+use Dashboard\Location\Cities;
 use Dashboard\Location\Geo;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -21,24 +22,60 @@ final class GeoTest extends TestCase
         self::assertEqualsWithDelta(2 * 111195, Geo::meters(0, 179, 0, -179), 10);
     }
 
-    public function testAReadingIsInTheNearestPlaceItIsInside(): void
+    public function testAReadingIsInsideOrNot(): void
     {
-        $shop = ['id' => 2, 'latitude' => 40.001, 'longitude' => -100.0, 'radius_m' => 200];
-        self::assertSame(1, Geo::place([self::HOME, $shop], 40.0001, -100.0, 20, null));
-        self::assertSame(2, Geo::place([self::HOME, $shop], 40.0009, -100.0, 20, 1));
-        self::assertNull(Geo::place([self::HOME], 40.1, -100.0, 20, 1));
+        self::assertTrue(Geo::inside(self::HOME, 40.0001, -100.0, 20, false));
+        self::assertFalse(Geo::inside(self::HOME, 40.1, -100.0, 20, true));
     }
 
     public function testAWanderingReadingDoesNotLeave(): void
     {
         // 230 m out is past the 200 m edge and inside the 250 m it takes to leave.
-        self::assertFalse(Geo::place([self::HOME], 40.00207, -100.0, 0, 1));
-        self::assertNull(Geo::place([self::HOME], 40.00207, -100.0, 0, null));
+        self::assertNull(Geo::inside(self::HOME, 40.00207, -100.0, 0, true));
+        self::assertFalse(Geo::inside(self::HOME, 40.00207, -100.0, 0, false));
         // 600 m out, give or take 500 m, could still be home.
-        self::assertFalse(Geo::place([self::HOME], 40.0054, -100.0, 500, 1));
+        self::assertNull(Geo::inside(self::HOME, 40.0054, -100.0, 500, true));
         // One good to 3 km says nothing near home, and says away far from it.
-        self::assertFalse(Geo::place([self::HOME], 40.0, -100.0, 3000, null));
-        self::assertNull(Geo::place([self::HOME], 41.0, -100.0, 3000, 1));
+        self::assertNull(Geo::inside(self::HOME, 40.0, -100.0, 3000, false));
+        self::assertFalse(Geo::inside(self::HOME, 41.0, -100.0, 3000, true));
+        // 100 miles is left within a mile of its edge, not 25 miles out.
+        $region = ['radius_m' => 160934] + self::HOME;
+        self::assertTrue(Geo::inside($region, 41.4, -100.0, 3000, false));
+        self::assertNull(Geo::inside($region, 41.455, -100.0, 20, true));
+        self::assertFalse(Geo::inside($region, 41.48, -100.0, 20, true));
+    }
+
+    #[DataProvider('cities')]
+    public function testCitiesAreFoundByName(string $text, array $want): void
+    {
+        self::assertSame($want, array_slice(array_column(Cities::matches($text), 'label'), 0, 2));
+    }
+
+    public static function cities(): array
+    {
+        return [
+            ['Huntsville, AL', ['Huntsville, AL, US']],
+            ['huntsville, alabama', ['Huntsville, AL, US']],
+            ['Huntsville, AL, US', ['Huntsville, AL, US']],
+            ['Huntsville', ['Huntsville, AL, US', 'Huntsville, TX, US']],
+            ['St Louis, MO', ['St. Louis, MO, US']],
+            ['Washington, D.C.', ['Washington, DC, US']],
+            ['New York, NY', ['New York City, NY, US']],
+            ['London, CA', ['London, CA, US']],
+            ['London, ON', ['London, ON, Canada']],
+            ['London, UK', ['London, United Kingdom']],
+            ['Paris, France', ['Paris, France']],
+            ['Tbilisi, Georgia', ['Tbilisi, Georgia']],
+            ['Main Street', []],
+            ['', []],
+        ];
+    }
+
+    public function testCitiesAreSuggestedWithTheirSize(): void
+    {
+        $first = Cities::search('huntsv, ala')[0];
+        self::assertSame(['Huntsville, AL, US', 16093], [$first['label'], $first['radius_m']]);
+        self::assertSame([], Cities::search('x'));
     }
 
     #[DataProvider('spots')]

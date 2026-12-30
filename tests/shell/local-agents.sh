@@ -401,6 +401,9 @@ SYSTEMCTL_LOG=$restart_log SYSTEMCTL_ACTIVE=0 \
     LIFEDASH_UNIT_ROOT=$prefix OPENCODE_SERVE_RESTART_STAMP=$stamp \
     PATH="$tmp/bin:$PATH" \
     lifedash_install_runtime_units "$root" lifedash
+for timer in "$root"/deploy/systemd/lifedash-job-*.timer; do
+    [[ -f $prefix/etc/systemd/system/${timer##*/} ]] || fail "deploy must install ${timer##*/}"
+done
 [[ -f $stamp ]] || fail "a unit that differed before the copy must be marked"
 grep -q -- '--hostname 0.0.0.0' "$prefix/etc/systemd/system/opencode-serve.service" || fail "the copied unit must listen on the LAN"
 : > "$restart_log"

@@ -120,6 +120,7 @@ lifedash_install_runtime_units() {
     local group=${2:-lifedash}
     local prefix=${LIFEDASH_UNIT_ROOT:-}
     local unit src unit_dir active=0 ours=0 token=0 action
+    local jobs=()
     [[ -d $app/deploy/systemd ]] || return 0
     unit_dir="${prefix}/etc/systemd/system"
 
@@ -138,6 +139,11 @@ lifedash_install_runtime_units() {
             "$unit_dir/opencode-serve.service"
     fi
 
+    # Every scheduled job, so that one added later also starts on a server that is already set up.
+    for src in "$app"/deploy/systemd/lifedash-job-*.timer; do
+        [[ -f $src ]] && jobs+=("${src##*/}")
+    done
+
     for unit in \
         lifedash-service.service \
         lifedash-service.path \
@@ -152,9 +158,7 @@ lifedash_install_runtime_units() {
         lifedash-digest.service \
         lifedash-digest.timer \
         lifedash-job@.service \
-        lifedash-job-alerts.timer \
-        lifedash-job-calendar.timer \
-        lifedash-job-automations.timer
+        "${jobs[@]}"
     do
         src=$app/deploy/systemd/$unit
         [[ -f $src ]] || continue
@@ -186,9 +190,9 @@ lifedash_install_runtime_units() {
     systemctl enable lifedash-ollama-models.timer >/dev/null
     systemctl start --no-block lifedash-ollama-models.timer >/dev/null || true
     systemctl enable --now lifedash-digest.timer >/dev/null
-    systemctl enable --now lifedash-job-alerts.timer >/dev/null
-    systemctl enable --now lifedash-job-calendar.timer >/dev/null
-    systemctl enable --now lifedash-job-automations.timer >/dev/null
+    for unit in "${jobs[@]}"; do
+        systemctl enable --now "$unit" >/dev/null
+    done
     if [[ $action == install ]]; then
         systemctl enable --now cloudflared >/dev/null
     fi

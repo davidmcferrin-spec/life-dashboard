@@ -60,3 +60,9 @@ test('the form and the rule say the same thing both ways', () => {
     assert.deepEqual(Rules.parts('car leave'), ['place', 'wait', 'window']);
     assert.deepEqual(Rules.extra([['a', 'A']], 'b', 'B'), [['a', 'A'], ['b', 'B']]);
 });
+
+test('a distance is said in miles, then meters', () => {
+    assert.deepEqual([100, 400, 800, 1609, 16093, 24140, 160934, 3000].map(Rules.distance), [
+        '0.06 miles (100 m)', '0.25 miles (400 m)', '0.5 miles (800 m)', '1 mile (1.6 km)', '10 miles (16 km)', '15 miles (24 km)', '100 miles (161 km)', '1.9 miles (3 km)',
+    ]);
+});

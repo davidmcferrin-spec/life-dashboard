@@ -158,8 +158,8 @@ final class LocationRulesTest extends PgsqlTestCase
         $added = $this->location('2027-01-04 12:00')->add($this->user, ['points' => $points]);
         self::assertSame(['stored' => 2, 'events' => []], $added);
         self::assertSame('Away', $this->location('2027-01-04 12:00')->now($this->user)['people'][0]['place']);
-        self::assertSame(0, $this->location('2027-01-04 12:00')->at($this->user, 'me'));
-        self::assertNull($this->location('2027-01-04 12:00')->at($this->user, 'car'));
+        self::assertFalse($this->location('2027-01-04 12:00')->isAt($this->user, 'me', $home));
+        self::assertNull($this->location('2027-01-04 12:00')->isAt($this->user, 'car', $home));
     }
 
     public function testBadPointsAreRefused(): void
@@ -222,7 +222,7 @@ final class LocationRulesTest extends PgsqlTestCase
         // No answer changes nothing.
         $this->states = null;
         self::assertSame(0, $this->runner('2027-01-04 08:20')->tick()['ran']);
-        self::assertSame($home, $this->location('2027-01-04 08:20')->at($this->user, 'car'));
+        self::assertTrue($this->location('2027-01-04 08:20')->isAt($this->user, 'car', $home));
     }
 
     public function testATimeRuleRunsOnceADay(): void
@@ -404,6 +404,55 @@ final class LocationRulesTest extends PgsqlTestCase
         self::assertSame('Away', $location->now($this->user)['people'][0]['place']);
         $this->expectException(NotFoundException::class);
         $location->deletePlace($this->other, $home, true);
+    }
+
+    public function testHomeIsAlsoInTheCityAroundIt(): void
+    {
+        [$home] = $this->places();
+        $town = $this->location('2027-01-04 06:00')->savePlace($this->user, null, ['name' => 'Town', 'where' => self::HOME, 'radius_m' => 8047])['place']['id'];
+        $this->rule(['trigger' => ['kind' => 'leave', 'who' => 'me', 'place_id' => $town], 'actions' => [['do' => 'notify', 'title' => 'Left town']]]);
+        $this->rule(['trigger' => ['kind' => 'leave', 'who' => 'me', 'place_id' => $home], 'conditions' => ['where' => [['who' => 'me', 'place_id' => $town, 'there' => true]]], 'actions' => [['do' => 'notify', 'title' => 'Out in town']]]);
+
+        $this->phone('2027-01-04 07:00', 40.0);
+        $me = $this->location('2027-01-04 07:01')->now($this->user)['people'][0];
+        self::assertSame(['Home', ['Town']], [$me['place'], $me['also']]);
+
+        // Out of the house and still in town: only home was left.
+        self::assertSame([['who' => 'me', 'kind' => 'leave', 'place_id' => $home]], $this->phone('2027-01-04 08:00', 40.03)['events']);
+        $me = $this->location('2027-01-04 08:01')->now($this->user)['people'][0];
+        self::assertSame(['Town', []], [$me['place'], $me['also']]);
+        // Home again does not leave or enter the town.
+        self::assertSame([['who' => 'me', 'kind' => 'arrive', 'place_id' => $home]], $this->phone('2027-01-04 09:00', 40.0)['events']);
+        self::assertSame([$home, $town], array_column($this->phone('2027-01-04 10:00', 40.1)['events'], 'place_id'));
+        self::assertSame(['Out in town', 'Left town'], $this->told());
+        self::assertSame('Away', $this->location('2027-01-04 10:01')->now($this->user)['people'][0]['place']);
+    }
+
+    public function testARowFromBeforePlacesOverlappedRunsNothingByItself(): void
+    {
+        [$home] = $this->places();
+        $this->phone('2027-01-04 07:00', 40.0);
+        $town = $this->location('2027-01-04 07:01')->savePlace($this->user, null, ['name' => 'Town', 'where' => self::HOME, 'radius_m' => 8047])['place']['id'];
+        $this->db->execute('UPDATE location_now SET inside = NULL');
+        self::assertTrue($this->location('2027-01-04 07:02')->isAt($this->user, 'me', $home));
+        self::assertSame([], $this->phone('2027-01-04 08:00', 40.0)['events']);
+        self::assertTrue($this->location('2027-01-04 08:01')->isAt($this->user, 'me', $town));
+    }
+
+    public function testACityIsAPlaceOfItsSize(): void
+    {
+        $location = $this->location('2027-01-04 08:00');
+        $city = $location->savePlace($this->user, null, ['name' => 'Work trips', 'where' => 'Nashville, TN'])['place'];
+        self::assertSame([36.166, -86.784, 24140], [$city['latitude'], $city['longitude'], $city['radius_m']]);
+        self::assertSame(160934, $location->savePlace($this->user, $city['id'], ['radius_m' => 160934])['place']['radius_m']);
+        foreach (['where' => ['where' => 'Springfield'], 'radius_m' => ['radius_m' => 160935]] as $field => $bad) {
+            try {
+                $location->savePlace($this->user, $city['id'], $bad);
+                self::fail($field . ' was accepted');
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey($field, $e->fields());
+            }
+        }
     }
 
     public function testHistoryIsPrunedAndForgotten(): void

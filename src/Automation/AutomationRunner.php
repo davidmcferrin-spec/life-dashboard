@@ -241,9 +241,7 @@ final class AutomationRunner
     {
         $trigger = $rule['trigger'];
         if ($trigger['kind'] === 'arrive' || $trigger['kind'] === 'leave') {
-            $at = $this->location->at($rule['user_id'], $trigger['who']);
-
-            return $at !== null && ($at === (int) $trigger['place_id']) === ($trigger['kind'] === 'arrive');
+            return $this->location->isAt($rule['user_id'], $trigger['who'], (int) $trigger['place_id']) === ($trigger['kind'] === 'arrive');
         }
         if ($trigger['kind'] === 'time') {
             return true;
@@ -270,9 +268,8 @@ final class AutomationRunner
     private function only(int $userId, array $conditions): bool
     {
         foreach ($conditions['where'] ?? [] as $one) {
-            $at = $this->location->at($userId, $one['who']);
             // Not knowing where someone is does not count as being away.
-            if ($at === null || ($at === (int) $one['place_id']) !== $one['there']) {
+            if ($this->location->isAt($userId, $one['who'], (int) $one['place_id']) !== $one['there']) {
                 return false;
             }
         }
