@@ -15,7 +15,7 @@ from psycopg.rows import dict_row
 
 from .config import Config
 from .db import connect
-from .log import setup
+from .log import job_stamp, setup
 from .spotify_crypto import key_bytes, open_blob, seal
 from .spotify_http import SpotifyHttp, SpotifyHttpError, scrub
 from .spotify_plan import (
@@ -1025,8 +1025,7 @@ class Worker:
     def _note(self, message: str) -> None:
         from .config import REPO_ROOT
 
-        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        line = f"[{stamp}] {scrub(message)}"
+        line = f"[{job_stamp()}] {scrub(message)}"
         sys.stderr.write(line + "\n")
         path = REPO_ROOT / "storage" / "logs" / "spotify.log"
         try:

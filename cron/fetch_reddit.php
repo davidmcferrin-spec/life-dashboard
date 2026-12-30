@@ -21,7 +21,7 @@ use Dashboard\Reddit\RedditService;
 
 $db = Database::getInstance();
 $start = microtime(true);
-echo '[' . gmdate('Y-m-d H:i:s') . '] Starting Reddit fetch...' . PHP_EOL;
+echo '[' . date('Y-m-d H:i:s') . '] Starting Reddit fetch...' . PHP_EOL;
 
 $users = $db->fetchAll('SELECT DISTINCT user_id FROM reddit_subs');
 $reddit = new RedditService($db);
@@ -44,4 +44,4 @@ foreach ($users as $row) {
 }
 
 $elapsed = round(microtime(true) - $start, 2);
-echo '[' . gmdate('Y-m-d H:i:s') . '] Done. ' . count($users) . " user(s). {$elapsed}s" . PHP_EOL;
+echo '[' . date('Y-m-d H:i:s') . '] Done. ' . count($users) . " user(s). {$elapsed}s" . PHP_EOL;

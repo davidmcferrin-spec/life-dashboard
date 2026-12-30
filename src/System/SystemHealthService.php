@@ -13,7 +13,7 @@ use Dashboard\DB\Database;
 class SystemHealthService
 {
     /** @var array<string, array{label: string, log: string, staleMinutes: int, scheduleHint: string}> */
-    private const JOBS = [
+    public const JOBS = [
         'feeds' => [
             'label'         => 'RSS feeds',
             'log'           => 'feeds.log',

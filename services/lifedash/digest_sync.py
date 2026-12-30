@@ -17,6 +17,7 @@ from .digest_brief import BRIEF_BUDGET, OllamaAsk, chat_target, plan_briefs
 from .digest_http import FetchResult, UrlRejected, fetch_with_backoff, urllib_transport
 from .digest_brief import excerpt
 from .digest_parse import content_hash, date_phrases, peel_trailing_date, plan_changes, read_page, snapshot_text, _prefer_date
+from .log import job_stamp
 from .settings_store import server_text, set_user_value, user_value
 
 SEED_FLAG = "defaults_seeded_digest"
@@ -405,8 +406,7 @@ class DigestSync:
         self.conn.execute("SELECT pg_advisory_unlock(81021, %s)", (user_id,))
 
     def _note(self, message: str) -> None:
-        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        line = f"[{stamp}] {message}"
+        line = f"[{job_stamp()}] {message}"
         sys.stderr.write(line + "\n")
         path = REPO_ROOT / "storage" / "logs" / "digest.log"
         try:
