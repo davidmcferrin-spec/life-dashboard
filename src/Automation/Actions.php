@@ -102,7 +102,7 @@ final class Actions
     {
         $bad = static fn (string $text): ValidationException => ValidationException::withFields(['steps' => $text]);
         $do = $input['do'];
-        $kind = self::KINDS[$do] ?? throw $bad('do must be ' . implode(', ', [...Steps::FLOW, ...array_keys(self::KINDS)]) . '.');
+        $kind = self::KINDS[$do] ?? throw $bad('This automation cannot do "' . $do . '". That step is not known.');
         $out = ['do' => $do];
         foreach ($kind['fields'] as [$key, $label, $type, $need]) {
             $value = $input[$key] ?? null;
@@ -329,8 +329,9 @@ final class Actions
     /** @param array<string, mixed> $step */
     public static function allowed(array $step, Known $known): void
     {
-        $kind = self::KINDS[$step['do']];
-        $scope = $step['do'] === 'api' ? self::apiScope($step) : $kind['scope'];
+        $do = (string) ($step['do'] ?? '');
+        $kind = self::KINDS[$do] ?? throw ValidationException::withFields(['steps' => 'This automation cannot do "' . $do . '". That step is not known.']);
+        $scope = $do === 'api' ? self::apiScope($step) : $kind['scope'];
         $known->allow($scope, $kind['admin'] ?? false, 'uses ' . $kind['label']);
     }
 
@@ -345,7 +346,11 @@ final class Actions
     /** @param array<string, mixed> $step */
     public static function say(array $step): string
     {
-        $labels = static fn (string $key): string => lcfirst((string) (array_column(array_map(static fn (array $f): array => ['key' => $f[0], 'of' => $f[2]], self::KINDS[$step['do']]['fields']), 'of', 'key')[$key][$step[$key]] ?? $step[$key]));
+        $do = (string) ($step['do'] ?? '');
+        if (!isset(self::KINDS[$do])) {
+            return 'unknown step "' . $do . '"';
+        }
+        $labels = static fn (string $key): string => lcfirst((string) (array_column(array_map(static fn (array $f): array => ['key' => $f[0], 'of' => $f[2]], self::KINDS[$do]['fields']), 'of', 'key')[$key][$step[$key]] ?? $step[$key]));
         $target = $step['name'] ?? $step['entity_id'] ?? $step['target'] ?? $step['id'] ?? '';
 
         return match ($step['do']) {
@@ -376,7 +381,8 @@ final class Actions
             'note' => 'write in the vault page ' . $step['page'],
             'water' => 'log ' . $step['ml'] . ' ml of water',
             'ai' => 'ask the assistant "' . mb_strimwidth($step['ask'], 0, 80, '…') . '"',
-            default => ($step['method'] === 'GET' ? 'read ' : 'call ') . strtok($step['path'], '?'),
+            'api' => ($step['method'] === 'GET' ? 'read ' : 'call ') . strtok($step['path'], '?'),
+            default => 'unknown step "' . $do . '"',
         };
     }
 
@@ -388,11 +394,12 @@ final class Actions
      */
     public function run(int $userId, array $step, string $why): mixed
     {
-        $kind = self::KINDS[$step['do']];
+        $do = (string) ($step['do'] ?? '');
+        $kind = self::KINDS[$do] ?? throw new \RuntimeException('This automation cannot do "' . $do . '". That step is not known.');
         if (($kind['admin'] ?? false) && (int) $this->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]) !== 1) {
             throw new \RuntimeException('Only an admin\'s automation can do this');
         }
-        switch ($step['do']) {
+        switch ($do) {
             case 'notify':
                 (new NotificationService($this->db))->create($userId, mb_substr($step['title'], 0, 160), mb_substr($step['body'] ?? $why . '.', 0, 2000), '/automations', 'alert', $step['urgent'], $step['phone'], $step['web'], $step['pod']);
 
@@ -516,8 +523,10 @@ final class Actions
                 $answer = (new AssistService($this->db))->ask($userId, $step['ask'], 'command', FactAccess::token(['assist:write']), false);
 
                 return $answer['ok'] ? ['text' => trim((string) $answer['text'])] : throw new \RuntimeException('No assistant answered');
-            default:
+            case 'api':
                 return $this->api($userId, $step);
+            default:
+                throw new \RuntimeException('This automation cannot do "' . $do . '". That step is not known.');
         }
     }
 

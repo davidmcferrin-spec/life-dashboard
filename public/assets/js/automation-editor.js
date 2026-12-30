@@ -147,12 +147,12 @@ const AutomationEditor = (function () {
         return node;
     }
 
-    /** A menu that writes into one key. A saved value it does not list is kept. */
-    function pick(on, key, pairs, start, then) {
+    /** A menu that writes into one key. A saved value it does not list is kept, unless keep is false. */
+    function pick(on, key, pairs, start, then, keep) {
         const node = el('select', 'input');
         const value = String(on[key] === undefined ? start : on[key]);
         const number = pairs.length > 0 && pairs.every((pair) => typeof pair[0] === 'number');
-        if (value !== '' && !pairs.some((pair) => String(pair[0]) === value)) pairs = pairs.concat([[value, on.name || value]]);
+        if (keep !== false && value !== '' && !pairs.some((pair) => String(pair[0]) === value)) pairs = pairs.concat([[value, on.name || value]]);
         node.append.apply(node, pairs.map(([id, text]) => new Option(text, id)));
         node.value = value;
         const write = () => { on[key] = number ? Number(node.value) : node.value; };
@@ -419,10 +419,11 @@ const AutomationEditor = (function () {
         return wrap;
     }
 
-    function named(on, key, list) {
+    function named(on, key, list, keep) {
         const pairs = list.map((one) => [one.id, one.name]);
-        const node = pick(on, key, pairs, pairs.length ? pairs[0][0] : '', write);
-        function write() { if (key !== 'slug') on.name = node.selectedOptions.length ? node.selectedOptions[0].textContent : ''; }
+        if (keep === false && !on[key]) pairs.unshift(['', 'Pick a TV']);
+        const node = pick(on, key, pairs, keep === false ? '' : (pairs.length ? pairs[0][0] : ''), write, keep);
+        function write() { if (key !== 'slug') on.name = node.selectedOptions.length && node.value ? node.selectedOptions[0].textContent : ''; }
         write();
         return node;
     }
@@ -435,7 +436,16 @@ const AutomationEditor = (function () {
         action.fields.forEach(function (spec) {
             switch (spec.type) {
                 case 'text':
-                case 'long': out.push(text(on, spec)); break;
+                case 'long':
+                    if (on.do === 'tv_tune' && spec.key === 'channel') {
+                        const tv = options.targets.find((one) => one.id === on.target);
+                        if (!tv || tv.type === 'roku') {
+                            delete on.channel;
+                            break;
+                        }
+                    }
+                    out.push(text(on, spec));
+                    break;
                 case 'number': out.push(field(spec.label, type(on, spec.key, '', { type: typeof on[spec.key] === 'string' && on[spec.key].includes('{') ? 'text' : 'number' }))); break;
                 case 'on':
                 case 'off': ways.append(check(on, spec.key, spec.type === 'on', spec.label)); break;
@@ -443,8 +453,17 @@ const AutomationEditor = (function () {
                 case 'salvo': out.push(field(spec.label, named(on, spec.key, options.salvos), true)); break;
                 case 'target': {
                     let list = options.targets;
-                    if (on.do === 'tv_tune') list = list.filter((one) => one.type === 'android_tv' || one.type === 'samsung');
-                    out.push(field(spec.label, named(on, spec.key, list)));
+                    if (on.do === 'tv_tune') {
+                        list = list.filter((one) => one.type === 'android_tv' || one.type === 'samsung');
+                        const saved = list.find((one) => one.id === on[spec.key]);
+                        if (on[spec.key] && !saved) {
+                            delete on[spec.key];
+                            delete on.name;
+                            delete on.channel;
+                            delete on.app;
+                        }
+                    }
+                    out.push(field(spec.label, named(on, spec.key, list, on.do !== 'tv_tune')));
                     break;
                 }
                 case 'container': out.push(field(spec.label, named(on, spec.key, options.containers))); break;

@@ -52,7 +52,13 @@ final class WakeHubAutomationTest extends TestCase
             Actions::clean(['do' => 'wake_settings', 'base_url' => 'http://other.lan:9000'], $known);
             self::fail('wake_settings');
         } catch (ValidationException $e) {
-            self::assertNotSame('', $e->getMessage() . implode(' ', $e->fields()));
+            self::assertStringContainsString('That step is not known', implode(' ', $e->fields()) . $e->getMessage());
+        }
+        try {
+            (new Actions($this->db(), new Clock('UTC'), $hub))->run(1, ['do' => 'legacy_tv'], 'test');
+            self::fail('legacy_tv');
+        } catch (\RuntimeException $e) {
+            self::assertSame('This automation cannot do "legacy_tv". That step is not known.', $e->getMessage());
         }
         $act = new Actions($this->db(), new Clock('UTC'), $hub);
         $settings = null;

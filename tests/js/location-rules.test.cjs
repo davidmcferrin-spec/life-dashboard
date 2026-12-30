@@ -83,6 +83,10 @@ test('tune offers only Android TV and Samsung', () => {
     const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'public/assets/js/automation-editor.js'), 'utf8');
     assert.equal(src.includes("on.do === 'tv_tune'"), true);
     assert.equal(src.includes("one.type === 'android_tv' || one.type === 'samsung'"), true);
+    assert.equal(src.includes("tv.type === 'roku'"), true);
+    assert.equal(src.includes('delete on.channel'), true);
+    assert.equal(src.includes("named(on, spec.key, list, on.do !== 'tv_tune')"), true);
+    assert.equal(src.includes("pairs.unshift(['', 'Pick a TV'])"), true);
 });
 
 test('a distance is said in miles, then meters', () => {
