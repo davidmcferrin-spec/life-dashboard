@@ -932,10 +932,13 @@ PHP;
         } catch (ValidationException $e) {
             self::assertStringContainsString('Several apps match', implode(' ', $e->fields()));
         }
-        $hub->tune(1, 'roku:6', ['channel' => '5.1'], 'ai', 'wake_hub_tv_tune_channel', []);
-        $keys = array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/rokus/6/key'));
-        self::assertStringContainsString('Lit_5', (string) $keys[0][2]);
-        self::assertStringContainsString('Select', (string) $keys[0][2]);
+        try {
+            $hub->tune(1, 'roku:6', ['channel' => '5.1'], 'ai', 'wake_hub_tv_tune_channel', []);
+            self::fail('roku tune');
+        } catch (ValidationException $e) {
+            self::assertSame('This device cannot tune channels', implode(' ', $e->fields()));
+        }
+        self::assertSame([], array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/rokus/6/key')));
         try {
             $hub->tune(1, 'roku:7', ['channel' => '5'], 'ai', 'wake_hub_tv_tune_channel', []);
             self::fail('not a tv');

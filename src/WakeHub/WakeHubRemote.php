@@ -239,14 +239,6 @@ final class WakeHubRemote
     {
         $channel = self::channel($channel);
         $keys = [];
-        if ($kind === 'roku') {
-            foreach (str_split($channel) as $char) {
-                $keys[] = 'Lit_' . $char;
-            }
-            $keys[] = 'Select';
-
-            return $keys;
-        }
         if ($kind === 'android_tv') {
             if (str_contains($channel, '.')) {
                 return [];

@@ -278,7 +278,11 @@ final class AlertReadings
             }
             if ($field === 'media') {
                 $row = $this->wake->media($this->userId, $target);
-                $state = trim((string) ($row['state'] ?? $row['plugin'] ?? ''));
+                $state = is_string($row['state'] ?? null) ? trim($row['state']) : '';
+                if ($state === '') {
+                    $plugin = $row['plugin'] ?? null;
+                    $state = is_array($plugin) && is_string($plugin['name'] ?? null) ? trim($plugin['name']) : '';
+                }
 
                 return $state === '' ? null : ['value' => null, 'text' => $state, 'unit' => ''];
             }

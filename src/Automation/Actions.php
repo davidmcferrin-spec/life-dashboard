@@ -42,7 +42,6 @@ final class Actions
         'salvo' => ['label' => 'Wake Hub salvo', 'scope' => 'wakehub:write', 'fields' => [['slug', 'Salvo', 'salvo', true]]],
         'wake' => ['label' => 'Wake Hub device', 'scope' => 'wakehub:write', 'fields' => [['target', 'Device', 'target', true], ['action', 'Do', ['wake' => 'Wake', 'on' => 'Turn on', 'off' => 'Turn off', 'cycle' => 'Power cycle', 'reboot' => 'Reboot', 'shutdown' => 'Shut down', 'set' => 'Set the light'], true], ['confirm', 'I confirm this can turn it off', 'off', false], ['method', 'How', ['auto' => 'Auto', 'wol' => 'Wake-on-LAN', 'pdu' => 'PDU', 'amt' => 'AMT', 'jetkvm' => 'JetKVM', 'plug' => 'Plug', 'ups' => 'UPS', 'roku' => 'Roku', 'samsung' => 'Samsung', 'android_tv' => 'Android TV'], false], ['light', 'Light settings', 'data', false]]],
         'wake_read' => ['label' => 'Read Wake Hub', 'scope' => 'wakehub:read', 'fields' => [['what', 'Read', ['settings' => 'Settings', 'test' => 'Test the connection', 'devices' => 'Devices', 'salvos' => 'Salvos', 'status' => 'Status', 'power_log' => 'Power log', 'metrics' => 'Metrics', 'apps' => 'Apps', 'active_app' => 'Active app', 'icon' => 'App icon', 'media' => 'Now playing', 'channels' => 'Channels', 'device_info' => 'Device info'], true], ['target', 'Device', 'target', false], ['app_id', 'App id', 'text', false], ['save_as', 'Name for the answer', 'name', false]]],
-        'wake_settings' => ['label' => 'Save Wake Hub settings', 'scope' => 'wakehub:write', 'fields' => [['base_url', 'Address', 'text', true]]],
         'tv_key' => ['label' => 'TV remote key', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['key', 'Key', 'text', false], ['keys', 'Key sequence', 'text', false], ['confirm', 'I confirm this can turn the TV off', 'off', false]]],
         'tv_text' => ['label' => 'TV text', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['text', 'Text', 'text', true]]],
         'tv_launch' => ['label' => 'Open a TV app', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['app', 'App id, package, or name', 'text', true]]],
@@ -222,8 +221,6 @@ final class Actions
                 }
                 $out += ['save_as' => 'wake'];
                 break;
-            case 'wake_settings':
-                break;
             case 'tv_key':
             case 'tv_text':
             case 'tv_launch':
@@ -312,7 +309,6 @@ final class Actions
             'salvo' => 'run the Wake Hub salvo ' . $step['slug'],
             'wake', 'docker', 'vm' => $labels('action') . ' ' . $target,
             'wake_read' => 'read Wake Hub ' . str_replace('_', ' ', (string) $step['what']),
-            'wake_settings' => 'save Wake Hub settings',
             'tv_key' => 'send ' . ($step['key'] ?? $step['keys'] ?? 'a key') . ' to ' . $target,
             'tv_text' => 'type on ' . $target,
             'tv_launch' => 'open ' . $step['app'] . ' on ' . $target,
@@ -373,8 +369,6 @@ final class Actions
                 return null;
             case 'wake_read':
                 return $this->wakeRead($userId, $step);
-            case 'wake_settings':
-                return $this->hub()->save($userId, ['base_url' => $step['base_url']]);
             case 'tv_key':
                 $body = ['confirm' => ($step['confirm'] ?? false) === true];
                 if (isset($step['keys'])) {
@@ -556,6 +550,9 @@ final class Actions
                 \Dashboard\WakeHub\WakeHubRemote::search($out['keyword'], $out['type'] ?? null, $out['title'] ?? null, $out['season'] ?? null);
                 break;
             case 'tv_tune':
+                if (!in_array($kind, ['samsung', 'android_tv'], true)) {
+                    throw $bad(\Dashboard\WakeHub\WakeHubRemote::CANNOT_TUNE);
+                }
                 \Dashboard\WakeHub\WakeHubRemote::channel($out['channel']);
                 break;
         }
@@ -571,7 +568,11 @@ final class Actions
         $target = $step['target'] ?? '';
 
         return match ($step['what']) {
-            'settings' => ['settings' => $hub->view($userId)],
+            'settings' => (static function () use ($hub, $userId): array {
+                $view = $hub->view($userId);
+
+                return ['base_url' => $view['base_url'], 'configured' => $view['configured']];
+            })(),
             'test' => $hub->test($userId),
             'devices' => $hub->devices($userId),
             'salvos' => $hub->salvos($userId),

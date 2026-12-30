@@ -1486,7 +1486,7 @@
             drawer.appendChild(apps);
             loadApps(host, device, apps);
         }
-        if (device.type === 'roku' || device.type === 'android_tv' || device.type === 'samsung') {
+        if (device.type === 'android_tv' || device.type === 'samsung') {
             drawer.appendChild(tuneRow(id));
         }
         if (device.type === 'roku') {

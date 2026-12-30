@@ -79,6 +79,12 @@ test('settings are typed as lines, and lengths in their biggest unit', () => {
     assert.deepEqual(Draft.names([{ do: 'ai' }, { do: 'if', cases: [{ steps: [{ do: 'api', save_as: 'todos' }] }] }]), ['ai.text', 'todos']);
 });
 
+test('tune offers only Android TV and Samsung', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'public/assets/js/automation-editor.js'), 'utf8');
+    assert.equal(src.includes("on.do === 'tv_tune'"), true);
+    assert.equal(src.includes("one.type === 'android_tv' || one.type === 'samsung'"), true);
+});
+
 test('a distance is said in miles, then meters', () => {
     assert.deepEqual([100, 400, 800, 1609, 16093, 24140, 160934, 3000].map(Rules.distance), [
         '0.06 miles (100 m)', '0.25 miles (400 m)', '0.5 miles (800 m)', '1 mile (1.6 km)', '10 miles (16 km)', '15 miles (24 km)', '100 miles (161 km)', '1.9 miles (3 km)',

@@ -329,6 +329,42 @@ test('app icons stay on the dashboard and reject a bad payload', () => {
     assert.equal(script.includes('/media'), true);
     assert.equal(script.includes('/channels'), true);
     assert.equal(script.includes('/tune'), true);
+    assert.equal(script.includes("device.type === 'android_tv' || device.type === 'samsung'"), true);
+    assert.equal(script.includes("device.type === 'roku' || device.type === 'android_tv' || device.type === 'samsung'"), false);
+});
+
+test('the remote drawer shows tune for Android TV and Samsung, and not for Roku', () => {
+    const { document } = fakeDom();
+    const sandbox = {
+        console,
+        document,
+        fetch: async () => ({ ok: true, json: async () => ({}) }),
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(script, sandbox);
+    const card = sandbox.WakeHubCard;
+    const host = document.createElement('div');
+    host.setAttribute('data-wake-hub', '');
+    host.setAttribute('data-wake-remote', '');
+    const status = document.createElement('p');
+    status.setAttribute('data-wake-status', '');
+    const list = document.createElement('ul');
+    list.setAttribute('data-wake-list', '');
+    host.appendChild(status);
+    host.appendChild(list);
+    document.body.appendChild(host);
+    const devices = [
+        { id: 'roku:6', type: 'roku', name: 'Den', enabled: true, reachable: true },
+        { id: 'samsung:2', type: 'samsung', name: 'Living', enabled: true, reachable: true },
+        { id: 'android_tv:3', type: 'android_tv', name: 'Office', enabled: true, reachable: true },
+    ];
+    card.listed.set(host, devices);
+    card.paint(host, devices, '3 devices');
+    card.openDrawers.set(host, new Set(['roku:6', 'samsung:2', 'android_tv:3']));
+    card.paint(host, devices, '3 devices');
+    assert.equal(host.querySelector('[data-remote-tune="roku:6"]'), null);
+    assert.ok(host.querySelector('[data-remote-tune="samsung:2"]'));
+    assert.ok(host.querySelector('[data-remote-tune="android_tv:3"]'));
 });
 
 function fakeDom() {

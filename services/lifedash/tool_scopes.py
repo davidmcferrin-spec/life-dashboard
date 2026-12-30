@@ -286,7 +286,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "wake_hub_tv_install": {"device_id": "roku:1", "app_id": "12"},
     "wake_hub_tv_input": {"device_id": "roku:1", "params": {"contentId": "x"}},
     "wake_hub_tv_search": {"device_id": "roku:1", "keyword": "news"},
-    "wake_hub_tv_tune_channel": {"device_id": "roku:1", "channel": "5"},
+    "wake_hub_tv_tune_channel": {"device_id": "samsung:1", "channel": "5"},
     "wake_hub_tv_pair": {"device_id": "samsung:1"},
     "wake_hub_tv_remote_pair": {"device_id": "android_tv:1"},
     "sonarr_lookup": {"term": "show"},

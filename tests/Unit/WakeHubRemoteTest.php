@@ -170,7 +170,12 @@ final class WakeHubRemoteTest extends TestCase
             self::assertStringContainsString('No app named', implode(' ', $e->fields()));
         }
         self::assertSame('5.1', WakeHubRemote::channel('5.1'));
-        self::assertSame(['Lit_5', 'Lit_.', 'Lit_1', 'Select'], WakeHubRemote::tuneKeys('roku', '5.1'));
+        try {
+            WakeHubRemote::tuneKeys('roku', '5.1');
+            self::fail('roku tune');
+        } catch (ValidationException $e) {
+            self::assertSame('This device cannot tune channels', implode(' ', $e->fields()));
+        }
         self::assertSame(['5', 'Enter'], WakeHubRemote::tuneKeys('android_tv', '5'));
         self::assertSame([], WakeHubRemote::tuneKeys('android_tv', '5.1'));
         self::assertSame(['KEY_5', 'KEY_MINUS', 'KEY_1', 'KEY_ENTER'], WakeHubRemote::tuneKeys('samsung', '5.1'));

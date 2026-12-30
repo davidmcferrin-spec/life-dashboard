@@ -1,0 +1,108 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dashboard\Tests\Integration;
+
+use Dashboard\Audit\AuditLog;
+use Dashboard\Automation\Actions;
+use Dashboard\Automation\AutomationRunner;
+use Dashboard\Automation\Facts;
+use Dashboard\Config;
+use Dashboard\DB\Schema;
+use Dashboard\Support\Clock;
+use Dashboard\WakeHub\WakeHubService;
+use Dashboard\WakeHub\WakeHubSettings;
+
+final class WakeOffConfirmMigrationTest extends PgsqlTestCase
+{
+    protected function tearDown(): void
+    {
+        Config::overlay('APP_SECRET', null);
+        parent::tearDown();
+    }
+
+    public function testAPreExistingPowerOffRuleStillRunsAfterMigrating(): void
+    {
+        $this->migrate();
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $this->db->execute("INSERT INTO users (username, email, password_hash, is_admin) VALUES ('ada', 'a@x', 'h', 1)");
+        $user = (int) $this->db->lastInsertId();
+        (new WakeHubSettings($this->db))->save($user, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+
+        $old = [
+            ['do' => 'wake', 'target' => 'roku:6', 'action' => 'off', 'just_do' => true],
+            ['do' => 'if', 'cases' => [['when' => ['kind' => 'all', 'of' => []], 'steps' => [
+                ['do' => 'wake', 'target' => 'samsung:2', 'action' => 'off', 'just_do' => true],
+            ]]]],
+        ];
+        $id = (int) $this->db->fetchScalar(
+            "INSERT INTO automations (user_id, name, triggers, steps) VALUES (?, 'Night off', '[]'::jsonb, ?::jsonb) RETURNING id",
+            [$user, json_encode($old, JSON_THROW_ON_ERROR)]
+        );
+        $this->db->execute(
+            "INSERT INTO automation_blocks (user_id, name, steps) VALUES (?, 'Off', ?::jsonb)",
+            [$user, json_encode([['do' => 'wake', 'target' => 'android_tv:3', 'action' => 'off', 'just_do' => true]], JSON_THROW_ON_ERROR)]
+        );
+        $this->db->execute(
+            "INSERT INTO automation_runs (automation_id, at, why, ok, status, program) VALUES (?, '2026-12-30 00:00:00', 'Run by hand', true, 'ready', ?::jsonb)",
+            [$id, json_encode([['op' => 'act', 'step' => ['do' => 'wake', 'target' => 'roku:6', 'action' => 'off', 'just_do' => true]]], JSON_THROW_ON_ERROR)]
+        );
+
+        $calls = [];
+        $hub = $this->hub($calls);
+        $clock = new Clock('UTC');
+        $runner = new AutomationRunner(
+            $this->db,
+            Facts::fromDatabase($this->db, $clock),
+            (new Actions($this->db, $clock, $hub))->run(...)
+        );
+        $before = $runner->runNow($user, $id, true);
+        self::assertSame('failed', $before['status']);
+        self::assertFalse($before['ok']);
+        self::assertStringContainsString('confirm', strtolower((string) ($before['results'][0]['error'] ?? '')));
+
+        $sql = (string) file_get_contents(Schema::pgsqlMigrationsDir() . '/0104_wake_off_confirm.sql');
+        $this->db->pdo()->exec($sql);
+        $this->db->pdo()->exec($sql);
+
+        $steps = json_decode((string) $this->db->fetchScalar('SELECT steps FROM automations WHERE id = ?', [$id]), true);
+        self::assertTrue($steps[0]['confirm']);
+        self::assertTrue($steps[1]['cases'][0]['steps'][0]['confirm']);
+        $block = json_decode((string) $this->db->fetchScalar('SELECT steps FROM automation_blocks WHERE user_id = ?', [$user]), true);
+        self::assertTrue($block[0]['confirm']);
+        $program = json_decode((string) $this->db->fetchScalar('SELECT program FROM automation_runs WHERE automation_id = ? AND program IS NOT NULL', [$id]), true);
+        self::assertTrue($program[0]['step']['confirm']);
+
+        $calls = [];
+        $hub = $this->hub($calls);
+        $runner = new AutomationRunner(
+            $this->db,
+            Facts::fromDatabase($this->db, $clock),
+            (new Actions($this->db, $clock, $hub))->run(...)
+        );
+        $run = $runner->runNow($user, $id, true);
+        self::assertSame('done', $run['status']);
+        self::assertTrue($run['ok']);
+        $power = array_values(array_filter($calls, static fn (array $call): bool => str_ends_with($call[1], '/power')));
+        self::assertCount(2, $power);
+        self::assertStringContainsString('"confirm":true', (string) $power[0][2]);
+        self::assertStringContainsString('"confirm":true', (string) $power[1][2]);
+    }
+
+    /**
+     * @param list<array{0: string, 1: string, 2: ?string}> $calls
+     */
+    private function hub(array &$calls): WakeHubService
+    {
+        return new WakeHubService($this->db, new AuditLog($this->db), new WakeHubSettings($this->db), function (string $method, string $url, ?string $body) use (&$calls): array {
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            $calls[] = [$method, $path, $body];
+            if (str_ends_with($path, '/power')) {
+                return ['status' => 200, 'body' => '{"ok":true}'];
+            }
+
+            return ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"missing"}}'];
+        });
+    }
+}

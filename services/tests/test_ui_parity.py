@@ -188,13 +188,15 @@ def test_a_camera_answers_with_a_picture():
 
 
 # Pairing is interactive, so it stays off automations. Every other Wake Hub route needs a tool and an action.
+# Saving the hub address stays on the Settings page: save keeps the stored token when none is given,
+# so an automation could point Wake Hub at another host and that host would receive the bearer token.
 WAKE_PAIR = {
     "POST /api/v1/wakehub/devices/{id}/pair",
     "POST /api/v1/wakehub/devices/{id}/remote-pair",
+    "POST /api/v1/wakehub/settings",
 }
 WAKE_ACTION = {
     "GET /api/v1/wakehub/settings": "wake_read",
-    "POST /api/v1/wakehub/settings": "wake_settings",
     "POST /api/v1/wakehub/test": "wake_read",
     "GET /api/v1/wakehub/devices": "wake_read",
     "GET /api/v1/wakehub/salvos": "wake_read",

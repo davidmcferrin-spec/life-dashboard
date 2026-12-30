@@ -35,15 +35,32 @@ final class WakeHubAutomationTest extends TestCase
             ['do' => 'tv_install', 'target' => 'roku:6', 'app_id' => '12', 'just_do' => true],
             ['do' => 'tv_input', 'target' => 'roku:6', 'params' => ['contentId' => 'x'], 'just_do' => true],
             ['do' => 'tv_search', 'target' => 'roku:6', 'keyword' => 'news', 'just_do' => true],
-            ['do' => 'tv_tune', 'target' => 'roku:6', 'channel' => '5', 'just_do' => true],
+            ['do' => 'tv_tune', 'target' => 'android_tv:3', 'channel' => '5', 'just_do' => true],
             ['do' => 'wake_read', 'what' => 'apps', 'target' => 'roku:6'],
+            ['do' => 'wake_read', 'what' => 'settings'],
             ['do' => 'wake', 'target' => 'roku:6', 'action' => 'off', 'confirm' => true, 'just_do' => true],
         ];
         $saved = Steps::clean($steps, $known);
         self::assertSame('tv_tune', $saved[6]['do']);
+        try {
+            Actions::clean(['do' => 'tv_tune', 'target' => 'roku:6', 'channel' => '5'], $known);
+            self::fail('roku tune');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('This device cannot tune channels', implode(' ', $e->fields()) . $e->getMessage());
+        }
+        try {
+            Actions::clean(['do' => 'wake_settings', 'base_url' => 'http://other.lan:9000'], $known);
+            self::fail('wake_settings');
+        } catch (ValidationException $e) {
+            self::assertNotSame('', $e->getMessage() . implode(' ', $e->fields()));
+        }
         $act = new Actions($this->db(), new Clock('UTC'), $hub);
+        $settings = null;
         foreach ($saved as $step) {
-            $act->run(1, $step, 'test');
+            $answer = $act->run(1, $step, 'test');
+            if (($step['what'] ?? '') === 'settings') {
+                $settings = $answer;
+            }
         }
         $paths = array_column($calls, 1);
         self::assertContains('/api/v1/rokus/6/key', $paths);
@@ -52,7 +69,27 @@ final class WakeHubAutomationTest extends TestCase
         self::assertContains('/api/v1/rokus/6/install', $paths);
         self::assertContains('/api/v1/rokus/6/input', $paths);
         self::assertContains('/api/v1/rokus/6/search', $paths);
+        self::assertContains('/api/v1/android-tvs/3/key', $paths);
         self::assertContains('/api/v1/rokus/6/power', $paths);
+        self::assertIsArray($settings);
+        self::assertSame(['base_url', 'configured'], array_keys($settings));
+        self::assertSame('http://hub.lan:9000', $settings['base_url']);
+        self::assertTrue($settings['configured']);
+        self::assertArrayNotHasKey('token_hint', $settings);
+        self::assertStringNotContainsString('wake-token', (string) json_encode($settings));
+    }
+
+    public function testMediaFactUsesThePluginNameWhenTheStateIsEmpty(): void
+    {
+        $calls = [];
+        [, $hub] = $this->ready($calls, ['state' => '', 'plugin' => ['name' => 'Live TV', 'id' => 'tvinput.dtv']]);
+        $readings = new AlertReadings($this->db(), $hub, 1, false);
+        $media = $readings->now('wake|roku:6|media');
+        self::assertSame('Live TV', $media['text'] ?? null);
+        self::assertNotSame('Array', $media['text'] ?? null);
+
+        [, $blank] = $this->ready($calls, ['state' => '', 'plugin' => ['id' => 'tvinput.dtv']]);
+        self::assertNull((new AlertReadings($this->db(), $blank, 1, false))->now('wake|roku:6|media'));
     }
 
     public function testPowerKeysNeedConfirmOnSave(): void
@@ -104,15 +141,16 @@ final class WakeHubAutomationTest extends TestCase
 
     /**
      * @param list<array{0: string, 1: string, 2: ?string}> $calls
+     * @param array<string, mixed> $media
      * @return array{0: Known, 1: WakeHubService}
      */
-    private function ready(array &$calls): array
+    private function ready(array &$calls, array $media = ['state' => 'play', 'plugin' => 'Cinema']): array
     {
         Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
         $db = $this->db();
         $settings = new WakeHubSettings($db);
         $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
-        $hub = new WakeHubService($db, new AuditLog($db), $settings, function (string $method, string $url, ?string $body) use (&$calls): array {
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, function (string $method, string $url, ?string $body) use (&$calls, $media): array {
             $path = (string) parse_url($url, PHP_URL_PATH);
             $calls[] = [$method, $path, $body];
             $ok = static fn (array $row): array => ['status' => 200, 'body' => json_encode($row, JSON_THROW_ON_ERROR)];
@@ -123,8 +161,9 @@ final class WakeHubAutomationTest extends TestCase
                 '/api/v1/rokus/6/power' => $ok(['roku_id' => 6, 'ok' => true]),
                 '/api/v1/rokus/6/status' => $ok(['roku_id' => 6, 'on' => false, 'power_state' => 'Standby']),
                 '/api/v1/rokus/6/active-app' => $ok(['roku_id' => 6, 'app' => ['id' => '12', 'name' => 'Cinema']]),
-                '/api/v1/rokus/6/media' => $ok(['roku_id' => 6, 'state' => 'play', 'plugin' => 'Cinema']),
+                '/api/v1/rokus/6/media' => $ok(['roku_id' => 6] + $media),
                 '/api/v1/android-tvs/3/status' => $ok(['android_tv_id' => 3, 'on' => true, 'app' => 'YouTube']),
+                '/api/v1/android-tvs/3/key' => $ok(['android_tv_id' => 3, 'ok' => true]),
                 default => ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"missing"}}'],
             };
         });

@@ -441,7 +441,12 @@ const AutomationEditor = (function () {
                 case 'off': ways.append(check(on, spec.key, spec.type === 'on', spec.label)); break;
                 case 'choice': out.push(field(spec.label, pick(on, spec.key, Object.entries(spec.choices), Object.keys(spec.choices)[0]))); break;
                 case 'salvo': out.push(field(spec.label, named(on, spec.key, options.salvos), true)); break;
-                case 'target': out.push(field(spec.label, named(on, spec.key, options.targets))); break;
+                case 'target': {
+                    let list = options.targets;
+                    if (on.do === 'tv_tune') list = list.filter((one) => one.type === 'android_tv' || one.type === 'samsung');
+                    out.push(field(spec.label, named(on, spec.key, list)));
+                    break;
+                }
                 case 'container': out.push(field(spec.label, named(on, spec.key, options.containers))); break;
                 case 'vm': out.push(field(spec.label, named(on, spec.key, options.vms))); break;
                 case 'entity': out.push(field(spec.label, search(entities, 'auto-entities', on.entity_id, function (one) {
