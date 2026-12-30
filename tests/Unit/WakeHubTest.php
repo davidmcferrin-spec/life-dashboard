@@ -193,6 +193,8 @@ final class WakeHubTest extends TestCase
                 '/api/v1/jetkvm' => [],
                 '/api/v1/ups' => [],
                 '/api/v1/rokus' => [['id' => 6, 'name' => 'Bedroom TV', 'host' => '192.168.0.50'], ['id' => 7, 'name' => 'Office TV', 'host' => '192.168.0.51']],
+                '/api/v1/samsung' => [['id' => 2, 'name' => 'Living room', 'host' => '192.168.0.60']],
+                '/api/v1/android-tvs' => [['id' => 3, 'name' => 'Den', 'host' => '192.168.0.61']],
                 '/api/v1/pdus' => [['id' => 1, 'name' => 'PDU 192.168.0.8', 'host' => '192.168.0.8', 'outlets' => [['number' => 1, 'name' => 'Tower']]]],
             ];
             if ($path === '/api/v1/amt/4/power' && $method === 'GET') {
@@ -221,6 +223,8 @@ final class WakeHubTest extends TestCase
         self::assertContains('pdu:1:1', $ids);
         self::assertContains('roku:6', $ids);
         self::assertContains('roku:7', $ids);
+        self::assertContains('samsung:2', $ids);
+        self::assertContains('android_tv:3', $ids);
 
         $missing = new WakeHubClient('http://hub.lan:9000', 'wake-token-not-in-the-clear-99',  static fn (): array => [
             'status' => 404,
@@ -392,6 +396,9 @@ final class WakeHubTest extends TestCase
         self::assertNotNull($row);
         self::assertSame('Wake Hub', $row['area']);
         self::assertSame('wakehub:read', Scope::forPath('/api/v1/wakehub/devices/plug:2/power-log', false));
+        self::assertSame(['metrics:read', 'wakehub:read'], Scope::forPath('/api/v1/wakehub/devices/1/metrics', false));
+        self::assertSame('wakehub:read', Scope::forPath('/api/v1/wakehub/devices/roku:6/apps', false));
+        self::assertSame('wakehub:write', Scope::forPath('/api/v1/wakehub/devices/roku:6/key', true));
     }
 
     public function testPlugPowerLogReadsTheHubSeries(): void
@@ -696,6 +703,8 @@ PHP;
         self::assertSame(['down', 'Off'], $of('plug', ['on' => false]));
         self::assertSame(['unknown', 'Unknown'], $of('plug', []));
         self::assertSame(['down', 'Standby'], $of('roku', ['on' => true, 'power_state' => 'Standby']));
+        self::assertSame(['up', 'On'], $of('samsung', ['on' => true, 'model' => 'Q80']));
+        self::assertSame(['down', 'Standby'], $of('android_tv', ['on' => true, 'power_state' => 'Standby']));
         self::assertSame(['down', 'Off'], $of('amt', ['power_name' => 'off_soft']));
         self::assertSame(['up', 'On'], $of('jetkvm', ['reachable' => true, 'atx' => ['power_led' => true]]));
         self::assertSame(['warn', 'On battery'], $of('ups', ['output_status' => 'on_battery']));
@@ -727,6 +736,231 @@ PHP;
             }
         }
     }
+
+    public function testTvRemoteCallsTheHubAndKeepsConfirm(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+        $calls = [];
+        $cache = STORAGE_DIR . '/cache/wakehub-icons/1/6/12';
+        if (is_file($cache)) {
+            unlink($cache);
+        }
+        if (is_file($cache . '.type')) {
+            unlink($cache . '.type');
+        }
+        $png = base64_encode("\x89PNG\r\n\x1A\n" . str_repeat('a', 16));
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, function (string $method, string $url, ?string $body) use (&$calls, $png): array {
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            $query = (string) parse_url($url, PHP_URL_QUERY);
+            $calls[] = [$method, $path, $body, $query];
+            if ($path === '/api/v1/rokus/6/apps') {
+                return ['status' => 200, 'body' => '{"roku_id":6,"apps":[{"id":"12","name":"News"}]}'];
+            }
+            if ($path === '/api/v1/rokus/6/icon') {
+                return ['status' => 200, 'body' => json_encode(['app_id' => '12', 'content_type' => 'image/png', 'size' => 24, 'data_base64' => $png], JSON_THROW_ON_ERROR)];
+            }
+            if ($path === '/api/v1/rokus/6/key') {
+                return ['status' => 200, 'body' => '{"roku_id":6,"ok":true,"keys":["Home"],"event":"press"}'];
+            }
+            if ($path === '/api/v1/samsung/2/key') {
+                return ['status' => 200, 'body' => '{"samsung_id":2,"key":"KEY_POWER","ok":true}'];
+            }
+            if ($path === '/api/v1/android-tvs/3/remote-pair') {
+                return ['status' => 200, 'body' => '{"android_tv_id":3,"paired":false}'];
+            }
+            if ($path === '/api/v1/samsung/2/status' || $path === '/api/v1/android-tvs/3/status') {
+                return ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"missing"}}'];
+            }
+
+            return ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"missing"}}'];
+        });
+        $apps = $hub->apps(1, 'roku:6');
+        self::assertSame('roku:6', $apps['device_id']);
+        self::assertSame('News', $apps['apps'][0]['name']);
+        $icon = $hub->icon(1, 'roku:6', '12');
+        self::assertSame('image/png', $icon['content_type']);
+        self::assertArrayNotHasKey('bytes', $icon);
+        self::assertSame($png, $icon['data_base64']);
+        $again = $hub->icon(1, 'roku:6', '12');
+        self::assertSame($icon['data_base64'], $again['data_base64']);
+        $iconCalls = array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/rokus/6/icon'));
+        self::assertCount(1, $iconCalls);
+
+        try {
+            $hub->key(1, 'roku:6', ['key' => 'PowerOff', 'confirm' => false], 'ai', 'wake_hub_tv_key', []);
+            self::fail('PowerOff without confirm must be refused');
+        } catch (WakeHubException $e) {
+            self::assertSame('confirmation_required', $e->codeName);
+        }
+        $hub->key(1, 'roku:6', ['key' => 'Home', 'confirm' => false], 'ai', 'wake_hub_tv_key', []);
+        $home = array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/rokus/6/key'));
+        self::assertNotSame([], $home);
+        self::assertStringContainsString('"confirm":false', (string) $home[0][2]);
+
+        try {
+            $hub->key(1, 'samsung:2', ['key' => 'KEY_POWER'], 'ai', 'wake_hub_tv_key', []);
+            self::fail('KEY_POWER without confirm must be refused');
+        } catch (WakeHubException $e) {
+            self::assertSame('confirmation_required', $e->codeName);
+        }
+        $hub->key(1, 'samsung:2', ['key' => 'KEY_POWER', 'confirm' => true], 'ai', 'wake_hub_tv_key', []);
+        $power = array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/samsung/2/key'));
+        self::assertSame('{"key":"KEY_POWER"}', $power[0][2]);
+
+        $hub->remotePair(1, 'android_tv:3', [], 'ai', 'wake_hub_tv_remote_pair', []);
+
+        try {
+            $hub->status(1, 'samsung:2');
+            self::fail('an older hub must ask for an update');
+        } catch (WakeHubException $e) {
+            self::assertSame('wakehub_update', $e->codeName);
+            self::assertSame('Update Wake Hub to use this.', $e->getMessage());
+        }
+        try {
+            $hub->apps(1, 'roku:6');
+        } catch (WakeHubException $e) {
+            self::fail($e->getMessage());
+        }
+        $old = new WakeHubService($db, new AuditLog($db), $settings, static fn (): array => [
+            'status' => 405,
+            'body' => '{"error":{"code":"method","message":"no"}}',
+        ]);
+        try {
+            $old->media(1, 'roku:6');
+            self::fail('405 must ask for an update');
+        } catch (WakeHubException $e) {
+            self::assertSame('Update Wake Hub to use this.', $e->getMessage());
+        }
+    }
+
+    public function testIconBodyOverTheCapIsRefusedBeforeItIsKept(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, static fn (): array => [
+            'status' => 200,
+            'body' => str_repeat('a', WakeHubClient::ICON_HTTP_MAX + 1),
+        ]);
+        try {
+            $hub->icon(1, 'roku:6', '77');
+            self::fail('an icon body over the cap must be refused');
+        } catch (WakeHubException $e) {
+            self::assertSame('The app icon was larger than the size cap.', $e->getMessage());
+        }
+    }
+
+    public function testIconCacheDropsExpiredAndOldestFiles(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+        $root = STORAGE_DIR . '/cache/wakehub-icons/1/6';
+        if (!is_dir($root)) {
+            mkdir($root, 0770, true);
+        }
+        foreach (glob($root . '/*') ?: [] as $old) {
+            unlink($old);
+        }
+        $png = "\x89PNG\r\n\x1A\n" . str_repeat('a', 16);
+        for ($i = 1; $i <= 64; $i++) {
+            file_put_contents($root . '/' . $i, $png);
+            file_put_contents($root . '/' . $i . '.type', 'image/png');
+            touch($root . '/' . $i, time() - 1000 + $i);
+        }
+        file_put_contents($root . '/old', $png);
+        file_put_contents($root . '/old.type', 'image/png');
+        touch($root . '/old', time() - 90000);
+        $encoded = base64_encode($png);
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, static fn (): array => [
+            'status' => 200,
+            'body' => json_encode(['app_id' => '99', 'content_type' => 'image/png', 'size' => strlen($png), 'data_base64' => $encoded], JSON_THROW_ON_ERROR),
+        ]);
+        $hub->icon(1, 'roku:6', '99');
+        self::assertFileDoesNotExist($root . '/old');
+        self::assertFileDoesNotExist($root . '/1');
+        self::assertFileExists($root . '/99');
+        $kept = array_values(array_filter(glob($root . '/*') ?: [], static fn (string $path): bool => !str_ends_with($path, '.type')));
+        self::assertLessThanOrEqual(64, count($kept));
+    }
+
+    public function testLaunchByNameAndTuneKeys(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+        $calls = [];
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, function (string $method, string $url, ?string $body) use (&$calls): array {
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            $calls[] = [$method, $path, $body];
+            if ($path === '/api/v1/rokus/6/apps') {
+                return ['status' => 200, 'body' => '{"roku_id":6,"apps":[{"id":"12","name":"News"},{"id":"13","name":"News Hour"}]}'];
+            }
+            if ($path === '/api/v1/rokus/6/launch') {
+                return ['status' => 200, 'body' => '{"roku_id":6,"ok":true}'];
+            }
+            if ($path === '/api/v1/rokus/6/device-info') {
+                return ['status' => 200, 'body' => '{"roku_id":6,"is_tv":true}'];
+            }
+            if ($path === '/api/v1/rokus/6/key') {
+                return ['status' => 200, 'body' => '{"roku_id":6,"ok":true}'];
+            }
+            if ($path === '/api/v1/rokus/7/device-info') {
+                return ['status' => 200, 'body' => '{"roku_id":7,"is_tv":false}'];
+            }
+            if ($path === '/api/v1/android-tvs/3/key' || $path === '/api/v1/android-tvs/3/text') {
+                return ['status' => 200, 'body' => '{"android_tv_id":3,"ok":true}'];
+            }
+            if ($path === '/api/v1/samsung/2/key') {
+                return ['status' => 200, 'body' => '{"samsung_id":2,"ok":true}'];
+            }
+
+            return ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"missing"}}'];
+        });
+        $hub->launch(1, 'roku:6', ['app_id' => 'News Hour'], 'ai', 'wake_hub_tv_launch', []);
+        $launch = array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/rokus/6/launch'));
+        self::assertStringContainsString('"app_id":"13"', (string) $launch[0][2]);
+        try {
+            $hub->launch(1, 'roku:6', ['app_id' => 'New'], 'ai', 'wake_hub_tv_launch', []);
+            self::fail('ambiguous name');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('Several apps match', implode(' ', $e->fields()));
+        }
+        try {
+            $hub->tune(1, 'roku:6', ['channel' => '5.1'], 'ai', 'wake_hub_tv_tune_channel', []);
+            self::fail('roku tune');
+        } catch (ValidationException $e) {
+            self::assertSame('This device cannot tune channels', implode(' ', $e->fields()));
+        }
+        self::assertSame([], array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/rokus/6/key')));
+        try {
+            $hub->tune(1, 'roku:7', ['channel' => '5'], 'ai', 'wake_hub_tv_tune_channel', []);
+            self::fail('not a tv');
+        } catch (ValidationException $e) {
+            self::assertSame('This device cannot tune channels', implode(' ', $e->fields()));
+        }
+        try {
+            $hub->tune(1, 'plug:2', ['channel' => '5'], 'ai', 'wake_hub_tv_tune_channel', []);
+            self::fail('plug');
+        } catch (ValidationException $e) {
+            self::assertSame('This device cannot tune channels', implode(' ', $e->fields()));
+        }
+        $hub->tune(1, 'android_tv:3', ['channel' => '12'], 'ai', 'wake_hub_tv_tune_channel', []);
+        $android = array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/android-tvs/3/key'));
+        self::assertStringContainsString('"1"', (string) $android[0][2]);
+        $hub->tune(1, 'android_tv:3', ['channel' => '5.1'], 'ai', 'wake_hub_tv_tune_channel', []);
+        $text = array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/android-tvs/3/text'));
+        self::assertStringContainsString('5.1', (string) $text[0][2]);
+        $hub->tune(1, 'samsung:2', ['channel' => '5.1'], 'ai', 'wake_hub_tv_tune_channel', []);
+        $samsung = array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/samsung/2/key'));
+        self::assertNotSame([], $samsung);
+    }
 }
 
 final class WakePrefMemory extends Database
@@ -742,6 +976,11 @@ final class WakePrefMemory extends Database
     public array $audits = [];
 
     private int $seq = 1;
+
+    public function fetchAll(string $sql, array $params = []): array
+    {
+        return [];
+    }
 
     public function fetchOne(string $sql, array $params = []): ?array
     {

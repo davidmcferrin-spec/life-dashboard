@@ -1132,6 +1132,76 @@ final class ExtendedApi
 
             return $hub()->power($u, self::wakeTarget($p), $action, $confirm, $method, $actor->kind, $actor->tool, $stamp(), $body);
         }, 200, true));
+        $r->get('/api/v1/wakehub/devices/{id}/apps', fn (array $p) => $this->run(
+            fn (int $u) => $hub()->apps($u, self::wakeTarget($p))
+        ));
+        $r->get('/api/v1/wakehub/devices/{id}/active-app', fn (array $p) => $this->run(
+            fn (int $u) => $hub()->activeApp($u, self::wakeTarget($p))
+        ));
+        $r->get('/api/v1/wakehub/devices/{id}/icon', fn (array $p) => $this->run(
+            fn (int $u) => $hub()->icon($u, self::wakeTarget($p), self::query()['app_id'] ?? '')
+        ));
+        $r->get('/api/v1/wakehub/devices/{id}/media', fn (array $p) => $this->run(
+            fn (int $u) => $hub()->media($u, self::wakeTarget($p))
+        ));
+        $r->get('/api/v1/wakehub/devices/{id}/channels', fn (array $p) => $this->run(
+            fn (int $u) => $hub()->channels($u, self::wakeTarget($p))
+        ));
+        $r->get('/api/v1/wakehub/devices/{id}/device-info', fn (array $p) => $this->run(
+            fn (int $u) => $hub()->deviceInfo($u, self::wakeTarget($p))
+        ));
+        $r->post('/api/v1/wakehub/devices/{id}/key', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $body = $this->runner->body();
+            $confirm = $body['confirm'] ?? false;
+            if (!is_bool($confirm)) {
+                throw ValidationException::withFields(['confirm' => 'confirm must be true or false.']);
+            }
+            $body['confirm'] = $confirm;
+            $actor = $this->runner->actor();
+
+            return $hub()->key($u, self::wakeTarget($p), $body, $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
+        $r->post('/api/v1/wakehub/devices/{id}/text', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $actor = $this->runner->actor();
+
+            return $hub()->text($u, self::wakeTarget($p), $this->runner->body(), $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
+        $r->post('/api/v1/wakehub/devices/{id}/launch', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $actor = $this->runner->actor();
+
+            return $hub()->launch($u, self::wakeTarget($p), $this->runner->body(), $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
+        $r->post('/api/v1/wakehub/devices/{id}/install', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $actor = $this->runner->actor();
+            $body = $this->runner->body();
+
+            return $hub()->install($u, self::wakeTarget($p), $body['app_id'] ?? '', $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
+        $r->post('/api/v1/wakehub/devices/{id}/input', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $actor = $this->runner->actor();
+
+            return $hub()->input($u, self::wakeTarget($p), $this->runner->body(), $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
+        $r->post('/api/v1/wakehub/devices/{id}/search', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $actor = $this->runner->actor();
+
+            return $hub()->search($u, self::wakeTarget($p), $this->runner->body(), $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
+        $r->post('/api/v1/wakehub/devices/{id}/tune', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $actor = $this->runner->actor();
+
+            return $hub()->tune($u, self::wakeTarget($p), $this->runner->body(), $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
+        $r->post('/api/v1/wakehub/devices/{id}/pair', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $actor = $this->runner->actor();
+
+            return $hub()->pair($u, self::wakeTarget($p), $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
+        $r->post('/api/v1/wakehub/devices/{id}/remote-pair', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $actor = $this->runner->actor();
+
+            return $hub()->remotePair($u, self::wakeTarget($p), $this->runner->body(), $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
     }
 
     private function registerStockSheet(Router $r): void

@@ -129,6 +129,76 @@ def test_salvo_tools_list_and_run():
         raise AssertionError(args)
 
 
+def test_tv_remote_tools_resolve_to_rest():
+    names = [tool["name"] for tool in TOOLS]
+    expected = [
+        "wake_hub_tv_apps",
+        "wake_hub_tv_active_app",
+        "wake_hub_tv_icon",
+        "wake_hub_tv_media",
+        "wake_hub_tv_channels",
+        "wake_hub_tv_device_info",
+        "wake_hub_tv_key",
+        "wake_hub_tv_text",
+        "wake_hub_tv_launch",
+        "wake_hub_tv_install",
+        "wake_hub_tv_input",
+        "wake_hub_tv_search",
+        "wake_hub_tv_tune_channel",
+        "wake_hub_tv_pair",
+        "wake_hub_tv_remote_pair",
+    ]
+    for name in expected:
+        assert name in names
+    described = {tool["name"]: tool["description"] for tool in TOOLS if tool["name"] in expected}
+    assert "wakehub:read" in described["wake_hub_tv_apps"]
+    assert "wakehub:write" in described["wake_hub_tv_key"]
+    assert "wakehub:write" in described["wake_hub_tv_tune_channel"]
+    assert "Requires metrics:read or wakehub:read." in next(tool["description"] for tool in TOOLS if tool["name"] == "wake_hub_device_metrics")
+    assert "confirm is true" in described["wake_hub_tv_key"]
+    assert resolve("wake_hub_tv_apps", {"device_id": "roku:6"}) == ("GET", "/api/v1/wakehub/devices/roku%3A6/apps", None)
+    assert resolve("wake_hub_tv_icon", {"device_id": "roku:6", "app_id": "12"})[1].startswith("/api/v1/wakehub/devices/roku%3A6/icon?")
+    method, path, body = resolve("wake_hub_tv_key", {"device_id": "roku:6", "key": "Home"})
+    assert (method, path) == ("POST", "/api/v1/wakehub/devices/roku%3A6/key")
+    assert body["confirm"] is False
+    method, path, body = resolve("wake_hub_tv_key", {"device_id": "samsung:2", "key": "KEY_POWER", "confirm": True})
+    assert body["confirm"] is True
+    assert resolve("wake_hub_tv_launch", {"device_id": "roku:6", "app_id": "News"})[2] == {"app_id": "News"}
+    assert resolve("wake_hub_tv_tune_channel", {"device_id": "roku:6", "channel": "5.1"}) == (
+        "POST", "/api/v1/wakehub/devices/roku%3A6/tune", {"channel": "5.1"},
+    )
+    assert resolve("wake_hub_tv_pair", {"device_id": "android_tv:3"}) == ("POST", "/api/v1/wakehub/devices/android_tv%3A3/pair", {})
+    assert resolve("wake_hub_tv_remote_pair", {"device_id": "android_tv:3"})[2] == {}
+    assert resolve("wake_hub_tv_remote_pair", {"device_id": "android_tv:3", "code": "A1B2C3"})[2] == {"code": "A1B2C3"}
+    for args in (
+        {"device_id": "roku:6", "key": "PowerOff"},
+        {"device_id": "roku:6", "key": "Power", "confirm": False},
+        {"device_id": "android_tv:3", "key": "Sleep"},
+        {"device_id": "samsung:2", "key": "KEY_POWER", "confirm": False},
+        {"device_id": "roku:6", "text": "x" * 201},
+        {"device_id": "roku:6", "app_id": "nope"},
+    ):
+        name = "wake_hub_tv_text" if "text" in args else ("wake_hub_tv_icon" if args.get("app_id") == "nope" else "wake_hub_tv_key")
+        try:
+            resolve(name, args)
+        except ValueError:
+            continue
+        raise AssertionError(args)
+    method, path, _ = resolve("wake_hub_power_action", {"device_id": "samsung:2", "action": "on", "confirm": False})
+    assert path == "/api/v1/wakehub/devices/samsung%3A2/power"
+    method, path, _ = resolve("wake_hub_device_status", {"device_id": "android_tv:3"})
+    assert path == "/api/v1/wakehub/devices/android_tv%3A3/status"
+
+
+def test_wake_hub_device_metrics_uses_wakehub_read():
+    from lifedash.tool_scopes import scope_for_path, tool_scope
+
+    assert scope_for_path("/api/v1/wakehub/devices/1/metrics", False) == ["metrics:read", "wakehub:read"]
+    assert tool_scope("wake_hub_device_metrics", resolve) == ["metrics:read", "wakehub:read"]
+    assert scope_for_path("/api/v1/metrics/1", False) == "metrics:read"
+    assert scope_for_path("/api/v1/wakehub/salvos/metrics/run", True) == "wakehub:write"
+
+
 def test_light_settings_are_passed_on():
     _, path, body = resolve("wake_hub_power_action", {"device_id": "plug:3", "action": "set", "confirm": False, "component": "rgb", "channel": 0, "rgb": [1, 2, 3]})
     assert path == "/api/v1/wakehub/devices/plug%3A3/power"

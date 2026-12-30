@@ -490,6 +490,14 @@ button[data-log-more][hidden] { display: none !important; }
 .wake-log-table th { color: var(--text-secondary); font-size: 0.75rem; font-weight: 500; }
 
 .wake-hub-btn[hidden] { display: none; }
+.wake-remote { display: flex; flex: 1 1 100%; flex-direction: column; gap: 0.45rem; padding: 0.35rem 0 0.2rem; }
+.wake-remote[hidden] { display: none !important; }
+.wake-remote-title { font-weight: 600; margin: 0; }
+.wake-remote-keys, .wake-remote-apps { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.wake-remote-form { align-items: center; display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.wake-remote-form input { min-width: 8rem; }
+.wake-remote-app img { display: block; height: 24px; width: 24px; }
+.wake-remote-now, .wake-remote-info { color: var(--text-secondary); margin: 0; }
 .wake-light { border: 0; display: grid; gap: 0.6rem; justify-items: start; margin: 0 0 1rem; padding: 0; }
 .wake-light legend { font-weight: 600; margin-bottom: 0.4rem; }
 .wake-light label { align-items: center; color: var(--text-secondary); display: grid; font-size: 0.85rem; gap: 0.75rem; grid-template-columns: 6rem 1fr; width: 100%; }

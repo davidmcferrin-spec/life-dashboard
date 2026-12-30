@@ -14,6 +14,7 @@ use Dashboard\WakeHub\WakeHubSensors;
 use Dashboard\WakeHub\WakeHubService;
 use Dashboard\WakeHub\WakeHubSettings;
 use Dashboard\WakeHub\WakeHubState;
+use Dashboard\WakeHub\WakeHubTarget;
 
 /**
  * What a rule can watch. A key is source|subject|field, such as wake|pdu:1|temperature_c.
@@ -37,7 +38,7 @@ final class AlertReadings
     private const WAKE_STATES = [
         'device' => ['Up', 'Down'],
         'ups' => ['On line', 'On battery', 'Off'],
-        'plug' => ['On', 'Off'], 'outlet' => ['On', 'Off'], 'amt' => ['On', 'Off'], 'roku' => ['On', 'Off'], 'jetkvm' => ['On', 'Off'], 'pdu' => ['Up'],
+        'plug' => ['On', 'Off'], 'outlet' => ['On', 'Off'], 'amt' => ['On', 'Off'], 'roku' => ['On', 'Off', 'Standby'], 'samsung' => ['On', 'Off', 'Standby'], 'android_tv' => ['On', 'Off', 'Standby'], 'jetkvm' => ['On', 'Off'], 'pdu' => ['Up'],
     ];
 
     /** A sample older than this is no answer. The host is sampled every 5 to 60 minutes. */
@@ -183,6 +184,13 @@ final class AlertReadings
         if (isset(self::WAKE_STATES[$type])) {
             $rows[] = self::row('wake|' . $id . '|state', 'Wake Hub', $name, 'State', '', self::WAKE_STATES[$type]);
         }
+        if ($type === 'roku' || $type === 'android_tv') {
+            $rows[] = self::row('wake|' . $id . '|app', 'Wake Hub', $name, 'App', '');
+        }
+        if ($type === 'roku') {
+            $rows[] = self::row('wake|' . $id . '|media', 'Wake Hub', $name, 'Now playing', '');
+            $rows[] = self::row('wake|' . $id . '|channel', 'Wake Hub', $name, 'Channel', '');
+        }
 
         return $rows;
     }
@@ -199,6 +207,9 @@ final class AlertReadings
     /** @return array{value: ?float, text: ?string, unit: string}|null */
     private function wakeNow(string $target, string $field): ?array
     {
+        if (in_array($field, ['app', 'media', 'channel'], true)) {
+            return $this->wakeTvNow($target, $field);
+        }
         $status = $this->wakeStatus($target);
         if ($status === null) {
             return null;
@@ -240,13 +251,49 @@ final class AlertReadings
         $choices = self::WAKE_STATES[$kind] ?? [];
         $text = match ($state['level']) {
             'up' => $choices[0] ?? $state['label'],
-            // Standby and asleep are both off here.
-            'down' => $kind === 'ups' ? 'Off' : ($choices[1] ?? $state['label']),
+            'down' => $kind === 'ups' ? 'Off' : (in_array($state['label'], ['Standby', 'Asleep'], true) && in_array($state['label'], $choices, true) ? $state['label'] : ($choices[1] ?? $state['label'])),
             'warn' => $state['label'],
             default => null,
         };
 
         return $text === null ? null : ['value' => null, 'text' => $text, 'unit' => ''];
+    }
+
+    /** @return array{value: ?float, text: ?string, unit: string}|null */
+    private function wakeTvNow(string $target, string $field): ?array
+    {
+        try {
+            if ($field === 'app') {
+                $kind = WakeHubTarget::parse($target)->kind;
+                if ($kind === 'roku') {
+                    $row = $this->wake->activeApp($this->userId, $target);
+                    $app = is_array($row['app'] ?? null) ? $row['app'] : [];
+                    $name = trim((string) ($app['name'] ?? $app['id'] ?? ''));
+                } else {
+                    $status = $this->wakeStatus($target);
+                    $name = trim((string) (($status['result']['app'] ?? '') ?: ''));
+                }
+
+                return $name === '' ? null : ['value' => null, 'text' => $name, 'unit' => ''];
+            }
+            if ($field === 'media') {
+                $row = $this->wake->media($this->userId, $target);
+                $state = is_string($row['state'] ?? null) ? trim($row['state']) : '';
+                if ($state === '') {
+                    $plugin = $row['plugin'] ?? null;
+                    $state = is_array($plugin) && is_string($plugin['name'] ?? null) ? trim($plugin['name']) : '';
+                }
+
+                return $state === '' ? null : ['value' => null, 'text' => $state, 'unit' => ''];
+            }
+            $row = $this->wake->channels($this->userId, $target);
+            $active = is_array($row['active'] ?? null) ? $row['active'] : [];
+            $channel = trim((string) ($active['number'] ?? $active['name'] ?? ''));
+
+            return $channel === '' ? null : ['value' => null, 'text' => $channel, 'unit' => ''];
+        } catch (WakeHubException | \InvalidArgumentException | \Dashboard\Support\ValidationException) {
+            return null;
+        }
     }
 
     /** @return array<string, mixed>|null */

@@ -77,7 +77,7 @@ final class WakeHubService
             $item['methods'] = $methods;
             $out[] = $item;
         }
-        foreach (['amt' => '/api/v1/amt', 'plug' => '/api/v1/plugs', 'jetkvm' => '/api/v1/jetkvm', 'ups' => '/api/v1/ups', 'roku' => '/api/v1/rokus'] as $kind => $path) {
+        foreach (['amt' => '/api/v1/amt', 'plug' => '/api/v1/plugs', 'jetkvm' => '/api/v1/jetkvm', 'ups' => '/api/v1/ups', 'roku' => '/api/v1/rokus', 'samsung' => '/api/v1/samsung', 'android_tv' => '/api/v1/android-tvs'] as $kind => $path) {
             foreach ($this->rows($client, $path) as $row) {
                 $item = $this->item($kind, $row, false);
                 if ($item !== null) {
@@ -245,7 +245,14 @@ final class WakeHubService
     public function status(int $userId, int|string $target): array
     {
         $parsed = WakeHubTarget::parse($target);
-        $status = $this->client($userId)->statusOf($parsed);
+        try {
+            $status = $this->client($userId)->statusOf($parsed);
+        } catch (WakeHubException $e) {
+            if (in_array($parsed->kind, ['samsung', 'android_tv'], true)) {
+                throw $this->olderOr($e);
+            }
+            throw $e;
+        }
 
         $out = $this->outcome($parsed, 'status', $status);
         $out['state'] = WakeHubState::of($parsed->kind, $status);
@@ -323,7 +330,7 @@ final class WakeHubService
             $method = 'auto';
         }
         if ($parsed->kind === 'device' && !in_array($method, WakeHubActions::METHODS, true)) {
-            throw ValidationException::withFields(['method' => 'method must be auto, wol, pdu, amt, jetkvm, plug, ups, or roku.']);
+            throw ValidationException::withFields(['method' => 'method must be auto, wol, pdu, amt, jetkvm, plug, ups, roku, samsung, or android_tv.']);
         }
         if (WakeHubActions::destructive($action) && $confirm !== true) {
             $this->record($userId, $actor, $tool, $parsed, $action, false, $stamp, 'confirmation_required');
@@ -338,11 +345,415 @@ final class WakeHubService
             $result = $this->client($userId)->power($parsed, $action, $confirm, $method, $light);
         } catch (WakeHubException $e) {
             $this->record($userId, $actor, $tool, $parsed, $action, false, $stamp, $e->getMessage());
+            if (in_array($parsed->kind, ['samsung', 'android_tv'], true)) {
+                throw $this->olderOr($e);
+            }
             throw $e;
         }
         $this->record($userId, $actor, $tool, $parsed, $action, true, $stamp, $method);
 
         return $this->outcome($parsed, $action, $result);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function apps(int $userId, int|string $target): array
+    {
+        $parsed = $this->tv($target, ['roku', 'android_tv'], 'Apps');
+        $path = $parsed->kind === 'roku'
+            ? '/api/v1/rokus/' . $parsed->id . '/apps'
+            : '/api/v1/android-tvs/' . $parsed->id . '/apps';
+
+        return $this->remoteRead($userId, $parsed, $path);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function activeApp(int $userId, int|string $target): array
+    {
+        $parsed = $this->tv($target, ['roku'], 'The active app');
+
+        return $this->remoteRead($userId, $parsed, '/api/v1/rokus/' . $parsed->id . '/active-app');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function media(int $userId, int|string $target): array
+    {
+        $parsed = $this->tv($target, ['roku'], 'Now playing');
+
+        return $this->remoteRead($userId, $parsed, '/api/v1/rokus/' . $parsed->id . '/media');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function channels(int $userId, int|string $target): array
+    {
+        $parsed = $this->tv($target, ['roku'], 'Channels');
+
+        return $this->remoteRead($userId, $parsed, '/api/v1/rokus/' . $parsed->id . '/channels');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function deviceInfo(int $userId, int|string $target): array
+    {
+        $parsed = $this->tv($target, ['roku', 'android_tv'], 'Device info');
+        $path = $parsed->kind === 'roku'
+            ? '/api/v1/rokus/' . $parsed->id . '/device-info'
+            : '/api/v1/android-tvs/' . $parsed->id . '/device-info';
+
+        return $this->remoteRead($userId, $parsed, $path);
+    }
+
+    /**
+     * @return array{device_id: string, type: string, hub_id: int, app_id: string, content_type: string, size: int, data_base64: string}
+     */
+    public function icon(int $userId, int|string $target, mixed $appId): array
+    {
+        $parsed = $this->tv($target, ['roku'], 'App icons');
+        $checked = WakeHubRemote::rokuAppId($appId);
+        $cached = $this->iconCache($userId, $parsed->id, $checked);
+        if ($cached !== null) {
+            return ['device_id' => $parsed->ref, 'type' => $parsed->kind, 'hub_id' => $parsed->id] + $cached;
+        }
+        $payload = $this->remoteRead($userId, $parsed, '/api/v1/rokus/' . $parsed->id . '/icon?app_id=' . rawurlencode($checked), WakeHubClient::ICON_HTTP_MAX);
+        $icon = WakeHubRemote::icon($payload + ['app_id' => $checked]);
+        $this->storeIcon($userId, $parsed->id, $icon);
+
+        return [
+            'device_id' => $parsed->ref,
+            'type' => $parsed->kind,
+            'hub_id' => $parsed->id,
+            'app_id' => $icon['app_id'],
+            'content_type' => $icon['content_type'],
+            'size' => $icon['size'],
+            'data_base64' => base64_encode($icon['bytes']),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    public function key(int $userId, int|string $target, array $input, string $actor, ?string $tool, array $stamp): array
+    {
+        $parsed = $this->tv($target, ['roku', 'samsung', 'android_tv'], 'Remote keys');
+        $packed = WakeHubRemote::keys($parsed->kind, $input);
+        if ($parsed->kind === 'samsung') {
+            $result = [];
+            foreach ($packed['keys'] as $one) {
+                $result = $this->remoteWrite($userId, $parsed, '/api/v1/samsung/' . $parsed->id . '/key', ['key' => $one], 'key', $actor, $tool, $stamp);
+            }
+
+            return $result + ['device_id' => $parsed->ref, 'keys' => $packed['keys']];
+        }
+        $body = [
+            'event' => $packed['event'],
+            'delay_ms' => $packed['delay_ms'],
+            'confirm' => $packed['confirm'],
+        ];
+        if (count($packed['keys']) === 1) {
+            $body['key'] = $packed['keys'][0];
+        } else {
+            $body['keys'] = $packed['keys'];
+        }
+        $path = $parsed->kind === 'roku'
+            ? '/api/v1/rokus/' . $parsed->id . '/key'
+            : '/api/v1/android-tvs/' . $parsed->id . '/key';
+
+        return $this->remoteWrite($userId, $parsed, $path, $body, 'key', $actor, $tool, $stamp);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    public function text(int $userId, int|string $target, array $input, string $actor, ?string $tool, array $stamp): array
+    {
+        $parsed = $this->tv($target, ['roku', 'android_tv'], 'Text');
+        $text = WakeHubRemote::text($parsed->kind, $input['text'] ?? '');
+        $body = ['text' => $text];
+        if ($parsed->kind === 'roku') {
+            $body['delay_ms'] = WakeHubRemote::delay('roku', $input['delay_ms'] ?? null, 40, 100);
+        }
+        $path = $parsed->kind === 'roku'
+            ? '/api/v1/rokus/' . $parsed->id . '/text'
+            : '/api/v1/android-tvs/' . $parsed->id . '/text';
+
+        return $this->remoteWrite($userId, $parsed, $path, $body, 'text', $actor, $tool, $stamp);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    public function launch(int $userId, int|string $target, array $input, string $actor, ?string $tool, array $stamp): array
+    {
+        $parsed = $this->tv($target, ['roku', 'android_tv'], 'Launch');
+        $asked = trim((string) ($input['app_id'] ?? $input['app'] ?? ''));
+        if (!WakeHubRemote::looksLikeAppId($parsed->kind, $asked)) {
+            $listed = $this->apps($userId, $parsed->ref);
+            $asked = WakeHubRemote::resolveApp($parsed->kind, is_array($listed['apps'] ?? null) ? $listed['apps'] : [], $asked);
+        }
+        if ($parsed->kind === 'roku') {
+            $body = ['app_id' => WakeHubRemote::rokuAppId($asked)];
+            if (isset($input['content_id']) && $input['content_id'] !== '' && $input['content_id'] !== null) {
+                $body['content_id'] = WakeHubRemote::contentId($input['content_id']);
+            }
+            if (isset($input['media_type']) && $input['media_type'] !== '' && $input['media_type'] !== null) {
+                $body['media_type'] = WakeHubRemote::mediaType($input['media_type']);
+            }
+
+            return $this->remoteWrite($userId, $parsed, '/api/v1/rokus/' . $parsed->id . '/launch', $body, 'launch', $actor, $tool, $stamp);
+        }
+
+        return $this->remoteWrite(
+            $userId,
+            $parsed,
+            '/api/v1/android-tvs/' . $parsed->id . '/launch',
+            ['app' => WakeHubRemote::androidLaunch($asked)],
+            'launch',
+            $actor,
+            $tool,
+            $stamp
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    public function install(int $userId, int|string $target, mixed $appId, string $actor, ?string $tool, array $stamp): array
+    {
+        $parsed = $this->tv($target, ['roku'], 'Install');
+
+        return $this->remoteWrite($userId, $parsed, '/api/v1/rokus/' . $parsed->id . '/install', ['app_id' => WakeHubRemote::rokuAppId($appId)], 'install', $actor, $tool, $stamp);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    public function input(int $userId, int|string $target, array $input, string $actor, ?string $tool, array $stamp): array
+    {
+        $parsed = $this->tv($target, ['roku'], 'Input');
+
+        return $this->remoteWrite($userId, $parsed, '/api/v1/rokus/' . $parsed->id . '/input', ['params' => WakeHubRemote::inputParams($input['params'] ?? null)], 'input', $actor, $tool, $stamp);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    public function search(int $userId, int|string $target, array $input, string $actor, ?string $tool, array $stamp): array
+    {
+        $parsed = $this->tv($target, ['roku'], 'Search');
+        $body = WakeHubRemote::search($input['keyword'] ?? '', $input['type'] ?? null, $input['title'] ?? null, $input['season'] ?? null);
+
+        return $this->remoteWrite($userId, $parsed, '/api/v1/rokus/' . $parsed->id . '/search', $body, 'search', $actor, $tool, $stamp);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    public function tune(int $userId, int|string $target, array $input, string $actor, ?string $tool, array $stamp): array
+    {
+        $parsed = WakeHubTarget::parse($target);
+        // Roku Lit_ keys type into an on-screen keyboard. The tuner path is launch tvinput.dtv?ch=,
+        // and Wake Hub's launch does not forward that, so a Roku cannot tune yet.
+        if (!in_array($parsed->kind, ['samsung', 'android_tv'], true)) {
+            throw ValidationException::withFields(['device_id' => WakeHubRemote::CANNOT_TUNE]);
+        }
+        $channel = WakeHubRemote::channel($input['channel'] ?? '');
+        $app = trim((string) ($input['app'] ?? $input['app_id'] ?? ''));
+        if ($app !== '' && $parsed->kind !== 'samsung') {
+            $this->launch($userId, $parsed->ref, ['app' => $app, 'app_id' => $app], $actor, $tool, $stamp);
+        }
+        $keys = WakeHubRemote::tuneKeys($parsed->kind, $channel);
+        if ($parsed->kind === 'android_tv' && str_contains($channel, '.')) {
+            $this->text($userId, $parsed->ref, ['text' => $channel], $actor, $tool, $stamp);
+
+            return $this->key($userId, $parsed->ref, ['key' => 'Enter', 'confirm' => false], $actor, $tool, $stamp) + ['channel' => $channel, 'method' => 'text'];
+        }
+        $result = $this->key($userId, $parsed->ref, ['keys' => $keys, 'confirm' => false], $actor, $tool, $stamp);
+
+        return $result + ['channel' => $channel, 'method' => $parsed->kind === 'android_tv' && str_contains($channel, '.') ? 'text' : 'keys'];
+    }
+
+    /**
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    public function pair(int $userId, int|string $target, string $actor, ?string $tool, array $stamp): array
+    {
+        $parsed = $this->tv($target, ['samsung', 'android_tv'], 'Pairing');
+        $path = $parsed->kind === 'samsung'
+            ? '/api/v1/samsung/' . $parsed->id . '/pair'
+            : '/api/v1/android-tvs/' . $parsed->id . '/pair';
+
+        return $this->remoteWrite($userId, $parsed, $path, [], 'pair', $actor, $tool, $stamp);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    public function remotePair(int $userId, int|string $target, array $input, string $actor, ?string $tool, array $stamp): array
+    {
+        $parsed = $this->tv($target, ['android_tv'], 'Remote pairing');
+        $code = WakeHubRemote::pairCode($input['code'] ?? null);
+        $body = $code === null ? [] : ['code' => $code];
+
+        return $this->remoteWrite($userId, $parsed, '/api/v1/android-tvs/' . $parsed->id . '/remote-pair', $body, 'remote-pair', $actor, $tool, $stamp);
+    }
+
+    /**
+     * @param list<string> $kinds
+     */
+    private function tv(int|string $target, array $kinds, string $what): WakeHubTarget
+    {
+        $parsed = WakeHubTarget::parse($target);
+        if (!in_array($parsed->kind, $kinds, true)) {
+            throw ValidationException::withFields(['device_id' => $what . ' is for ' . implode(' or ', $kinds) . '.']);
+        }
+
+        return $parsed;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function remoteRead(int $userId, WakeHubTarget $parsed, string $path, ?int $maxBody = null): array
+    {
+        try {
+            $result = $this->client($userId)->get($path, $maxBody);
+        } catch (WakeHubException $e) {
+            throw $this->olderOr($e);
+        }
+
+        return ['device_id' => $parsed->ref, 'type' => $parsed->kind, 'hub_id' => $parsed->id] + $result;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    private function remoteWrite(int $userId, WakeHubTarget $parsed, string $path, array $body, string $action, string $actor, ?string $tool, array $stamp): array
+    {
+        try {
+            $result = $this->client($userId)->post($path, $body, WakeHubClient::TIMEOUT_POWER);
+        } catch (WakeHubException $e) {
+            $this->record($userId, $actor, $tool, $parsed, $action, false, $stamp, $e->getMessage());
+            throw $this->olderOr($e);
+        }
+        $this->record($userId, $actor, $tool, $parsed, $action, true, $stamp, $action);
+
+        return ['device_id' => $parsed->ref, 'type' => $parsed->kind, 'hub_id' => $parsed->id] + $result;
+    }
+
+    private function olderOr(WakeHubException $e): WakeHubException
+    {
+        return WakeHubRemote::older($e) ? WakeHubRemote::missing() : $e;
+    }
+
+    /**
+     * @return array{app_id: string, content_type: string, size: int, data_base64: string}|null
+     */
+    private function iconCache(int $userId, int $rokuId, string $appId): ?array
+    {
+        $file = $this->iconPath($userId, $rokuId, $appId);
+        if (is_file($file) && (time() - (int) filemtime($file)) > 86400) {
+            @unlink($file);
+            @unlink($file . '.type');
+        }
+        if (!is_file($file)) {
+            return null;
+        }
+        $bytes = (string) file_get_contents($file);
+        $typeFile = $file . '.type';
+        $type = is_file($typeFile) ? trim((string) file_get_contents($typeFile)) : '';
+        try {
+            $icon = WakeHubRemote::icon(['app_id' => $appId, 'content_type' => $type, 'data_base64' => base64_encode($bytes)]);
+        } catch (WakeHubException) {
+            return null;
+        }
+
+        return [
+            'app_id' => $icon['app_id'],
+            'content_type' => $icon['content_type'],
+            'size' => $icon['size'],
+            'data_base64' => base64_encode($icon['bytes']),
+        ];
+    }
+
+    /**
+     * @param array{app_id: string, content_type: string, size: int, bytes: string} $icon
+     */
+    private function storeIcon(int $userId, int $rokuId, array $icon): void
+    {
+        $file = $this->iconPath($userId, $rokuId, $icon['app_id']);
+        $dir = dirname($file);
+        if (!is_dir($dir) && !@mkdir($dir, 0770, true) && !is_dir($dir)) {
+            return;
+        }
+        @file_put_contents($file, $icon['bytes']);
+        @file_put_contents($file . '.type', $icon['content_type']);
+        $this->trimIconCache($userId);
+    }
+
+    private function trimIconCache(int $userId): void
+    {
+        $root = defined('STORAGE_DIR') ? STORAGE_DIR : sys_get_temp_dir();
+        $dir = $root . '/cache/wakehub-icons/' . $userId;
+        if (!is_dir($dir)) {
+            return;
+        }
+        $files = [];
+        $bytes = 0;
+        $walk = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS));
+        foreach ($walk as $one) {
+            if (!$one->isFile() || str_ends_with($one->getFilename(), '.type')) {
+                continue;
+            }
+            $path = $one->getPathname();
+            if ((time() - (int) $one->getMTime()) > 86400) {
+                @unlink($path);
+                @unlink($path . '.type');
+                continue;
+            }
+            $size = (int) $one->getSize() + (is_file($path . '.type') ? (int) filesize($path . '.type') : 0);
+            $files[] = ['path' => $path, 'mtime' => (int) $one->getMTime(), 'size' => $size];
+            $bytes += $size;
+        }
+        usort($files, static fn (array $a, array $b): int => $a['mtime'] <=> $b['mtime']);
+        while ($files !== [] && (count($files) > 64 || $bytes > 2097152)) {
+            $old = array_shift($files);
+            @unlink($old['path']);
+            @unlink($old['path'] . '.type');
+            $bytes -= $old['size'];
+        }
+    }
+
+    private function iconPath(int $userId, int $rokuId, string $appId): string
+    {
+        $root = defined('STORAGE_DIR') ? STORAGE_DIR : sys_get_temp_dir();
+
+        return $root . '/cache/wakehub-icons/' . $userId . '/' . $rokuId . '/' . $appId;
     }
 
     private function client(int $userId): WakeHubClient

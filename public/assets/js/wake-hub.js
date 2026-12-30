@@ -20,7 +20,7 @@
     ];
 
     function actionsFor(type) {
-        if (type === 'roku') {
+        if (type === 'roku' || type === 'samsung' || type === 'android_tv') {
             return ROKU;
         }
         if (type === 'plug' || type === 'outlet') {
@@ -112,7 +112,53 @@
         if (code === 'confirmation_required') {
             return message || 'That power action needs confirmation.';
         }
+        if (code === 'wakehub_update') {
+            return message || 'Update Wake Hub to use this.';
+        }
         return message || 'Wake Hub did not answer.';
+    }
+
+    function isTv(type) {
+        return type === 'roku' || type === 'samsung' || type === 'android_tv';
+    }
+
+    function remoteOffKey(kind, key) {
+        var name = String(key || '');
+        if (kind === 'roku') {
+            return name === 'PowerOff' || name === 'Power';
+        }
+        if (kind === 'android_tv') {
+            return name === 'Sleep' || name === 'KEYCODE_SLEEP';
+        }
+        if (kind === 'samsung') {
+            return name === 'KEY_POWER';
+        }
+        return false;
+    }
+
+    function iconSrc(payload) {
+        var type = payload && payload.content_type ? String(payload.content_type) : '';
+        var data = payload && payload.data_base64 ? String(payload.data_base64) : '';
+        var size = payload && typeof payload.size === 'number' ? payload.size : 0;
+        if (!/^image\/(jpeg|jpg|png|gif|webp)$/.test(type) || !data || size > 262144) {
+            return '';
+        }
+        return 'data:' + (type === 'image/jpg' ? 'image/jpeg' : type) + ';base64,' + data;
+    }
+
+    function nowApp(payload) {
+        var app = payload && payload.app;
+        if (app && typeof app === 'object') {
+            return String(app.name || app.id || '');
+        }
+        return app ? String(app) : String((payload && (payload.name || payload.id)) || '');
+    }
+
+    function infoLine(payload) {
+        return [payload.model || payload.model_name, payload.name, payload.software_version || payload.android_version, payload.manufacturer]
+            .filter(Boolean)
+            .map(String)
+            .join(' · ');
     }
 
     function powerBody(deviceId, action, confirm, method) {
@@ -387,6 +433,11 @@
         errorText: errorText,
         powerBody: powerBody,
         actionsFor: actionsFor,
+        isTv: isTv,
+        remoteOffKey: remoteOffKey,
+        iconSrc: iconSrc,
+        nowApp: nowApp,
+        infoLine: infoLine,
         canWake: canWake,
         wattsText: wattsText,
         wattsAge: wattsAge,
@@ -539,6 +590,19 @@
             list.innerHTML = '';
             return;
         }
+        var kept = {};
+        var open = openDrawers.get(host);
+        if (open) {
+            open.forEach(function (id) {
+                var drawer = host.querySelector('[data-wake-drawer="' + cssAttr(id) + '"]');
+                if (drawer && drawer.childNodes && drawer.childNodes.length) {
+                    kept[id] = drawer;
+                    if (drawer.parentNode) {
+                        drawer.parentNode.removeChild(drawer);
+                    }
+                }
+            });
+        }
         list.innerHTML = devices.map(function (device) {
             var reach = reachLabel(device.reachable);
             var disabled = device.enabled === false ? ' disabled' : '';
@@ -559,6 +623,10 @@
                 buttons += '<button type="button" class="btn text-xs wake-hub-btn"' + output + ' data-power-log="' + esc(device.id) + '" data-name="' + esc(device.name) + '">'
                     + icon('log') + '<span>Power log</span></button>';
             }
+            if (typeof host.hasAttribute === 'function' && host.hasAttribute('data-wake-remote') && isTv(device.type)) {
+                buttons += '<button type="button" class="btn text-xs wake-hub-btn" data-remote="' + esc(device.id) + '" data-name="' + esc(device.name) + '"' + disabled + '>'
+                    + icon('remote') + '<span>Remote</span></button>';
+            }
             var firmware = device.type === 'plug' ? firmwareText(device) : '';
             var initialWatts = device.type === 'plug' && typeof device.power_w === 'number' ? wattsText(device.power_w) : '';
             var initialAge = initialWatts ? wattsAge(device.power_w_at, false) : '';
@@ -574,8 +642,12 @@
                 + '</span>'
                 + '<span class="wake-hub-reach text-xs"><span data-wake-reach>' + (device.enabled === false ? 'Disabled' : reach.text) + '</span><span class="wake-hub-detail" data-wake-detail hidden></span></span>'
                 + '<span class="wake-hub-actions">' + buttons + '</span>'
+                + (typeof host.hasAttribute === 'function' && host.hasAttribute('data-wake-remote') && isTv(device.type)
+                    ? '<div class="wake-remote" data-wake-drawer="' + esc(device.id) + '" hidden></div>'
+                    : '')
                 + '</li>';
         }).join('');
+        restoreDrawers(host, kept);
     }
 
     async function load(host, note) {
@@ -1255,6 +1327,9 @@
     }
 
     async function onClick(event) {
+        if (await onRemote(event)) {
+            return;
+        }
         var wake = event.target.closest('[data-wake]');
         var power = event.target.closest('[data-power]');
         var history = event.target.closest('[data-power-log]');
@@ -1324,13 +1399,475 @@
                 return;
             }
         } catch (err) {
-            if (status) {
-                status.textContent = err && err.message ? err.message : 'Wake Hub did not answer.';
-            }
+            showWakeError(err);
         } finally {
             if (button.isConnected) {
                 button.dataset.busy = '';
             }
+        }
+    }
+
+    function showWakeError(err) {
+        var text = err && err.message ? err.message : 'Wake Hub did not answer.';
+        if (root.GlassShell && typeof root.GlassShell.error === 'function') {
+            root.GlassShell.error(text);
+            return;
+        }
+        var banner = document.querySelector('[data-wake-status]');
+        if (banner) {
+            banner.textContent = text;
+        }
+    }
+
+    var openDrawers = new WeakMap();
+    root.WakeHubCard.paint = paint;
+    root.WakeHubCard.listed = listed;
+    root.WakeHubCard.openDrawers = openDrawers;
+
+    function restoreDrawers(host, kept) {
+        var open = openDrawers.get(host);
+        if (!open) {
+            return;
+        }
+        kept = kept || {};
+        open.forEach(function (id) {
+            var drawer = host.querySelector('[data-wake-drawer="' + cssAttr(id) + '"]');
+            if (!drawer) {
+                return;
+            }
+            if (kept[id]) {
+                if (drawer.parentNode) {
+                    drawer.parentNode.replaceChild(kept[id], drawer);
+                }
+                kept[id].hidden = false;
+                var title = kept[id].querySelector('.wake-remote-title');
+                var devices = listed.get(host) || [];
+                var device = devices.filter(function (row) { return String(row.id) === String(id); })[0];
+                if (title && device && device.name) {
+                    title.textContent = device.name;
+                }
+                return;
+            }
+            drawer.hidden = false;
+            fillDrawer(host, id, drawer);
+        });
+    }
+
+    function fillDrawer(host, id, drawer) {
+        var devices = listed.get(host) || [];
+        var device = devices.filter(function (row) { return String(row.id) === String(id); })[0];
+        if (!device) {
+            return;
+        }
+        drawer.replaceChildren();
+        var title = document.createElement('p');
+        title.className = 'wake-remote-title';
+        title.textContent = device.name || id;
+        drawer.appendChild(title);
+        var keys = document.createElement('div');
+        keys.className = 'wake-remote-keys';
+        remoteKeys(device.type).forEach(function (key) {
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'btn text-xs wake-hub-btn';
+            button.dataset.remoteKey = key;
+            button.dataset.device = id;
+            button.dataset.kind = device.type;
+            button.textContent = key.replace(/^KEY_/, '').replace(/^KEYCODE_/, '');
+            keys.appendChild(button);
+        });
+        drawer.appendChild(keys);
+        if (device.type === 'roku' || device.type === 'android_tv') {
+            drawer.appendChild(textRow(id));
+            drawer.appendChild(launchRow(id, device.type));
+            var apps = document.createElement('div');
+            apps.className = 'wake-remote-apps';
+            apps.dataset.remoteApps = id;
+            drawer.appendChild(apps);
+            loadApps(host, device, apps);
+        }
+        if (device.type === 'android_tv' || device.type === 'samsung') {
+            drawer.appendChild(tuneRow(id));
+        }
+        if (device.type === 'roku') {
+            drawer.appendChild(searchRow(id));
+            drawer.appendChild(installRow(id));
+            drawer.appendChild(inputRow(id));
+            var now = document.createElement('p');
+            now.className = 'wake-remote-now mono text-xs';
+            now.dataset.remoteNow = id;
+            drawer.appendChild(now);
+            loadNow(device, now);
+            var media = document.createElement('p');
+            media.className = 'wake-remote-now mono text-xs';
+            media.dataset.remoteMedia = id;
+            drawer.appendChild(media);
+            loadMedia(device, media);
+            var channels = document.createElement('p');
+            channels.className = 'wake-remote-now mono text-xs';
+            channels.dataset.remoteChannels = id;
+            drawer.appendChild(channels);
+            loadChannels(device, channels);
+        }
+        if (device.type === 'samsung' || device.type === 'android_tv') {
+            var pair = document.createElement('button');
+            pair.type = 'button';
+            pair.className = 'btn text-xs wake-hub-btn';
+            pair.dataset.remotePair = id;
+            pair.textContent = device.type === 'samsung' ? 'Pair' : 'Pair ADB';
+            drawer.appendChild(pair);
+        }
+        if (device.type === 'android_tv') {
+            drawer.appendChild(remotePairRow(id));
+        }
+        var info = document.createElement('p');
+        info.className = 'wake-remote-info mono text-xs';
+        info.dataset.remoteInfo = id;
+        drawer.appendChild(info);
+        if (device.type === 'roku' || device.type === 'android_tv') {
+            loadInfo(device, info);
+        }
+    }
+
+    function remoteKeys(kind) {
+        if (kind === 'samsung') {
+            return ['KEY_HOME', 'KEY_UP', 'KEY_DOWN', 'KEY_LEFT', 'KEY_RIGHT', 'KEY_ENTER', 'KEY_RETURN', 'KEY_VOLUP', 'KEY_VOLDOWN', 'KEY_MUTE', 'KEY_POWER'];
+        }
+        if (kind === 'android_tv') {
+            return ['Home', 'Up', 'Down', 'Left', 'Right', 'Select', 'Back', 'VolumeUp', 'VolumeDown', 'VolumeMute', 'Play', 'Pause', 'Sleep'];
+        }
+        return ['Home', 'Up', 'Down', 'Left', 'Right', 'Select', 'Back', 'VolumeUp', 'VolumeDown', 'VolumeMute', 'Play', 'Power'];
+    }
+
+    function textRow(id) {
+        var row = document.createElement('form');
+        row.className = 'wake-remote-form';
+        row.dataset.remoteText = id;
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.maxLength = 200;
+        input.name = 'text';
+        input.setAttribute('aria-label', 'Text');
+        var send = document.createElement('button');
+        send.type = 'submit';
+        send.className = 'btn text-xs';
+        send.textContent = 'Type';
+        row.appendChild(input);
+        row.appendChild(send);
+        return row;
+    }
+
+    function launchRow(id, kind) {
+        var row = document.createElement('form');
+        row.className = 'wake-remote-form';
+        row.dataset.remoteLaunch = id;
+        row.dataset.kind = kind;
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.name = 'app';
+        input.setAttribute('aria-label', 'App id, package, or name');
+        var send = document.createElement('button');
+        send.type = 'submit';
+        send.className = 'btn text-xs';
+        send.textContent = 'Launch';
+        row.appendChild(input);
+        row.appendChild(send);
+        return row;
+    }
+
+    function tuneRow(id) {
+        var row = document.createElement('form');
+        row.className = 'wake-remote-form';
+        row.dataset.remoteTune = id;
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.name = 'channel';
+        input.setAttribute('aria-label', 'Channel');
+        var send = document.createElement('button');
+        send.type = 'submit';
+        send.className = 'btn text-xs';
+        send.textContent = 'Tune';
+        row.appendChild(input);
+        row.appendChild(send);
+        return row;
+    }
+
+    function searchRow(id) {
+        var row = document.createElement('form');
+        row.className = 'wake-remote-form';
+        row.dataset.remoteSearch = id;
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.maxLength = 80;
+        input.name = 'keyword';
+        input.setAttribute('aria-label', 'Search');
+        var send = document.createElement('button');
+        send.type = 'submit';
+        send.className = 'btn text-xs';
+        send.textContent = 'Search';
+        row.appendChild(input);
+        row.appendChild(send);
+        return row;
+    }
+
+    function installRow(id) {
+        var row = document.createElement('form');
+        row.className = 'wake-remote-form';
+        row.dataset.remoteInstall = id;
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.name = 'app_id';
+        input.setAttribute('aria-label', 'Install app id');
+        var send = document.createElement('button');
+        send.type = 'submit';
+        send.className = 'btn text-xs';
+        send.textContent = 'Install';
+        row.appendChild(input);
+        row.appendChild(send);
+        return row;
+    }
+
+    function inputRow(id) {
+        var row = document.createElement('form');
+        row.className = 'wake-remote-form';
+        row.dataset.remoteInput = id;
+        var name = document.createElement('input');
+        name.type = 'text';
+        name.name = 'param';
+        name.setAttribute('aria-label', 'Input name');
+        var value = document.createElement('input');
+        value.type = 'text';
+        value.name = 'value';
+        value.setAttribute('aria-label', 'Input value');
+        var send = document.createElement('button');
+        send.type = 'submit';
+        send.className = 'btn text-xs';
+        send.textContent = 'Input';
+        row.appendChild(name);
+        row.appendChild(value);
+        row.appendChild(send);
+        return row;
+    }
+
+    function remotePairRow(id) {
+        var row = document.createElement('form');
+        row.className = 'wake-remote-form';
+        row.dataset.remoteCode = id;
+        var start = document.createElement('button');
+        start.type = 'button';
+        start.className = 'btn text-xs';
+        start.dataset.remoteStart = id;
+        start.textContent = 'Start remote pair';
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.maxLength = 6;
+        input.name = 'code';
+        input.setAttribute('aria-label', 'Pairing code');
+        var send = document.createElement('button');
+        send.type = 'submit';
+        send.className = 'btn text-xs';
+        send.textContent = 'Finish pair';
+        row.appendChild(start);
+        row.appendChild(input);
+        row.appendChild(send);
+        return row;
+    }
+
+    async function loadApps(host, device, box) {
+        try {
+            var payload = await getJson('/api/v1/wakehub/devices/' + encodeURIComponent(device.id) + '/apps');
+            var apps = payload.apps || [];
+            box.replaceChildren();
+            apps.forEach(function (app) {
+                var button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'btn text-xs wake-hub-btn wake-remote-app';
+                button.dataset.remoteLaunchApp = device.id;
+                button.dataset.kind = device.type;
+                var appId = app.id || app.app_id || app.package || '';
+                var name = app.name || appId;
+                button.dataset.app = appId;
+                if (device.type === 'roku' && appId) {
+                    var img = document.createElement('img');
+                    img.alt = '';
+                    img.width = 24;
+                    img.height = 24;
+                    button.appendChild(img);
+                    getJson('/api/v1/wakehub/devices/' + encodeURIComponent(device.id) + '/icon?app_id=' + encodeURIComponent(appId)).then(function (icon) {
+                        var src = iconSrc(icon);
+                        if (src) {
+                            img.src = src;
+                        }
+                    }).catch(function () {});
+                }
+                var label = document.createElement('span');
+                label.textContent = name;
+                button.appendChild(label);
+                box.appendChild(button);
+            });
+        } catch (err) {
+            box.textContent = err && err.message ? err.message : 'Update Wake Hub to use this.';
+        }
+    }
+
+    async function loadNow(device, line) {
+        try {
+            var payload = await getJson('/api/v1/wakehub/devices/' + encodeURIComponent(device.id) + '/active-app');
+            var app = nowApp(payload);
+            line.textContent = app ? 'Now: ' + app : '';
+        } catch (err) {
+            line.textContent = err && err.message ? err.message : '';
+        }
+    }
+
+    async function loadMedia(device, line) {
+        try {
+            var payload = await getJson('/api/v1/wakehub/devices/' + encodeURIComponent(device.id) + '/media');
+            var plugin = payload.plugin && typeof payload.plugin === 'object' ? payload.plugin : {};
+            var bits = [payload.state, plugin.name || plugin.id].filter(Boolean).map(String);
+            line.textContent = bits.length ? 'Playing: ' + bits.join(' · ') : '';
+        } catch (err) {
+            line.textContent = err && err.message ? err.message : '';
+        }
+    }
+
+    async function loadChannels(device, line) {
+        try {
+            var payload = await getJson('/api/v1/wakehub/devices/' + encodeURIComponent(device.id) + '/channels');
+            var active = payload.active && typeof payload.active === 'object' ? payload.active : {};
+            var label = [active.number, active.name].filter(Boolean).map(String).join(' ');
+            line.textContent = label ? 'Channel: ' + label : '';
+        } catch (err) {
+            line.textContent = err && err.message ? err.message : '';
+        }
+    }
+
+    async function loadInfo(device, line) {
+        try {
+            var payload = await getJson('/api/v1/wakehub/devices/' + encodeURIComponent(device.id) + '/device-info');
+            line.textContent = infoLine(payload);
+        } catch (err) {
+            line.textContent = err && err.message ? err.message : '';
+        }
+    }
+
+    async function sendRemoteKey(deviceId, kind, key) {
+        var confirm = false;
+        if (remoteOffKey(kind, key)) {
+            var ask = root.AppModal && root.AppModal.confirm;
+            if (!ask) {
+                showWakeError(new Error('Confirmation is not available.'));
+                return;
+            }
+            var ok = await ask({
+                title: 'Confirm power',
+                message: 'This key can turn the TV off.',
+                confirmLabel: 'Send',
+                danger: true
+            });
+            if (!ok) {
+                return;
+            }
+            confirm = true;
+        }
+        await post('/api/v1/wakehub/devices/' + encodeURIComponent(deviceId) + '/key', { key: key, confirm: confirm });
+    }
+
+    async function onRemote(event) {
+        var host = event.target.closest('[data-wake-hub]');
+        if (!host || typeof host.hasAttribute !== 'function' || !host.hasAttribute('data-wake-remote')) {
+            return false;
+        }
+        var toggle = event.target.closest('[data-remote]');
+        if (toggle) {
+            var id = toggle.dataset.remote;
+            var drawer = host.querySelector('[data-wake-drawer="' + cssAttr(id) + '"]');
+            if (!drawer) {
+                return true;
+            }
+            var open = openDrawers.get(host) || new Set();
+            if (drawer.hidden) {
+                drawer.hidden = false;
+                open.add(id);
+                fillDrawer(host, id, drawer);
+            } else {
+                drawer.hidden = true;
+                open.delete(id);
+            }
+            openDrawers.set(host, open);
+            return true;
+        }
+        var keyBtn = event.target.closest('[data-remote-key]');
+        if (keyBtn) {
+            try {
+                await sendRemoteKey(keyBtn.dataset.device, keyBtn.dataset.kind, keyBtn.dataset.remoteKey);
+            } catch (err) {
+                showWakeError(err);
+            }
+            return true;
+        }
+        var launchApp = event.target.closest('[data-remote-launch-app]');
+        if (launchApp) {
+            try {
+                var body = launchApp.dataset.kind === 'roku' ? { app_id: launchApp.dataset.app } : { app: launchApp.dataset.app };
+                await post('/api/v1/wakehub/devices/' + encodeURIComponent(launchApp.dataset.remoteLaunchApp) + '/launch', body);
+            } catch (err) {
+                showWakeError(err);
+            }
+            return true;
+        }
+        var pair = event.target.closest('[data-remote-pair]');
+        if (pair) {
+            try {
+                await post('/api/v1/wakehub/devices/' + encodeURIComponent(pair.dataset.remotePair) + '/pair', {});
+            } catch (err) {
+                showWakeError(err);
+            }
+            return true;
+        }
+        var start = event.target.closest('[data-remote-start]');
+        if (start) {
+            try {
+                await post('/api/v1/wakehub/devices/' + encodeURIComponent(start.dataset.remoteStart) + '/remote-pair', {});
+            } catch (err) {
+                showWakeError(err);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    async function onRemoteSubmit(event) {
+        var form = event.target;
+        if (!(form instanceof HTMLFormElement)) {
+            return;
+        }
+        var host = form.closest('[data-wake-hub]');
+        if (!host || typeof host.hasAttribute !== 'function' || !host.hasAttribute('data-wake-remote')) {
+            return;
+        }
+        event.preventDefault();
+        try {
+            if (form.dataset.remoteText) {
+                await post('/api/v1/wakehub/devices/' + encodeURIComponent(form.dataset.remoteText) + '/text', { text: form.text.value });
+            } else if (form.dataset.remoteLaunch) {
+                var body = form.dataset.kind === 'roku' ? { app_id: form.app.value } : { app: form.app.value };
+                await post('/api/v1/wakehub/devices/' + encodeURIComponent(form.dataset.remoteLaunch) + '/launch', body);
+            } else if (form.dataset.remoteSearch) {
+                await post('/api/v1/wakehub/devices/' + encodeURIComponent(form.dataset.remoteSearch) + '/search', { keyword: form.keyword.value });
+            } else if (form.dataset.remoteInstall) {
+                await post('/api/v1/wakehub/devices/' + encodeURIComponent(form.dataset.remoteInstall) + '/install', { app_id: form.app_id.value });
+            } else if (form.dataset.remoteInput) {
+                var params = {};
+                params[form.param.value] = form.value.value;
+                await post('/api/v1/wakehub/devices/' + encodeURIComponent(form.dataset.remoteInput) + '/input', { params: params });
+            } else if (form.dataset.remoteCode) {
+                await post('/api/v1/wakehub/devices/' + encodeURIComponent(form.dataset.remoteCode) + '/remote-pair', { code: form.code.value });
+            } else if (form.dataset.remoteTune) {
+                await post('/api/v1/wakehub/devices/' + encodeURIComponent(form.dataset.remoteTune) + '/tune', { channel: form.channel.value });
+            }
+        } catch (err) {
+            showWakeError(err);
         }
     }
 
@@ -1344,6 +1881,7 @@
             loadSalvos(host);
         });
         document.addEventListener('click', onClick);
+        document.addEventListener('submit', onRemoteSubmit);
     }
 
     if (document.readyState === 'loading') {

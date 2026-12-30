@@ -388,7 +388,7 @@ ENTRIES: tuple[Entry, ...] = (
           "A key is ha|sensor.office|state (or an attribute's name in place of state), wake|plug:2|power_w, or health|steps|today; list_automation_options has them. "
           "only_if is one condition or null: {kind: all, any, or not, of: [conditions]}, {kind: place, who, place_id, there}, {kind: reading, key, op, value}, {kind: alert, alert_id, on}, {kind: between, after, before}, {kind: days, days}, {kind: sun, is: up (sunrise to sunset) or down (sunset to sunrise), sunrise_offset, sunset_offset} with offsets in minutes where minus is before, {kind: compare, left: trigger.value or ai.text, op, value}, where op may also be contains. "
           "steps run in order: {do: if, cases: [{when: condition, steps}], else: steps}, {do: wait, seconds}, {do: until, when, seconds, then: stop or go_on}, {do: repeat, times, when, steps}, {do: block, block_id, with}, {do: stop}, "
-          "{do: notify, title, body, web, phone, urgent, pod}, {do: home, service: light.turn_on, entity_id, data}, {do: salvo, slug}, {do: wake, target, action}, {do: music, command, uri, volume, device}, {do: timer, name, minutes}, {do: todo, title}, {do: shopping, title}, {do: note, page, text}, "
+          "{do: notify, title, body, web, phone, urgent, pod}, {do: home, service: light.turn_on, entity_id, data}, {do: salvo, slug}, {do: wake, target, action}, {do: wake_read, what, target, save_as}, {do: tv_key, target, key, keys, confirm}, {do: tv_text, target, text}, {do: tv_launch, target, app}, {do: tv_install, target, app_id}, {do: tv_input, target, params}, {do: tv_search, target, keyword}, {do: tv_tune, target, channel, app}, {do: music, command, uri, volume, device}, {do: timer, name, minutes}, {do: todo, title}, {do: shopping, title}, {do: note, page, text}, "
           "{do: water, ml}, {do: ai, ask, save_as}, {do: docker or vm, id, action}, {do: api, method, path, data, save_as} for another dashboard address. "
           "A step that changes something asks the person first and waits ask_minutes. just_do true skips that, so set it only when the person said so. A text can hold {trigger.value}, {trigger.name}, {now.time}, {ai.text}, {with.name}, or {a key}. "
           "A webhook's address is in hook, once: give it to the person. again is what to do when it is set off while it still runs. on_phone true lists it in the phone app, where the person can run it by hand or put it on a widget. Each step also needs its own scope. Requires automations:write.",
@@ -464,7 +464,7 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("wake_hub_save_settings", "POST", "/api/v1/wakehub/settings", "Save the Wake Hub address or token. A blank token keeps the saved one. Requires wakehub:write.",
           {"base_url": STR, "token": STR}, sample={"base_url": "http://wake.local:8000"}),
     Entry("wake_hub_test", "POST", "/api/v1/wakehub/test", "Ask Wake Hub for its devices to check the connection. Requires wakehub:read."),
-    Entry("wake_hub_device_metrics", "GET", "/api/v1/wakehub/devices/{device_id}/metrics", "Readings Wake Hub has for one device. Requires metrics:read.",
+    Entry("wake_hub_device_metrics", "GET", "/api/v1/wakehub/devices/{device_id}/metrics", "Readings Wake Hub has for one device. Requires metrics:read or wakehub:read.",
           {"device_id": INT}, sample={"device_id": 1}),
     Entry("tool_usage", "GET", "/api/v1/audit/usage",
           "How many times each key called each tool, how many of those calls failed, and when it was last used. "

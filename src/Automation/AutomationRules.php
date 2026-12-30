@@ -342,7 +342,7 @@ final class AutomationRules
             'entities_total' => count($entities),
             'services' => $states === null ? new \stdClass() : (object) $ask('Home Assistant', fn (): array => (new HomeAssistant($this->db, $this->facts->clock))->services([])['services']),
             'salvos' => $hub ? $ask('Wake Hub', static fn (): array => array_map(static fn (array $one): array => ['id' => (string) ($one['slug'] ?? ''), 'name' => (string) ($one['name'] ?? $one['slug'] ?? '')], $wake->salvos($userId)['salvos'])) : [],
-            'targets' => $hub ? $ask('Wake Hub', static fn (): array => $short($wake->devices($userId)['devices'])) : [],
+            'targets' => $hub ? $ask('Wake Hub', static fn (): array => array_map(static fn (array $one): array => ['id' => (string) ($one['id'] ?? ''), 'name' => (string) ($one['name'] ?? $one['id'] ?? ''), 'type' => (string) ($one['type'] ?? '')], $wake->devices($userId)['devices'])) : [],
             'containers' => $unraid ? $ask('Unraid', fn (): array => $short(HomelabService::fromDatabase($this->db)->unraidDocker($userId)['containers'] ?? [])) : [],
             'vms' => $unraid ? $ask('Unraid', fn (): array => $short(HomelabService::fromDatabase($this->db)->unraidVms($userId)['vms'] ?? [])) : [],
             'problems' => array_values(array_unique($problems)),
