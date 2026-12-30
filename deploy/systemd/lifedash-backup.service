@@ -1,5 +1,5 @@
 # Nightly backup: pg_dump + secrets + uploads → local dump dir and (when configured) restic.
-# Config: /etc/lifedash/backup.env  ·  Run now: sudo systemctl start lifedash-backup
+# Set up and run now: Settings → Backups
 [Unit]
 Description=life-dashboard backup
 After=postgresql.service lifedash-secrets.service network-online.target

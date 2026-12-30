@@ -57,6 +57,7 @@ final class SettingsHub
             ['key' => 'home', 'label' => 'Home Assistant', 'hint' => 'LAN URL and token', 'href' => '/settings/home'],
             ['key' => 'host', 'label' => 'System', 'hint' => 'Host readings', 'href' => '/settings/host', 'admin' => true],
             ['key' => 'system', 'label' => 'System health', 'hint' => 'Services on this box', 'href' => '/settings/system', 'admin' => true],
+            ['key' => 'backups', 'label' => 'Backups', 'hint' => 'Where the copies go', 'href' => '/settings/backups', 'admin' => true],
             ['key' => 'setup', 'label' => 'Setup', 'hint' => 'First-run services', 'href' => '/settings/setup', 'admin' => true],
             ['key' => 'tunnel', 'label' => 'Tunnel', 'hint' => 'Public hostname', 'href' => '/settings/tunnel', 'admin' => true],
             ['key' => 'users', 'label' => 'Users', 'hint' => 'Accounts on this server', 'href' => '/settings/users', 'admin' => true],

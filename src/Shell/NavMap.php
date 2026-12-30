@@ -293,6 +293,7 @@ final class NavMap
             '/settings/tokens',
             '/settings/setup',
             '/settings/tunnel',
+            '/settings/backups',
             '/settings/ollama',
             '/settings/host',
             '/settings/system',

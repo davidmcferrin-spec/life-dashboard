@@ -21,6 +21,10 @@ Self-hosted life dashboard. PHP renders pages, vanilla JS and plain CSS run in t
 - Per-tool settings are `src/Settings/ToolPrefs.php`. A settings page sets `$settingsFormId` for the save bar.
 - `/api/preferences` accepts named preferences only and answers 422 to any other key.
 
+## Settings live in the UI
+
+The person never edits an `.env` or any other file on the server. A setting or a key is entered on a settings page and stored encrypted (`SystemSettingsRepository`), and a root script reads it from there. No message, page, or guide may tell them to edit a file.
+
 ## One place for each fact
 
 - A sinking fund is a `money_envelopes` row with `job_type` `sinking` (migration 0086, and 0087 for a fund whose name an envelope already had). `money_sinking_funds` is unread. Creating a fund under the name of an archived one brings it back and answers `restored`.
@@ -36,6 +40,7 @@ Self-hosted life dashboard. PHP renders pages, vanilla JS and plain CSS run in t
 - An alert is an `alert_rules` row (migration 0095), checked by `cron/check_alerts.php` (`lifedash-job alerts`) every 5 minutes. `AlertReadings` lists and reads what can be watched, and `AlertState` decides what a check means, with no database. A reading that does not answer is never normal. A new source goes in `AlertReadings`.
 - A temperature limit for a Pill probe is set in Wake Hub, and only there. `WakeAlerts` (migration 0096) reads Wake Hub's open alerts in the same 5 minute job and passes each on once, one notification for a Pill whose probes all go quiet. Wake Hub's message is always °C, so the text is built here in its `temperature_unit`. `wake_alerts` holds only what is open now.
 - Whether the backup and the scheduled jobs work is `JobWatch::states()`, for the alerts, Settings → System, and `list_job_states`. `lifedash-job` writes failures in a row to `storage/logs/<job>.status`, and `job_watch` (migration 0099) holds only what is wrong now. A new job needs a row in `SystemHealthService::JOBS`, which is also what gets it watched.
+- Where the backup is copied is `BackupSettings` (Settings → Backups). `lifedash-backup` runs as root and reads it through `scripts/backup-settings.php`. The recovery key is shown only to a signed-in admin on that page, never by the API or MCP. Back up now goes through `ServiceControl` (`backup-now`).
 - A calendar is a `calendar_sources` row (migration 0099). `calendar_events` is a copy that each sync replaces, so never write to it. `Ics` works out repeats, and `CalendarService::events` is the one read for the page, Home, the brief, and MCP. The address is a password: only its host is ever returned. Medical visits stay in `appointments`.
 - A paper that expires is a `documents` row. It holds no file and no document number. `told_days` is the last reminder sent, and a new date clears it.
 - A Home Assistant entity in an alert is `ha|<entity id>|state`. `HomeStates` decides what can be watched and what a state is called. Home Assistant is server-wide, so only an admin sees it.

@@ -125,6 +125,7 @@ known = {
     "ollama-pull",
     "ollama-remove",
     "digest-check",
+    "backup-now",
 }
 user_id = str(data.get("user_id") or "")
 playlist_id = str(data.get("playlist_id") or "")
@@ -279,6 +280,10 @@ PY
             ); then
                 log "digest fetch failed"
             fi
+            ;;
+        backup-now)
+            systemctl start --no-block lifedash-backup.service
+            log "started a backup"
             ;;
         *)
             log "unknown action $action"

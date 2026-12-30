@@ -718,6 +718,7 @@ final class ApiRunner
             '/radarr'               => 'radarr',
             '/system/host'          => 'host',
             '/system/jobs'          => 'host',
+            '/system/backup'        => 'host',
             '/system/deploy'        => 'deploy',
             '/assist'               => 'assist',
         ];

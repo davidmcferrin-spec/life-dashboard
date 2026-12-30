@@ -279,6 +279,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("test_push_relay", "POST", "/api/v1/alerts/push/test", "Send a test push through the saved ntfy server. Needs an admin's key. Requires alerts:write."),
     Entry("list_job_states", "GET", "/api/v1/system/jobs",
           "The nightly backup and every scheduled job: ok, failed, late, local (a backup with no copy off this server), or unknown (never run here), with the last run. Needs an admin's key. Requires system:read."),
+    Entry("get_backup_settings", "GET", "/api/v1/system/backup",
+          "Where the nightly backup is copied (dropbox, s3, here for this server only, or blank when nothing was picked), how the last one went, and whether one is running. No secret is shown. The recovery key is only on Settings, Backups. Needs an admin's key. Requires system:read."),
+    Entry("save_backup_settings", "POST", "/api/v1/system/backup",
+          "Pick where the nightly backup is copied. where is dropbox (the one already connected), s3, or here. s3 also needs s3_endpoint, s3_bucket, s3_key_id, and s3_secret. keep_days is how long the copies on this server stay. Omitted fields stay. Then use run_backup to try it, and tell the person to save the recovery key from Settings, Backups. Needs an admin's key. Requires system:deploy.",
+          {"where": {"type": "string", "enum": ["dropbox", "s3", "here"]}, "folder": STR, "keep_days": INT, "s3_endpoint": STR, "s3_bucket": STR, "s3_key_id": STR, "s3_secret": STR}, sample={"where": "dropbox"}),
+    Entry("run_backup", "POST", "/api/v1/system/backup/run", "Start a backup now. get_backup_settings says how it went. Needs an admin's key. Requires system:deploy."),
     # Calendar and documents
     Entry("list_calendar_events", "GET", "/api/v1/calendar/events",
           "What is on the person's calendars, all of them at once. from and to are YYYY-MM-DD and default to today and 30 days on. starts_at is their local time, and null for an all day event. "

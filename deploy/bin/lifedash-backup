@@ -1,55 +1,72 @@
 #!/usr/bin/env bash
 # lifedash-backup — database + secrets + uploads backup.
 #
-#   sudo lifedash-backup run      (what the nightly timer calls)
-#   sudo lifedash-backup init     initialise the restic repository from backup.env
-#   sudo lifedash-backup snapshots
+#   sudo lifedash-backup run        what the nightly timer and Back up now call
+#   sudo lifedash-backup snapshots  the copies that are off this server
 #
-# Always: pg_dump (custom format) to /var/backups/lifedash, keeping LOCAL_KEEP_DAYS.
-# Offsite (optional until you pick S3 or Dropbox): restic, configured in
-# /etc/lifedash/backup.env (root, 0600) — see deploy/backup.env.example.
+# Always: pg_dump (custom format) to /var/backups/lifedash.
+# Off this server: restic, to the place picked on Settings → Backups. There is no file to edit.
 # The snapshot includes the DECRYPTED app.env: the TPM-bound .cred file is
 # useless on any other machine, and APP_SECRET is required to decrypt stored
 # Dropbox/S3 credentials after a restore. restic encrypts everything client-side.
 set -euo pipefail
 
 APP_DIR=/srv/lifedash/app
-CONF=/etc/lifedash/backup.env
 LOCAL_DIR=/var/backups/lifedash
 STATUS=/var/lib/lifedash/backup-status.json
+RUNNING=/var/lib/lifedash/backup-running
+STAGE=/run/lifedash-backup
 DB_NAME=lifedash
+OFFSITE=false
+
+# shellcheck source=deploy/lib/backup.sh
+source "$APP_DIR/deploy/lib/backup.sh"
 
 log() { echo "[lifedash-backup] $*"; }
 die() { echo "[lifedash-backup] ERROR: $*" >&2; write_status false "$*"; exit 1; }
 
 write_status() {
-    local ok=$1 msg=${2:-}
     install -d -m 0755 "$(dirname "$STATUS")"
     printf '{"at":"%s","ok":%s,"offsite":%s,"message":"%s"}\n' \
-        "$(date -u +%FT%TZ)" "$ok" "${OFFSITE:-false}" "${msg//\"/\'}" > "$STATUS"
+        "$(date -u +%FT%TZ)" "$1" "$OFFSITE" "$(lifedash_backup_line "${2:-}")" > "$STATUS"
 }
 
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 
-OFFSITE=false
-if [[ -f $CONF ]]; then
-    set -a
-    # shellcheck source=/dev/null
-    . "$CONF"
-    set +a
-    [[ -n "${RESTIC_REPOSITORY:-}" ]] && OFFSITE=true
-fi
-LOCAL_KEEP_DAYS=${LOCAL_KEEP_DAYS:-7}
+# A systemd service has no HOME, and restic and rclone keep a cache there.
+export HOME=${HOME:-/root}
 
-restic_env_ok() {
-    [[ $OFFSITE == true ]] || die "RESTIC_REPOSITORY not set in $CONF"
-    [[ -n "${RESTIC_PASSWORD_FILE:-}${RESTIC_PASSWORD:-}" ]] || die "set RESTIC_PASSWORD_FILE in $CONF"
-    command -v restic >/dev/null || die "restic not installed"
+# SETTINGS_ERROR holds why, so that the local copy is still made first.
+SETTINGS_ERROR=""
+load_settings() {
+    local out err
+    err=$(mktemp)
+    if ! out=$(cd "$APP_DIR" && runuser -u lifedash -- php scripts/backup-settings.php 2>"$err"); then
+        SETTINGS_ERROR=$(lifedash_backup_line "$(cat "$err")")
+        SETTINGS_ERROR=${SETTINGS_ERROR:-the settings could not be read}
+    elif ! lifedash_backup_import <<< "$out"; then
+        SETTINGS_ERROR="the settings could not be read"
+    fi
+    rm -f "$err"
+    [[ -z ${RESTIC_REPOSITORY:-} ]] || OFFSITE=true
+}
+
+# Run restic, and keep its last line as the reason when it fails.
+restic_or_die() {
+    local what=$1 out
+    shift
+    out=$(restic "$@" 2>&1) || { echo "$out" >&2; die "$what: $(lifedash_backup_line "$out")"; }
+    echo "$out"
 }
 
 run() {
+    local stamp dump
+    install -d -m 0755 "$(dirname "$RUNNING")"
+    touch "$RUNNING"
+    trap 'rm -rf "$RUNNING" "$STAGE"' EXIT
+    load_settings
+
     install -d -m 0700 "$LOCAL_DIR"
-    local stamp dump stage
     stamp=$(date +%Y%m%d-%H%M%S)
     dump="$LOCAL_DIR/$DB_NAME-$stamp.dump"
 
@@ -61,36 +78,41 @@ run() {
     # A dump that pg_restore cannot list is not a backup.
     pg_restore --list "$dump" >/dev/null || die "pg_restore could not read $dump"
 
-    find "$LOCAL_DIR" -name "$DB_NAME-*.dump" -mtime +"$LOCAL_KEEP_DAYS" -delete
+    find "$LOCAL_DIR" -name "$DB_NAME-*.dump" -mtime +"${LOCAL_KEEP_DAYS:-7}" -delete
 
+    [[ -z $SETTINGS_ERROR ]] || die "$SETTINGS_ERROR"
     if [[ $OFFSITE != true ]]; then
-        log "WARNING: offsite backup not configured ($CONF) — local dump only"
-        write_status true "local only — offsite not configured"
+        log "kept on this server only (Settings → Backups)"
+        write_status true "kept on this server only"
         return 0
     fi
-    restic_env_ok
+    command -v restic >/dev/null || die "restic is not installed"
 
-    stage=$(mktemp -d /run/lifedash-backup.XXXXXX)
-    chmod 700 "$stage"
-    trap 'rm -rf "$stage"' RETURN
-    cp "$dump" "$stage/lifedash.dump"
+    # The same path every night, so restic can tell what changed.
+    rm -rf "$STAGE"
+    install -d -m 0700 "$STAGE"
+    cp "$dump" "$STAGE/lifedash.dump"
     if [[ -f /run/lifedash/app.env ]]; then
-        install -m 0600 /run/lifedash/app.env "$stage/app.env"
+        install -m 0600 /run/lifedash/app.env "$STAGE/app.env"
     else
         log "WARNING: /run/lifedash/app.env missing — secrets not in this snapshot"
     fi
 
-    local paths=("$stage" "$APP_DIR/storage/uploads" /etc/lifedash)
-    [[ -d /srv/lifedash/vault ]] && paths+=(/srv/lifedash/vault)   # Phase 4 second brain
+    local paths=("$STAGE" /etc/lifedash)
+    [[ -d $APP_DIR/storage/uploads ]] && paths+=("$APP_DIR/storage/uploads")
+    [[ -d /srv/lifedash/vault ]] && paths+=(/srv/lifedash/vault)
 
-    log "restic backup → $RESTIC_REPOSITORY"
-    restic backup --tag lifedash --host lifedash --exclude "$CONF" --exclude /etc/lifedash/restic.pass "${paths[@]}" || die "restic backup failed"
-    restic forget --tag lifedash --host lifedash --prune \
-        --keep-daily 14 --keep-weekly 8 --keep-monthly 12 || die "restic forget/prune failed"
+    # The first backup makes the repository. On one that is there already, init changes nothing.
+    restic cat config >/dev/null 2>&1 || restic_or_die "could not open the backup" init
+
+    log "restic backup"
+    restic_or_die "the copy failed" backup --tag lifedash --host lifedash "${paths[@]}"
+    restic_or_die "old copies could not be removed" forget --tag lifedash --host lifedash --group-by host --prune \
+        --keep-daily 14 --keep-weekly 8 --keep-monthly 12
 
     if [[ $(date +%u) -eq 7 ]]; then
         log "weekly integrity check (5% of data)"
-        restic check --read-data-subset=5% || die "restic check failed"
+        restic_or_die "the weekly check failed" check --read-data-subset=5%
     fi
 
     write_status true "ok"
@@ -98,8 +120,11 @@ run() {
 }
 
 case "${1:-}" in
-    run)       run ;;
-    init)      restic_env_ok; restic init ;;
-    snapshots) restic_env_ok; restic snapshots --tag lifedash ;;
-    *)         sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
+    run) run ;;
+    snapshots)
+        load_settings
+        [[ $OFFSITE == true ]] || { echo "${SETTINGS_ERROR:-No place is set on Settings → Backups.}" >&2; exit 1; }
+        restic snapshots --tag lifedash
+        ;;
+    *) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 64 ;;
 esac

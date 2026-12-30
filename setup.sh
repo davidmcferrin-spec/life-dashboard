@@ -242,7 +242,7 @@ if [[ -n $ENV_FILE ]]; then
     ok "using $ENV_FILE"
     PROVISION_ARGS+=(--env-file "$ENV_FILE")
 elif [[ -f $CRED ]]; then
-    ok "existing encrypted secrets kept ($CRED) — edit later with: sudo lifedash-env edit"
+    ok "existing encrypted secrets kept ($CRED)"
 else
     note "no .env yet — building one from .env.example"
     if $DRY_RUN; then
@@ -270,9 +270,7 @@ else
                -e "s|^APP_TIMEZONE=.*|APP_TIMEZONE=$app_tz|" "$GENERATED_ENV"
         unset secret
 
-        if interactive && confirm "Open the .env in ${EDITOR:-nano} to add API keys now? (can do later)" n; then
-            "${EDITOR:-nano}" "$GENERATED_ENV" </dev/tty >/dev/tty
-        fi
+        note "API keys and connections are entered in the dashboard, under Settings"
         PROVISION_ARGS+=(--env-file "$GENERATED_ENV")
     fi
 fi
@@ -396,5 +394,4 @@ else
     echo "  Open: http://$(hostname -I 2>/dev/null | awk '{print $1}')/   (HTTP only — re-run with --ui-host for HTTPS)"
 fi
 echo "  Updates later:   sudo lifedash-deploy     (pulls from GitHub — root needs repo read access)"
-echo "  Secrets:         sudo lifedash-env edit"
-echo "  Offsite backups: see README → Server setup → Offsite backups"
+echo "  Offsite backups: Settings → Backups"
