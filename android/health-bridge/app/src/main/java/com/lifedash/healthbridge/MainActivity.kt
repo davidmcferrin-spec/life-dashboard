@@ -203,10 +203,20 @@ class MainActivity : AppCompatActivity() {
                 visibility = if (note.body.isBlank()) View.GONE else View.VISIBLE
             }
             row.findViewById<View>(R.id.note_open).setOnClickListener { NoteActivity.open(this, note.id) }
-            row.findViewById<Button>(R.id.note_dismiss).apply {
-                contentDescription = getString(R.string.dismiss_named, note.title)
+            val asks = note.ask > 0
+            row.findViewById<Button>(R.id.note_yes).apply {
+                visibility = if (asks) View.VISIBLE else View.GONE
+                contentDescription = getString(R.string.yes_named, note.title)
                 setOnClickListener {
-                    Dash.readNote(this@MainActivity, note.id)
+                    Dash.answer(this@MainActivity, note.id, true)
+                    paintNotes()
+                }
+            }
+            row.findViewById<Button>(R.id.note_dismiss).apply {
+                if (asks) setText(R.string.no)
+                contentDescription = getString(if (asks) R.string.no_named else R.string.dismiss_named, note.title)
+                setOnClickListener {
+                    if (asks) Dash.answer(this@MainActivity, note.id, false) else Dash.readNote(this@MainActivity, note.id)
                     paintNotes()
                 }
             }

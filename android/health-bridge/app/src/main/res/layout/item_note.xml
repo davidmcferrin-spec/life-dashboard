@@ -33,6 +33,14 @@
     <Button
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:id="@+id/note_yes"
+        android:text="@string/yes"
+        android:visibility="gone"
+        style="@style/Widget.Material3.Button.TextButton" />
+
+    <Button
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
         android:id="@+id/note_dismiss"
         android:text="@string/dismiss"
         style="@style/Widget.Material3.Button.TextButton" />

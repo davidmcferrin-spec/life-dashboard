@@ -97,6 +97,10 @@ try {
     echo '  Skipped: ' . $e->getMessage() . "\n";
 }
 
+echo "\nMoving rules to steps...\n";
+$moved = \Dashboard\Automation\AutomationUpgrade::run($db);
+echo $moved === 0 ? "  Nothing to move.\n" : '  Moved ' . $moved . ($moved === 1 ? " rule.\n" : " rules.\n");
+
 echo "\nChecking stored sleep for nights counted twice...\n";
 try {
     $nights = (new \Dashboard\Health\HealthIngest($db, \Dashboard\Support\Clock::fromConfig()))->recountSleep();

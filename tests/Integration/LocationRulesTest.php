@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Dashboard\Tests\Integration;
 
+use Dashboard\Automation\Actions;
 use Dashboard\Automation\AutomationRules;
 use Dashboard\Automation\AutomationRunner;
+use Dashboard\Automation\AutomationUpgrade;
+use Dashboard\Automation\Facts;
 use Dashboard\Config;
 use Dashboard\Flight\FlightWatchRepository;
 use Dashboard\Home\HomeStates;
@@ -67,12 +70,20 @@ final class LocationRulesTest extends PgsqlTestCase
 
     private function runner(string $local): AutomationRunner
     {
-        return new AutomationRunner($this->db, $this->clock($local), $this->location($local), function (int $userId, array $action): void {
-            if (($action['slug'] ?? '') === 'broken') {
+        $clock = $this->clock($local);
+        $real = new Actions($this->db, $clock);
+
+        return new AutomationRunner($this->db, Facts::fromDatabase($this->db, $clock, $this->home()), function (int $userId, array $step, string $why) use ($real): mixed {
+            if (($step['slug'] ?? '') === 'broken') {
                 throw new \RuntimeException('Wake Hub did not answer');
             }
-            $this->done[] = $action;
-        }, $this->home());
+            if (!in_array($step['do'], ['home', 'salvo', 'wake', 'ai'], true)) {
+                return $real->run($userId, $step, $why);
+            }
+            $this->done[] = $step;
+
+            return $step['do'] === 'ai' ? ['text' => 'It is warm.'] : null;
+        });
     }
 
     /** The phone says it is somewhere at this local time, and the rules hear of it. */
@@ -97,7 +108,12 @@ final class LocationRulesTest extends PgsqlTestCase
 
     private function rule(array $input, ?callable $can = null): array
     {
-        return (new AutomationRules($this->db, $this->home()))->save($this->user, null, $input, $can ?? static fn (): bool => true)['automation'];
+        return $this->rules()->save($this->user, null, $input, $can ?? static fn (): bool => true)['automation'];
+    }
+
+    private function rules(string $local = '2027-01-04 06:00'): AutomationRules
+    {
+        return new AutomationRules($this->db, Facts::fromDatabase($this->db, $this->clock($local), $this->home()));
     }
 
     private function told(): array
@@ -109,10 +125,10 @@ final class LocationRulesTest extends PgsqlTestCase
     {
         [$home, $office] = $this->places();
         $rule = $this->rule([
-            'trigger' => ['kind' => 'leave', 'who' => 'me', 'place_id' => $home],
-            'actions' => [['do' => 'home', 'entity_id' => 'light.kitchen', 'service' => 'turn_off', 'name' => 'Kitchen'], ['do' => 'todo', 'title' => 'Check the mail'], ['do' => 'notify', 'title' => 'You left']],
+            'triggers' => [['kind' => 'leave', 'who' => 'me', 'place_id' => $home]],
+            'steps' => [['do' => 'home', 'entity_id' => 'light.kitchen', 'service' => 'light.turn_off', 'name' => 'Kitchen', 'just_do' => true], ['do' => 'todo', 'title' => 'Check the mail', 'just_do' => true], ['do' => 'notify', 'title' => 'You left']],
         ]);
-        self::assertSame('I leave Home', $rule['when']);
+        self::assertSame(['I leave Home'], $rule['when']);
         self::assertSame(['turn off Kitchen', 'add the todo "Check the mail"', 'tell me "You left"'], $rule['does']);
 
         self::assertSame([], $this->phone('2027-01-04 07:00', 40.0)['events']);
@@ -128,7 +144,7 @@ final class LocationRulesTest extends PgsqlTestCase
         $at = $this->phone('2027-01-04 08:30', 40.2);
         self::assertSame([['who' => 'me', 'kind' => 'arrive', 'place_id' => $office]], $at['events']);
         self::assertSame('Office', $this->location('2027-01-04 08:31')->now($this->user)['people'][0]['place']);
-        $list = (new AutomationRules($this->db))->list($this->user)['automations'][0];
+        $list = $this->rules()->list($this->user)['automations'][0];
         self::assertTrue($list['last_run']['ok']);
         self::assertSame('I leave Home', $list['last_run']['why']);
         self::assertSame(1, (int) $this->db->fetchScalar("SELECT COUNT(*) FROM audit_events WHERE action = 'run' AND detail->>'entity' = 'automation'"));
@@ -137,7 +153,7 @@ final class LocationRulesTest extends PgsqlTestCase
     public function testTheSamePointsSentAgainChangeNothing(): void
     {
         [$home] = $this->places();
-        $this->rule(['trigger' => ['kind' => 'leave', 'who' => 'me', 'place_id' => $home], 'cooldown_minutes' => 0, 'actions' => [['do' => 'notify', 'title' => 'Left']]]);
+        $this->rule(['triggers' => [['kind' => 'leave', 'who' => 'me', 'place_id' => $home]], 'cooldown_minutes' => 0, 'steps' => [['do' => 'notify', 'title' => 'Left']]]);
         $this->phone('2027-01-04 07:00', 40.0);
         self::assertSame(1, $this->phone('2027-01-04 08:00', 40.1)['ran']);
         $again = $this->phone('2027-01-04 08:00', 40.1);
@@ -148,7 +164,7 @@ final class LocationRulesTest extends PgsqlTestCase
     public function testOldPointsGoOnTheMapAndRunNothing(): void
     {
         [$home] = $this->places();
-        $this->rule(['trigger' => ['kind' => 'leave', 'who' => 'me', 'place_id' => $home], 'actions' => [['do' => 'notify', 'title' => 'Left']]]);
+        $this->rule(['triggers' => [['kind' => 'leave', 'who' => 'me', 'place_id' => $home]], 'steps' => [['do' => 'notify', 'title' => 'Left']]]);
         $points = [
             ['latitude' => 40.0, 'longitude' => -100.0, 'at' => '2027-01-04T07:00:00-06:00', 'accuracy_m' => 10],
             ['latitude' => 41.0, 'longitude' => -100.0, 'at' => '2027-01-04T09:00:00-06:00', 'accuracy_m' => 10],
@@ -177,7 +193,7 @@ final class LocationRulesTest extends PgsqlTestCase
     public function testAWaitIsCalledOffByComingBack(): void
     {
         [$home] = $this->places();
-        $this->rule(['trigger' => ['kind' => 'leave', 'who' => 'me', 'place_id' => $home], 'wait_minutes' => 10, 'actions' => [['do' => 'notify', 'title' => 'Gone']]]);
+        $this->rule(['triggers' => [['kind' => 'leave', 'who' => 'me', 'place_id' => $home, 'for_minutes' => 10]], 'steps' => [['do' => 'notify', 'title' => 'Gone']]]);
         $this->phone('2027-01-04 07:00', 40.0);
         self::assertSame(0, $this->phone('2027-01-04 08:00', 40.1)['ran']);
         $this->phone('2027-01-04 08:04', 40.0);
@@ -192,10 +208,10 @@ final class LocationRulesTest extends PgsqlTestCase
     public function testConditionsHoldARuleBack(): void
     {
         [$home, $office] = $this->places();
-        $this->rule(['trigger' => ['kind' => 'leave', 'who' => 'me', 'place_id' => $home], 'conditions' => ['after' => '22:00', 'before' => '06:00'], 'actions' => [['do' => 'notify', 'title' => 'Night']]]);
-        $this->rule(['trigger' => ['kind' => 'leave', 'who' => 'me', 'place_id' => $home], 'conditions' => ['days' => [1]], 'actions' => [['do' => 'notify', 'title' => 'Monday']]]);
-        $car = $this->rule(['trigger' => ['kind' => 'leave', 'who' => 'me', 'place_id' => $home], 'conditions' => ['where' => [['who' => 'car', 'place_id' => $office, 'there' => false]]], 'actions' => [['do' => 'notify', 'title' => 'Car']]]);
-        self::assertSame(['the car is not at Office'], $car['only']);
+        $this->rule(['triggers' => [['kind' => 'leave', 'who' => 'me', 'place_id' => $home]], 'only_if' => ['kind' => 'between', 'after' => '22:00', 'before' => '06:00'], 'steps' => [['do' => 'notify', 'title' => 'Night']]]);
+        $this->rule(['triggers' => [['kind' => 'leave', 'who' => 'me', 'place_id' => $home]], 'only_if' => ['kind' => 'days', 'days' => [1]], 'steps' => [['do' => 'notify', 'title' => 'Monday']]]);
+        $car = $this->rule(['triggers' => [['kind' => 'leave', 'who' => 'me', 'place_id' => $home]], 'only_if' => ['kind' => 'place', 'who' => 'car', 'place_id' => $office, 'there' => false], 'steps' => [['do' => 'notify', 'title' => 'Car']]]);
+        self::assertSame('the car is not at Office', $car['only']);
         $this->phone('2027-01-04 07:00', 40.0);
         $this->phone('2027-01-04 08:00', 40.1);
         // It is Monday morning, and nobody knows where the car is.
@@ -209,7 +225,7 @@ final class LocationRulesTest extends PgsqlTestCase
     {
         [$home] = $this->places();
         ToolPrefs::save($this->db, $this->user, 'location', ['person_entity' => 'person.ada', 'car_entity' => 'device_tracker.car']);
-        $this->rule(['trigger' => ['kind' => 'arrive', 'who' => 'car', 'place_id' => $home], 'actions' => [['do' => 'salvo', 'slug' => 'garage-on']]]);
+        $this->rule(['triggers' => [['kind' => 'arrive', 'who' => 'car', 'place_id' => $home]], 'steps' => [['do' => 'salvo', 'slug' => 'garage-on', 'just_do' => true]]]);
         $car = static fn (string $at, float $latitude, string $state = 'not_home'): array => ['entity_id' => 'device_tracker.car', 'state' => $state, 'last_updated' => $at, 'attributes' => ['latitude' => $latitude, 'longitude' => -100.0, 'gps_accuracy' => 10]];
         // A person seen only by Wi-Fi has no position, and Home Assistant still says home.
         $this->states = [$car('2027-01-04T14:00:00+00:00', 40.1), ['entity_id' => 'person.ada', 'state' => 'home', 'last_updated' => '2027-01-04T14:00:00+00:00', 'attributes' => []]];
@@ -217,7 +233,7 @@ final class LocationRulesTest extends PgsqlTestCase
         self::assertSame(['Home', 'Away'], array_column($this->location('2027-01-04 08:01')->now($this->user)['people'], 'place'));
         $this->states = [$car('2027-01-04T14:03:00+00:00', 40.0, 'home')];
         self::assertSame(1, $this->runner('2027-01-04 08:04')->tick()['ran']);
-        self::assertSame([['do' => 'salvo', 'slug' => 'garage-on']], $this->done);
+        self::assertSame([['do' => 'salvo', 'slug' => 'garage-on', 'just_do' => true]], $this->done);
         self::assertSame(0, $this->runner('2027-01-04 08:06')->tick()['ran']);
         // No answer changes nothing.
         $this->states = null;
@@ -227,8 +243,8 @@ final class LocationRulesTest extends PgsqlTestCase
 
     public function testATimeRuleRunsOnceADay(): void
     {
-        $rule = $this->rule(['trigger' => ['kind' => 'time', 'at' => '17:30', 'days' => [1, 2, 3, 4, 5]], 'actions' => [['do' => 'notify', 'title' => 'Go home']]]);
-        self::assertSame('it is 5:30 PM on a weekday', $rule['when']);
+        $rule = $this->rule(['triggers' => [['kind' => 'time', 'at' => '17:30', 'days' => [1, 2, 3, 4, 5]]], 'steps' => [['do' => 'notify', 'title' => 'Go home']]]);
+        self::assertSame(['it is 5:30 PM on a weekday'], $rule['when']);
         $this->db->execute("UPDATE automations SET saved_at = '2027-01-01 00:00:00'");
         self::assertSame(0, $this->runner('2027-01-04 17:29')->tick()['ran']);
         self::assertSame(1, $this->runner('2027-01-04 17:31')->tick()['ran']);
@@ -246,7 +262,7 @@ final class LocationRulesTest extends PgsqlTestCase
         $this->db->execute("INSERT INTO alert_rules (user_id, name, reading, reading_label, test, threshold) VALUES (?, 'Freezer warm', 'x', 'Freezer', 'above', 1)", [$this->user]);
         $alert = (int) $this->db->lastInsertId();
         $this->db->execute("UPDATE alert_rules SET state = 'firing' WHERE id = ?", [$alert]);
-        $this->rule(['trigger' => ['kind' => 'alert_on', 'alert_id' => $alert], 'actions' => [['do' => 'salvo', 'slug' => 'freezer']], 'cooldown_minutes' => 0]);
+        $this->rule(['triggers' => [['kind' => 'alert', 'alert_id' => $alert]], 'steps' => [['do' => 'salvo', 'slug' => 'freezer', 'just_do' => true]], 'cooldown_minutes' => 0]);
         self::assertSame(0, $this->runner('2027-01-04 08:00')->tick()['ran']);
         $this->db->execute("UPDATE alert_rules SET state = 'ok' WHERE id = ?", [$alert]);
         self::assertSame(0, $this->runner('2027-01-04 08:02')->tick()['ran']);
@@ -264,8 +280,8 @@ final class LocationRulesTest extends PgsqlTestCase
     public function testARoomSensorSetsOffARule(): void
     {
         $this->states = self::room('on');
-        $rule = $this->rule(['trigger' => ['kind' => 'state', 'entity_id' => 'binary_sensor.den', 'is' => 'Empty'], 'wait_minutes' => 5, 'actions' => [['do' => 'salvo', 'slug' => 'den-off']]]);
-        self::assertSame(['Den changes to Empty', 0], [$rule['when'], $rule['cooldown_minutes']]);
+        $rule = $this->rule(['triggers' => [['kind' => 'reading', 'key' => 'ha|binary_sensor.den|state', 'value' => 'Empty', 'for_minutes' => 5]], 'steps' => [['do' => 'salvo', 'slug' => 'den-off', 'just_do' => true]]]);
+        self::assertSame(['Den is Empty for 5 minutes', 0], [$rule['when'][0], $rule['cooldown_minutes']]);
         $tick = fn (string $at, ?array $states): int => [$this->states = $states, $this->runner('2027-01-04 ' . $at)->tick()['ran']][1];
         self::assertSame(0, $tick('08:00', self::room('off')), 'the first look only learns');
         self::assertSame(0, $tick('08:02', self::room('on')));
@@ -292,8 +308,8 @@ final class LocationRulesTest extends PgsqlTestCase
     {
         [$home] = $this->places();
         $this->states = self::room('on');
-        $rule = $this->rule(['trigger' => ['kind' => 'arrive', 'who' => 'me', 'place_id' => $home], 'conditions' => ['state' => ['entity_id' => 'binary_sensor.den', 'is' => 'Occupied']], 'cooldown_minutes' => 0, 'actions' => [['do' => 'notify', 'title' => 'Hi']]]);
-        self::assertSame(['Den is Occupied'], $rule['only']);
+        $rule = $this->rule(['triggers' => [['kind' => 'arrive', 'who' => 'me', 'place_id' => $home]], 'only_if' => ['kind' => 'reading', 'key' => 'ha|binary_sensor.den|state', 'value' => 'Occupied'], 'cooldown_minutes' => 0, 'steps' => [['do' => 'notify', 'title' => 'Hi']]]);
+        self::assertSame('Den is Occupied', $rule['only']);
         $go = function (string $hour, ?array $states): int {
             $this->phone('2027-01-04 ' . $hour . ':00', 40.1);
             $this->states = $states;
@@ -303,19 +319,19 @@ final class LocationRulesTest extends PgsqlTestCase
         self::assertSame([1, 0, 0], [$go('08', self::room('on')), $go('09', self::room('off')), $go('10', null)]);
 
         // Home Assistant is down: the rule can still be turned off, and a new sensor cannot be picked.
-        $rules = new AutomationRules($this->db, $this->home());
+        $rules = $this->rules();
         self::assertFalse($rules->save($this->user, $rule['id'], ['enabled' => false], static fn (): bool => true)['automation']['enabled']);
         $act = [['do' => 'todo', 'title' => 'x']];
         foreach ([[null, 'binary_sensor.den', 'Empty'], [self::room('on'), 'binary_sensor.den', 'Detected'], [self::room('on'), 'binary_sensor.gone', 'Empty'], [self::room('on'), ['x'], 'Empty']] as [$states, $id, $is]) {
             $this->states = $states;
             try {
-                $this->rule(['trigger' => ['kind' => 'state', 'entity_id' => $id, 'is' => $is], 'actions' => $act]);
+                $this->rule(['triggers' => [['kind' => 'reading', 'key' => is_string($id) ? 'ha|' . $id . '|state' : $id, 'value' => $is]], 'steps' => $act]);
                 self::fail(json_encode([$id, $is]) . ' was accepted');
             } catch (ValidationException) {
             }
         }
         $this->states = self::room('on');
-        $body = ['trigger' => ['kind' => 'state', 'entity_id' => 'binary_sensor.den', 'is' => 'Empty'], 'actions' => $act];
+        $body = ['triggers' => [['kind' => 'reading', 'key' => 'ha|binary_sensor.den|state', 'value' => 'Empty']], 'steps' => $act];
         foreach ([[$this->user, static fn (string $scope): bool => $scope !== 'homeassistant:read'], [$this->other, static fn (): bool => true]] as [$who, $can]) {
             try {
                 $rules->save($who, null, $body, $can);
@@ -323,58 +339,77 @@ final class LocationRulesTest extends PgsqlTestCase
             } catch (ForbiddenException) {
             }
         }
-        self::assertSame([['id' => 'binary_sensor.den', 'name' => 'Den', 'choices' => ['Occupied', 'Empty']]], $rules->options($this->user, [], $this->home())['sensors']);
+        $entity = $this->rules()->options($this->user, static fn (): bool => true)['entities'][0];
+        self::assertSame(['binary_sensor.den', 'Den', ['Occupied', 'Empty'], 'Occupied'], [$entity['id'], $entity['name'], $entity['choices'], $entity['now']]);
     }
 
     public function testOneFailedActionDoesNotStopTheRest(): void
     {
-        $rule = $this->rule(['trigger' => ['kind' => 'time', 'at' => '09:00'], 'name' => 'Morning', 'actions' => [['do' => 'salvo', 'slug' => 'broken'], ['do' => 'notify', 'title' => 'Up']]]);
-        $ran = $this->runner('2027-01-04 08:00')->runNow($this->user, $rule['id']);
+        $rule = $this->rule(['triggers' => [['kind' => 'time', 'at' => '09:00']], 'name' => 'Morning', 'steps' => [['do' => 'salvo', 'slug' => 'broken', 'just_do' => true], ['do' => 'notify', 'title' => 'Up']]]);
+        $ran = $this->runner('2027-01-04 08:00')->runNow($this->user, $rule['id'], true);
         self::assertFalse($ran['ok']);
         self::assertSame(['Wake Hub did not answer', ''], array_column($ran['results'], 'error'));
         self::assertSame(['Up', '"Morning" did not finish'], $this->told());
     }
 
-    public function testARuleCannotUnlockAndNeedsTheScopesOfWhatItDoes(): void
+    public function testStepsAreCheckedAndNeedTheScopesOfWhatTheyDo(): void
     {
-        $time = ['kind' => 'time', 'at' => '09:00'];
+        $this->states = self::room('on');
+        $todo = ['do' => 'todo', 'title' => 'x'];
+        $den = ['kind' => 'reading', 'key' => 'ha|binary_sensor.den|state', 'value' => 'Empty'];
         foreach ([
-            [['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'unlock']],
-            [['do' => 'home', 'entity_id' => 'cover.garage', 'service' => 'open_cover']],
-            [['do' => 'home', 'entity_id' => 'light.a/../../x', 'service' => 'turn_on']],
-            [['do' => 'home', 'entity_id' => 'shell_command.x', 'service' => 'turn_on']],
-            [['do' => 'salvo', 'slug' => '../x']], [['do' => 'exec']], [['do' => ['notify']]], [], array_fill(0, 7, ['do' => 'todo', 'title' => 'x']),
-        ] as $actions) {
+            [['do' => 'home', 'entity_id' => 'light.a/../../x', 'service' => 'light.turn_on']],
+            [['do' => 'home', 'entity_id' => '{trigger.value}', 'service' => 'light.turn_on']],
+            [['do' => 'home', 'service' => 'lock.unlock', 'data' => ['entity_id' => '{trigger.value}']]],
+            [['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock.unlock', 'data' => ['code' => '1234']]],
+            [['do' => 'salvo', 'slug' => '../x']], [['do' => 'exec']], [['do' => ['notify']]], [],
+            [['do' => 'wait']], [['do' => 'repeat', 'times' => 51, 'steps' => [$todo]]], [['do' => 'block', 'block_id' => 9]],
+            [['do' => 'if', 'cases' => [['when' => ['kind' => 'nope'], 'steps' => [$todo]]]]], [['do' => 'if', 'cases' => [['when' => $den, 'steps' => []]]]],
+            [['do' => 'notify', 'title' => 'x', 'web' => false, 'phone' => false]],
+            [['do' => 'ai', 'ask' => 'x', 'save_as' => 'trigger']],
+            [['do' => 'api', 'method' => 'POST', 'path' => '/api/v1/money/transactions']], [['do' => 'api', 'method' => 'GET', 'path' => '/api/v1/settings/system']],
+            [['do' => 'api', 'method' => 'POST', 'path' => '/api/v1/system/deploy']], [['do' => 'api', 'method' => 'POST', 'path' => '/api/v1/tokens']], [['do' => 'api', 'method' => 'POST', 'path' => '/api/v1/todos/../tokens']],
+            [['do' => 'api', 'method' => 'POST', 'path' => '/api/v1/fs/write']], [['do' => 'api', 'method' => 'POST', 'path' => '/api/v1/automations']],
+            array_fill(0, 61, $todo),
+        ] as $steps) {
             try {
-                $this->rule(['trigger' => $time, 'actions' => $actions]);
-                self::fail(json_encode($actions) . ' was accepted');
+                $this->rule(['steps' => $steps]);
+                self::fail(json_encode($steps) . ' was accepted');
             } catch (ValidationException) {
             }
         }
-        foreach ([['kind' => 'arrive', 'who' => 'me', 'place_id' => 999], ['kind' => 'time', 'at' => '25:00'], ['kind' => 'time', 'at' => '09:00', 'days' => [8]], 'x', null] as $trigger) {
+        foreach ([['kind' => 'arrive', 'who' => 'me', 'place_id' => 999], ['kind' => 'time', 'at' => '25:00'], ['kind' => 'time', 'at' => '09:00', 'days' => [8]], ['kind' => 'sun', 'is' => 'set'], ['kind' => 'every', 'minutes' => 1], ['kind' => 'event', 'type' => 'state_changed'], 'x', null] as $trigger) {
             try {
-                $this->rule(['trigger' => $trigger, 'actions' => [['do' => 'todo', 'title' => 'x']]]);
+                $this->rule(['triggers' => [$trigger], 'steps' => [$todo]]);
                 self::fail(json_encode($trigger) . ' was accepted');
             } catch (ValidationException) {
             }
         }
-        $lock = [['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock']];
-        try {
-            $this->rule(['trigger' => $time, 'actions' => $lock], static fn (string $scope): bool => $scope !== 'homeassistant:write');
-            self::fail('A key with no homeassistant:write made a rule that locks.');
-        } catch (ForbiddenException) {
+        $lock = [['do' => 'if', 'cases' => [['when' => $den, 'steps' => [['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock.unlock', 'name' => 'Front door']]]]]];
+        self::assertSame(['(if Den is Empty: unlock Front door (asks first))'], $this->rule(['steps' => $lock])['does']);
+        $rules = $this->rules();
+        $block = $rules->saveBlock($this->user, null, ['name' => 'Door', 'steps' => $lock], static fn (): bool => true)['block'];
+        $few = static fn (string $scope): bool => $scope !== 'homeassistant:write';
+        $mine = $this->rule(['steps' => $lock]);
+        // A key that may not lock cannot reach a lock in an if, in a block, by switching one on, or through a text.
+        foreach ([
+            fn () => $this->rule(['steps' => $lock], $few),
+            fn () => $this->rule(['steps' => [['do' => 'block', 'block_id' => $block['id']]]], $few),
+            fn () => $rules->save($this->user, $mine['id'], ['enabled' => true], $few),
+            fn () => $rules->allowed($this->user, $mine['id'], $few),
+            fn () => $rules->saveBlock($this->user, $block['id'], ['about' => 'x'], $few),
+            fn () => $this->rule(['steps' => [['do' => 'notify', 'title' => '{ha|binary_sensor.den|state}']]], static fn (string $scope): bool => $scope !== 'homeassistant:read'),
+            fn () => $this->rule(['steps' => [['do' => 'api', 'method' => 'GET', 'path' => '/api/v1/health/water']]], static fn (string $scope): bool => $scope !== 'health:read'),
+            fn () => $rules->save($this->other, null, ['steps' => $lock], static fn (): bool => true),
+            fn () => $rules->save($this->other, null, ['steps' => [['do' => 'api', 'method' => 'GET', 'path' => '/api/v1/todos']]], static fn (): bool => true),
+        ] as $i => $try) {
+            try {
+                $try();
+                self::fail('Case ' . $i . ' was allowed.');
+            } catch (ForbiddenException) {
+            }
         }
-        $rules = new AutomationRules($this->db);
-        try {
-            $rules->save($this->other, null, ['trigger' => $time, 'actions' => $lock], static fn (): bool => true);
-            self::fail('Someone who is not an admin controls Home Assistant.');
-        } catch (ForbiddenException) {
-        }
-        $mine = $this->rule(['trigger' => $time, 'actions' => $lock]);
         self::assertSame([], $rules->list($this->other)['automations']);
-        // A key that may not lock cannot switch on a rule that does.
-        $this->expectException(ForbiddenException::class);
-        $rules->save($this->user, $mine['id'], ['enabled' => true], static fn (string $scope): bool => $scope !== 'homeassistant:write');
     }
 
     public function testPlaces(): void
@@ -392,14 +427,14 @@ final class LocationRulesTest extends PgsqlTestCase
         $gym = $location->savePlace($this->user, null, ['name' => 'Gym', 'here' => true])['place'];
         self::assertSame(41.0, $gym['latitude']);
         self::assertSame('Gym', $location->now($this->user)['people'][0]['place']);
-        $rule = $this->rule(['trigger' => ['kind' => 'arrive', 'who' => 'me', 'place_id' => $gym['id']], 'actions' => [['do' => 'todo', 'title' => 'x']]]);
+        $rule = $this->rule(['triggers' => [['kind' => 'arrive', 'who' => 'me', 'place_id' => $gym['id']]], 'steps' => [['do' => 'todo', 'title' => 'x']]]);
         try {
             $location->deletePlace($this->user, $gym['id'], true);
             self::fail('A place a rule uses was deleted.');
         } catch (ValidationException $e) {
             self::assertStringContainsString($rule['name'], $e->fields()['place']);
         }
-        (new AutomationRules($this->db))->delete($this->user, $rule['id'], true);
+        $this->rules()->delete($this->user, $rule['id'], true);
         $location->deletePlace($this->user, $gym['id'], true);
         self::assertSame('Away', $location->now($this->user)['people'][0]['place']);
         $this->expectException(NotFoundException::class);
@@ -410,8 +445,8 @@ final class LocationRulesTest extends PgsqlTestCase
     {
         [$home] = $this->places();
         $town = $this->location('2027-01-04 06:00')->savePlace($this->user, null, ['name' => 'Town', 'where' => self::HOME, 'radius_m' => 8047])['place']['id'];
-        $this->rule(['trigger' => ['kind' => 'leave', 'who' => 'me', 'place_id' => $town], 'actions' => [['do' => 'notify', 'title' => 'Left town']]]);
-        $this->rule(['trigger' => ['kind' => 'leave', 'who' => 'me', 'place_id' => $home], 'conditions' => ['where' => [['who' => 'me', 'place_id' => $town, 'there' => true]]], 'actions' => [['do' => 'notify', 'title' => 'Out in town']]]);
+        $this->rule(['triggers' => [['kind' => 'leave', 'who' => 'me', 'place_id' => $town]], 'steps' => [['do' => 'notify', 'title' => 'Left town']]]);
+        $this->rule(['triggers' => [['kind' => 'leave', 'who' => 'me', 'place_id' => $home]], 'only_if' => ['kind' => 'place', 'who' => 'me', 'place_id' => $town], 'steps' => [['do' => 'notify', 'title' => 'Out in town']]]);
 
         $this->phone('2027-01-04 07:00', 40.0);
         $me = $this->location('2027-01-04 07:01')->now($this->user)['people'][0];
@@ -520,5 +555,234 @@ final class LocationRulesTest extends PgsqlTestCase
         $add('AA100', 'KJFK', 'EGLL', '2027-01-04 14:30:00', 'Landed');
         self::assertSame(3, (new FlightWatchRepository($this->db))->deleteExpiredBefore('2027-01-05 08:00:00'));
         self::assertSame([['ident' => 'AA1', 'origin' => 'HSV', 'dest' => 'BNA', 'flown_on' => '2027-01-04']], $this->db->fetchAll('SELECT ident, origin, dest, flown_on FROM travel_flights'));
+    }
+
+    /** @param list<array<string, mixed>> $steps */
+    private function flow(array $steps, array $more = []): int
+    {
+        return $this->rule(['steps' => $steps, 'cooldown_minutes' => 0] + $more)['id'];
+    }
+
+    /** @return list<string> */
+    private static function did(array $run): array
+    {
+        return array_column($run['results'], 'does');
+    }
+
+    public function testItAsksFirstUnlessItIsToldToJustDoIt(): void
+    {
+        $unlock = ['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock.unlock', 'name' => 'Front door'];
+        $id = $this->flow([['do' => 'notify', 'title' => 'Here'], $unlock, ['do' => 'salvo', 'slug' => 'porch'], ['do' => 'salvo', 'slug' => 'hall', 'just_do' => true]], ['name' => 'Door', 'triggers' => [['kind' => 'time', 'at' => '08:00']], 'ask_minutes' => 30]);
+        $this->db->execute("UPDATE automations SET saved_at = '2027-01-01 00:00:00'");
+        self::assertSame(1, $this->runner('2027-01-04 08:01')->tick()['started']);
+        self::assertSame([], $this->done);
+        $ask = $this->rules()->asks($this->user)[0];
+        self::assertSame('unlock Front door, then run the Wake Hub salvo porch', $ask['says']);
+        $note = $this->db->fetchOne('SELECT title, urgent, ask_id FROM notifications WHERE ask_id IS NOT NULL');
+        self::assertSame(['OK to unlock Front door, then run the Wake Hub salvo porch?', $ask['id']], [$note['title'], (int) $note['ask_id']]);
+        self::assertSame(0, $this->runner('2027-01-04 08:10')->tick()['ran']);
+        try {
+            $this->runner('2027-01-04 08:11')->answer($this->other, $ask['id'], true);
+            self::fail('Someone else answered.');
+        } catch (NotFoundException) {
+        }
+        $said = $this->runner('2027-01-04 08:12')->answer($this->user, $ask['id'], true);
+        self::assertSame(['yes', 'done'], [$said['answer'], $said['run']['status']]);
+        self::assertSame(['lock.unlock', 'porch', 'hall'], [$this->done[0]['service'], $this->done[1]['slug'], $this->done[2]['slug']]);
+        $again = $this->runner('2027-01-04 08:13')->answer($this->user, $ask['id'], false);
+        self::assertSame([true, 'yes'], [$again['again'], $again['answer']]);
+        self::assertCount(3, $this->done);
+
+        // No answer means no, and so does no.
+        $this->runner('2027-01-05 08:01')->tick();
+        $late = $this->rules()->asks($this->user)[0]['id'];
+        $this->runner('2027-01-05 08:32')->tick();
+        self::assertSame([], $this->rules()->asks($this->user));
+        self::assertSame('late', $this->runner('2027-01-05 08:33')->answer($this->user, $late, true)['answer']);
+        self::assertSame('stopped', $this->rules()->runs($this->user)['runs'][0]['status']);
+        $this->runner('2027-01-06 08:01')->tick();
+        self::assertSame('stopped', $this->runner('2027-01-06 08:02')->answer($this->user, $this->rules()->asks($this->user)[0]['id'], false)['run']['status']);
+        self::assertCount(3, $this->done);
+        // The person who presses Run has said yes. An assistant that runs it has not.
+        self::assertSame('done', $this->runner('2027-01-06 09:00')->runNow($this->user, $id, true)['status']);
+        self::assertSame('asking', $this->runner('2027-01-06 09:01')->runNow($this->user, $id, false)['status']);
+        self::assertCount(6, $this->done);
+        // Nothing of what a run held stays.
+        self::assertSame(0, (int) $this->db->fetchScalar("SELECT COUNT(*) FROM automation_runs WHERE ended_at IS NOT NULL AND (vars IS NOT NULL OR program IS NOT NULL)"));
+    }
+
+    public function testADecisionTree(): void
+    {
+        $this->states = [['entity_id' => 'sensor.office', 'state' => '78', 'attributes' => ['friendly_name' => 'Office', 'unit_of_measurement' => '°F', 'device_class' => 'temperature']]];
+        $warm = static fn (int $over): array => ['kind' => 'reading', 'key' => 'ha|sensor.office|state', 'op' => 'over', 'value' => $over];
+        $say = static fn (string $title): array => ['do' => 'notify', 'title' => $title];
+        $id = $this->flow([
+            ['do' => 'if', 'cases' => [
+                ['when' => $warm(80), 'steps' => [$say('hot')]],
+                ['when' => ['kind' => 'all', 'of' => [$warm(75), ['kind' => 'not', 'of' => [['kind' => 'days', 'days' => [7]]]]]], 'steps' => [
+                    ['do' => 'if', 'cases' => [['when' => ['kind' => 'between', 'after' => '08:00', 'before' => '20:00'], 'steps' => [$say('warm by day, {ha|sensor.office|state}')]]], 'else' => [$say('warm by night')]],
+                ]],
+            ], 'else' => [$say('fine')]],
+            $say('end at {now.time}'),
+        ]);
+        $go = fn (string $at) => $this->runner($at)->runNow($this->user, $id, true);
+        $go('2027-01-04 09:00');
+        $go('2027-01-04 21:00');
+        $go('2027-01-10 09:00');
+        self::assertSame(['warm by day, 78°F', 'end at 9:00 AM', 'warm by night', 'end at 9:00 PM', 'fine', 'end at 9:00 AM'], $this->told());
+        // Not knowing is not the same as otherwise.
+        $this->states = null;
+        $lost = $go('2027-01-04 09:00');
+        self::assertSame('failed', $lost['status']);
+        self::assertNotContains('fine', array_slice($this->told(), 6));
+
+        $this->states = [['entity_id' => 'sensor.office', 'state' => '85', 'attributes' => ['friendly_name' => 'Office']]];
+        $try = $this->runner('2027-01-04 09:00')->rehearse($this->user, $this->rules()->find($this->user, $id));
+        self::assertSame(['if', 'act', 'act'], array_column($try['path'], 'kind'));
+        self::assertSame('tell me "hot"', $try['path'][1]['says']);
+        self::assertCount(7, $this->told(), 'a dry run says nothing');
+    }
+
+    public function testWaitsRepeatsAndBlocks(): void
+    {
+        $can = static fn (): bool => true;
+        $rules = $this->rules();
+        $inner = $rules->saveBlock($this->user, null, ['name' => 'Blink', 'steps' => [['do' => 'repeat', 'times' => 2, 'steps' => [['do' => 'salvo', 'slug' => 'blink', 'just_do' => true], ['do' => 'wait', 'seconds' => 60]]]]], $can)['block'];
+        $outer = $rules->saveBlock($this->user, null, ['name' => 'Goodnight', 'steps' => [['do' => 'notify', 'title' => 'Night, {with.who}'], ['do' => 'block', 'block_id' => $inner['id']]]], $can)['block'];
+        $id = $this->flow([['do' => 'block', 'block_id' => $outer['id'], 'with' => ['who' => 'all']], ['do' => 'ai', 'ask' => 'Is it warm?'], ['do' => 'notify', 'title' => '{ai.text} {with.who}']]);
+        try {
+            $rules->saveBlock($this->user, $inner['id'], ['steps' => [['do' => 'block', 'block_id' => $outer['id']]]], $can);
+            self::fail('A block uses itself.');
+        } catch (ValidationException) {
+        }
+        try {
+            $rules->deleteBlock($this->user, $outer['id'], true);
+            self::fail('A block that is used was deleted.');
+        } catch (ValidationException) {
+        }
+        $run = $this->runner('2027-01-04 08:00')->runNow($this->user, $id, true);
+        self::assertSame('waiting', $run['status']);
+        // An edit does not change the one that is going.
+        $rules->saveBlock($this->user, $inner['id'], ['steps' => [['do' => 'notify', 'title' => 'Changed']]], $can);
+        self::assertSame(0, $this->runner('2027-01-04 08:00:30')->tick()['ran']);
+        self::assertSame(1, $this->runner('2027-01-04 08:01')->tick()['ran']);
+        self::assertSame(1, $this->runner('2027-01-04 08:02')->tick()['ran']);
+        self::assertSame(['blink', 'blink', null], array_map(static fn (array $one): ?string => $one['slug'] ?? null, $this->done));
+        // Outside the block, its own value is gone.
+        self::assertSame(['Night, all', 'It is warm. {with.who}'], array_map(static fn (string $one): string => str_replace('unknown', '{with.who}', $one), $this->told()));
+        self::assertSame('done', $rules->runs($this->user)['runs'][0]['status']);
+    }
+
+    public function testWaitUntilAndSettingItOffAgain(): void
+    {
+        $this->states = self::room('on');
+        $empty = ['kind' => 'reading', 'key' => 'ha|binary_sensor.den|state', 'value' => 'Empty'];
+        $id = $this->flow([['do' => 'until', 'when' => $empty, 'seconds' => 300], ['do' => 'notify', 'title' => 'Empty']], ['triggers' => [['kind' => 'every', 'minutes' => 5]], 'again' => 'restart']);
+        $this->runner('2027-01-04 08:00')->tick();
+        self::assertSame(1, $this->runner('2027-01-04 08:05')->tick()['started']);
+        $this->runner('2027-01-04 08:10')->tick();
+        self::assertSame(['waiting', 'stopped'], array_column($this->rules()->runs($this->user)['runs'], 'status'));
+        $this->states = self::room('off');
+        $this->runner('2027-01-04 08:11')->tick();
+        self::assertSame(['Empty'], $this->told());
+        $this->states = self::room('on');
+        $this->db->execute("UPDATE automations SET again = 'skip'");
+        $this->runner('2027-01-04 08:15')->tick();
+        self::assertSame(0, $this->runner('2027-01-04 08:20')->tick()['started'], 'the one that waits goes on');
+        self::assertSame(['Empty'], $this->told(), 'and stops when the time is up');
+        $stop = $this->runner('2027-01-04 08:26')->runNow($this->user, $id, true);
+        self::assertSame('stopped', $this->runner('2027-01-04 08:27')->stop($this->user, $stop['id'])['run']['status']);
+    }
+
+    public function testAnyOfSeveralTriggers(): void
+    {
+        $this->places();
+        $this->states = [['entity_id' => 'sensor.office', 'state' => '70', 'attributes' => ['friendly_name' => 'Office', 'unit_of_measurement' => '°F']]];
+        $office = ['kind' => 'reading', 'key' => 'ha|sensor.office|state'];
+        $saved = $this->rules()->save($this->user, null, ['cooldown_minutes' => 0, 'steps' => [['do' => 'notify', 'title' => 'Got {trigger.value}']], 'triggers' => [
+            $office + ['op' => 'over', 'value' => 75], $office + ['op' => 'changes'], ['kind' => 'sun', 'is' => 'set', 'offset_minutes' => -30], ['kind' => 'timer', 'match' => 'tea'],
+            ['kind' => 'calendar', 'match' => 'standup', 'before_minutes' => 10], ['kind' => 'webhook'], ['kind' => 'event', 'type' => 'tag_scanned', 'data' => ['tag_id' => 'abc']],
+        ]], static fn (): bool => true);
+        self::assertSame(['Office is over 75 °F', 'Office changes', 'it is 30 minutes before the sun sets', 'the timer "tea" finishes', 'an event with "standup" starts in 10 minutes', 'its web address is called', 'Home Assistant sends tag_scanned'], $saved['automation']['when']);
+        self::assertStringNotContainsString(substr($saved['hook'], 7), json_encode($this->db->fetchAll('SELECT * FROM automations')));
+        $this->db->execute("UPDATE automations SET saved_at = '2027-01-01 00:00:00'");
+        $this->db->execute("INSERT INTO timers (user_id, name, mode, duration_seconds, timezone, state, started_ms, ends_ms) VALUES (?, 'Tea time', 'down', 60, 'America/Chicago', 'running', ?, ?)", [$this->user, 1000 * $this->clock('2027-01-04 08:00')->now()->getTimestamp(), 1000 * $this->clock('2027-01-04 08:01')->now()->getTimestamp()]);
+        $this->db->execute("INSERT INTO calendar_sources (user_id, name, url, host) VALUES (?, 'Work', 'x', 'x')", [$this->user]);
+        $this->db->execute("INSERT INTO calendar_events (source_id, title, starts_at, ends_at, first_day, last_day) VALUES (?, 'Daily standup', '2027-01-04 14:14:00', '2027-01-04 14:30:00', '2027-01-04', '2027-01-04')", [(int) $this->db->lastInsertId()]);
+        $tick = function (string $at, ?string $state = null): array {
+            $this->states[0]['state'] = $state ?? $this->states[0]['state'];
+            $before = count($this->told());
+            $this->runner('2027-01-04 ' . $at)->tick();
+
+            return array_values(array_filter(array_slice($this->told(), $before), static fn (string $one): bool => str_starts_with($one, 'Got')));
+        };
+        self::assertSame([], $tick('08:00'));
+        self::assertSame(['Got Tea time'], $tick('08:02'));
+        self::assertSame(['Got Daily standup'], $tick('08:05'));
+        self::assertSame([], $tick('08:07'));
+        // Over 75 and changed are two triggers, and one run that is still going would be enough.
+        self::assertSame(['Got 78'], array_unique($tick('08:09', '78')));
+        self::assertSame([], $tick('08:10', 'unavailable'));
+        self::assertSame([], $tick('08:11', '78'));
+        self::assertSame([], $tick('16:00'));
+        self::assertCount(1, $tick('17:03'));
+        $runner = $this->runner('2027-01-04 17:05');
+        self::assertFalse($runner->hook(str_repeat('0', 48), []));
+        self::assertTrue($runner->hook(substr($saved['hook'], 7), ['value' => 'x']));
+        self::assertSame([0, 1], [$runner->event('tag_scanned', ['tag_id' => 'other']), $this->after($runner)->event('tag_scanned', ['tag_id' => 'ABC'])]);
+        self::assertSame(['tag_scanned'], $runner->eventTypes());
+        self::assertSame(['sensor.office'], $runner->entities());
+        $new = $this->rules()->save($this->user, $saved['automation']['id'], ['new_hook' => true], static fn (): bool => true);
+        self::assertNotSame($saved['hook'], $new['hook']);
+        self::assertFalse($runner->hook(substr($saved['hook'], 7), []));
+        self::assertArrayNotHasKey('hook', $this->rules()->save($this->user, $saved['automation']['id'], ['name' => 'Many'], static fn (): bool => true));
+    }
+
+    private function after(AutomationRunner $runner): AutomationRunner
+    {
+        foreach ($runner->due() as $id) {
+            $runner->advance($id);
+        }
+
+        return $runner;
+    }
+
+    public function testOneThatGoesInCirclesIsTurnedOffAndOneCutOffIsNotDoneTwice(): void
+    {
+        $saved = $this->rules()->save($this->user, null, ['name' => 'Loop', 'triggers' => [['kind' => 'webhook']], 'cooldown_minutes' => 0, 'steps' => [['do' => 'salvo', 'slug' => 'x', 'just_do' => true]]], static fn (): bool => true);
+        $runner = $this->runner('2027-01-04 08:00');
+        for ($i = 0; $i < 35; $i++) {
+            $runner->hook(substr($saved['hook'], 7), []);
+            $this->after($runner);
+        }
+        self::assertCount(30, $this->done);
+        self::assertSame(['"Loop" was turned off'], $this->told());
+
+        $id = $this->flow([['do' => 'salvo', 'slug' => 'y', 'just_do' => true]]);
+        $run = $this->runner('2027-01-04 09:00')->runNow($this->user, $id, true);
+        $this->db->execute("UPDATE automation_runs SET status = 'ready', program = '[{\"op\":\"stop\"}]', vars = '{}', leased_at = '2027-01-04 15:00:00' WHERE id = ?", [$run['id']]);
+        self::assertSame([], $this->runner('2027-01-04 09:05')->due());
+        self::assertSame(0, $this->runner('2027-01-04 09:11')->tick()['ran']);
+        self::assertSame('failed', $this->rules()->runs($this->user, 1)['runs'][0]['status']);
+        self::assertCount(31, $this->done);
+    }
+
+    public function testRulesFromBeforeGoOnAsTheyWere(): void
+    {
+        [$home] = $this->places();
+        $this->db->execute(
+            'INSERT INTO automations (user_id, name, trigger, conditions, actions, wait_minutes, cooldown_minutes) VALUES (?, ?, ?::jsonb, ?::jsonb, ?::jsonb, 10, 0)',
+            [$this->user, 'Old', json_encode(['kind' => 'leave', 'who' => 'me', 'place_id' => $home]), json_encode(['days' => [1], 'after' => '07:00', 'before' => '20:00']), json_encode([['do' => 'home', 'entity_id' => 'light.kitchen', 'service' => 'turn_off', 'name' => 'Kitchen'], ['do' => 'notify', 'title' => 'Off', 'body' => '', 'web' => true, 'phone' => true, 'urgent' => false, 'pod' => false]])]
+        );
+        self::assertSame([], $this->rules()->list($this->user)['automations']);
+        self::assertSame([1, 0], [AutomationUpgrade::run($this->db), AutomationUpgrade::run($this->db)]);
+        $rule = $this->rules()->list($this->user)['automations'][0];
+        self::assertSame([['I leave Home and stay away for 10 minutes'], 'it is between 7:00 AM and 8:00 PM and it is on Mon', ['turn off Kitchen', 'tell me "Off"']], [$rule['when'], $rule['only'], $rule['does']]);
+        // What was moved is also what the checks accept.
+        $this->rules()->save($this->user, $rule['id'], ['steps' => $rule['steps'], 'triggers' => $rule['triggers'], 'only_if' => $rule['only_if']], static fn (): bool => true);
+        $this->phone('2027-01-04 08:00', 40.0);
+        $this->phone('2027-01-04 08:10', 40.1);
+        self::assertSame(1, $this->runner('2027-01-04 08:20')->tick()['ran']);
+        self::assertSame('light.turn_off', $this->done[0]['service']);
     }
 }

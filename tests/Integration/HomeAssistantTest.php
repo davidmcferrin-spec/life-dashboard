@@ -7,6 +7,7 @@ namespace Dashboard\Tests\Integration;
 use Dashboard\Config;
 use Dashboard\Home\HomeAssistant;
 use Dashboard\Home\HomeSettings;
+use Dashboard\Home\HomeSocket;
 use Dashboard\Homelab\HomelabException;
 use Dashboard\Support\Clock;
 use Dashboard\Support\ForbiddenException;
@@ -68,6 +69,34 @@ final class HomeAssistantTest extends PgsqlTestCase
     private function connect(string $token): void
     {
         (new HomeSettings($this->db))->save(['base_url' => 'http://127.0.0.1:' . self::$port, 'api_secret' => $token], $this->user);
+    }
+
+    public function testAConnectionThatStaysOpenIsHeard(): void
+    {
+        $socket = HomeSocket::connect('http://127.0.0.1:' . self::$port, 'good-token');
+        $socket->tell(['id' => 7, 'type' => 'subscribe_events', 'event_type' => 'state_changed']);
+        $heard = static function () use ($socket): array {
+            for ($i = 0; $i < 5; $i++) {
+                if (($message = $socket->next(5.0)) !== null) {
+                    return $message;
+                }
+            }
+            self::fail('Nothing was heard.');
+        };
+        $first = $heard();
+        self::assertSame(['result', 7, true], [$first['type'], $first['id'], $first['success']]);
+        self::assertSame('state_changed', $heard()['event']['event_type']);
+        self::assertNull($socket->next(0.2));
+        // A quiet house still gets pings. One alone must not hold up the service or end the connection.
+        $socket->tell(['id' => 8, 'type' => 'only_ping']);
+        $asked = microtime(true);
+        self::assertNull($socket->next(5.0));
+        self::assertLessThan(3.0, microtime(true) - $asked);
+        $socket->tell(['id' => 9, 'type' => 'get_config']);
+        self::assertSame(9, $heard()['id']);
+        $socket->close();
+        $this->expectException(\RuntimeException::class);
+        HomeSocket::connect('http://127.0.0.1:' . self::$port, 'bad-token');
     }
 
     private function home(): HomeAssistant

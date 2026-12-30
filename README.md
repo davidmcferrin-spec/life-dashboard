@@ -86,11 +86,25 @@ Money has accounts, transactions, budget, debt snowball, recurring bills, envelo
 
 **Backup and job alerts:** the same 5 minute check reads the nightly backup's result and every scheduled job. A backup that failed, is over 36 hours old, or has no copy off the server, and a job that fails or stops running, tells each admin once, and once more when it works again. Settings → System shows the backup beside the jobs. If the alert job itself or the whole server stops, nothing here can say so.
 
-### Rules
+### House and automations
 
 `/house` shows Home Assistant's devices by room, for an admin. A row has the one action that fits now, and Details has every other action, a camera's picture, the last 24 hours, and everything the device reports. Unlocking, opening, switches, scenes, and scripts ask first. The same is at `/api/v1/homeassistant` and in the `ha_` MCP tools, and it is all of Home Assistant's API: each REST call has its own tool, `ha_request` reaches any other REST address, and `ha_command` sends any WebSocket command and can listen for up to 20 seconds. A key needs `homeassistant:read` or `homeassistant:write`, which only an admin can grant on Settings → AI connections. Not covered: a live video stream, a file upload, and an answer over 8 MB.
 
-`/automations` does something when you or the car arrives at or leaves a place, when a Home Assistant sensor changes, such as a room becoming occupied or empty, when an alert starts or ends, or at a time of day. It can also wait first, and run only if you, the car, or a sensor is where or what you say. A rule can send a notification, add a todo, run a Wake Hub salvo, or control a short list of Home Assistant devices. It cannot unlock or open anything. Set places such as Home there. A room inside the house is too small for GPS, so use its occupancy sensor. Your position comes from the phone app about once an hour, or from a Home Assistant person or device tracker every 2 minutes, which is what makes an arrival quick. The car's comes from Home Assistant.
+`/automations` is for anything the dashboard can see and anything it can do. Each automation has three parts:
+
+- **When any of these happens:** you or the car arrives or leaves, any Home Assistant entity or attribute changes or passes a number, a Wake Hub, uptime, server, or health reading, an alert, a time, sunrise or sunset, every so often, a calendar event, a finished timer, a Home Assistant event, or a call to the automation's own web address. Most can be asked to stay so for some minutes first.
+- **Only if:** conditions in groups of all, any, or none, as deep as needed.
+- **Do:** steps in order, with if, or else if, and otherwise, wait, wait until, repeat, and stop. A step can send a notification, call any Home Assistant service, run a Wake Hub salvo or device, control Spotify, start a timer, add a todo or something to buy, write in the vault, log water, ask the assistant, act on an Unraid container or VM, or call another address of the dashboard's own API.
+
+A **block** is steps under one name. Change it once and it changes in every automation that uses it. A text can hold live values, such as `{trigger.value}` or `{ha|sensor.office|state}`.
+
+Every step that does something asks first, on the dashboard and on the phone with Yes and No. No answer in time means no. Tick Just do it on a step to skip that. Sending a notification and asking the assistant never ask. Without an ntfy server the phone looks about every 10 minutes, so a question can take that long to reach it.
+
+Try it shows which way each if goes now, and does nothing. What ran shows every step of each run. A test that cannot be answered stops the run; it never counts as otherwise. An automation that starts 30 times in 10 minutes is turned off and says so. Automations cannot reach money, files, code, settings, keys, or deploys, and hold no codes or passwords: set a lock's default code in Home Assistant.
+
+`lifedash-automations` keeps one connection to Home Assistant open, so a sensor acts in about a second. If it stops, everything is still checked every 2 minutes. A web address works from wherever the dashboard can be reached, so Cloudflare Access stops calls from outside unless `/hooks/` is let through there.
+
+Set places such as Home on the same page. A room inside the house is too small for GPS, so use its occupancy sensor. Your position comes from the phone app about once an hour, or at once from a Home Assistant person or device tracker. The car's comes from Home Assistant.
 
 ### Calendar and documents
 
@@ -118,7 +132,7 @@ Ollama, Hermes, and OpenCode run on the same machine and are reached through the
 
 ### MCP
 
-`lifedash-mcp` registers 687 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
+`lifedash-mcp` registers 696 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
 
 ### Other features
 
@@ -414,6 +428,7 @@ LAN access by IP is unchanged. A forwarded `https` scheme is trusted only when t
 | Backup now / list | Settings → Backups · `sudo lifedash-backup snapshots` |
 | PHP errors | `storage/logs/php-error.log` · `/var/log/apache2/lifedash_error.log` |
 | CheckMK | local check `lifedash` is installed automatically if the agent is present |
+| Automations | `systemctl status lifedash-automations` · `journalctl -u lifedash-automations` (checked every 2 minutes while it is down) |
 | Realtime push | `systemctl status lifedash-push` · `journalctl -u lifedash-push -o cat \| jq` (UI falls back to 60 s polling while it is down) |
 
 ## Migrating from personal-dashboard
@@ -608,7 +623,7 @@ Samsung Health stays on the phone. The Android app in `android/health-bridge/` r
 
 ## MCP
 
-`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 687 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
+`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 696 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
 
 Scopes are `{area}:read` or `{area}:write`. `read`, `write`, and `*` cover the core areas. They do not grant `health:write`, `fitness:write`, `strava:read`, `strava:write`, homelab scopes, `agents:*`, `fs:*`, `repos:*`, `pages:bulk`, `system:read`, or `system:deploy`. Homelab scopes are `sonarr`, `radarr`, `prowlarr`, `qbittorrent`, `unraid`, `jellyfin`, and `plex`. Write includes read for that same service.
 

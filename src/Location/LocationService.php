@@ -216,11 +216,11 @@ final class LocationService
             throw new NotFoundException('That place is not here.');
         }
         $used = $this->db->fetchAll(
-            "SELECT name FROM automations WHERE user_id = ? AND (trigger->>'place_id' = ? OR EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(conditions->'where', '[]')) w WHERE w->>'place_id' = ?)) ORDER BY id",
-            [$userId, (string) $id, (string) $id]
+            "SELECT name FROM automations WHERE user_id = ? AND concat(triggers::text, only_if::text, steps::text) ~ ? UNION ALL SELECT name FROM automation_blocks WHERE user_id = ? AND steps::text ~ ?",
+            [$userId, '"place_id": ' . $id . '\\M', $userId, '"place_id": ' . $id . '\\M']
         );
         if ($used !== []) {
-            throw ValidationException::withFields(['place' => 'A rule uses this place: ' . implode(', ', array_slice(array_column($used, 'name'), 0, 5)) . '. Change it first.']);
+            throw ValidationException::withFields(['place' => 'An automation uses this place: ' . implode(', ', array_slice(array_column($used, 'name'), 0, 5)) . '. Change it first.']);
         }
         if (!$confirm) {
             throw ValidationException::withFields(['confirm' => 'Deleting a place needs confirm set to true.']);

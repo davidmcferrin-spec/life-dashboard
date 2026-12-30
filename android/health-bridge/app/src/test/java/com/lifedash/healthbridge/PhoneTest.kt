@@ -193,6 +193,31 @@ class PhoneTest {
     }
 
     @Test
+    fun anAutomationIsAnsweredFromItsNotification() = runBlocking {
+        notifications = JSONArray().put(note(3, read = true))
+        Dash.refresh(app)
+        notifications = JSONArray().put(note(8, urgent = true).put("ask_id", 21)).put(note(7).put("ask_id", JSONObject.NULL)).put(note(9).put("ask_id", 22))
+        Dash.refresh(app)
+        fun buttons(id: Int) = notes.single { it.id == id }.notification.actions.map { it.title.toString() }
+        assertEquals(listOf("Yes", "No"), buttons(8))
+        assertEquals(listOf("Dismiss"), buttons(7))
+        NoteReceiver().onReceive(app, Intent(Notes.YES).putExtra(Notes.ID, 8L))
+        // A note that asks nothing cannot be answered.
+        NoteReceiver().onReceive(app, Intent(Notes.YES).putExtra(Notes.ID, 7L))
+        val list = Robolectric.buildActivity(MainActivity::class.java).setup().get().findViewById<LinearLayout>(R.id.notes)
+        assertEquals(listOf("Dismiss" to View.GONE, "No" to View.VISIBLE).toSet(), (0 until list.childCount).map {
+            list.getChildAt(it).run { findViewById<Button>(R.id.note_dismiss).text.toString() to findViewById<View>(R.id.note_yes).visibility }
+        }.toSet())
+        Dash.answer(app, 9, false)
+        notifications = JSONArray().put(note(8, read = true)).put(note(7)).put(note(9, read = true))
+        Dash.refresh(app)
+        assertTrue("POST /phone/ask/21" in calls && "POST /phone/ask/22" in calls)
+        assertEquals(listOf(true, false), taps.map { it.getBoolean("yes") })
+        assertEquals(0, state.outbox.size)
+        assertEquals(listOf(7L), state.notes.map { it.id })
+    }
+
+    @Test
     fun anOlderTokenKeepsTimersAndWaterWorking() = runBlocking {
         notesStatus = 403
         timers = JSONArray().put(remote(9, "idle"))

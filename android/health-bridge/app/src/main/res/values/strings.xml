@@ -37,6 +37,11 @@
     <string name="stop">Stop</string>
     <string name="snooze">Snooze</string>
     <string name="dismiss">Dismiss</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+    <string name="yes_named">Yes, %1$s</string>
+    <string name="no_named">No, %1$s</string>
+    <string name="ask_late">It was no longer waiting, so nothing was done.</string>
     <string name="cancel">Cancel</string>
     <string name="name">Name</string>
     <string name="hours">Hours</string>

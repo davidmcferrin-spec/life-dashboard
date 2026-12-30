@@ -1636,6 +1636,15 @@ $router->post('/api/clock/alarm-sound/delete', function () use ($auth, $clockAla
 // -------------------------------------------------------
 $lifedash = \Dashboard\Tracking\Services::fromDatabase($db);
 
+// An automation's own web address. The long random part is the key, and only its hash is stored.
+$router->post('/hooks/{token}', function (array $params) use ($db): void {
+    $raw = file_get_contents('php://input', false, null, 0, 20_000);
+    $data = json_decode((string) $raw, true);
+    $known = \Dashboard\Automation\AutomationRunner::fromDatabase($db)->hook((string) $params['token'], is_array($data) ? $data : $_POST);
+    // It says the same for one that is turned off, so a guess learns nothing.
+    jsonResponse($known ? ['ok' => true] : ['error' => 'Not found.'], $known ? 202 : 404);
+});
+
 $router->get('/api/v1/strava/webhook', function () use ($db): void {
     $settings = new \Dashboard\Health\StravaSettings($db);
     $connection = $settings->connection();

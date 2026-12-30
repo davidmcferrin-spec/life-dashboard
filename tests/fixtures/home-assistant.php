@@ -54,12 +54,18 @@ while ($client = stream_socket_accept($server, 60)) {
             $size = $size === 126 ? unpack('n', readBytes($client, 2))[1] : $size;
             $mask = readBytes($client, 4);
             $said = json_decode(readBytes($client, $size) ^ str_pad('', $size, $mask), true);
+            if ((ord($start[0]) & 0x0F) === 10) {
+                continue;
+            }
             if (($said['type'] ?? '') === 'auth') {
                 fwrite($client, frame(['type' => $said['access_token'] === 'good-token' ? 'auth_ok' : 'auth_invalid']));
                 continue;
             }
             // A ping and a message in two parts are both allowed, so both are sent.
             fwrite($client, "\x89\x02hi");
+            if ($said['type'] === 'only_ping') {
+                continue;
+            }
             $answer = json_encode(['id' => $said['id'] ?? 0, 'type' => 'result', 'success' => $said['type'] !== 'nope', 'result' => $said, 'error' => ['message' => 'Unknown command.']]);
             fwrite($client, "\x01" . chr(5) . substr($answer, 0, 5) . "\x80" . chr(126) . pack('n', strlen($answer) - 5) . substr($answer, 5));
             if ($said['type'] === 'subscribe_events') {

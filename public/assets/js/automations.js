@@ -1,71 +1,40 @@
 /**
- * automations.js — the Rules page: when this happens, do that. Also the places, and where the person and the car are.
+ * automations.js — the Automations page: the list, what waits for a yes, the blocks, what ran, the places, and
+ * where the person and the car are. The editor is automation-editor.js.
  */
 'use strict';
 
-const RuleView = (function () {
-    const DAYS = [['', 'Every day'], ['1,2,3,4,5', 'Weekdays'], ['6,7', 'Weekends'], ['1', 'Mondays'], ['2', 'Tuesdays'], ['3', 'Wednesdays'], ['4', 'Thursdays'], ['5', 'Fridays'], ['6', 'Saturdays'], ['7', 'Sundays']];
-    const VERBS = { turn_on: 'Turn on', turn_off: 'Turn off', lock: 'Lock', close_cover: 'Close' };
+const AutomationView = (function () {
+    const RUNS = { done: ['Done', 'ok'], failed: ['Failed', 'bad'], stopped: ['Stopped', 'neutral'], waiting: ['Waiting', 'warn'], asking: ['Asking you', 'warn'], ready: ['Running', 'warn'] };
 
-    /** The rule in one sentence: when, only if, then what. */
-    function sentence(rule) {
-        const only = rule.only.length ? ', only if ' + rule.only.join(' and ') : '';
-        const wait = rule.wait_minutes ? ', after ' + rule.wait_minutes + ' minutes' : '';
-        return 'When ' + rule.when + wait + only + ', ' + rule.does.join(', then ') + '.';
+    /** One automation in a sentence: when, only if, then what. */
+    function sentence(one) {
+        const does = one.does.join(', then ');
+        const start = one.when.length ? 'When ' + one.when.join(', or ') + (one.only ? ', only if ' + one.only : '') + ': ' : 'Run by hand: ';
+        return start + does + '.';
     }
 
-    function status(rule) {
-        if (!rule.enabled) return ['Off', 'neutral'];
-        if (rule.waiting) return ['Waiting', 'warn'];
-        if (rule.last_run && !rule.last_run.ok) return ['Failed', 'bad'];
+    function status(one) {
+        if (!one.enabled) return ['Off', 'neutral'];
+        const run = one.last_run ? one.last_run.status : '';
+        if (run === 'waiting' || run === 'asking' || run === 'ready' || run === 'failed') return RUNS[run];
         return ['On', 'ok'];
     }
 
-    function days(text) {
-        return text === '' ? [] : text.split(',').map(Number);
+    function count(all, live) {
+        if (!all.length) return 'Nothing runs by itself yet.';
+        const on = all.filter((one) => one.enabled).length;
+        const heard = live.home ? 'Home Assistant is heard at once.' : live.running ? 'Times and places are checked every few seconds.' : 'Checked every 2 minutes.';
+        return on + ' on' + (all.length > on ? ', ' + (all.length - on) + ' off' : '') + '. ' + heard;
     }
 
-    /** What the form says, as the API takes it. actions is a list already built. */
-    function body(f, actions) {
-        const [first, second] = f.kind.split(' ');
-        const trigger = second ? { kind: second, who: first, place_id: Number(f.place_id) }
-            : first === 'time' ? { kind: 'time', at: f.at, days: days(f.trigger_days) }
-            : first === 'state' ? { kind: 'state', entity_id: f.sensor || '', is: f.sensor_is || '' } : { kind: first, alert_id: Number(f.alert_id) };
-        const conditions = { where: [] };
-        [['me', f.where_me], ['car', f.where_car]].forEach(function ([who, value]) {
-            if (value) conditions.where.push({ who: who, there: value[0] === '+', place_id: Number(value.slice(1)) });
-        });
-        if (f.if_sensor) conditions.state = { entity_id: f.if_sensor, is: f.if_is };
-        if (first !== 'time') Object.assign(conditions, { after: f.after, before: f.before, days: days(f.days) });
-        return { name: f.name, trigger: trigger, conditions: conditions, actions: actions, wait_minutes: first === 'time' ? 0 : Number(f.wait_minutes) };
+    /** One step of a run in words. */
+    function part(one) {
+        const text = one.does.charAt(0).toUpperCase() + one.does.slice(1);
+        return text + (one.ok ? (one.note ? ': ' + one.note.toLowerCase() : '') : ': ' + one.error);
     }
 
-    /** The other way round, for editing. */
-    function fields(rule) {
-        const t = rule.trigger;
-        const only = rule.conditions.state || {};
-        const where = (who) => (rule.conditions.where || []).filter((one) => one.who === who).map((one) => (one.there ? '+' : '-') + one.place_id)[0] || '';
-        return {
-            kind: t.who ? t.who + ' ' + t.kind : t.kind, place_id: String(t.place_id || ''), alert_id: String(t.alert_id || ''), at: t.at || '', trigger_days: (t.days || []).join(','),
-            sensor: t.entity_id || '', sensor_is: t.is || '', if_sensor: only.entity_id || '', if_is: only.is || '',
-            where_me: where('me'), where_car: where('car'), after: rule.conditions.after || '', before: rule.conditions.before || '', days: (rule.conditions.days || []).join(','),
-            wait_minutes: String(rule.wait_minutes), name: rule.name,
-        };
-    }
-
-    /** Which parts of the form a trigger uses. */
-    function parts(kind) {
-        if (kind === 'time') return ['time'];
-        return [kind.startsWith('alert') ? 'alert' : kind === 'state' ? 'state' : 'place', 'wait', 'window'];
-    }
-
-    function count(rules) {
-        if (!rules.length) return 'Nothing runs by itself yet.';
-        const on = rules.filter((one) => one.enabled).length;
-        return on + ' on' + (rules.length > on ? ', ' + (rules.length - on) + ' off' : '');
-    }
-
-    /** A page may save a rule with values its menus do not list, such as one an assistant made. */
+    /** A saved value its menu does not list stays in the menu. */
     function extra(pairs, value, label) {
         return value === '' || pairs.some((pair) => pair[0] === value) ? pairs : pairs.concat([[value, label || value]]);
     }
@@ -80,22 +49,21 @@ const RuleView = (function () {
         return m + (m === 1 ? ' mile (' : ' miles (') + metric + ')';
     }
 
-    return { DAYS, VERBS, SIZES, distance, sentence, status, body, fields, parts, count, extra };
+    return { RUNS, SIZES, distance, sentence, status, count, part, extra };
 })();
 
 (function () {
     if (typeof document === 'undefined' || !document.getElementById('rules-app')) return;
-    const V = RuleView;
+    const V = AutomationView;
     const $ = (id) => document.getElementById(id);
     const api = window.LD.api;
     const errorLine = $('rules-error');
     const ruleForm = $('rule-form');
     const placeForm = $('place-form');
     const sourceForm = $('source-form');
-    const actionList = $('rule-actions');
-    let state = { rules: [], places: [], people: [], settings: {}, can_control: false };
-    let options = null;
+    let state = { rules: [], blocks: [], asks: [], places: [], people: [], settings: {}, can_control: false };
     let rule = null;
+    let isBlock = false;
     let place = null;
     let turn = 0;
 
@@ -148,12 +116,17 @@ const RuleView = (function () {
     }
 
     async function run(one) {
-        if (!await window.AppModal.confirm({ title: 'Run "' + one.name + '" now?', message: 'It will ' + one.does.join(', then ') + '. The Only if part is not checked.', confirmLabel: 'Run' })) return;
+        if (!await window.AppModal.confirm({ title: 'Run "' + one.name + '" now?', message: 'It will ' + one.does.join(', then ') + '. You are saying yes to every step, and Only if is not checked.', confirmLabel: 'Run' })) return;
         post('/automations/' + one.id + '/run', { confirm: true });
     }
 
     function draw(runs) {
-        $('rules-count').textContent = V.count(state.rules);
+        $('rules-count').textContent = V.count(state.rules, state.live);
+        $('asks').hidden = state.asks.length === 0;
+        fill($('asks-list'), state.asks.map((one) => row('OK to ' + one.says + '?', one.name + '. ' + one.why + '. No answer by ' + when(one.expires_at) + ' means no.', [
+            button('Yes', 'Yes, ' + one.says, () => post('/automations/asks/' + one.id, { yes: true }), 'btn-primary'),
+            button('No', 'No, do not ' + one.says, () => post('/automations/asks/' + one.id, { yes: false })),
+        ])), '');
         fill($('rules-list'), state.rules.map(function (one) {
             const [word, color] = V.status(one);
             const last = one.last_run ? ' Last ran ' + when(one.last_run.at) + '.' : '';
@@ -161,19 +134,31 @@ const RuleView = (function () {
                 el('span', 'g-chip ' + color, word),
                 button('Run', 'Run ' + one.name + ' now', () => run(one)),
                 button(one.enabled ? 'Turn off' : 'Turn on', (one.enabled ? 'Turn off ' : 'Turn on ') + one.name, () => post('/automations/' + one.id, { enabled: !one.enabled })),
-                button('Edit', 'Edit ' + one.name, () => openRule(one)),
+                button('Edit', 'Edit ' + one.name, () => openRule(one, false)),
             ]);
-        }), state.places.length ? 'Pick New rule. For example: when the car leaves Home, turn the lights off.' : 'Add Home under Places first. Then a rule can act when you or the car come and go.');
+        }), state.places.length ? 'Pick New automation. For example: when the car leaves Home, turn the lights off.' : 'Add Home under Places first. Then an automation can act when you or the car come and go.');
+        fill($('blocks-list'), state.blocks.map((one) => row(one.name, one.about || one.does.join(', then ') + '.', [button('Edit', 'Edit ' + one.name, () => openRule(one, true))])), 'A block is steps under one name that any automation can use.');
         fill($('who-list'), state.people.map(function (one) {
             const detail = !one.known ? 'Not known. Pick Settings to connect it.'
                 : (one.place === 'Away' && one.near ? 'Near ' + one.near + '. ' : '') + (one.also.length ? 'Also in ' + one.also.join(', ') + '. ' : '') + 'Since ' + when(one.since) + ', last seen ' + when(one.seen_at);
             return row(one.who === 'me' ? 'Me' : 'The car', detail, one.known ? [el('span', 'g-chip ' + (one.place === 'Away' ? 'neutral' : 'ok'), one.place)] : []);
         }), '');
         fill($('places-list'), state.places.map((one) => row(one.name, 'Within ' + V.distance(one.radius_m), [button('Edit', 'Edit ' + one.name, () => openPlace(one))])), 'No places yet.');
+        const opened = new Set(Array.from($('runs-list').querySelectorAll('details[open]'), (node) => node.dataset.id));
         fill($('runs-list'), runs.map(function (one) {
-            const failed = one.results.filter((part) => !part.ok);
-            const text = failed.length ? failed.map((part) => part.does + ': ' + part.error).join(' ') : one.results.map((part) => part.does).join(', then ');
-            return row(one.name, one.why + '. ' + text.charAt(0).toUpperCase() + text.slice(1), [el('small', 'doc-date', when(one.at)), el('span', 'g-chip ' + (one.ok ? 'ok' : 'bad'), one.ok ? 'Done' : 'Failed')]);
+            const [word, color] = V.RUNS[one.status];
+            const node = el('details', 'auto-run');
+            const head = el('summary');
+            node.dataset.id = String(one.id);
+            node.open = opened.has(node.dataset.id);
+            const end = [el('small', 'doc-date', when(one.at)), el('span', 'g-chip ' + color, word)];
+            const failed = one.results.find((step) => !step.ok);
+            head.append(row(one.name, one.why + '.' + (failed ? ' ' + V.part(failed) : one.until ? ' Until ' + when(one.until) + '.' : ''), end));
+            const steps = el('ol');
+            steps.append.apply(steps, one.results.length ? one.results.map((step) => el('li', step.ok ? '' : 'bad', V.part(step))) : [el('li', '', 'Nothing yet.')]);
+            node.append(head, steps);
+            if (one.until) node.append(button('Stop it', 'Stop this run of ' + one.name, () => post('/automations/runs/' + one.id + '/stop', {})));
+            return node;
         }), 'Nothing has run yet.');
     }
 
@@ -182,134 +167,60 @@ const RuleView = (function () {
         return Promise.all([api.get('/automations'), api.get('/location/now'), api.get('/automations/runs?limit=15')]).then(function ([rules, now, runs]) {
             if (mine !== turn) return;
             errorLine.classList.add('hidden');
-            state = Object.assign({ rules: rules.automations }, now);
+            state = Object.assign({ rules: rules.automations, blocks: rules.blocks, asks: rules.asks, live: rules.live }, now);
             draw(runs.runs);
         }).catch(function (err) { if (mine === turn) fail(err); });
     }
 
-    function actionRow(action) {
-        const node = el('div', 'rule-action');
-        const what = el('select', 'input');
-        const which = el('select', 'input');
-        const text = el('input', 'input');
-        const service = el('select', 'input');
-        const boxes = el('div', 'rule-ways');
-        what.setAttribute('aria-label', 'What to do');
-        which.setAttribute('aria-label', 'Which one');
-        service.setAttribute('aria-label', 'Do what to it');
-        text.maxLength = 160;
-        const kinds = [['notify', 'Tell me'], ['todo', 'Add a todo']];
-        const old = action || { do: 'notify', web: true, phone: true };
-        if (options.salvos.length || old.do === 'salvo') kinds.push(['salvo', 'Run a Wake Hub salvo']);
-        if (options.entities.length || old.do === 'home') kinds.push(['home', 'Control Home Assistant']);
-        menu(what, kinds, old.do);
-        [['web', 'Dashboard'], ['phone', 'Phone'], ['pod', 'Voice pod'], ['urgent', 'Pop up on the phone']].forEach(function ([key, label]) {
-            const wrap = el('label', 'check');
-            const input = el('input');
-            input.type = 'checkbox';
-            input.dataset.way = key;
-            input.checked = old[key] === true;
-            wrap.append(input, ' ' + label);
-            boxes.append(wrap);
-        });
-        text.value = old.title || '';
-        function services() {
-            const one = options.entities.find((entity) => entity.id === which.value);
-            const list = one ? one.services : [old.service];
-            menu(service, list.map((key) => [key, V.VERBS[key] || key]), old.service);
-        }
-        function shape() {
-            const kind = what.value;
-            text.hidden = kind !== 'notify' && kind !== 'todo';
-            text.placeholder = kind === 'todo' ? 'What to do' : 'What to say';
-            text.setAttribute('aria-label', text.placeholder);
-            boxes.hidden = kind !== 'notify';
-            which.hidden = kind !== 'salvo' && kind !== 'home';
-            service.hidden = kind !== 'home';
-            if (kind === 'salvo') menu(which, V.extra(options.salvos.map((one) => [one.slug, one.name]), old.slug || ''), old.slug);
-            if (kind === 'home') { menu(which, V.extra(options.entities.map((one) => [one.id, one.name]), old.entity_id || '', old.name), old.entity_id); services(); }
-        }
-        what.addEventListener('change', shape);
-        which.addEventListener('change', function () { if (what.value === 'home') services(); });
-        const remove = button('Remove', 'Remove this action', function () { node.remove(); shut(); });
-        node.append(what, which, service, text, boxes, remove);
-        node.read = function () {
-            if (what.value === 'salvo') return { do: 'salvo', slug: which.value };
-            if (what.value === 'home') return { do: 'home', entity_id: which.value, service: service.value, name: which.selectedOptions.length ? which.selectedOptions[0].textContent : '' };
-            const out = { do: what.value, title: text.value };
-            if (what.value === 'notify') boxes.querySelectorAll('input').forEach((input) => { out[input.dataset.way] = input.checked; });
-            return out;
-        };
-        shape();
-        return node;
-    }
-
-    /** A rule needs one action, and six is the most. */
-    function shut() {
-        const rows = actionList.children;
-        Array.from(rows).forEach((node) => { node.querySelector(':scope > .btn').hidden = rows.length === 1; });
-        $('action-add').hidden = rows.length >= 6;
-    }
-
-    /** The states one sensor can be in, or only the saved one when Home Assistant does not list it. */
-    function says(which, what, value) {
-        const f = ruleForm.elements;
-        const one = options.sensors.find((sensor) => sensor.id === f[which].value);
-        menu(f[what], V.extra((one ? one.choices : []).map((word) => [word, word]), one ? '' : value), value);
-        if (which === 'if_sensor') $('if-is').hidden = f.if_sensor.value === '';
-    }
-
-    /** Sensors for the trigger and for Only if. Without any, neither is offered. */
-    function sensors(one, start) {
-        const f = ruleForm.elements;
-        const list = options.sensors.map((sensor) => [sensor.id, sensor.name]);
-        const only = one && one.conditions.state;
-        menu(f.sensor, V.extra(list, start.sensor || '', one && one.trigger.name), start.sensor);
-        menu(f.if_sensor, V.extra([['', 'Any']].concat(list), start.if_sensor || '', only && only.name), start.if_sensor);
-        says('sensor', 'sensor_is', start.sensor_is || '');
-        says('if_sensor', 'if_is', start.if_is || '');
-        const choice = f.kind.querySelector('[value="state"]');
-        choice.hidden = choice.disabled = f.sensor.options.length === 0;
-        $('if-sensor').hidden = f.if_sensor.options.length === 1;
-    }
-
-    function shapeRule() {
-        const parts = V.parts(ruleForm.elements.kind.value);
-        ruleForm.querySelectorAll('[data-for]').forEach((node) => { node.hidden = !parts.includes(node.dataset.for); });
-    }
-
-    function openRule(one) {
-        api.get('/automations/options').then(function (next) {
-            options = next;
+    function openRule(one, asBlock) {
+        api.get('/automations/options').then(function (options) {
             rule = one;
+            isBlock = asBlock;
             ruleForm.reset();
             const f = ruleForm.elements;
-            const start = one ? V.fields(one) : { kind: options.places.length ? 'me leave' : 'time', wait_minutes: '0' };
-            const spots = options.places.map((spot) => [String(spot.id), spot.name]);
-            const there = [['', 'Anywhere']];
-            spots.forEach(([id, name]) => there.push(['+' + id, 'At ' + name], ['-' + id, 'Not at ' + name]));
-            menu(f.place_id, spots);
-            menu(f.alert_id, options.alerts.map((alert) => [String(alert.id), alert.name]));
-            sensors(one, start);
-            menu(f.where_me, there);
-            menu(f.where_car, there);
-            const spell = (value) => (value || '').split(',').map((day) => ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][Number(day)]).join(', ');
-            menu(f.trigger_days, V.extra(V.DAYS, start.trigger_days || '', spell(start.trigger_days)));
-            menu(f.days, V.extra(V.DAYS, start.days || '', spell(start.days)));
-            f.wait_minutes.querySelectorAll('[data-extra]').forEach((node) => node.remove());
-            if (!Array.from(f.wait_minutes.options).some((node) => node.value === start.wait_minutes)) {
-                const own = new Option(start.wait_minutes + ' minutes', start.wait_minutes);
-                own.dataset.extra = '';
-                f.wait_minutes.append(own);
-            }
-            Object.keys(start).forEach((key) => { if (start[key] !== '') f[key].value = start[key]; });
-            actionList.replaceChildren.apply(actionList, (one ? one.actions : [null]).map(actionRow));
-            $('rule-modal-title').textContent = one ? 'Edit rule' : 'New rule';
+            const draft = AutomationEditor.start($('rule-editor'), options, one, asBlock);
+            ['name', 'about', 'again', 'cooldown_minutes', 'ask_minutes'].forEach(function (key) {
+                if (f[key].tagName === 'SELECT') Array.from(f[key].options).filter((node) => node.dataset.extra).forEach((node) => node.remove());
+                if (f[key].tagName === 'SELECT' && !Array.from(f[key].options).some((node) => node.value === draft[key])) {
+                    const own = new Option(draft[key] + ' minutes', draft[key]);
+                    own.dataset.extra = '1';
+                    f[key].append(own);
+                }
+                f[key].value = draft[key];
+                f[key].oninput = f[key].onchange = () => { draft[key] = f[key].value; };
+            });
+            ruleForm.querySelectorAll('[data-rule]').forEach((node) => { node.hidden = asBlock; });
+            ruleForm.querySelectorAll('[data-block]').forEach((node) => { node.hidden = !asBlock; });
+            f.new_hook.closest('label').hidden = asBlock || !one || !one.triggers.some((trigger) => trigger.kind === 'webhook');
+            $('rule-problems').textContent = options.problems.join(' ');
+            $('rule-test').replaceChildren();
+            $('rule-modal-title').textContent = (one ? 'Edit ' : 'New ') + (asBlock ? 'block' : 'automation');
             $('rule-delete').hidden = !one;
-            shapeRule();
-            shut();
             GlassShell.openModal('rule-modal');
         }).catch(fail);
+    }
+
+    /** What it would do now, step by step. */
+    function rehearse() {
+        const node = $('rule-test');
+        node.replaceChildren(el('li', '', 'Trying…'));
+        api.post('/automations/test', Object.assign(AutomationEditor.body(), isBlock ? { triggers: [], only_if: null } : {})).then(function (found) {
+            const said = (is) => is === null ? 'not known' : is ? 'yes' : 'no';
+            const lines = found.only_if ? [el('li', '', 'Only if ' + found.only_if.says + ': ' + said(found.only_if.is))] : [];
+            found.path.forEach((one) => lines.push(el('li', '', (one.kind === 'if' ? 'If ' : one.kind === 'until' ? 'Wait until ' : '') + one.says + (one.kind === 'if' || one.kind === 'until' ? ': ' + said(one.is) : '') + (one.asks ? ' (asks you first)' : ''))));
+            node.replaceChildren.apply(node, lines);
+        }).catch(function (err) { node.replaceChildren(); fail(err); });
+    }
+
+    function saveRule() {
+        const body = AutomationEditor.body();
+        const f = ruleForm.elements;
+        if (!isBlock && f.new_hook.checked) body.new_hook = true;
+        submit(ruleForm, 'rule-modal', (isBlock ? '/automations/blocks' : '/automations') + (rule ? '/' + rule.id : ''), body, function (saved) {
+            if (!saved.hook) return;
+            $('hook-address').value = location.origin + saved.hook;
+            GlassShell.openModal('hook-modal');
+        });
     }
 
     /** A size the list lacks, such as one an assistant saved, is put in its place. */
@@ -379,22 +290,19 @@ const RuleView = (function () {
         }
     }
 
-    function submit(form, modal, path, body) {
+    function submit(form, modal, path, body, then) {
         const save = form.querySelector('[type="submit"]');
         save.disabled = true;
-        api.post(path, body).then(function () {
+        api.post(path, body).then(function (saved) {
             GlassShell.closeModal(modal);
+            if (then) then(saved);
             return read();
         }).catch(fail).finally(function () { save.disabled = false; });
     }
 
-    ruleForm.elements.kind.addEventListener('change', shapeRule);
-    ruleForm.elements.sensor.addEventListener('change', () => says('sensor', 'sensor_is', ''));
-    ruleForm.elements.if_sensor.addEventListener('change', () => says('if_sensor', 'if_is', ''));
-    ruleForm.addEventListener('submit', function (event) {
-        event.preventDefault();
-        submit(ruleForm, 'rule-modal', '/automations' + (rule ? '/' + rule.id : ''), V.body(Object.fromEntries(new FormData(ruleForm)), Array.from(actionList.children).map((node) => node.read())));
-    });
+    ruleForm.addEventListener('submit', function (event) { event.preventDefault(); saveRule(); });
+    // A click beside the form would throw away what was built.
+    $('rule-modal').querySelector('.app-modal-backdrop').removeAttribute('data-close');
     placeForm.elements.here.addEventListener('change', function () { placeForm.elements.where.disabled = this.checked; });
     placeForm.addEventListener('submit', function (event) {
         event.preventDefault();
@@ -411,23 +319,29 @@ const RuleView = (function () {
         submit(sourceForm, 'source-modal', '/location/settings', body);
     });
     $('rule-delete').addEventListener('click', async function () {
-        if (!await window.AppModal.confirm({ title: 'Delete "' + rule.name + '"?', message: 'It stops running, and its history goes with it.', confirmLabel: 'Delete', danger: true })) return;
-        submit(ruleForm, 'rule-modal', '/automations/' + rule.id + '/delete', { confirm: true });
+        if (!await window.AppModal.confirm({ title: 'Delete "' + rule.name + '"?', message: isBlock ? 'It is gone for good.' : 'It stops running, and its history goes with it.', confirmLabel: 'Delete', danger: true })) return;
+        submit(ruleForm, 'rule-modal', (isBlock ? '/automations/blocks/' : '/automations/') + rule.id + '/delete', { confirm: true });
     });
     $('place-delete').addEventListener('click', async function () {
-        if (!await window.AppModal.confirm({ title: 'Delete ' + place.name + '?', message: 'Rules can no longer use it.', confirmLabel: 'Delete', danger: true })) return;
+        if (!await window.AppModal.confirm({ title: 'Delete ' + place.name + '?', message: 'Automations can no longer use it.', confirmLabel: 'Delete', danger: true })) return;
         submit(placeForm, 'place-modal', '/location/places/' + place.id + '/delete', { confirm: true });
     });
     $('source-forget').addEventListener('click', async function () {
         if (!await window.AppModal.confirm({ title: 'Delete location history?', message: 'Every point from the phone and Home Assistant is deleted for good. Places, flights, and hotels stay.', confirmLabel: 'Delete', danger: true })) return;
         submit(sourceForm, 'source-modal', '/location/forget', { confirm: true });
     });
-    $('action-add').addEventListener('click', function () { actionList.append(actionRow(null)); shut(); });
-    $('rule-new').addEventListener('click', () => openRule(null));
+    $('rule-try').addEventListener('click', rehearse);
+    $('hook-copy').addEventListener('click', function () {
+        $('hook-address').select();
+        navigator.clipboard?.writeText($('hook-address').value).then(() => { this.textContent = 'Copied'; }).catch(() => {});
+    });
+    $('rule-new').addEventListener('click', () => openRule(null, false));
+    $('block-new').addEventListener('click', () => openRule(null, true));
     $('place-new').addEventListener('click', () => openPlace(null));
     $('source-open').addEventListener('click', openSource);
     read();
     document.addEventListener('visibilitychange', function () { if (!document.hidden) read(); });
+    setInterval(function () { if (!document.hidden) read(); }, 15000);
 })();
 
-if (typeof module !== 'undefined') module.exports = RuleView;
+if (typeof module !== 'undefined') module.exports = AutomationView;

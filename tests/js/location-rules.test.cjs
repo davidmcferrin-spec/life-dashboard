@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Map = require('../../public/assets/js/travel-map.js');
 const Rules = require('../../public/assets/js/automations.js');
+const Draft = require('../../public/assets/js/automation-editor.js');
 
 test('the map projects and draws flights', () => {
     assert.deepEqual(Map.project(0, 10).map(Math.round), [100, 0]);
@@ -39,26 +40,43 @@ test('there and back is one line, and counts read as words', () => {
     assert.equal(Map.code('Nashville'), 'Nashville');
 });
 
-test('a rule reads as a sentence', () => {
-    const rule = { enabled: true, when: 'the car leaves Home', only: ['I am not at Home'], does: ['turn off Kitchen', 'tell me "Bye"'], wait_minutes: 10 };
-    assert.equal(Rules.sentence(rule), 'When the car leaves Home, after 10 minutes, only if I am not at Home, turn off Kitchen, then tell me "Bye".');
-    assert.equal(Rules.status(rule)[0], 'On');
-    assert.equal(Rules.status({ ...rule, last_run: { ok: false } })[0], 'Failed');
-    assert.equal(Rules.status({ ...rule, enabled: false })[0], 'Off');
+test('an automation reads as a sentence', () => {
+    const one = { enabled: true, when: ['the car leaves Home', 'it is 5:30 PM'], only: 'I am not at Home', does: ['turn off Kitchen', 'tell me "Bye"'] };
+    assert.equal(Rules.sentence(one), 'When the car leaves Home, or it is 5:30 PM, only if I am not at Home: turn off Kitchen, then tell me "Bye".');
+    assert.equal(Rules.sentence({ ...one, when: [], only: null }), 'Run by hand: turn off Kitchen, then tell me "Bye".');
+    assert.equal(Rules.status(one)[0], 'On');
+    assert.equal(Rules.status({ ...one, last_run: { status: 'failed' } })[0], 'Failed');
+    assert.equal(Rules.status({ ...one, last_run: { status: 'asking' } })[0], 'Asking you');
+    assert.equal(Rules.status({ ...one, enabled: false })[0], 'Off');
+    assert.equal(Rules.part({ does: 'if Den is Empty', ok: true, note: 'no' }), 'If Den is Empty: no');
+    assert.equal(Rules.part({ does: 'lock Front door', ok: false, error: 'It did not answer.' }), 'Lock Front door: It did not answer.');
 });
 
-test('the form and the rule say the same thing both ways', () => {
-    const rules = [
-        { trigger: { kind: 'leave', who: 'car', place_id: 3 }, conditions: { where: [{ who: 'me', there: false, place_id: 3 }], after: '08:00', before: '17:00', days: [1, 2] }, wait_minutes: 5 },
-        { trigger: { kind: 'alert_on', alert_id: 9 }, conditions: { where: [], after: '', before: '', days: [] }, wait_minutes: 0 },
-        { trigger: { kind: 'state', entity_id: 'binary_sensor.den', is: 'Empty' }, conditions: { where: [], state: { entity_id: 'lock.front', is: 'Locked' }, after: '', before: '', days: [] }, wait_minutes: 5 },
-        { trigger: { kind: 'time', at: '17:30', days: [6, 7] }, conditions: { where: [{ who: 'car', there: true, place_id: 1 }] }, wait_minutes: 0 },
-    ];
-    rules.forEach((rule) => assert.deepEqual(Rules.body(Rules.fields({ ...rule, name: 'N' }), []), { ...rule, name: 'N', actions: [] }));
-    assert.deepEqual(Rules.parts('time'), ['time']);
-    assert.deepEqual(Rules.parts('state'), ['state', 'wait', 'window']);
-    assert.deepEqual(Rules.parts('car leave'), ['place', 'wait', 'window']);
-    assert.deepEqual(Rules.extra([['a', 'A']], 'b', 'B'), [['a', 'A'], ['b', 'B']]);
+test('the editor gives back what was saved', () => {
+    const day = { kind: 'days', days: [1] };
+    const sun = { kind: 'sun', is: 'up' };
+    const act = { do: 'salvo', slug: 'x', just_do: true };
+    const saved = {
+        name: 'N', triggers: [{ kind: 'time', at: '08:00', days: [] }], again: 'restart', cooldown_minutes: 5, ask_minutes: 15,
+        only_if: { kind: 'any', of: [day, { kind: 'not', of: [{ kind: 'any', of: [sun, day] }] }] },
+        steps: [
+            { do: 'if', cases: [{ when: day, steps: [act] }, { when: { kind: 'not', of: [sun] }, steps: [{ do: 'until', when: sun, seconds: 60, then: 'stop' }] }], else: [{ do: 'repeat', times: 3, when: sun, steps: [act] }] },
+            { do: 'wait', seconds: 90 },
+        ],
+    };
+    assert.deepEqual(Draft.body(Draft.read(saved), false), saved);
+    assert.deepEqual(Draft.body(Draft.read(saved), true), { name: 'N', about: '', steps: saved.steps });
+    const blank = Draft.body(Draft.read(null), false);
+    assert.deepEqual([blank.only_if, blank.steps, 'cooldown_minutes' in blank], [null, [], false]);
+    assert.equal(Draft.close({ kind: 'all', of: [{ kind: 'any', of: [] }] }), null);
+});
+
+test('settings are typed as lines, and lengths in their biggest unit', () => {
+    const data = { brightness_pct: 40, effect: 'slow fade', rgb_color: [1, 2, 3], code_like: '40', on: true };
+    assert.deepEqual(Draft.data(Draft.lines(data)), data);
+    assert.deepEqual(Draft.data('\nnothing here\ntitle: Call: back\n'), { title: 'Call: back' });
+    assert.deepEqual([90, 120, 7200, 86400].map(Draft.span), [[90, 1], [2, 60], [2, 3600], [1, 86400]]);
+    assert.deepEqual(Draft.names([{ do: 'ai' }, { do: 'if', cases: [{ steps: [{ do: 'api', save_as: 'todos' }] }] }]), ['ai.text', 'todos']);
 });
 
 test('a distance is said in miles, then meters', () => {

@@ -44,6 +44,63 @@ final class HomeSocket
         }
     }
 
+    /** A connection that stays open, for a service that listens. */
+    public static function connect(string $base, string $token): self
+    {
+        $self = new self(microtime(true) + 20);
+        $self->open($base);
+        $self->expect('auth_required');
+        $self->send(['type' => 'auth', 'access_token' => $token]);
+        $self->expect('auth_ok');
+
+        return $self;
+    }
+
+    /** @param array<string, mixed> $command with its own id. The answer comes through next(). */
+    public function tell(array $command): void
+    {
+        $this->send($command);
+    }
+
+    /**
+     * The next message, or null when none came in that time or only a ping did.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function next(float $seconds): ?array
+    {
+        if ($this->buffer === '') {
+            // TLS can hold bytes that select does not see, so read before waiting.
+            stream_set_blocking($this->stream, false);
+            $chunk = (string) fread($this->stream, 65_536);
+            if ($chunk === '') {
+                $read = [$this->stream];
+                $none = null;
+                $ready = @stream_select($read, $none, $none, (int) $seconds, (int) (($seconds - (int) $seconds) * 1_000_000));
+                $chunk = $ready ? (string) fread($this->stream, 65_536) : '';
+            }
+            $over = $chunk === '' && feof($this->stream);
+            stream_set_blocking($this->stream, true);
+            if ($over) {
+                throw new \RuntimeException('Home Assistant closed the connection.');
+            }
+            if ($chunk === '') {
+                return null;
+            }
+            $this->buffer = $chunk;
+        }
+        $this->deadline = microtime(true) + 20;
+
+        return $this->message(true);
+    }
+
+    public function close(): void
+    {
+        if (is_resource($this->stream ?? null)) {
+            fclose($this->stream);
+        }
+    }
+
     /** @return list<mixed> what arrived in that time, up to 200 */
     private function listen(int $seconds): array
     {
@@ -123,7 +180,7 @@ final class HomeSocket
     }
 
     /** @return array<string, mixed> */
-    private function message(): array
+    private function message(bool $orNothing = false): ?array
     {
         $text = '';
         while (true) {
@@ -146,6 +203,10 @@ final class HomeSocket
                 $this->frame(10, $data);
             }
             if ($kind > 2) {
+                // A ping alone is not a message. Waiting for one here would hold up a quiet house.
+                if ($orNothing && $text === '' && $this->buffer === '') {
+                    return null;
+                }
                 continue;
             }
             $text .= $data;

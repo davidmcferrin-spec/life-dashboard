@@ -42,6 +42,8 @@ class Outbox(private val rows: JSONArray) {
         const val NEW_TIMER = "new_timer"
         const val ACTION = "action"
         const val READ = "read"
+        /** A yes or a no to what an automation asks. */
+        const val ANSWER = "answer"
         const val DRINK = "drink"
         const val BOWEL = "bowel"
         const val UNDO = "undo"
