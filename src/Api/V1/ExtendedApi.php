@@ -1187,6 +1187,11 @@ final class ExtendedApi
 
             return $hub()->search($u, self::wakeTarget($p), $this->runner->body(), $actor->kind, $actor->tool, $stamp());
         }, 200, true));
+        $r->post('/api/v1/wakehub/devices/{id}/tune', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $actor = $this->runner->actor();
+
+            return $hub()->tune($u, self::wakeTarget($p), $this->runner->body(), $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
         $r->post('/api/v1/wakehub/devices/{id}/pair', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
             $actor = $this->runner->actor();
 

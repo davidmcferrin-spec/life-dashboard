@@ -1,6 +1,7 @@
 """Required scope for each MCP tool, inferred from the REST path it calls."""
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -285,6 +286,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "wake_hub_tv_install": {"device_id": "roku:1", "app_id": "12"},
     "wake_hub_tv_input": {"device_id": "roku:1", "params": {"contentId": "x"}},
     "wake_hub_tv_search": {"device_id": "roku:1", "keyword": "news"},
+    "wake_hub_tv_tune_channel": {"device_id": "roku:1", "channel": "5"},
     "wake_hub_tv_pair": {"device_id": "samsung:1"},
     "wake_hub_tv_remote_pair": {"device_id": "android_tv:1"},
     "sonarr_lookup": {"term": "show"},
@@ -359,7 +361,9 @@ def scope_for_path(path: str, write: bool) -> str | list[str]:
     full = path.split("?", 1)[0]
     if full == "/api/v1/fs" or full.startswith("/api/v1/fs/"):
         return "fs" + (":write" if write else ":read")
-    # /metrics on a Wake Hub device is still Wake Hub, not the metrics area.
+    # Existing metrics:read tokens already called this path, and wakehub:read covers it too.
+    if not write and re.fullmatch(r"/api/v1/wakehub/devices/[^/]+/metrics", full):
+        return ["metrics:read", "wakehub:read"]
     if full == "/api/v1/wakehub" or full.startswith("/api/v1/wakehub/"):
         return "wakehub" + (":write" if write else ":read")
     if full == "/api/v1/repos" or full.startswith("/api/v1/repos/"):

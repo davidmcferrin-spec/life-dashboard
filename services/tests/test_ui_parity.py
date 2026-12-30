@@ -187,6 +187,59 @@ def test_a_camera_answers_with_a_picture():
     assert _picture('{"error": "no"}') is None
 
 
+# Pairing is interactive, so it stays off automations. Every other Wake Hub route needs a tool and an action.
+WAKE_PAIR = {
+    "POST /api/v1/wakehub/devices/{id}/pair",
+    "POST /api/v1/wakehub/devices/{id}/remote-pair",
+}
+WAKE_ACTION = {
+    "GET /api/v1/wakehub/settings": "wake_read",
+    "POST /api/v1/wakehub/settings": "wake_settings",
+    "POST /api/v1/wakehub/test": "wake_read",
+    "GET /api/v1/wakehub/devices": "wake_read",
+    "GET /api/v1/wakehub/salvos": "wake_read",
+    "POST /api/v1/wakehub/salvos/{slug}/run": "salvo",
+    "GET /api/v1/wakehub/devices/{id}/status": "wake_read",
+    "GET /api/v1/wakehub/devices/{id}/power-log": "wake_read",
+    "GET /api/v1/wakehub/devices/{id}/metrics": "wake_read",
+    "POST /api/v1/wakehub/devices/{id}/wake": "wake",
+    "POST /api/v1/wakehub/devices/{id}/power": "wake",
+    "GET /api/v1/wakehub/devices/{id}/apps": "wake_read",
+    "GET /api/v1/wakehub/devices/{id}/active-app": "wake_read",
+    "GET /api/v1/wakehub/devices/{id}/icon": "wake_read",
+    "GET /api/v1/wakehub/devices/{id}/media": "wake_read",
+    "GET /api/v1/wakehub/devices/{id}/channels": "wake_read",
+    "GET /api/v1/wakehub/devices/{id}/device-info": "wake_read",
+    "POST /api/v1/wakehub/devices/{id}/key": "tv_key",
+    "POST /api/v1/wakehub/devices/{id}/text": "tv_text",
+    "POST /api/v1/wakehub/devices/{id}/launch": "tv_launch",
+    "POST /api/v1/wakehub/devices/{id}/install": "tv_install",
+    "POST /api/v1/wakehub/devices/{id}/input": "tv_input",
+    "POST /api/v1/wakehub/devices/{id}/search": "tv_search",
+    "POST /api/v1/wakehub/devices/{id}/tune": "tv_tune",
+}
+
+
+def test_wakehub_routes_have_a_tool_and_an_automation_action():
+    routes = {f"{method} {path}" for method, path in _routes() if "/wakehub" in path}
+    kinds = set(re.findall(r"'([a-z_]+)' => \['label'", (ROOT / "src/Automation/Actions.php").read_text(encoding="utf-8")))
+    missing = []
+    for route in sorted(routes):
+        if route in WAKE_PAIR:
+            continue
+        if route not in WAKE_ACTION:
+            missing.append(route + " has no automation mapping")
+            continue
+        if WAKE_ACTION[route] not in kinds:
+            missing.append(route + " action " + WAKE_ACTION[route])
+        method, path = route.split(" ", 1)
+        pattern = re.compile("^" + re.sub(r"\\\{\w+\\\}", "[^/]+", re.escape(path)) + "$")
+        if not any(m == method and pattern.match(p) for m, p in _reached()):
+            missing.append(route + " has no MCP tool")
+    assert missing == []
+    assert WAKE_PAIR <= routes
+
+
 def test_home_assistant_calls_keep_confirm():
     call = {"domain": "lock", "service": "unlock", "data": {"entity_id": "lock.front"}}
     # Whether a call needs a yes is decided by the dashboard, so both forms are sent on.

@@ -19,6 +19,9 @@ final class WakeHubClient
     // A device may wait up to 300 seconds for the host. The client has to outlast that.
     public const TIMEOUT_WAKE = 330;
 
+    /** JSON around a 256 KiB icon is larger than the image. This is the most an icon response may be. */
+    public const ICON_HTTP_MAX = 360000;
+
     /**
      * @param callable|null $transport function(string $method, string $url, ?string $body, array $headers, int $timeout): array{status: int, body: string, sent?: bool}
      */
@@ -223,9 +226,9 @@ final class WakeHubClient
      * @param array<string, mixed>|null $body
      * @return array<string, mixed>
      */
-    public function get(string $path): array
+    public function get(string $path, ?int $maxBody = null): array
     {
-        return $this->object($this->call('GET', $path, null, self::TIMEOUT_READ), 'read');
+        return $this->object($this->call('GET', $path, null, self::TIMEOUT_READ, $maxBody), 'read');
     }
 
     /**
@@ -241,7 +244,7 @@ final class WakeHubClient
      * @param array<string, mixed>|null $body
      * @return array<string, mixed>|list<mixed>
      */
-    private function call(string $method, string $path, ?array $body, int $timeout): array
+    private function call(string $method, string $path, ?array $body, int $timeout, ?int $maxBody = null): array
     {
         if ($timeout > 30) {
             set_time_limit($timeout + self::TIMEOUT_CONNECT + 5);
@@ -262,9 +265,12 @@ final class WakeHubClient
         if ($encoded !== null) {
             $headers['Content-Type'] = 'application/json';
         }
-        $response = $this->exchange($method, $url, $encoded, $headers, $timeout);
+        $response = $this->exchange($method, $url, $encoded, $headers, $timeout, $maxBody);
         $status = (int) ($response['status'] ?? 0);
         $raw = $this->redact((string) ($response['body'] ?? ''));
+        if ($maxBody !== null && strlen($raw) > $maxBody) {
+            throw new WakeHubException('The app icon was larger than the size cap.', 'wakehub_invalid', 502);
+        }
         if ($status === 0) {
             if (!empty($response['sent'])) {
                 throw $this->sentTimeout();
@@ -286,7 +292,7 @@ final class WakeHubClient
      * @param array<string, string> $headers
      * @return array{status: int, body: string, sent?: bool}
      */
-    private function exchange(string $method, string $url, ?string $body, array $headers, int $timeout): array
+    private function exchange(string $method, string $url, ?string $body, array $headers, int $timeout, ?int $maxBody = null): array
     {
         if (is_callable($this->transport)) {
             try {
@@ -297,18 +303,21 @@ final class WakeHubClient
             if (!is_array($response)) {
                 throw $this->unreachable();
             }
+            if ($maxBody !== null && strlen((string) ($response['body'] ?? '')) > $maxBody) {
+                throw new WakeHubException('The app icon was larger than the size cap.', 'wakehub_invalid', 502);
+            }
 
             return $response;
         }
 
-        return $this->stream($method, $url, $body, $headers, $timeout);
+        return $this->stream($method, $url, $body, $headers, $timeout, $maxBody);
     }
 
     /**
      * @param array<string, string> $headers
      * @return array{status: int, body: string}
      */
-    private function stream(string $method, string $url, ?string $body, array $headers, int $timeout): array
+    private function stream(string $method, string $url, ?string $body, array $headers, int $timeout, ?int $maxBody = null): array
     {
         $parts = parse_url($url);
         $scheme = strtolower((string) ($parts['scheme'] ?? 'http'));
@@ -355,9 +364,12 @@ final class WakeHubClient
             throw $this->unreachable();
         }
         stream_set_timeout($socket, $timeout);
-        $raw = stream_get_contents($socket);
-        $meta = stream_get_meta_data($socket);
-        fclose($socket);
+        try {
+            $raw = $this->readSocket($socket, $maxBody);
+            $meta = stream_get_meta_data($socket);
+        } finally {
+            fclose($socket);
+        }
         if (!empty($meta['timed_out'])) {
             throw $this->sentTimeout();
         }
@@ -367,6 +379,32 @@ final class WakeHubClient
         [$status, $payload] = $this->splitHttp($raw);
 
         return ['status' => $status, 'body' => $payload];
+    }
+
+    /**
+     * @param resource $socket
+     */
+    private function readSocket($socket, ?int $maxBody): string
+    {
+        if ($maxBody === null) {
+            $raw = stream_get_contents($socket);
+
+            return is_string($raw) ? $raw : '';
+        }
+        $raw = '';
+        $limit = $maxBody + 8192;
+        while (!feof($socket)) {
+            $chunk = fread($socket, 8192);
+            if ($chunk === false || $chunk === '') {
+                break;
+            }
+            $raw .= $chunk;
+            if (strlen($raw) > $limit) {
+                throw new WakeHubException('The app icon was larger than the size cap.', 'wakehub_invalid', 502);
+            }
+        }
+
+        return $raw;
     }
 
     /**

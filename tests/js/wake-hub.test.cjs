@@ -328,4 +328,198 @@ test('app icons stay on the dashboard and reject a bad payload', () => {
     assert.equal(script.includes('/input'), true);
     assert.equal(script.includes('/media'), true);
     assert.equal(script.includes('/channels'), true);
+    assert.equal(script.includes('/tune'), true);
+});
+
+function fakeDom() {
+    function El(tag) {
+        this.tagName = String(tag).toUpperCase();
+        this.children = [];
+        this.childNodes = this.children;
+        this.attrs = {};
+        this.dataset = {};
+        this.style = {};
+        this.hidden = false;
+        this.parentNode = null;
+        this.className = '';
+        this.textContent = '';
+        this.value = '';
+        this.name = '';
+        this.type = '';
+        this.listeners = {};
+    }
+    El.prototype.setAttribute = function (name, value) {
+        this.attrs[name] = String(value);
+        if (name.indexOf('data-') === 0) {
+            const key = name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            this.dataset[key] = String(value);
+        }
+    };
+    El.prototype.getAttribute = function (name) {
+        return this.attrs[name] == null ? null : this.attrs[name];
+    };
+    El.prototype.hasAttribute = function (name) {
+        return Object.prototype.hasOwnProperty.call(this.attrs, name);
+    };
+    El.prototype.appendChild = function (child) {
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+    };
+    El.prototype.removeChild = function (child) {
+        this.children = this.children.filter((one) => one !== child);
+        this.childNodes = this.children;
+        child.parentNode = null;
+        return child;
+    };
+    El.prototype.replaceChild = function (next, prev) {
+        const at = this.children.indexOf(prev);
+        if (at >= 0) {
+            next.parentNode = this;
+            prev.parentNode = null;
+            this.children[at] = next;
+            this.childNodes = this.children;
+        }
+        return prev;
+    };
+    El.prototype.replaceChildren = function () {
+        this.children.forEach((child) => { child.parentNode = null; });
+        this.children = [];
+        this.childNodes = this.children;
+    };
+    El.prototype.querySelector = function (sel) {
+        return this.querySelectorAll(sel)[0] || null;
+    };
+    El.prototype.querySelectorAll = function (sel) {
+        const out = [];
+        const walk = (node) => {
+            node.children.forEach((child) => {
+                if (matches(child, sel)) {
+                    out.push(child);
+                }
+                walk(child);
+            });
+        };
+        walk(this);
+        return out;
+    };
+    El.prototype.focus = function () {
+        document.activeElement = this;
+    };
+    function matches(node, sel) {
+        const attr = sel.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+        if (attr) {
+            const name = attr[1];
+            if (name.indexOf('data-') === 0) {
+                const key = name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+                if (attr[2] == null) {
+                    return node.dataset[key] != null || node.hasAttribute(name);
+                }
+                return String(node.dataset[key] || node.getAttribute(name) || '') === attr[2];
+            }
+            return attr[2] == null ? node.hasAttribute(name) : node.getAttribute(name) === attr[2];
+        }
+        if (sel.charAt(0) === '.') {
+            return (' ' + node.className + ' ').indexOf(' ' + sel.slice(1) + ' ') >= 0;
+        }
+        return node.tagName === sel.toUpperCase();
+    }
+    function parse(html, parent) {
+        const re = /<(\/)?([a-z0-9]+)([^>]*)>/gi;
+        let match;
+        const stack = [parent];
+        let last = 0;
+        while ((match = re.exec(html))) {
+            const text = html.slice(last, match.index);
+            if (text && stack[stack.length - 1]) {
+                stack[stack.length - 1].textContent += text;
+            }
+            last = re.lastIndex;
+            if (match[1]) {
+                stack.pop();
+                continue;
+            }
+            const node = new El(match[2]);
+            const attrs = match[3] || '';
+            attrs.replace(/([a-z0-9:-]+)(?:="([^"]*)")?/gi, (_, name, value) => {
+                if (name === 'class') {
+                    node.className = value || '';
+                } else if (name === 'hidden') {
+                    node.hidden = true;
+                    node.setAttribute('hidden', '');
+                } else if (value != null) {
+                    node.setAttribute(name, value);
+                }
+                return '';
+            });
+            stack[stack.length - 1].appendChild(node);
+            if (!/^(input|br|img)$/i.test(match[2]) && !/\/>$/.test(match[0])) {
+                stack.push(node);
+            }
+        }
+    }
+    const document = {
+        readyState: 'complete',
+        activeElement: null,
+        body: null,
+        createElement: (tag) => new El(tag),
+        getElementById: () => null,
+        querySelector: (sel) => document.body.querySelector(sel),
+        querySelectorAll: (sel) => document.body.querySelectorAll(sel),
+        addEventListener: () => {},
+    };
+    document.body = new El('body');
+    Object.defineProperty(El.prototype, 'innerHTML', {
+        set(html) {
+            this.replaceChildren();
+            parse(String(html), this);
+        },
+        get() {
+            return '';
+        },
+    });
+    return { document, El };
+}
+
+test('an open remote drawer keeps typed text and focus across a background refresh', () => {
+    const { document } = fakeDom();
+    const sandbox = {
+        console,
+        document,
+        fetch: async () => ({ ok: true, json: async () => ({}) }),
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(script, sandbox);
+    const card = sandbox.WakeHubCard;
+    const host = document.createElement('div');
+    host.setAttribute('data-wake-hub', '');
+    host.setAttribute('data-wake-remote', '');
+    const status = document.createElement('p');
+    status.setAttribute('data-wake-status', '');
+    const list = document.createElement('ul');
+    list.setAttribute('data-wake-list', '');
+    host.appendChild(status);
+    host.appendChild(list);
+    document.body.appendChild(host);
+    const devices = [{ id: 'roku:6', type: 'roku', name: 'Den', enabled: true, reachable: true }];
+    card.listed.set(host, devices);
+    card.paint(host, devices, '1 device');
+    const drawer = host.querySelector('[data-wake-drawer="roku:6"]');
+    drawer.hidden = false;
+    card.openDrawers.set(host, new Set(['roku:6']));
+    drawer.replaceChildren();
+    const form = document.createElement('form');
+    form.dataset.remoteText = 'roku:6';
+    const input = document.createElement('input');
+    input.name = 'text';
+    input.value = 'hello there';
+    form.appendChild(input);
+    drawer.appendChild(form);
+    input.focus();
+    card.paint(host, devices, '1 device');
+    const again = host.querySelector('[data-wake-drawer="roku:6"]');
+    const kept = again.querySelector('input');
+    assert.equal(again.hidden, false);
+    assert.equal(kept.value, 'hello there');
+    assert.equal(document.activeElement, kept);
 });

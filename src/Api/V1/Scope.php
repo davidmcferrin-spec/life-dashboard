@@ -238,7 +238,10 @@ final class Scope
         if ($path === '/api/v1/fs' || str_starts_with($path, '/api/v1/fs/')) {
             return 'fs' . ($write ? ':write' : ':read');
         }
-        // /metrics on a Wake Hub device is still Wake Hub, not the metrics area.
+        // Existing metrics:read tokens already called this path, and wakehub:read covers it too.
+        if (!$write && preg_match('#^/api/v1/wakehub/devices/[^/]+/metrics$#', $path) === 1) {
+            return ['metrics:read', 'wakehub:read'];
+        }
         if ($path === '/api/v1/wakehub' || str_starts_with($path, '/api/v1/wakehub/')) {
             return 'wakehub' . ($write ? ':write' : ':read');
         }

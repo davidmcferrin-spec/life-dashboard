@@ -590,6 +590,19 @@
             list.innerHTML = '';
             return;
         }
+        var kept = {};
+        var open = openDrawers.get(host);
+        if (open) {
+            open.forEach(function (id) {
+                var drawer = host.querySelector('[data-wake-drawer="' + cssAttr(id) + '"]');
+                if (drawer && drawer.childNodes && drawer.childNodes.length) {
+                    kept[id] = drawer;
+                    if (drawer.parentNode) {
+                        drawer.parentNode.removeChild(drawer);
+                    }
+                }
+            });
+        }
         list.innerHTML = devices.map(function (device) {
             var reach = reachLabel(device.reachable);
             var disabled = device.enabled === false ? ' disabled' : '';
@@ -634,7 +647,7 @@
                     : '')
                 + '</li>';
         }).join('');
-        restoreDrawers(host);
+        restoreDrawers(host, kept);
     }
 
     async function load(host, note) {
@@ -1407,18 +1420,36 @@
     }
 
     var openDrawers = new WeakMap();
+    root.WakeHubCard.paint = paint;
+    root.WakeHubCard.listed = listed;
+    root.WakeHubCard.openDrawers = openDrawers;
 
-    function restoreDrawers(host) {
+    function restoreDrawers(host, kept) {
         var open = openDrawers.get(host);
         if (!open) {
             return;
         }
+        kept = kept || {};
         open.forEach(function (id) {
             var drawer = host.querySelector('[data-wake-drawer="' + cssAttr(id) + '"]');
-            if (drawer) {
-                drawer.hidden = false;
-                fillDrawer(host, id, drawer);
+            if (!drawer) {
+                return;
             }
+            if (kept[id]) {
+                if (drawer.parentNode) {
+                    drawer.parentNode.replaceChild(kept[id], drawer);
+                }
+                kept[id].hidden = false;
+                var title = kept[id].querySelector('.wake-remote-title');
+                var devices = listed.get(host) || [];
+                var device = devices.filter(function (row) { return String(row.id) === String(id); })[0];
+                if (title && device && device.name) {
+                    title.textContent = device.name;
+                }
+                return;
+            }
+            drawer.hidden = false;
+            fillDrawer(host, id, drawer);
         });
     }
 
@@ -1454,6 +1485,9 @@
             apps.dataset.remoteApps = id;
             drawer.appendChild(apps);
             loadApps(host, device, apps);
+        }
+        if (device.type === 'roku' || device.type === 'android_tv' || device.type === 'samsung') {
+            drawer.appendChild(tuneRow(id));
         }
         if (device.type === 'roku') {
             drawer.appendChild(searchRow(id));
@@ -1531,11 +1565,28 @@
         var input = document.createElement('input');
         input.type = 'text';
         input.name = 'app';
-        input.setAttribute('aria-label', kind === 'roku' ? 'App id' : 'Package or link');
+        input.setAttribute('aria-label', 'App id, package, or name');
         var send = document.createElement('button');
         send.type = 'submit';
         send.className = 'btn text-xs';
         send.textContent = 'Launch';
+        row.appendChild(input);
+        row.appendChild(send);
+        return row;
+    }
+
+    function tuneRow(id) {
+        var row = document.createElement('form');
+        row.className = 'wake-remote-form';
+        row.dataset.remoteTune = id;
+        var input = document.createElement('input');
+        input.type = 'text';
+        input.name = 'channel';
+        input.setAttribute('aria-label', 'Channel');
+        var send = document.createElement('button');
+        send.type = 'submit';
+        send.className = 'btn text-xs';
+        send.textContent = 'Tune';
         row.appendChild(input);
         row.appendChild(send);
         return row;
@@ -1812,6 +1863,8 @@
                 await post('/api/v1/wakehub/devices/' + encodeURIComponent(form.dataset.remoteInput) + '/input', { params: params });
             } else if (form.dataset.remoteCode) {
                 await post('/api/v1/wakehub/devices/' + encodeURIComponent(form.dataset.remoteCode) + '/remote-pair', { code: form.code.value });
+            } else if (form.dataset.remoteTune) {
+                await post('/api/v1/wakehub/devices/' + encodeURIComponent(form.dataset.remoteTune) + '/tune', { channel: form.channel.value });
             }
         } catch (err) {
             showWakeError(err);

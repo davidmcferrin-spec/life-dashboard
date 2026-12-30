@@ -40,7 +40,16 @@ final class Actions
         'notify' => ['label' => 'Tell me', 'scope' => 'notifications:write', 'fields' => [['title', 'What to say', 'text', true], ['body', 'More text', 'long', false], ['web', 'Dashboard', 'on', false], ['phone', 'Phone', 'on', false], ['urgent', 'Pop up on the phone', 'off', false], ['pod', 'Voice pod', 'off', false]]],
         'home' => ['label' => 'Home Assistant', 'scope' => 'homeassistant:write', 'admin' => true, 'fields' => [['entity_id', 'What', 'entity', false], ['service', 'Do', 'service', true], ['data', 'Settings', 'data', false]]],
         'salvo' => ['label' => 'Wake Hub salvo', 'scope' => 'wakehub:write', 'fields' => [['slug', 'Salvo', 'salvo', true]]],
-        'wake' => ['label' => 'Wake Hub device', 'scope' => 'wakehub:write', 'fields' => [['target', 'Device', 'target', true], ['action', 'Do', ['wake' => 'Wake', 'on' => 'Turn on', 'off' => 'Turn off', 'cycle' => 'Power cycle', 'reboot' => 'Reboot', 'shutdown' => 'Shut down'], true]]],
+        'wake' => ['label' => 'Wake Hub device', 'scope' => 'wakehub:write', 'fields' => [['target', 'Device', 'target', true], ['action', 'Do', ['wake' => 'Wake', 'on' => 'Turn on', 'off' => 'Turn off', 'cycle' => 'Power cycle', 'reboot' => 'Reboot', 'shutdown' => 'Shut down', 'set' => 'Set the light'], true], ['confirm', 'I confirm this can turn it off', 'off', false], ['method', 'How', ['auto' => 'Auto', 'wol' => 'Wake-on-LAN', 'pdu' => 'PDU', 'amt' => 'AMT', 'jetkvm' => 'JetKVM', 'plug' => 'Plug', 'ups' => 'UPS', 'roku' => 'Roku', 'samsung' => 'Samsung', 'android_tv' => 'Android TV'], false], ['light', 'Light settings', 'data', false]]],
+        'wake_read' => ['label' => 'Read Wake Hub', 'scope' => 'wakehub:read', 'fields' => [['what', 'Read', ['settings' => 'Settings', 'test' => 'Test the connection', 'devices' => 'Devices', 'salvos' => 'Salvos', 'status' => 'Status', 'power_log' => 'Power log', 'metrics' => 'Metrics', 'apps' => 'Apps', 'active_app' => 'Active app', 'icon' => 'App icon', 'media' => 'Now playing', 'channels' => 'Channels', 'device_info' => 'Device info'], true], ['target', 'Device', 'target', false], ['app_id', 'App id', 'text', false], ['save_as', 'Name for the answer', 'name', false]]],
+        'wake_settings' => ['label' => 'Save Wake Hub settings', 'scope' => 'wakehub:write', 'fields' => [['base_url', 'Address', 'text', true]]],
+        'tv_key' => ['label' => 'TV remote key', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['key', 'Key', 'text', false], ['keys', 'Key sequence', 'text', false], ['confirm', 'I confirm this can turn the TV off', 'off', false]]],
+        'tv_text' => ['label' => 'TV text', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['text', 'Text', 'text', true]]],
+        'tv_launch' => ['label' => 'Open a TV app', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['app', 'App id, package, or name', 'text', true]]],
+        'tv_install' => ['label' => 'Install a Roku channel', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['app_id', 'App id', 'text', true]]],
+        'tv_input' => ['label' => 'Roku input', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['params', 'Parameters', 'data', true]]],
+        'tv_search' => ['label' => 'Roku search', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['keyword', 'Keyword', 'text', true], ['type', 'Type', 'text', false], ['title', 'Title', 'text', false], ['season', 'Season', 'text', false]]],
+        'tv_tune' => ['label' => 'Tune a channel', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['channel', 'Channel', 'text', true], ['app', 'App, if the channel is in one', 'text', false]]],
         'music' => ['label' => 'Spotify', 'scope' => 'spotify:write', 'fields' => [['command', 'Do', ['play' => 'Play', 'pause' => 'Pause', 'next' => 'Next song', 'previous' => 'Previous song', 'volume' => 'Set the volume'], true], ['uri', 'Playlist, album, or artist link', 'text', false], ['volume', 'Volume, 0 to 100', 'number', false], ['device', 'On the device named', 'text', false]]],
         'timer' => ['label' => 'Start a timer', 'scope' => 'timers:write', 'fields' => [['name', 'Name', 'text', true], ['minutes', 'Minutes', 'number', true]]],
         'todo' => ['label' => 'Add a todo', 'scope' => 'todos:write', 'fields' => [['title', 'What to do', 'text', true]]],
@@ -54,7 +63,7 @@ final class Actions
     ];
 
     /** These change nothing, so there is nothing to allow. */
-    private const FREE = ['notify', 'ai'];
+    private const FREE = ['notify', 'ai', 'wake_read'];
 
     /** Keys, files, code, deploys, money, and automations themselves stay out of reach of something that runs alone. */
     private const API_CLOSED = '#^/api/v1/(tokens|oauth|hermes|settings|system|fs|repos|opencode|agents|ollama|money|invest|automations|phone|preferences|audit|homelab|homeassistant)(/|$)|/settings(/|$)|\.\.|//#';
@@ -65,7 +74,12 @@ final class Actions
     /** Names a saved answer cannot take. */
     private const TAKEN = ['trigger', 'with', 'now'];
 
-    public function __construct(private readonly Database $db, private readonly Clock $clock) {}
+    public function __construct(private readonly Database $db, private readonly Clock $clock, private readonly ?WakeHubService $hub = null) {}
+
+    private function hub(): WakeHubService
+    {
+        return $this->hub ?? WakeHubService::fromDatabase($this->db);
+    }
 
     /** @param array<string, mixed> $step */
     public static function asks(array $step): bool
@@ -178,6 +192,57 @@ final class Actions
                 } catch (\InvalidArgumentException | \RuntimeException $e) {
                     throw $e instanceof ValidationException ? $e : $bad($e->getMessage());
                 }
+                if ($out['do'] === 'wake') {
+                    $parsed = WakeHubTarget::parse($out['target']);
+                    $tv = in_array($parsed->kind, ['roku', 'samsung', 'android_tv'], true);
+                    if ($tv && ($out['action'] ?? '') === 'off' && ($out['confirm'] ?? false) !== true) {
+                        throw $bad('Turning a TV off needs the confirm box ticked.');
+                    }
+                    if (($out['action'] ?? '') === 'set' && ($out['light'] ?? []) === []) {
+                        throw $bad('Set the light needs brightness, color, white, or color temperature.');
+                    }
+                }
+                $name = is_string($input['name'] ?? null) ? mb_substr(trim($input['name']), 0, 100) : '';
+                $out += $name === '' ? [] : ['name' => $name];
+                break;
+            case 'wake_read':
+                $needTarget = !in_array($out['what'], ['settings', 'test', 'devices', 'salvos'], true);
+                if ($needTarget && !isset($out['target'])) {
+                    throw $bad('Read Wake Hub: Device is needed.');
+                }
+                if (isset($out['target'])) {
+                    try {
+                        WakeHubTarget::parse($out['target']);
+                    } catch (\InvalidArgumentException | \RuntimeException $e) {
+                        throw $e instanceof ValidationException ? $e : $bad($e->getMessage());
+                    }
+                }
+                if ($out['what'] === 'icon' && !isset($out['app_id'])) {
+                    throw $bad('Read Wake Hub: App id is needed.');
+                }
+                $out += ['save_as' => 'wake'];
+                break;
+            case 'wake_settings':
+                break;
+            case 'tv_key':
+            case 'tv_text':
+            case 'tv_launch':
+            case 'tv_install':
+            case 'tv_input':
+            case 'tv_search':
+            case 'tv_tune':
+                try {
+                    $parsed = WakeHubTarget::parse($out['target']);
+                } catch (\InvalidArgumentException | \RuntimeException $e) {
+                    throw $e instanceof ValidationException ? $e : $bad($e->getMessage());
+                }
+                try {
+                    self::tvStep($out, $parsed->kind);
+                } catch (ValidationException $e) {
+                    throw $bad(implode(' ', $e->fields()) ?: $e->getMessage());
+                } catch (\Dashboard\WakeHub\WakeHubException $e) {
+                    throw $bad($e->getMessage());
+                }
                 $name = is_string($input['name'] ?? null) ? mb_substr(trim($input['name']), 0, 100) : '';
                 $out += $name === '' ? [] : ['name' => $name];
                 break;
@@ -246,6 +311,15 @@ final class Actions
             'home' => rtrim(str_replace('_', ' ', substr($step['service'], (int) strpos($step['service'], '.') + 1)) . ' ' . $target),
             'salvo' => 'run the Wake Hub salvo ' . $step['slug'],
             'wake', 'docker', 'vm' => $labels('action') . ' ' . $target,
+            'wake_read' => 'read Wake Hub ' . str_replace('_', ' ', (string) $step['what']),
+            'wake_settings' => 'save Wake Hub settings',
+            'tv_key' => 'send ' . ($step['key'] ?? $step['keys'] ?? 'a key') . ' to ' . $target,
+            'tv_text' => 'type on ' . $target,
+            'tv_launch' => 'open ' . $step['app'] . ' on ' . $target,
+            'tv_install' => 'install ' . $step['app_id'] . ' on ' . $target,
+            'tv_input' => 'send input to ' . $target,
+            'tv_search' => 'search ' . $target . ' for ' . $step['keyword'],
+            'tv_tune' => 'tune ' . $target . ' to ' . $step['channel'],
             'music' => 'Spotify: ' . $labels('command') . (isset($step['volume']) ? ' to ' . $step['volume'] : '') . (isset($step['device']) ? ' on ' . $step['device'] : ''),
             'timer' => 'start the timer "' . $step['name'] . '" for ' . (is_numeric($step['minutes']) ? Known::span((int) round($step['minutes'] * 60)) : $step['minutes'] . ' minutes'),
             'todo' => 'add the todo "' . $step['title'] . '"',
@@ -281,14 +355,48 @@ final class Actions
 
                 return null;
             case 'salvo':
-                WakeHubService::fromDatabase($this->db)->runSalvo($userId, $step['slug'], true, 'system', null, []);
+                $this->hub()->runSalvo($userId, $step['slug'], true, 'system', null, []);
 
                 return null;
             case 'wake':
-                $hub = WakeHubService::fromDatabase($this->db);
-                $step['action'] === 'wake' ? $hub->wake($userId, $step['target'], 'system', null, []) : $hub->power($userId, $step['target'], WakeHubActions::normalize($step['action']), true, 'auto', 'system', null, []);
+                $hub = $this->hub();
+                if ($step['action'] === 'wake') {
+                    $hub->wake($userId, $step['target'], 'system', null, []);
+
+                    return null;
+                }
+                $parsed = WakeHubTarget::parse($step['target']);
+                $tv = in_array($parsed->kind, ['roku', 'samsung', 'android_tv'], true);
+                $confirm = $tv && $step['action'] === 'off' ? (($step['confirm'] ?? false) === true) : true;
+                $hub->power($userId, $step['target'], WakeHubActions::normalize($step['action']), $confirm, (string) ($step['method'] ?? 'auto'), 'system', null, [], is_array($step['light'] ?? null) ? $step['light'] : []);
 
                 return null;
+            case 'wake_read':
+                return $this->wakeRead($userId, $step);
+            case 'wake_settings':
+                return $this->hub()->save($userId, ['base_url' => $step['base_url']]);
+            case 'tv_key':
+                $body = ['confirm' => ($step['confirm'] ?? false) === true];
+                if (isset($step['keys'])) {
+                    $body['keys'] = array_values(array_filter(array_map('trim', explode(',', (string) $step['keys'])), static fn (string $one): bool => $one !== ''));
+                }
+                if (isset($step['key'])) {
+                    $body['key'] = $step['key'];
+                }
+
+                return $this->hub()->key($userId, $step['target'], $body, 'system', null, []);
+            case 'tv_text':
+                return $this->hub()->text($userId, $step['target'], ['text' => $step['text']], 'system', null, []);
+            case 'tv_launch':
+                return $this->hub()->launch($userId, $step['target'], ['app' => $step['app'], 'app_id' => $step['app']], 'system', null, []);
+            case 'tv_install':
+                return $this->hub()->install($userId, $step['target'], $step['app_id'], 'system', null, []);
+            case 'tv_input':
+                return $this->hub()->input($userId, $step['target'], ['params' => $step['params'] ?? []], 'system', null, []);
+            case 'tv_search':
+                return $this->hub()->search($userId, $step['target'], $step, 'system', null, []);
+            case 'tv_tune':
+                return $this->hub()->tune($userId, $step['target'], $step, 'system', null, []);
             case 'docker':
                 HomelabService::fromDatabase($this->db)->unraidDockerAct($userId, $step['action'], Unraid::target($step['id']), true, 'system', null, []);
 
@@ -396,6 +504,88 @@ final class Actions
         }
 
         return strlen($answer['body']) <= 100_000 ? $data : null;
+    }
+
+    /**
+     * @param array<string, mixed> $out
+     */
+    private static function tvStep(array $out, string $kind): void
+    {
+        $bad = static fn (string $text): ValidationException => ValidationException::withFields(['steps' => $text]);
+        if (!in_array($kind, ['roku', 'samsung', 'android_tv'], true)) {
+            throw $bad('That step is for a Roku, Samsung, or Android TV.');
+        }
+        switch ($out['do']) {
+            case 'tv_key':
+                $body = ['confirm' => ($out['confirm'] ?? false) === true];
+                if (isset($out['keys'])) {
+                    $body['keys'] = array_values(array_filter(array_map('trim', explode(',', (string) $out['keys'])), static fn (string $one): bool => $one !== ''));
+                }
+                if (isset($out['key'])) {
+                    $body['key'] = $out['key'];
+                }
+                \Dashboard\WakeHub\WakeHubRemote::keys($kind, $body);
+                break;
+            case 'tv_text':
+                \Dashboard\WakeHub\WakeHubRemote::text($kind, $out['text']);
+                break;
+            case 'tv_launch':
+                if ($kind === 'samsung') {
+                    throw $bad('Opening an app is for a Roku or Android TV.');
+                }
+                if (trim((string) $out['app']) === '') {
+                    throw $bad('Name an app.');
+                }
+                break;
+            case 'tv_install':
+                if ($kind !== 'roku') {
+                    throw $bad('Install is for a Roku.');
+                }
+                \Dashboard\WakeHub\WakeHubRemote::rokuAppId($out['app_id']);
+                break;
+            case 'tv_input':
+                if ($kind !== 'roku') {
+                    throw $bad('Input is for a Roku.');
+                }
+                \Dashboard\WakeHub\WakeHubRemote::inputParams($out['params'] ?? null);
+                break;
+            case 'tv_search':
+                if ($kind !== 'roku') {
+                    throw $bad('Search is for a Roku.');
+                }
+                \Dashboard\WakeHub\WakeHubRemote::search($out['keyword'], $out['type'] ?? null, $out['title'] ?? null, $out['season'] ?? null);
+                break;
+            case 'tv_tune':
+                \Dashboard\WakeHub\WakeHubRemote::channel($out['channel']);
+                break;
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $step
+     * @return array<string, mixed>
+     */
+    private function wakeRead(int $userId, array $step): array
+    {
+        $hub = $this->hub();
+        $target = $step['target'] ?? '';
+
+        return match ($step['what']) {
+            'settings' => ['settings' => $hub->view($userId)],
+            'test' => $hub->test($userId),
+            'devices' => $hub->devices($userId),
+            'salvos' => $hub->salvos($userId),
+            'status' => $hub->status($userId, $target),
+            'power_log' => $hub->powerLog($userId, $target, []),
+            'metrics' => $hub->metrics($userId, (int) (WakeHubTarget::parse($target)->id)),
+            'apps' => $hub->apps($userId, $target),
+            'active_app' => $hub->activeApp($userId, $target),
+            'icon' => $hub->icon($userId, $target, $step['app_id'] ?? ''),
+            'media' => $hub->media($userId, $target),
+            'channels' => $hub->channels($userId, $target),
+            'device_info' => $hub->deviceInfo($userId, $target),
+            default => throw new \RuntimeException('That Wake Hub read is not known'),
+        };
     }
 
     private function services(): Services

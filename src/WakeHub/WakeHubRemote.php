@@ -162,6 +162,114 @@ final class WakeHubRemote
         return $text;
     }
 
+    public const CHANNEL = '/^[0-9]{1,4}(?:\.[0-9]{1,2})?$/';
+
+    public const CANNOT_TUNE = 'This device cannot tune channels';
+
+    /**
+     * @param list<array<string, mixed>> $apps
+     */
+    public static function resolveApp(string $kind, array $apps, string $query): string
+    {
+        $want = mb_strtolower(trim($query));
+        if ($want === '') {
+            throw ValidationException::withFields(['app' => 'Name an app.']);
+        }
+        $exact = [];
+        $prefix = [];
+        foreach ($apps as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $id = trim((string) ($row['id'] ?? $row['app_id'] ?? $row['package'] ?? ''));
+            $name = trim((string) ($row['name'] ?? ''));
+            if ($id === '') {
+                continue;
+            }
+            $label = $name !== '' ? $name : $id;
+            $folded = mb_strtolower($label);
+            $idFold = mb_strtolower($id);
+            if ($folded === $want || $idFold === $want) {
+                $exact[$id] = $label;
+            } elseif (str_starts_with($folded, $want) || str_starts_with($idFold, $want)) {
+                $prefix[$id] = $label;
+            }
+        }
+        $hits = $exact !== [] ? $exact : $prefix;
+        if (count($hits) === 1) {
+            $id = (string) array_key_first($hits);
+
+            return $kind === 'roku' ? self::rokuAppId($id) : self::androidLaunch($id);
+        }
+        if ($hits === []) {
+            throw ValidationException::withFields(['app' => 'No app named ' . trim($query) . '.']);
+        }
+        $names = array_values($hits);
+        throw ValidationException::withFields(['app' => 'Several apps match: ' . implode(', ', $names) . '.']);
+    }
+
+    public static function looksLikeAppId(string $kind, string $value): bool
+    {
+        $text = trim($value);
+        if ($kind === 'roku') {
+            return preg_match('/^(?:dev|[0-9]{1,16})$/', $text) === 1;
+        }
+        if ($kind === 'android_tv') {
+            return preg_match('/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/', $text) === 1
+                || preg_match('/^[a-z][a-z0-9+.-]*:\/\/[^\s]{1,240}$/', $text) === 1;
+        }
+
+        return false;
+    }
+
+    public static function channel(mixed $value): string
+    {
+        $text = trim((string) $value);
+        if (preg_match(self::CHANNEL, $text) !== 1) {
+            throw ValidationException::withFields(['channel' => 'channel must be digits, with an optional subchannel such as 5.1.']);
+        }
+
+        return $text;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function tuneKeys(string $kind, string $channel): array
+    {
+        $channel = self::channel($channel);
+        $keys = [];
+        if ($kind === 'roku') {
+            foreach (str_split($channel) as $char) {
+                $keys[] = 'Lit_' . $char;
+            }
+            $keys[] = 'Select';
+
+            return $keys;
+        }
+        if ($kind === 'android_tv') {
+            if (str_contains($channel, '.')) {
+                return [];
+            }
+            foreach (str_split($channel) as $char) {
+                $keys[] = $char;
+            }
+            $keys[] = 'Enter';
+
+            return $keys;
+        }
+        if ($kind === 'samsung') {
+            foreach (str_split($channel) as $char) {
+                $keys[] = $char === '.' ? 'KEY_MINUS' : 'KEY_' . $char;
+            }
+            $keys[] = 'KEY_ENTER';
+
+            return $keys;
+        }
+
+        throw ValidationException::withFields(['device_id' => self::CANNOT_TUNE]);
+    }
+
     public static function rokuAppId(mixed $value): string
     {
         $text = trim((string) $value);

@@ -139,7 +139,46 @@ final class WakeHubRemoteTest extends TestCase
 
     public function testWakeHubMetricsStayOnTheWakeHubScope(): void
     {
-        self::assertSame('wakehub:read', Scope::forPath('/api/v1/wakehub/devices/4/metrics', false));
+        $required = Scope::forPath('/api/v1/wakehub/devices/4/metrics', false);
+        self::assertSame(['metrics:read', 'wakehub:read'], $required);
+        self::assertTrue(Scope::allowsRequired(['metrics:read'], $required));
+        self::assertTrue(Scope::allowsRequired(['wakehub:read'], $required));
+        self::assertFalse(Scope::allowsRequired(['todos:read'], $required));
         self::assertSame('metrics:read', Scope::forPath('/api/v1/metrics/4', false));
+        self::assertSame('wakehub:write', Scope::forPath('/api/v1/wakehub/salvos/metrics/run', true));
+    }
+
+    public function testAppNamesResolveAndChannelsStayShort(): void
+    {
+        $apps = [
+            ['id' => '12', 'name' => 'News'],
+            ['id' => '13', 'name' => 'News Hour'],
+            ['id' => '99', 'name' => 'Cinema'],
+        ];
+        self::assertSame('99', WakeHubRemote::resolveApp('roku', $apps, 'cinema'));
+        self::assertSame('12', WakeHubRemote::resolveApp('roku', $apps, 'News'));
+        try {
+            WakeHubRemote::resolveApp('roku', $apps, 'New');
+            self::fail('ambiguous');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('Several apps match', implode(' ', $e->fields()));
+        }
+        try {
+            WakeHubRemote::resolveApp('roku', $apps, 'Nope');
+            self::fail('missing');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('No app named', implode(' ', $e->fields()));
+        }
+        self::assertSame('5.1', WakeHubRemote::channel('5.1'));
+        self::assertSame(['Lit_5', 'Lit_.', 'Lit_1', 'Select'], WakeHubRemote::tuneKeys('roku', '5.1'));
+        self::assertSame(['5', 'Enter'], WakeHubRemote::tuneKeys('android_tv', '5'));
+        self::assertSame([], WakeHubRemote::tuneKeys('android_tv', '5.1'));
+        self::assertSame(['KEY_5', 'KEY_MINUS', 'KEY_1', 'KEY_ENTER'], WakeHubRemote::tuneKeys('samsung', '5.1'));
+        try {
+            WakeHubRemote::channel('5.1.2');
+            self::fail('pattern');
+        } catch (ValidationException $e) {
+            self::assertNotSame([], $e->fields());
+        }
     }
 }

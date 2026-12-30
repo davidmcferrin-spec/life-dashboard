@@ -30,6 +30,7 @@ _TV_WRITE = (
     "wake_hub_tv_install",
     "wake_hub_tv_input",
     "wake_hub_tv_search",
+    "wake_hub_tv_tune_channel",
     "wake_hub_tv_pair",
     "wake_hub_tv_remote_pair",
 )
@@ -287,6 +288,7 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Launch an app on a Roku or Android TV. device_id is roku:5 or android_tv:3. "
             "A Roku takes app_id. An Android TV takes app, a package name or a deep link. "
+            "Either may be an app name: an exact match first, then a unique prefix. Several matches list the candidates. "
             "Requires wakehub:write. The call is written to the audit log."
         ),
         "inputSchema": {
@@ -350,6 +352,27 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
                 "season": {"type": "string"},
             },
             "required": ["device_id", "keyword"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_tune_channel",
+        "description": (
+            "Tune a Roku TV, Android TV, or Samsung TV to a channel. device_id is roku:5, android_tv:3, or samsung:2. "
+            "channel is digits with an optional subchannel, such as 5, 5.1, or 205. "
+            "A Roku sends the digits as Lit_ keys, then Select. An Android TV sends digit keys, then Enter, and a subchannel as text then Enter. "
+            "A Samsung TV sends KEY_0 to KEY_9, KEY_MINUS for a subchannel, then KEY_ENTER. "
+            "app is optional and opens that app first. A device that cannot tune answers This device cannot tune channels. "
+            "Requires wakehub:write. The call is written to the audit log."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "channel": {"type": "string"},
+                "app": {"type": "string"},
+            },
+            "required": ["device_id", "channel"],
             "additionalProperties": False,
         },
     },
@@ -557,6 +580,9 @@ def _tv(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, Any] | Non
         body = {key: args[key] for key in ("app_id", "app", "content_id", "media_type") if key in args}
         if "app_id" not in body and "app" not in body:
             raise ValueError("launch needs app_id or app.")
+        for key in ("app_id", "app"):
+            if key in body and (not isinstance(body[key], str) or body[key].strip() == ""):
+                raise ValueError("launch needs an app id, package, or name.")
         return "POST", path + "/launch", body
     if name == "wake_hub_tv_install":
         _only(name, args, {"device_id", "app_id"})
@@ -580,6 +606,17 @@ def _tv(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, Any] | Non
             if key in args and args[key] not in (None, ""):
                 body[key] = args[key]
         return "POST", path + "/search", body
+    if name == "wake_hub_tv_tune_channel":
+        _only(name, args, {"device_id", "channel", "app"})
+        channel = args.get("channel")
+        if not isinstance(channel, str) or re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,2})?", channel.strip()) is None:
+            raise ValueError("channel must be digits, with an optional subchannel such as 5.1.")
+        body = {"channel": channel.strip()}
+        if "app" in args and args["app"] not in (None, ""):
+            if not isinstance(args["app"], str):
+                raise ValueError("app must be text.")
+            body["app"] = args["app"]
+        return "POST", path + "/tune", body
     if name == "wake_hub_tv_pair":
         _only(name, args, {"device_id"})
         return "POST", path + "/pair", {}
