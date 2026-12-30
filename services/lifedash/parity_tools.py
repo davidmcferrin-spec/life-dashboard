@@ -414,7 +414,7 @@ ENTRIES: tuple[Entry, ...] = (
           {"ask_id": INT, "yes": BOOL}, ("ask_id", "yes"), sample={"ask_id": 1, "yes": False}),
     Entry("list_notifications", "GET", "/api/v1/notifications", "The latest 30 dashboard notifications and how many are unread. Requires notifications:read."),
     Entry("send_notification", "POST", "/api/v1/notifications",
-          "Send the person a notification on the dashboard and in the phone app, which reads about every 10 minutes. urgent also pops up on the phone's screen. phone false keeps it on the dashboard. "
+          "Send the person a notification on the dashboard and in the phone app, which shows it within seconds when Alerts at once is on in the app, and otherwise within about 10 minutes. urgent also pops up on the phone's screen. phone false keeps it on the dashboard. "
           "href is a path on this dashboard, such as /todos. Requires notifications:write.",
           {"title": STR, "body": STR, "href": STR, "urgent": BOOL, "phone": BOOL}, ("title",), sample={"title": "Backup finished"}),
     Entry("mark_notification_read", "POST", "/api/v1/notifications/{notification_id}/read", "Mark one notification read. It leaves the phone too. Requires notifications:write.",

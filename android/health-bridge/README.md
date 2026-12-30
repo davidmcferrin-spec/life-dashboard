@@ -18,6 +18,7 @@ The dashboard address and the token are typed into the app. Neither is in this r
 4. Grant the Health Connect reads the app asks for. The app syncs every granted type and skips a type that is denied or missing on that phone.
 5. Enter the dashboard base URL (https only) and the bridge token from Settings → Health. The token stays the same after an update. Each dashboard deploy adds what a newer app needs to it.
 6. Allow notifications when the app asks, or no timer can ring.
+7. In the app's settings, under **Alerts while the app is closed**, tap **Let it run in the background** and allow it. On a Samsung, also add the app to **Never sleeping apps** (the phone's Settings, Battery, Background usage limits).
 
 Supported reads: steps, steps cadence, sleep, heart rate, resting heart rate, HRV, weight, body fat, lean mass, bone mass, body water, BMR, height, SpO2, respiratory rate, blood pressure, body temperature, skin temperature, basal body temperature, VO2 max, exercise, planned exercise, speed, power, cycling cadence, active and total calories, distance, floors, elevation, wheelchair pushes, hydration, nutrition, blood glucose, and mindfulness. Cycle records are not requested.
 
@@ -31,7 +32,9 @@ A build is newer when its number is higher. GitHub Actions sets that number to t
 
 ## Notifications
 
-Alerts, the morning todo reminder, tunnel warnings, and messages from agents show on the phone. Pick the kinds with the settings button on the dashboard's Alerts page. The app looks every 10 minutes, also while the phone sleeps, and every 30 seconds while it is open. There is no push service in between. An urgent one pops up on the screen. The others use the phone's normal notification sound. The lock screen follows the phone's own setting for private notifications.
+Alerts, the morning todo reminder, tunnel warnings, and messages from agents show on the phone. Pick the kinds with the settings button on the dashboard's Alerts page. The app looks every 10 minutes, also while the phone sleeps, and every 30 seconds while it is open. There is no push service in between, so one can take 10 minutes to show while the app is closed. Android and Samsung can hold a closed app back for much longer. **Alerts while the app is closed** in the app's settings says whether they may, when the app last checked by itself, and has the button that allows it. The first screen warns when alerts may not arrive. Turn on **Alerts at once** on the same card to get them within seconds. An urgent one pops up on the screen. The others use the phone's normal notification sound. The lock screen follows the phone's own setting for private notifications.
+
+**Alerts at once** keeps one connection to your own dashboard open. The phone asks `GET /api/v1/phone/live`, and the dashboard answers when a notification or a timer changes, or after 80 seconds. It is off until you turn it on. Android shows a quiet notification while it is on, and it uses more battery. It needs **Let it run in the background** as well, or a sleeping phone loses the connection. The look every 10 minutes goes on as a backup and starts the connection again if it stopped. The dashboard has to be updated first.
 
 Swiping one away, or **Dismiss**, marks it read on the dashboard. One read on the dashboard leaves the phone at the next look. An urgent one that already went out through your ntfy server shows without a sound. A tap opens its page in the browser. The first look after an install shows only what comes later.
 
@@ -59,9 +62,9 @@ A dashboard without the bowel log (before migration 0097) keeps those taps waiti
 
 Every tap shows at once and waits on the phone until the dashboard confirms it, so it works with no signal. A water tap carries its own id, and a retry is counted once. A start, pause, or stop that could not be sent for 10 minutes is dropped, because the timer may have changed since.
 
-A timer started on the phone, or one the phone has already read, rings on time with the app closed. A timer started on the dashboard or the pod reaches the phone when the app is open (every 5 seconds) or at the background read, which Android allows every 15 minutes at most. While the phone rings, it asks the dashboard every 3 seconds, so a dismissal on the page or the pod silences it and removes the notification. That needs a connection, and Android 11 and older can hold the check back while the phone is idle. A short timer started elsewhere can finish before the phone hears of it. It still rings if the phone reads it within that timer's ring time.
+A timer started on the phone, or one the phone has already read, rings on time with the app closed. A timer started on the dashboard or the pod reaches the phone when the app is open (every 5 seconds), at the background read, which Android allows every 15 minutes at most, or within seconds when **Alerts at once** is on. While the phone rings, it asks the dashboard every 3 seconds, so a dismissal on the page or the pod silences it and removes the notification. That needs a connection, and Android 11 and older can hold the check back while the phone is idle. A short timer started elsewhere can finish before the phone hears of it. It still rings if the phone reads it within that timer's ring time.
 
-The phone plays its own chime, bell, or beep. A sound uploaded to the dashboard plays as the chime. Samsung can put the app to sleep: set its battery use to **Unrestricted** if background reads stop.
+The phone plays its own chime, bell, or beep. A sound uploaded to the dashboard plays as the chime. See **Alerts while the app is closed** in the app's settings if background reads stop.
 
 ## Cloudflare Access
 

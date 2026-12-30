@@ -51,6 +51,26 @@ class PhoneState(context: Context) {
         get() = prefs.getLong("update_told", 0)
         set(value) = prefs.edit().putLong("update_told", value).apply()
 
+    /** Keep a connection open so alerts arrive at once. */
+    var live: Boolean
+        get() = prefs.getBoolean("live", false)
+        set(value) = prefs.edit().putBoolean("live", value).apply()
+
+    /** When the next check with the app closed is due, or 0. */
+    var checkDue: Long
+        get() = prefs.getLong("check_due", 0)
+        set(value) = prefs.edit().putLong("check_due", value).apply()
+
+    /** When this phone last ran a check by itself, or 0. */
+    var checkRan: Long
+        get() = prefs.getLong("check_ran", 0)
+        set(value) = prefs.edit().putLong("check_ran", value).apply()
+
+    /** When a check was last found to be held back, or 0. */
+    var checkHeld: Long
+        get() = prefs.getLong("check_held", 0)
+        set(value) = prefs.edit().putLong("check_held", value).apply()
+
     /** Unread dashboard notifications, newest first. */
     var notes: List<Note>
         get() = Note.fromSaved(array("notes"))

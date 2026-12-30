@@ -63,7 +63,7 @@ $pageTitle = 'Automations';
 
     <?php $modalId = 'hook-modal'; $modalTitle = 'Its web address'; require __DIR__ . '/partials/modal-open.php'; ?>
         <div class="g-form">
-            <p class="full g-row-note">Copy it now. It is a password, so it is not shown again. Call it with POST. What you send as JSON can be used in the steps as {trigger.data.name}.</p>
+            <p class="full g-row-note">Copy it now. It is a password, so it is not shown again. Call it with POST, or open it in a browser and press Run it. What you send as JSON can be used in the steps as {trigger.data.name}.</p>
             <label class="full">Address<input class="input" id="hook-address" readonly></label>
             <div class="g-form-actions"><button type="button" class="btn" id="hook-copy">Copy</button><button type="button" class="btn-primary" data-close>Done</button></div>
         </div>

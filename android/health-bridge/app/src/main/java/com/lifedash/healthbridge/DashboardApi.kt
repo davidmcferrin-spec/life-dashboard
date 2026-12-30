@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /** The dashboard answered, and the answer was no. */
 class ApiException(val code: Int, message: String) : IOException(message)
@@ -13,14 +14,19 @@ class ApiException(val code: Int, message: String) : IOException(message)
 class DashboardApi(private val store: SettingsStore) {
     fun get(path: String): JSONObject = call("GET", path, null)
 
+    /** The dashboard holds this one until something is new, for up to 80 seconds. opened gets the connection, so it can be cut. */
+    fun live(mark: String, opened: (HttpURLConnection) -> Unit): JSONObject =
+        call("GET", "/phone/live?mark=" + URLEncoder.encode(mark, "UTF-8"), null, 100_000, opened)
+
     fun post(path: String, body: JSONObject): JSONObject = call("POST", path, body)
 
-    private fun call(method: String, path: String, body: JSONObject?): JSONObject {
+    private fun call(method: String, path: String, body: JSONObject?, wait: Int = 15_000, opened: (HttpURLConnection) -> Unit = {}): JSONObject {
         val connection = URL(store.baseUrl + "/api/v1" + path).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
             connection.connectTimeout = 10_000
-            connection.readTimeout = 15_000
+            connection.readTimeout = wait
+            opened(connection)
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Authorization", "Bearer ${store.token}")
             connection.setRequestProperty("Accept", "application/json")

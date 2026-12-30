@@ -13,7 +13,7 @@ use Dashboard\Support\ValidationException;
 
 /**
  * Sends an urgent phone notification at once through the person's own ntfy server, because the phone app looks
- * only about every 10 minutes. The app still gets the same notification, and shows it quietly. Off until it is set.
+ * only about every 10 minutes unless its own open connection is on. The app still gets the same notification, and shows it quietly. Off until it is set.
  */
 final class PushRelay
 {

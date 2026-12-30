@@ -1,6 +1,8 @@
 package com.lifedash.healthbridge
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -15,8 +17,12 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 
@@ -58,6 +64,23 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<View>(R.id.notifications).setOnClickListener {
             if (Build.VERSION.SDK_INT >= 33 && !Alarms.allowed(this)) noticeRequest.launch(Manifest.permission.POST_NOTIFICATIONS) else openNoticeSettings()
         }
+        click(R.id.awake_allow) { allowAwake() }
+        findViewById<MaterialSwitch>(R.id.live).apply {
+            isChecked = PhoneState(this@SettingsActivity).live
+            setOnCheckedChangeListener { _, on ->
+                PhoneState(this@SettingsActivity).live = on
+                if (on) Live.start(this@SettingsActivity) else Live.stop(this@SettingsActivity)
+                paintLive()
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    paintLive()
+                    delay(1_000)
+                }
+            }
+        }
         findViewById<View>(R.id.save).setOnClickListener { save() }
         val every = findViewById<Spinner>(R.id.where_every)
         every.adapter = ArrayAdapter(
@@ -80,6 +103,42 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         paintWhere()
+        paintAwake()
+    }
+
+    private fun paintLive() {
+        findViewById<TextView>(R.id.live_note).setText(if (PhoneState(this).live) LiveService.said(Live.link) else R.string.live_help)
+    }
+
+    private fun paintAwake() {
+        val awake = Notes.awake(this)
+        val ran = PhoneState(this).checkRan
+        val said = getString(
+            when (awake) {
+                Awake.FREE -> R.string.awake_free
+                Awake.SAVING -> R.string.awake_saving
+                Awake.STOPPED -> R.string.awake_stopped
+                Awake.HELD -> R.string.awake_held
+            },
+        )
+        val last = if (ran == 0L) getString(R.string.awake_never) else getString(R.string.awake_last, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(ran))
+        val samsung = if (awake != Awake.HELD && Build.MANUFACTURER.equals("samsung", ignoreCase = true)) getString(R.string.awake_samsung) else ""
+        findViewById<TextView>(R.id.awake_note).text = listOf(said, last, samsung).filter { it.isNotEmpty() }.joinToString("\n")
+        findViewById<View>(R.id.awake_allow).visibility = if (awake == Awake.FREE) View.GONE else View.VISIBLE
+    }
+
+    /** Play forbids asking for this directly in most apps. This one is not on Play, and without it alerts do not arrive. */
+    @SuppressLint("BatteryLife")
+    private fun allowAwake() {
+        if (Notes.awake(this) != Awake.SAVING) {
+            openAppSettings()
+            return
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        } catch (_: ActivityNotFoundException) {
+            openAppSettings()
+        }
     }
 
     private fun pickWhere(minutes: Int) {
@@ -133,6 +192,9 @@ class SettingsActivity : AppCompatActivity() {
         field(R.id.interval).setText(store.intervalMinutes.toString())
         SyncWorker.schedule(this, store.intervalMinutes.toLong())
         Dash.watch(this)
+        // A new address or token needs a new connection.
+        Live.stop(this)
+        Live.start(this)
         note(getString(R.string.checking))
         lifecycleScope.launch {
             val problem = Dash.refresh(this@SettingsActivity)

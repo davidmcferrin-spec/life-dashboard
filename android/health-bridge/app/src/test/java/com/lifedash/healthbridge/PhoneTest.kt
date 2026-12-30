@@ -30,6 +30,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -79,6 +80,12 @@ class PhoneTest {
                         return MockResponse().setResponseCode(newerStatus).setBody("{}")
                     path.startsWith("/phone") && phoneStatus != 200 ->
                         return MockResponse().setResponseCode(phoneStatus).setBody(JSONObject().put("error", "Too long.").toString())
+                    path.startsWith("/phone/live") -> {
+                        val mark = "m" + notifications.length()
+                        val end = System.currentTimeMillis() + 3_000
+                        while (path.endsWith("mark=m" + notifications.length()) && System.currentTimeMillis() < end) Thread.sleep(20)
+                        JSONObject().put("mark", "m" + notifications.length()).put("changed", mark != "m" + notifications.length())
+                    }
                     path == "/phone" -> JSONObject().put("today", "2030-01-01").put("shopping", JSONArray())
                         .put("todos", JSONArray(open.map { JSONObject().put("id", it.key).put("title", it.value).put("due", JSONObject.NULL) }))
                     path.startsWith("/phone/") -> {
@@ -679,5 +686,66 @@ class PhoneTest {
         status = 200
         Dash.refresh(app)
         assertEquals(Silence.NONE, state.silence)
+    }
+
+    @Test
+    fun aCheckThatDidNotRunIsNoticedAndARestartIsNotOne() {
+        val state = PhoneState(app)
+        val power = shadowOf(app.getSystemService(android.os.PowerManager::class.java))
+        assertEquals(Awake.SAVING, Notes.awake(app))
+        power.setIgnoringBatteryOptimizations(app.packageName, true)
+        Notes.arm(app)
+        assertEquals(Awake.FREE, Notes.awake(app))
+        state.checkDue = System.currentTimeMillis() - 40 * 60_000
+        BootReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertEquals(Awake.FREE, Notes.awake(app))
+        state.checkDue = System.currentTimeMillis() - 40 * 60_000
+        NoteReceiver().onReceive(app, Intent(Notes.CHECK))
+        assertEquals(Awake.HELD, Notes.awake(app))
+        assertTrue(state.checkRan > 0 && state.checkDue > System.currentTimeMillis())
+    }
+
+    private fun soon(what: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + 10_000
+        while (!what() && System.currentTimeMillis() < end) Thread.sleep(20)
+        return what()
+    }
+
+    @Test
+    fun anAlertArrivesOverTheOpenConnection() {
+        Live.start(app)
+        assertNull(shadowOf(app).nextStartedService)
+        state.saveNotes(emptyList(), 0)
+        state.live = true
+        Live.start(app)
+        assertEquals(LiveService::class.java.name, shadowOf(app).nextStartedService.component?.className)
+        val service = Robolectric.buildService(LiveService::class.java).create().startCommand(0, 1)
+        try {
+            assertTrue(soon { calls.any { it == "GET /phone/live?mark=m0" } })
+            assertEquals(Live.Link.OPEN, Live.link)
+            assertTrue(notes.none { it.tag == Notes.TAG })
+            notifications = JSONArray().put(
+                JSONObject().put("id", 4).put("title", "Garage is open").put("body", "").put("href", "/alerts").put("urgent", true).put("read", false),
+            )
+            assertTrue(soon { notes.any { it.tag == Notes.TAG && it.id == 4 } })
+            assertTrue(notes.any { it.id == LiveService.NOTE && it.tag == null })
+        } finally {
+            service.destroy()
+        }
+        assertEquals(Live.Link.WAITING, Live.link)
+    }
+
+    @Test
+    fun anOlderDashboardIsNotAskedAgainAndAgain() {
+        phoneStatus = 404
+        state.live = true
+        val service = Robolectric.buildService(LiveService::class.java).create().startCommand(0, 1)
+        try {
+            assertTrue(soon { Live.link == Live.Link.OLD })
+            Thread.sleep(300)
+            assertTrue(calls.count { it.startsWith("GET /phone/live") } <= 2)
+        } finally {
+            service.destroy()
+        }
     }
 }

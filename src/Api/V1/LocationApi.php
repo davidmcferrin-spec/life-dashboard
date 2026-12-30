@@ -12,6 +12,7 @@ use Dashboard\Location\Airports;
 use Dashboard\Location\Cities;
 use Dashboard\Location\LocationService;
 use Dashboard\Location\TravelMap;
+use Dashboard\Phone\PhoneLive;
 use Dashboard\Phone\PhoneService;
 use Dashboard\Router\Router;
 use Dashboard\Settings\ToolPrefs;
@@ -38,6 +39,13 @@ final class LocationApi
 
         // The phone app. One path and one scope, so Cloudflare Access and the token need one entry each.
         $r->get('/api/v1/phone', $read(fn (int $u): array => $this->phone()->lists($u)));
+        $r->get('/api/v1/phone/live', $read(function (int $u) use ($run): array {
+            // A browser's session is locked while it waits, and pages have their own live connection.
+            $key = $run->tokenId() ?? throw new ForbiddenException('Only the phone app waits here.');
+            $mark = is_string($_GET['mark'] ?? null) ? substr($_GET['mark'], 0, 64) : '';
+
+            return (new PhoneLive($this->svc->db))->wait($u, $run->principalKind() . ':' . $key, $mark);
+        }));
         $r->post('/api/v1/phone/tap', $write(function (int $u) use ($run): array {
             $actor = $run->actor();
 

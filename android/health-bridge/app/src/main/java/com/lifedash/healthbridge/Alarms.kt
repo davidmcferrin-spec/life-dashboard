@@ -172,9 +172,12 @@ class TimerReceiver : BroadcastReceiver() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED)) return
+        // A phone that was off, or whose clock moved, did not hold a check back.
+        PhoneState(context).checkDue = 0
         Alarms.sync(context)
         Widgets.update(context)
         Dash.watch(context)
+        Live.start(context)
         Dash.sendSoon(context)
     }
 }
