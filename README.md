@@ -102,7 +102,7 @@ Every step that does something asks first, on the dashboard and on the phone wit
 
 Try it shows which way each if goes now, and does nothing. What ran shows every step of each run. A test that cannot be answered stops the run; it never counts as otherwise. An automation that starts 30 times in 10 minutes is turned off and says so. Automations cannot reach money, files, code, settings, keys, or deploys, and hold no codes or passwords: set a lock's default code in Home Assistant.
 
-`lifedash-automations` keeps one connection to Home Assistant open, so a sensor acts in about a second. If it stops, everything is still checked every 2 minutes. A web address works from wherever the dashboard can be reached, so Cloudflare Access stops calls from outside unless `/hooks/` is let through there.
+`lifedash-automations` keeps one connection to Home Assistant open, so a sensor acts in about a second. If it stops, everything is still checked every 2 minutes. A web address runs on a POST. Opened in a browser it shows a Run it button, so a link preview never sets it off. It works from wherever the dashboard can be reached, so Cloudflare Access stops calls from outside unless `/hooks/` is let through there.
 
 Set places such as Home on the same page. A room inside the house is too small for GPS, so use its occupancy sensor. Your position comes from the phone app about once an hour, or at once from a Home Assistant person or device tracker. The car's comes from Home Assistant.
 

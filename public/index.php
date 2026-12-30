@@ -1637,10 +1637,27 @@ $router->post('/api/clock/alarm-sound/delete', function () use ($auth, $clockAla
 $lifedash = \Dashboard\Tracking\Services::fromDatabase($db);
 
 // An automation's own web address. The long random part is the key, and only its hash is stored.
+// Opening it runs nothing, since a link preview or a prefetch opens it too. The page has a button.
+$router->get('/hooks/{token}', function (): void {
+    header('Cache-Control: no-store');
+    header('Referrer-Policy: no-referrer');
+    $ran = null;
+    require VIEWS_DIR . '/hook.php';
+});
 $router->post('/hooks/{token}', function (array $params) use ($db): void {
     $raw = file_get_contents('php://input', false, null, 0, 20_000);
     $data = json_decode((string) $raw, true);
-    $known = \Dashboard\Automation\AutomationRunner::fromDatabase($db)->hook((string) $params['token'], is_array($data) ? $data : $_POST);
+    $button = isset($_POST['_button']);
+    $known = \Dashboard\Automation\AutomationRunner::fromDatabase($db)->hook((string) $params['token'], is_array($data) ? $data : array_diff_key($_POST, ['_button' => 1]));
+    if ($button) {
+        http_response_code($known ? 202 : 404);
+        header('Cache-Control: no-store');
+        header('Referrer-Policy: no-referrer');
+        $ran = $known;
+        require VIEWS_DIR . '/hook.php';
+
+        return;
+    }
     // It says the same for one that is turned off, so a guess learns nothing.
     jsonResponse($known ? ['ok' => true] : ['error' => 'Not found.'], $known ? 202 : 404);
 });
