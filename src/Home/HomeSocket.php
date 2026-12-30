@@ -63,7 +63,7 @@ final class HomeSocket
     }
 
     /**
-     * The next message, or null when none came in that time.
+     * The next message, or null when none came in that time or only a ping did.
      *
      * @return array<string, mixed>|null
      */
@@ -91,7 +91,7 @@ final class HomeSocket
         }
         $this->deadline = microtime(true) + 20;
 
-        return $this->message();
+        return $this->message(true);
     }
 
     public function close(): void
@@ -180,7 +180,7 @@ final class HomeSocket
     }
 
     /** @return array<string, mixed> */
-    private function message(): array
+    private function message(bool $orNothing = false): ?array
     {
         $text = '';
         while (true) {
@@ -203,6 +203,10 @@ final class HomeSocket
                 $this->frame(10, $data);
             }
             if ($kind > 2) {
+                // A ping alone is not a message. Waiting for one here would hold up a quiet house.
+                if ($orNothing && $text === '' && $this->buffer === '') {
+                    return null;
+                }
                 continue;
             }
             $text .= $data;
