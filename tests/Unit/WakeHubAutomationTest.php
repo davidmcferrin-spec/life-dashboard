@@ -13,6 +13,7 @@ use Dashboard\Config;
 use Dashboard\DB\Database;
 use Dashboard\Support\Clock;
 use Dashboard\Support\ValidationException;
+use Dashboard\WakeHub\WakeHubException;
 use Dashboard\WakeHub\WakeHubService;
 use Dashboard\WakeHub\WakeHubSettings;
 use PHPUnit\Framework\TestCase;
@@ -36,18 +37,16 @@ final class WakeHubAutomationTest extends TestCase
             ['do' => 'tv_input', 'target' => 'roku:6', 'params' => ['contentId' => 'x'], 'just_do' => true],
             ['do' => 'tv_search', 'target' => 'roku:6', 'keyword' => 'news', 'just_do' => true],
             ['do' => 'tv_tune', 'target' => 'android_tv:3', 'channel' => '5', 'just_do' => true],
+            ['do' => 'tv_tune', 'target' => 'roku:6', 'channel' => '5.1', 'just_do' => true],
             ['do' => 'wake_read', 'what' => 'apps', 'target' => 'roku:6'],
             ['do' => 'wake_read', 'what' => 'settings'],
             ['do' => 'wake', 'target' => 'roku:6', 'action' => 'off', 'confirm' => true, 'just_do' => true],
         ];
         $saved = Steps::clean($steps, $known);
         self::assertSame('tv_tune', $saved[6]['do']);
-        try {
-            Actions::clean(['do' => 'tv_tune', 'target' => 'roku:6', 'channel' => '5'], $known);
-            self::fail('roku tune');
-        } catch (ValidationException $e) {
-            self::assertStringContainsString('This device cannot tune channels', implode(' ', $e->fields()) . $e->getMessage());
-        }
+        $rokuTune = Actions::clean(['do' => 'tv_tune', 'target' => 'roku:6', 'channel' => '5.1'], $known);
+        self::assertSame('roku:6', $rokuTune['target']);
+        self::assertSame('5.1', $rokuTune['channel']);
         try {
             Actions::clean(['do' => 'wake_settings', 'base_url' => 'http://other.lan:9000'], $known);
             self::fail('wake_settings');
@@ -75,6 +74,7 @@ final class WakeHubAutomationTest extends TestCase
         self::assertContains('/api/v1/rokus/6/install', $paths);
         self::assertContains('/api/v1/rokus/6/input', $paths);
         self::assertContains('/api/v1/rokus/6/search', $paths);
+        self::assertContains('/api/v1/rokus/6/tune', $paths);
         self::assertContains('/api/v1/android-tvs/3/key', $paths);
         self::assertContains('/api/v1/rokus/6/power', $paths);
         self::assertIsArray($settings);
@@ -83,6 +83,28 @@ final class WakeHubAutomationTest extends TestCase
         self::assertTrue($settings['configured']);
         self::assertArrayNotHasKey('token_hint', $settings);
         self::assertStringNotContainsString('wake-token', (string) json_encode($settings));
+    }
+
+    public function testARokuTuneFailureKeepsTheHubMessage(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = $this->db();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, static function (string $method, string $url): array {
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            if ($path === '/api/v1/rokus/7/tune') {
+                return ['status' => 400, 'body' => '{"error":{"code":"invalid","message":"This device cannot tune channels"}}'];
+            }
+
+            return ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"missing"}}'];
+        });
+        try {
+            (new Actions($db, new Clock('UTC'), $hub))->run(1, ['do' => 'tv_tune', 'target' => 'roku:7', 'channel' => '5', 'just_do' => true], 'test');
+            self::fail('a Roku without a tuner must keep the hub message');
+        } catch (WakeHubException $e) {
+            self::assertSame('This device cannot tune channels', $e->getMessage());
+        }
     }
 
     public function testMediaFactUsesThePluginNameWhenTheStateIsEmpty(): void
@@ -162,7 +184,7 @@ final class WakeHubAutomationTest extends TestCase
             $ok = static fn (array $row): array => ['status' => 200, 'body' => json_encode($row, JSON_THROW_ON_ERROR)];
             return match ($path) {
                 '/api/v1/rokus/6/apps' => $ok(['roku_id' => 6, 'apps' => [['id' => '12', 'name' => 'News']]]),
-                '/api/v1/rokus/6/key', '/api/v1/rokus/6/text', '/api/v1/rokus/6/launch', '/api/v1/rokus/6/install', '/api/v1/rokus/6/input', '/api/v1/rokus/6/search' => $ok(['roku_id' => 6, 'ok' => true]),
+                '/api/v1/rokus/6/key', '/api/v1/rokus/6/text', '/api/v1/rokus/6/launch', '/api/v1/rokus/6/install', '/api/v1/rokus/6/input', '/api/v1/rokus/6/search', '/api/v1/rokus/6/tune' => $ok(['roku_id' => 6, 'ok' => true]),
                 '/api/v1/rokus/6/device-info' => $ok(['roku_id' => 6, 'is_tv' => true]),
                 '/api/v1/rokus/6/power' => $ok(['roku_id' => 6, 'ok' => true]),
                 '/api/v1/rokus/6/status' => $ok(['roku_id' => 6, 'on' => false, 'power_state' => 'Standby']),

@@ -646,7 +646,7 @@ final class Actions
                 \Dashboard\WakeHub\WakeHubRemote::search($out['keyword'], $out['type'] ?? null, $out['title'] ?? null, $out['season'] ?? null);
                 break;
             case 'tv_tune':
-                if (!in_array($kind, ['samsung', 'android_tv'], true)) {
+                if (!in_array($kind, ['roku', 'samsung', 'android_tv'], true)) {
                     throw $bad(\Dashboard\WakeHub\WakeHubRemote::CANNOT_TUNE);
                 }
                 \Dashboard\WakeHub\WakeHubRemote::channel($out['channel']);

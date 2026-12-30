@@ -26,6 +26,10 @@ if (empty($wakeIconsReady)) {
         </h2>
     </div>
     <p class="wake-hub-status mono text-xs" data-wake-status>Loading…</p>
+    <div class="ld-error hidden" id="wake-error" role="alert" data-wake-error hidden>
+        <span data-wake-error-text></span>
+        <button type="button" class="wake-hub-error-dismiss" data-wake-error-dismiss aria-label="Dismiss"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/x.svg'); ?></button>
+    </div>
     <a class="nav-link mono text-xs wake-hub-manage" href="/settings/wake-hub">Manage</a>
     <ul class="wake-hub-list" data-wake-list></ul>
 </div>

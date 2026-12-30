@@ -437,13 +437,6 @@ const AutomationEditor = (function () {
             switch (spec.type) {
                 case 'text':
                 case 'long':
-                    if (on.do === 'tv_tune' && spec.key === 'channel') {
-                        const tv = options.targets.find((one) => one.id === on.target);
-                        if (!tv || tv.type === 'roku') {
-                            delete on.channel;
-                            break;
-                        }
-                    }
                     out.push(text(on, spec));
                     break;
                 case 'number': out.push(field(spec.label, type(on, spec.key, '', { type: typeof on[spec.key] === 'string' && on[spec.key].includes('{') ? 'text' : 'number' }))); break;
@@ -454,14 +447,7 @@ const AutomationEditor = (function () {
                 case 'target': {
                     let list = options.targets;
                     if (on.do === 'tv_tune') {
-                        list = list.filter((one) => one.type === 'android_tv' || one.type === 'samsung');
-                        const saved = list.find((one) => one.id === on[spec.key]);
-                        if (on[spec.key] && !saved) {
-                            delete on[spec.key];
-                            delete on.name;
-                            delete on.channel;
-                            delete on.app;
-                        }
+                        list = list.filter((one) => one.type === 'roku' || one.type === 'android_tv' || one.type === 'samsung');
                     }
                     out.push(field(spec.label, named(on, spec.key, list, on.do !== 'tv_tune')));
                     break;

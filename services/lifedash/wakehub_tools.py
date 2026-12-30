@@ -358,11 +358,14 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
     {
         "name": "wake_hub_tv_tune_channel",
         "description": (
-            "Tune an Android TV or Samsung TV to a channel. device_id is android_tv:3 or samsung:2. "
+            "Tune a Roku, Android TV, or Samsung TV to a channel. device_id is roku:6, android_tv:3, or samsung:2. "
             "channel is digits with an optional subchannel, such as 5, 5.1, or 205. "
+            "A Roku is sent to Wake Hub's tune call, which launches the live TV input. "
             "An Android TV sends digit keys, then Enter, and a subchannel as text then Enter. "
             "A Samsung TV sends KEY_0 to KEY_9, KEY_MINUS for a subchannel, then KEY_ENTER. "
-            "app is optional and opens that app first. A Roku or any other device that cannot tune answers This device cannot tune channels. "
+            "app is optional and opens that app first. A Roku without a tuner answers This device cannot tune channels. "
+            "An older Wake Hub that cannot tune a Roku answers Update Wake Hub to tune channels on Roku. "
+            "Any other device that cannot tune answers This device cannot tune channels. "
             "Requires wakehub:write. The call is written to the audit log."
         ),
         "inputSchema": {

@@ -590,6 +590,7 @@
             list.innerHTML = '';
             return;
         }
+        // The alert sits outside the list, so a poll does not close a drawer or restore a dismissed error.
         var kept = {};
         var open = openDrawers.get(host);
         if (open) {
@@ -1327,6 +1328,13 @@
     }
 
     async function onClick(event) {
+        var dismiss = event.target && typeof event.target.closest === 'function'
+            ? event.target.closest('[data-wake-error-dismiss]')
+            : null;
+        if (dismiss) {
+            dismissWakeError();
+            return;
+        }
         if (await onRemote(event)) {
             return;
         }
@@ -1363,6 +1371,7 @@
                     status.textContent = 'Sending wake…';
                 }
                 await post('/api/v1/wakehub/devices/' + encodeURIComponent(wake.dataset.wake) + '/wake', {});
+                clearWakeError(wake.dataset.wake);
                 await load(host, 'Wake sent.');
                 return;
             } else {
@@ -1395,11 +1404,12 @@
                     status.textContent = 'Sending ' + action + '…';
                 }
                 await post('/api/v1/wakehub/devices/' + encodeURIComponent(power.dataset.device) + '/power', packed.body);
+                clearWakeError(power.dataset.device);
                 await load(host, action + ' sent.');
                 return;
             }
         } catch (err) {
-            showWakeError(err);
+            showWakeError(err, wake ? wake.dataset.wake : power.dataset.device);
         } finally {
             if (button.isConnected) {
                 button.dataset.busy = '';
@@ -1407,10 +1417,45 @@
         }
     }
 
-    function showWakeError(err) {
+    var wakeErrorFor = '';
+
+    function wakeErrorLine() {
+        return document.querySelector('[data-wake-error]');
+    }
+
+    function hideWakeError() {
+        var line = wakeErrorLine();
+        var text = line && line.querySelector('[data-wake-error-text]');
+        if (text) {
+            text.textContent = '';
+        } else if (line) {
+            line.textContent = '';
+        }
+        if (!line) {
+            return;
+        }
+        line.hidden = true;
+        if (line.classList && typeof line.classList.add === 'function') {
+            line.classList.add('hidden');
+        }
+        wakeErrorFor = '';
+    }
+
+    function showWakeError(err, deviceId) {
         var text = err && err.message ? err.message : 'Wake Hub did not answer.';
-        if (root.GlassShell && typeof root.GlassShell.error === 'function') {
-            root.GlassShell.error(text);
+        var line = wakeErrorLine();
+        var copy = line && line.querySelector('[data-wake-error-text]');
+        wakeErrorFor = deviceId == null ? '' : String(deviceId);
+        if (copy) {
+            copy.textContent = text;
+        } else if (line) {
+            line.textContent = text;
+        }
+        if (line) {
+            line.hidden = false;
+            if (line.classList && typeof line.classList.remove === 'function') {
+                line.classList.remove('hidden');
+            }
             return;
         }
         var banner = document.querySelector('[data-wake-status]');
@@ -1419,10 +1464,24 @@
         }
     }
 
+    function clearWakeError(deviceId) {
+        if (deviceId == null || String(deviceId) === '' || String(deviceId) !== wakeErrorFor) {
+            return;
+        }
+        hideWakeError();
+    }
+
+    function dismissWakeError() {
+        hideWakeError();
+    }
+
     var openDrawers = new WeakMap();
     root.WakeHubCard.paint = paint;
     root.WakeHubCard.listed = listed;
     root.WakeHubCard.openDrawers = openDrawers;
+    root.WakeHubCard.showWakeError = showWakeError;
+    root.WakeHubCard.clearWakeError = clearWakeError;
+    root.WakeHubCard.dismissWakeError = dismissWakeError;
 
     function restoreDrawers(host, kept) {
         var open = openDrawers.get(host);
@@ -1486,7 +1545,7 @@
             drawer.appendChild(apps);
             loadApps(host, device, apps);
         }
-        if (device.type === 'android_tv' || device.type === 'samsung') {
+        if (device.type === 'roku' || device.type === 'android_tv' || device.type === 'samsung') {
             drawer.appendChild(tuneRow(id));
         }
         if (device.type === 'roku') {
@@ -1756,7 +1815,7 @@
         if (remoteOffKey(kind, key)) {
             var ask = root.AppModal && root.AppModal.confirm;
             if (!ask) {
-                showWakeError(new Error('Confirmation is not available.'));
+                showWakeError(new Error('Confirmation is not available.'), deviceId);
                 return;
             }
             var ok = await ask({
@@ -1771,6 +1830,7 @@
             confirm = true;
         }
         await post('/api/v1/wakehub/devices/' + encodeURIComponent(deviceId) + '/key', { key: key, confirm: confirm });
+        clearWakeError(deviceId);
     }
 
     async function onRemote(event) {
@@ -1802,7 +1862,7 @@
             try {
                 await sendRemoteKey(keyBtn.dataset.device, keyBtn.dataset.kind, keyBtn.dataset.remoteKey);
             } catch (err) {
-                showWakeError(err);
+                showWakeError(err, keyBtn.dataset.device);
             }
             return true;
         }
@@ -1811,8 +1871,9 @@
             try {
                 var body = launchApp.dataset.kind === 'roku' ? { app_id: launchApp.dataset.app } : { app: launchApp.dataset.app };
                 await post('/api/v1/wakehub/devices/' + encodeURIComponent(launchApp.dataset.remoteLaunchApp) + '/launch', body);
+                clearWakeError(launchApp.dataset.remoteLaunchApp);
             } catch (err) {
-                showWakeError(err);
+                showWakeError(err, launchApp.dataset.remoteLaunchApp);
             }
             return true;
         }
@@ -1820,8 +1881,9 @@
         if (pair) {
             try {
                 await post('/api/v1/wakehub/devices/' + encodeURIComponent(pair.dataset.remotePair) + '/pair', {});
+                clearWakeError(pair.dataset.remotePair);
             } catch (err) {
-                showWakeError(err);
+                showWakeError(err, pair.dataset.remotePair);
             }
             return true;
         }
@@ -1829,8 +1891,9 @@
         if (start) {
             try {
                 await post('/api/v1/wakehub/devices/' + encodeURIComponent(start.dataset.remoteStart) + '/remote-pair', {});
+                clearWakeError(start.dataset.remoteStart);
             } catch (err) {
-                showWakeError(err);
+                showWakeError(err, start.dataset.remoteStart);
             }
             return true;
         }
@@ -1866,8 +1929,17 @@
             } else if (form.dataset.remoteTune) {
                 await post('/api/v1/wakehub/devices/' + encodeURIComponent(form.dataset.remoteTune) + '/tune', { channel: form.channel.value });
             }
+            var deviceId = form.dataset.remoteText || form.dataset.remoteLaunch || form.dataset.remoteSearch
+                || form.dataset.remoteInstall || form.dataset.remoteInput || form.dataset.remoteCode
+                || form.dataset.remoteTune;
+            if (deviceId) {
+                clearWakeError(deviceId);
+            }
         } catch (err) {
-            showWakeError(err);
+            var failed = form.dataset.remoteText || form.dataset.remoteLaunch || form.dataset.remoteSearch
+                || form.dataset.remoteInstall || form.dataset.remoteInput || form.dataset.remoteCode
+                || form.dataset.remoteTune;
+            showWakeError(err, failed);
         }
     }
 

@@ -14,6 +14,8 @@ final class WakeHubRemote
 {
     public const UPDATE = 'Update Wake Hub to use this.';
 
+    public const ROKU_TUNE_UPDATE = 'Update Wake Hub to tune channels on Roku.';
+
     public const TEXT_MAX = 200;
 
     public const KEY_SEQUENCE_MAX = 16;
@@ -438,6 +440,25 @@ final class WakeHubRemote
     public static function missing(): WakeHubException
     {
         return new WakeHubException(self::UPDATE, 'wakehub_update', 409);
+    }
+
+    public static function rokuTuneMissing(): WakeHubException
+    {
+        return new WakeHubException(self::ROKU_TUNE_UPDATE, 'wakehub_update', 409);
+    }
+
+    /** A hub that cannot tune says so itself. A missing route is an older hub. */
+    public static function rokuTuneOlder(WakeHubException $e): bool
+    {
+        if (str_contains($e->getMessage(), self::CANNOT_TUNE)) {
+            return false;
+        }
+        if (self::older($e)) {
+            return true;
+        }
+        $text = strtolower($e->getMessage() . ' ' . $e->codeName);
+
+        return str_contains($text, 'unknown action') || str_contains($text, 'unknown_action');
     }
 
     private static function rokuKey(mixed $value): string

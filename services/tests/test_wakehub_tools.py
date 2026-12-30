@@ -154,6 +154,9 @@ def test_tv_remote_tools_resolve_to_rest():
     assert "wakehub:read" in described["wake_hub_tv_apps"]
     assert "wakehub:write" in described["wake_hub_tv_key"]
     assert "wakehub:write" in described["wake_hub_tv_tune_channel"]
+    assert "roku:6" in described["wake_hub_tv_tune_channel"]
+    assert "This device cannot tune channels" in described["wake_hub_tv_tune_channel"]
+    assert "Update Wake Hub to tune channels on Roku" in described["wake_hub_tv_tune_channel"]
     assert "Requires metrics:read or wakehub:read." in next(tool["description"] for tool in TOOLS if tool["name"] == "wake_hub_device_metrics")
     assert "confirm is true" in described["wake_hub_tv_key"]
     assert resolve("wake_hub_tv_apps", {"device_id": "roku:6"}) == ("GET", "/api/v1/wakehub/devices/roku%3A6/apps", None)
