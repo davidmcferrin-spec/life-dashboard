@@ -95,7 +95,7 @@ final class WakeOffConfirmMigrationTest extends PgsqlTestCase
 
         // Saving it again from the page drops the key that nothing reads now.
         $rules = new AutomationRules($this->db, Facts::fromDatabase($this->db, $clock));
-        $rules->save($user, $id, ['name' => 'Night off', 'steps' => $steps], static fn (string $scope): bool => true);
+        $rules->save($user, $id, ['name' => 'Night off', 'steps' => [$steps[0]]], static fn (string $scope): bool => true);
         $saved = $rules->find($user, $id);
         self::assertArrayNotHasKey('confirm', $saved['steps'][0]);
         self::assertTrue($saved['steps'][0]['just_do']);
