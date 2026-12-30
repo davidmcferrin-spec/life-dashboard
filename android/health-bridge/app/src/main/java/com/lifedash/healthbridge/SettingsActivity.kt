@@ -1,6 +1,8 @@
 package com.lifedash.healthbridge
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -58,6 +60,7 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<View>(R.id.notifications).setOnClickListener {
             if (Build.VERSION.SDK_INT >= 33 && !Alarms.allowed(this)) noticeRequest.launch(Manifest.permission.POST_NOTIFICATIONS) else openNoticeSettings()
         }
+        click(R.id.awake_allow) { allowAwake() }
         findViewById<View>(R.id.save).setOnClickListener { save() }
         val every = findViewById<Spinner>(R.id.where_every)
         every.adapter = ArrayAdapter(
@@ -80,6 +83,38 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         paintWhere()
+        paintAwake()
+    }
+
+    private fun paintAwake() {
+        val awake = Notes.awake(this)
+        val ran = PhoneState(this).checkRan
+        val said = getString(
+            when (awake) {
+                Awake.FREE -> R.string.awake_free
+                Awake.SAVING -> R.string.awake_saving
+                Awake.STOPPED -> R.string.awake_stopped
+                Awake.HELD -> R.string.awake_held
+            },
+        )
+        val last = if (ran == 0L) getString(R.string.awake_never) else getString(R.string.awake_last, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(ran))
+        val samsung = if (awake != Awake.HELD && Build.MANUFACTURER.equals("samsung", ignoreCase = true)) getString(R.string.awake_samsung) else ""
+        findViewById<TextView>(R.id.awake_note).text = listOf(said, last, samsung).filter { it.isNotEmpty() }.joinToString("\n")
+        findViewById<View>(R.id.awake_allow).visibility = if (awake == Awake.FREE) View.GONE else View.VISIBLE
+    }
+
+    /** Play forbids asking for this directly in most apps. This one is not on Play, and without it alerts do not arrive. */
+    @SuppressLint("BatteryLife")
+    private fun allowAwake() {
+        if (Notes.awake(this) != Awake.SAVING) {
+            openAppSettings()
+            return
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        } catch (_: ActivityNotFoundException) {
+            openAppSettings()
+        }
     }
 
     private fun pickWhere(minutes: Int) {

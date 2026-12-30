@@ -231,4 +231,17 @@ class DashTest {
         assertTrue(Silence.counts(null) && Silence.counts(502))
         assertFalse(Silence.counts(403))
     }
+
+    @Test
+    fun saysWhenThePhoneHoldsItsChecksBack() {
+        val minute = 60_000L
+        assertFalse(Awake.late(0, 900 * minute))
+        assertFalse(Awake.late(100 * minute, 125 * minute))
+        assertTrue(Awake.late(100 * minute, 131 * minute))
+        assertEquals(Awake.STOPPED, Awake.of(true, true, 0, 0))
+        assertEquals(Awake.SAVING, Awake.of(false, false, 0, 0))
+        assertEquals(Awake.HELD, Awake.of(false, true, minute, 60 * minute))
+        assertEquals(Awake.FREE, Awake.of(false, true, minute, 1500 * minute))
+        assertEquals(Awake.FREE, Awake.of(false, true, 0, minute))
+    }
 }

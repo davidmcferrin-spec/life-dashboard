@@ -228,6 +228,7 @@ class MainActivity : AppCompatActivity() {
         val problem = state.problem.ifBlank {
             when {
                 !Alarms.allowed(this) -> getString(R.string.notifications_off)
+                Notes.awake(this) != Awake.FREE -> getString(R.string.awake_problem)
                 state.listsRefused.isNotBlank() -> state.listsRefused
                 state.notesRefused -> getString(R.string.notes_refused)
                 state.whereEvery > 0 && !Where.allowedAlways(this) -> getString(R.string.where_denied)

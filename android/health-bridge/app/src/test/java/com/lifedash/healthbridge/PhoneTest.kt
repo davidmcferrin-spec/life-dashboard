@@ -680,4 +680,21 @@ class PhoneTest {
         Dash.refresh(app)
         assertEquals(Silence.NONE, state.silence)
     }
+
+    @Test
+    fun aCheckThatDidNotRunIsNoticedAndARestartIsNotOne() {
+        val state = PhoneState(app)
+        val power = shadowOf(app.getSystemService(android.os.PowerManager::class.java))
+        assertEquals(Awake.SAVING, Notes.awake(app))
+        power.setIgnoringBatteryOptimizations(app.packageName, true)
+        Notes.arm(app)
+        assertEquals(Awake.FREE, Notes.awake(app))
+        state.checkDue = System.currentTimeMillis() - 40 * 60_000
+        BootReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        assertEquals(Awake.FREE, Notes.awake(app))
+        state.checkDue = System.currentTimeMillis() - 40 * 60_000
+        NoteReceiver().onReceive(app, Intent(Notes.CHECK))
+        assertEquals(Awake.HELD, Notes.awake(app))
+        assertTrue(state.checkRan > 0 && state.checkDue > System.currentTimeMillis())
+    }
 }

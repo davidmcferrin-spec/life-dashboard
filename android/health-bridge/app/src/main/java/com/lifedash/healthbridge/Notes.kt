@@ -2,6 +2,7 @@ package com.lifedash.healthbridge
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -54,11 +56,23 @@ object Notes {
     fun arm(context: Context) {
         val store = SettingsStore(context)
         if (store.baseUrl.isBlank() || store.token.isBlank()) return
+        val state = PhoneState(context)
+        val now = System.currentTimeMillis()
+        if (Awake.late(state.checkDue, now)) state.checkHeld = now
+        state.checkDue = now + EVERY_MS
         val pending = PendingIntent.getBroadcast(
             context, 0, Intent(CHECK, null, context, NoteReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         context.getSystemService(AlarmManager::class.java)
-            .setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + EVERY_MS, pending)
+            .setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, now + EVERY_MS, pending)
+    }
+
+    fun awake(context: Context): Awake {
+        val state = PhoneState(context)
+        val exempt = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+        // What was held back before the person allowed it says nothing about now.
+        if (!exempt) state.checkHeld = 0
+        return Awake.of(context.getSystemService(ActivityManager::class.java).isBackgroundRestricted, exempt, state.checkHeld, System.currentTimeMillis())
     }
 
     @SuppressLint("MissingPermission")
@@ -147,6 +161,7 @@ class NoteReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Notes.CHECK -> {
+                PhoneState(context).checkRan = System.currentTimeMillis()
                 Notes.arm(context)
                 Dash.sendSoon(context)
                 Where.tick(context)
