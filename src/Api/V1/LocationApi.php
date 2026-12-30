@@ -8,6 +8,7 @@ use Dashboard\Automation\AutomationRules;
 use Dashboard\Automation\AutomationRunner;
 use Dashboard\Home\HomeStates;
 use Dashboard\Location\Airports;
+use Dashboard\Location\Cities;
 use Dashboard\Location\LocationService;
 use Dashboard\Location\TravelMap;
 use Dashboard\Phone\PhoneService;
@@ -68,6 +69,7 @@ final class LocationApi
         $r->post('/api/v1/location/forget', $write(fn (int $u): array => $this->location()->forget($u, is_string($run->body()['before'] ?? null) ? $run->body()['before'] : null, $confirm())));
         $r->get('/api/v1/location/entities', $read(fn (int $u): array => $this->admin($u) ? $this->location()->entities() : throw new ForbiddenException('Only an admin can read location from Home Assistant.')));
         $r->get('/api/v1/location/airports', $read(static fn (): array => ['airports' => Airports::search(is_string($_GET['q'] ?? null) ? $_GET['q'] : '')]));
+        $r->get('/api/v1/location/cities', $read(static fn (): array => ['cities' => Cities::search(is_string($_GET['q'] ?? null) ? $_GET['q'] : '')]));
         $r->get('/api/v1/location/places', $read(fn (int $u): array => ['places' => $this->location()->places($u)]));
         $r->post('/api/v1/location/places', $write(fn (int $u): array => $this->location()->savePlace($u, null, $run->body()), 201));
         $r->post('/api/v1/location/places/{id}', $write(fn (int $u, array $p): array => $this->location()->savePlace($u, (int) $p['id'], $run->body())));

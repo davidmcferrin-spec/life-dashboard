@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Dashboard\Location;
 
-/** Distances, and which place a reading belongs to. No database. */
+/** Distances, and whether a reading is in a place. No database. */
 final class Geo
 {
     public static function meters(float $lat1, float $lon1, float $lat2, float $lon2): float
@@ -15,27 +15,21 @@ final class Geo
     }
 
     /**
-     * The place a reading is in, null when it is in none, and false when it is too rough to tell.
+     * Whether a reading is in a place, or null when it is too rough to tell.
      * Leaving takes a reading that is clearly outside, so one that wanders does not leave and come back.
      *
-     * @param list<array{id: int, latitude: float, longitude: float, radius_m: int}> $places
+     * @param array{latitude: float, longitude: float, radius_m: int} $place
      */
-    public static function place(array $places, float $latitude, float $longitude, int $accuracy, ?int $current): int|null|false
+    public static function inside(array $place, float $latitude, float $longitude, int $accuracy, bool $was): ?bool
     {
-        $best = null;
-        $least = INF;
-        $near = false;
-        foreach ($places as $one) {
-            $away = self::meters($latitude, $longitude, $one['latitude'], $one['longitude']);
-            if ($away <= $one['radius_m'] && $away < $least && $accuracy <= max(500, $one['radius_m'])) {
-                $best = $one['id'];
-                $least = $away;
-            } elseif ($away - $accuracy <= $one['radius_m'] * ($one['id'] === $current ? 1.25 : 1)) {
-                $near = $near || $one['id'] === $current || $accuracy > 500;
-            }
+        $away = self::meters($latitude, $longitude, $place['latitude'], $place['longitude']);
+        if ($away <= $place['radius_m'] && $accuracy <= max(500, $place['radius_m'])) {
+            return true;
         }
+        // A quarter further out, and never more than a mile, or a city would not be left until the next one.
+        $edge = $place['radius_m'] + ($was ? min($place['radius_m'] * 0.25, 1609) : 0);
 
-        return $best ?? ($near ? false : null);
+        return $away - $accuracy <= $edge && ($was || $accuracy > 500) ? null : false;
     }
 
     /**

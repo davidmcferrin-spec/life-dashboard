@@ -16,6 +16,7 @@ use Dashboard\Support\ValidationException;
 /**
  * Places, and where the person and the car are and have been. The phone sends the person's points, and
  * Home Assistant can give both. A change of place is returned as an event, for the rules to act on.
+ * Places can overlap, so someone can be in several: at home, and in the city around it.
  */
 final class LocationService
 {
@@ -30,6 +31,9 @@ final class LocationService
     private const AGAIN = 3300;
 
     private const MAX_POINTS = 200;
+
+    /** 100 miles. */
+    private const MAX_RADIUS = 160934;
 
     private const UTC = 'Y-m-d H:i:s';
 
@@ -53,6 +57,8 @@ final class LocationService
                 'known' => $row !== null,
                 'place_id' => $row === null || $row['place_id'] === null ? null : (int) $row['place_id'],
                 'place' => $row === null ? null : ($names[(int) $row['place_id']] ?? 'Away'),
+                // The bigger places around that one.
+                'also' => $row === null ? [] : array_map(static fn (int $id): string => $names[$id], array_values(array_diff(self::insideOf($row, $names), [(int) $row['place_id']]))),
                 'since' => self::iso($row['since'] ?? null),
                 'seen_at' => self::iso($row['seen_at'] ?? null),
                 'latitude' => $point === null ? null : (float) $point['latitude'],
@@ -174,13 +180,14 @@ final class LocationService
         if (!in_array($kind, self::KINDS, true)) {
             $errors['kind'] = 'kind must be home, office, or other.';
         }
-        $radius = filter_var($input['radius_m'] ?? $old['radius_m'] ?? 200, FILTER_VALIDATE_INT);
-        if ($radius === false || $radius < 50 || $radius > 5000) {
-            $errors['radius_m'] = 'The radius must be 50 to 5000 meters.';
+        $city = is_string($input['where'] ?? null) && ($input['here'] ?? false) !== true ? (Cities::matches($input['where'])[0] ?? null) : null;
+        $radius = filter_var($input['radius_m'] ?? $city['radius_m'] ?? $old['radius_m'] ?? 200, FILTER_VALIDATE_INT);
+        if ($radius === false || $radius < 50 || $radius > self::MAX_RADIUS) {
+            $errors['radius_m'] = 'The radius must be 50 to ' . self::MAX_RADIUS . ' meters, which is 100 miles.';
         }
         $point = $this->point($userId, $input) ?? ($old === null ? null : [(float) $old['latitude'], (float) $old['longitude']]);
         if ($point === null) {
-            $errors['where'] = 'Paste a map link or coordinates such as 34.7, -86.6, or use where the phone is now.';
+            $errors['where'] = 'Type a city, paste a map link or coordinates such as 34.7, -86.6, or use where the phone is now.';
         }
         if (!isset($errors['name']) && (int) $this->db->fetchScalar('SELECT COUNT(*) FROM places WHERE user_id = ? AND lower(name) = lower(?) AND id <> ?', [$userId, $name, $id ?? 0]) > 0) {
             $errors['name'] = 'There is already a place with that name.';
@@ -269,16 +276,16 @@ final class LocationService
         return ['entities' => array_map(static fn (array $one): array => ['id' => $one['id'], 'name' => $one['name']], $rows), 'answered' => $states !== null];
     }
 
-    /** Where someone is now: a place's id, 0 when away from all of them, and null when it is not known. */
-    public function at(int $userId, string $who): ?int
+    /** Whether someone is in a place now. Null when it is not known. */
+    public function isAt(int $userId, string $who, int $placeId): ?bool
     {
-        $row = $this->db->fetchOne('SELECT place_id FROM location_now WHERE user_id = ? AND who = ?', [$userId, $who]);
+        $row = $this->db->fetchOne('SELECT place_id, inside FROM location_now WHERE user_id = ? AND who = ?', [$userId, $who]);
 
-        return $row === null ? null : (int) $row['place_id'];
+        return $row === null ? null : in_array($placeId, self::insideOf($row, [$placeId => '']), true);
     }
 
     /**
-     * Coordinates typed, pasted as a map link, or taken from the phone's last point.
+     * Coordinates typed, pasted as a map link, looked up by city, or taken from the phone's last point.
      *
      * @param array<string, mixed> $input
      * @return array{0: float, 1: float}|null
@@ -298,7 +305,17 @@ final class LocationService
             return null;
         }
 
-        return Geo::parse($text) ?? throw ValidationException::withFields(['where' => 'No coordinates were found in that. A short map link has none: open it first, then copy the long address.']);
+        $point = Geo::parse($text);
+        if ($point !== null) {
+            return $point;
+        }
+        $cities = Cities::matches($text);
+        if (count($cities) > 1) {
+            throw ValidationException::withFields(['where' => 'Which one? ' . implode('; ', array_column(array_slice($cities, 0, 5), 'label')) . '.']);
+        }
+
+        return $cities !== [] ? [$cities[0]['latitude'], $cities[0]['longitude']]
+            : throw ValidationException::withFields(['where' => 'No city or coordinates were found in that. A short map link has none: open it first, then copy the long address.']);
     }
 
     private function store(int $userId, string $who, float $latitude, float $longitude, int $accuracy, int $at, string $source): bool
@@ -327,60 +344,104 @@ final class LocationService
      */
     private function move(int $userId, string $who, int $at, ?array $point, string $state = ''): array
     {
-        $now = $this->db->fetchOne('SELECT place_id, EXTRACT(EPOCH FROM seen_at)::bigint AS seen_at FROM location_now WHERE user_id = ? AND who = ? FOR UPDATE', [$userId, $who]);
+        $now = $this->db->fetchOne('SELECT place_id, inside, EXTRACT(EPOCH FROM seen_at)::bigint AS seen_at FROM location_now WHERE user_id = ? AND who = ? FOR UPDATE', [$userId, $who]);
         if ($now !== null && $at <= (int) $now['seen_at']) {
             return [];
         }
-        $places = $this->places($userId);
-        $current = $now === null || $now['place_id'] === null ? null : (int) $now['place_id'];
-        $next = $point === null ? null : Geo::place($places, $point['latitude'], $point['longitude'], $point['accuracy'], $current);
+        $places = array_column($this->places($userId), null, 'id');
+        $was = $now === null ? [] : self::insideOf($now, $places);
+        $known = null;
         if ($state !== '' && ($point === null || $state === 'home')) {
             foreach ($places as $one) {
                 if ($state === 'home' ? $one['kind'] === 'home' : mb_strtolower($one['name']) === mb_strtolower($state)) {
-                    $next = $one['id'];
+                    $known = $one['id'];
+                    $point ??= ['latitude' => $one['latitude'], 'longitude' => $one['longitude'], 'accuracy' => 0];
                 }
             }
         }
-        if ($next === false) {
+        [$inside, $rough] = $point === null ? [[], false] : self::around($places, $point['latitude'], $point['longitude'], $point['accuracy'], $was, true, $known);
+        if ($rough && ($now === null || $inside === $was)) {
             return [];
         }
+        $next = $inside[0] ?? null;
+        $current = $now === null || $now['place_id'] === null ? null : (int) $now['place_id'];
         $stamp = gmdate(self::UTC, $at);
         $this->db->execute(
-            'INSERT INTO location_now (user_id, who, place_id, since, seen_at) VALUES (?, ?, ?, ?, ?)
+            'INSERT INTO location_now (user_id, who, place_id, inside, since, seen_at) VALUES (?, ?, ?, ?::jsonb, ?, ?)
              ON CONFLICT (user_id, who) DO UPDATE SET since = CASE WHEN location_now.place_id IS DISTINCT FROM EXCLUDED.place_id THEN EXCLUDED.since ELSE location_now.since END,
-                 place_id = EXCLUDED.place_id, seen_at = EXCLUDED.seen_at',
-            [$userId, $who, $next, $stamp, $stamp]
+                 place_id = EXCLUDED.place_id, inside = EXCLUDED.inside, seen_at = EXCLUDED.seen_at',
+            [$userId, $who, $next, json_encode($inside, JSON_THROW_ON_ERROR), $stamp, $stamp]
         );
         // The first reading says where someone is, not that they went there.
-        if ($now === null || $next === $current || $this->clock->now()->getTimestamp() - $at > self::FRESH) {
+        if ($now === null || $this->clock->now()->getTimestamp() - $at > self::FRESH) {
             return [];
         }
-        $events = [];
-        if ($current !== null) {
-            $events[] = ['who' => $who, 'kind' => 'leave', 'place_id' => $current];
+        // A row from before places could overlap does not say which others someone was in already.
+        if ($now['inside'] === null && $next === $current) {
+            return [];
         }
-        if ($next !== null) {
-            $events[] = ['who' => $who, 'kind' => 'arrive', 'place_id' => $next];
-        }
+        $event = static fn (string $kind): callable => static fn (int $id): array => ['who' => $who, 'kind' => $kind, 'place_id' => $id];
 
-        return $events;
+        return [...array_map($event('leave'), array_values(array_diff($was, $inside))), ...array_map($event('arrive'), array_values(array_diff($inside, $was)))];
+    }
+
+    /**
+     * Every place a reading is in, the smallest first, and whether it was too rough to say anything.
+     * A place it cannot decide on stays as it was.
+     *
+     * @param array<int, array{id: int, latitude: float, longitude: float, radius_m: int}> $places
+     * @param list<int> $was
+     * @param bool $moving false draws the edge where it is, for a place that was just changed
+     * @param int|null $known a place someone is in whatever the reading says
+     * @return array{0: list<int>, 1: bool}
+     */
+    private static function around(array $places, float $latitude, float $longitude, int $accuracy, array $was, bool $moving, ?int $known = null): array
+    {
+        $in = [];
+        $sure = false;
+        $unsure = false;
+        foreach ($places as $id => $one) {
+            $answer = $id === $known ? true : Geo::inside($one, $latitude, $longitude, $accuracy, $moving && in_array($id, $was, true));
+            $sure = $sure || $answer === true;
+            $unsure = $unsure || $answer === null;
+            if ($answer ?? in_array($id, $was, true)) {
+                $in[$id] = [$one['radius_m'], Geo::meters($latitude, $longitude, $one['latitude'], $one['longitude'])];
+            }
+        }
+        uasort($in, static fn (array $a, array $b): int => $a <=> $b);
+
+        return [array_keys($in), $unsure && !$sure];
+    }
+
+    /**
+     * @param array<string, mixed> $row from location_now
+     * @param array<int, mixed> $places by id, since a deleted place stays in the row until the next reading
+     * @return list<int>
+     */
+    private static function insideOf(array $row, array $places): array
+    {
+        $ids = $row['inside'] === null ? ($row['place_id'] === null ? [] : [(int) $row['place_id']]) : json_decode((string) $row['inside'], true);
+
+        return array_values(array_filter($ids, static fn (int $id): bool => isset($places[$id])));
     }
 
     /** After a place is made, moved, or deleted, say where everyone is again. Nobody moved, so nothing runs. */
     private function settle(int $userId): void
     {
-        $places = $this->places($userId);
+        $places = array_column($this->places($userId), null, 'id');
         foreach (self::WHO as $who) {
             $point = $this->db->fetchOne('SELECT * FROM location_points WHERE user_id = ? AND who = ? ORDER BY at DESC LIMIT 1', [$userId, $who]);
-            $now = $this->db->fetchOne('SELECT place_id FROM location_now WHERE user_id = ? AND who = ?', [$userId, $who]);
+            $now = $this->db->fetchOne('SELECT place_id, inside FROM location_now WHERE user_id = ? AND who = ?', [$userId, $who]);
             if ($point === null || $now === null) {
                 continue;
             }
-            $next = Geo::place($places, (float) $point['latitude'], (float) $point['longitude'], (int) $point['accuracy_m'], null);
+            [$inside] = self::around($places, (float) $point['latitude'], (float) $point['longitude'], (int) $point['accuracy_m'], self::insideOf($now, $places), false);
+            $next = $inside[0] ?? null;
             $current = $now['place_id'] === null ? null : (int) $now['place_id'];
-            if ($next !== false && $next !== $current) {
-                $this->db->execute('UPDATE location_now SET place_id = ?, since = ? WHERE user_id = ? AND who = ?', [$next, $point['at'], $userId, $who]);
-            }
+            $this->db->execute(
+                'UPDATE location_now SET place_id = ?, inside = ?::jsonb, since = CASE WHEN ? = 1 THEN ?::timestamp ELSE since END WHERE user_id = ? AND who = ?',
+                [$next, json_encode($inside, JSON_THROW_ON_ERROR), $next === $current ? 0 : 1, $point['at'], $userId, $who]
+            );
         }
     }
 

@@ -70,7 +70,17 @@ const RuleView = (function () {
         return value === '' || pairs.some((pair) => pair[0] === value) ? pairs : pairs.concat([[value, label || value]]);
     }
 
-    return { DAYS, VERBS, sentence, status, body, fields, parts, count, extra };
+    const SIZES = [100, 200, 400, 800, 1609, 3219, 8047, 16093, 24140, 32187, 80467, 160934];
+
+    /** Miles first, then meters or kilometers. */
+    function distance(meters) {
+        const miles = meters / 1609.344;
+        const m = Number(miles.toFixed(miles < 1 ? 2 : 1));
+        const metric = meters >= 1000 ? Number((meters / 1000).toFixed(meters < 10000 ? 1 : 0)) + ' km' : meters + ' m';
+        return m + (m === 1 ? ' mile (' : ' miles (') + metric + ')';
+    }
+
+    return { DAYS, VERBS, SIZES, distance, sentence, status, body, fields, parts, count, extra };
 })();
 
 (function () {
@@ -156,10 +166,10 @@ const RuleView = (function () {
         }), state.places.length ? 'Pick New rule. For example: when the car leaves Home, turn the lights off.' : 'Add Home under Places first. Then a rule can act when you or the car come and go.');
         fill($('who-list'), state.people.map(function (one) {
             const detail = !one.known ? 'Not known. Pick Settings to connect it.'
-                : (one.place === 'Away' && one.near ? 'Near ' + one.near + '. ' : '') + 'Since ' + when(one.since) + ', last seen ' + when(one.seen_at);
+                : (one.place === 'Away' && one.near ? 'Near ' + one.near + '. ' : '') + (one.also.length ? 'Also in ' + one.also.join(', ') + '. ' : '') + 'Since ' + when(one.since) + ', last seen ' + when(one.seen_at);
             return row(one.who === 'me' ? 'Me' : 'The car', detail, one.known ? [el('span', 'g-chip ' + (one.place === 'Away' ? 'neutral' : 'ok'), one.place)] : []);
         }), '');
-        fill($('places-list'), state.places.map((one) => row(one.name, 'Within ' + (one.radius_m >= 1000 ? one.radius_m / 1000 + ' km' : one.radius_m + ' m'), [button('Edit', 'Edit ' + one.name, () => openPlace(one))])), 'No places yet.');
+        fill($('places-list'), state.places.map((one) => row(one.name, 'Within ' + V.distance(one.radius_m), [button('Edit', 'Edit ' + one.name, () => openPlace(one))])), 'No places yet.');
         fill($('runs-list'), runs.map(function (one) {
             const failed = one.results.filter((part) => !part.ok);
             const text = failed.length ? failed.map((part) => part.does + ': ' + part.error).join(' ') : one.results.map((part) => part.does).join(', then ');
@@ -302,6 +312,36 @@ const RuleView = (function () {
         }).catch(fail);
     }
 
+    /** A size the list lacks, such as one an assistant saved, is put in its place. */
+    function size(meters) {
+        const all = V.SIZES.includes(meters) ? V.SIZES : V.SIZES.concat(meters).sort((a, b) => a - b);
+        menu(placeForm.elements.radius_m, all.map((one) => [String(one), V.distance(one)]), String(meters));
+    }
+
+    let cities = [];
+    let looking = 0;
+    placeForm.elements.where.addEventListener('input', function () {
+        const text = this.value.trim();
+        const mine = ++looking;
+        const picked = cities.find((one) => one.label === text);
+        if (picked) {
+            size(picked.radius_m);
+            if (!placeForm.elements.name.value.trim()) placeForm.elements.name.value = picked.name;
+            return;
+        }
+        // Coordinates and links are not looked up.
+        if (text.length < 2 || !/^\p{L}/u.test(text) || text.includes('://')) return;
+        setTimeout(function () {
+            if (mine !== looking) return;
+            api.get('/location/cities?q=' + encodeURIComponent(text)).then(function (found) {
+                if (mine !== looking) return;
+                cities = found.cities;
+                const list = $('city-list');
+                list.replaceChildren.apply(list, cities.map((one) => new Option('', one.label)));
+            }).catch(() => {});
+        }, 200);
+    });
+
     function openPlace(one) {
         place = one;
         placeForm.reset();
@@ -313,14 +353,7 @@ const RuleView = (function () {
         f.where.value = one ? one.latitude + ', ' + one.longitude : '';
         f.where.disabled = false;
         f.here.disabled = state.people.every((person) => person.who !== 'me' || person.point_at === null);
-        const size = String(one ? one.radius_m : 200);
-        f.radius_m.querySelectorAll('[data-extra]').forEach((node) => node.remove());
-        if (!Array.from(f.radius_m.options).some((node) => node.value === size)) {
-            const own = new Option(size + ' meters', size);
-            own.dataset.extra = '';
-            f.radius_m.append(own);
-        }
-        f.radius_m.value = size;
+        size(one ? one.radius_m : 200);
         GlassShell.openModal('place-modal');
     }
 
