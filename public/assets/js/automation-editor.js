@@ -101,7 +101,48 @@ const AutomationDraft = (function () {
         return [seconds / unit, unit];
     }
 
-    return { open, close, read, body, data, lines, names, span };
+    /** The kinds of thing in a house, in the order that they are looked for. */
+    const KINDS = {
+        person: 'People', light: 'Lights', switch: 'Switches', lock: 'Locks', cover: 'Doors, blinds, and covers', climate: 'Climate', fan: 'Fans', media_player: 'TVs and speakers', camera: 'Cameras',
+        alarm_control_panel: 'Alarms', vacuum: 'Vacuums', scene: 'Scenes', script: 'Scripts', button: 'Buttons', binary_sensor: 'On and off sensors', sensor: 'Sensors', device_tracker: 'Trackers',
+    };
+
+    /** Home Assistant's entities for a pick list, by kind. wrap turns an id into the item's own. */
+    function things(entities, wrap) {
+        const kinds = Object.keys(KINDS);
+        const place = (one) => { const at = kinds.indexOf(one.id.split('.')[0]); return at < 0 ? kinds.length : at; };
+        return entities.map(function (one) {
+            const kind = one.id.split('.')[0];
+            return { id: wrap ? wrap(one.id) : one.id, text: one.name, name: one.name, about: one.id, note: one.now, group: KINDS[kind] || kind.charAt(0).toUpperCase() + kind.slice(1).replaceAll('_', ' '), unit: one.unit, choices: one.choices, place: place(one) };
+        }).sort((a, b) => a.place - b.place || a.group.localeCompare(b.group));
+    }
+
+    /** What was typed as an id, for one that the list does not have. */
+    function typedEntity(text) {
+        return /^[a-z0-9_]+\.[a-z0-9_]+(\s*,\s*[a-z0-9_]+\.[a-z0-9_]+)*$/.test(text) ? { id: text, text: 'Use ' + text, name: '' } : null;
+    }
+
+    function typedReading(text) {
+        if (/^[a-z]+\|[^|]+\|[^|]+$/.test(text)) return { id: text, text: 'Use ' + text, name: '' };
+        return /^[a-z0-9_]+\.[a-z0-9_]+$/.test(text) ? { id: 'ha|' + text + '|state', text: 'Use ' + text, name: '' } : null;
+    }
+
+    /** Which TVs can do a step. A step that is not here is for any device. */
+    const TVS = { tv_key: ['roku', 'android_tv', 'samsung'], tv_tune: ['roku', 'android_tv', 'samsung'], tv_text: ['roku', 'android_tv'], tv_launch: ['roku', 'android_tv'], tv_install: ['roku'], tv_input: ['roku'], tv_search: ['roku'] };
+
+    function targets(all, step) {
+        return TVS[step] ? all.filter((one) => TVS[step].includes(one.type)) : all;
+    }
+
+    /** The heading that a step stands under in Add a step. */
+    function family(step) {
+        if (step === 'home' || step.startsWith('ha_')) return 'Home Assistant';
+        if (step === 'docker' || step === 'vm') return 'Servers';
+        if (step === 'api') return 'Advanced';
+        return step === 'salvo' || step.startsWith('wake') || step.startsWith('tv_') ? 'Wake Hub and TVs' : 'Everyday';
+    }
+
+    return { open, close, read, body, data, lines, names, span, things, typedEntity, typedReading, targets, family };
 })();
 
 const AutomationEditor = (function () {
@@ -118,6 +159,8 @@ const AutomationEditor = (function () {
     const LOGIC = [['if', 'If, or else'], ['wait', 'Wait'], ['until', 'Wait until'], ['repeat', 'Repeat'], ['block', 'Use a block'], ['stop', 'Stop here']];
     const OPS = [['is', 'is'], ['is_not', 'is not'], ['over', 'is over'], ['under', 'is under']];
     const WHO = [['me', 'I'], ['car', 'The car']];
+    const SHORT = 8;
+    const KIND_NAMES = { device: 'Computer', amt: 'Intel AMT', pdu: 'PDU', outlet: 'Outlet', plug: 'Smart plug', jetkvm: 'JetKVM', ups: 'UPS', roku: 'Roku', samsung: 'Samsung TV', android_tv: 'Android TV' };
 
     let options;
     let draft;
@@ -184,16 +227,16 @@ const AutomationEditor = (function () {
         return wrap;
     }
 
-    /** Type a part of the name and pick. list is a Map of label to item, and what is typed as an id works too. */
-    function search(list, id, value, chosen) {
-        const node = el('input', 'input');
-        node.setAttribute('list', id);
-        node.autocomplete = 'off';
-        node.placeholder = 'Type a part of the name';
-        const known = Array.from(list).find((pair) => pair[1].id === value);
-        node.value = known ? known[0] : value || '';
-        node.addEventListener('change', () => chosen(list.get(node.value) || { id: node.value.trim() }));
-        return node;
+    /** Pick from a list. A picked thing redraws its card, so the cursor is put back on its Change button. */
+    function choose(label, items, value, chosen, more) {
+        return PickList.create(Object.assign({
+            label: label, items: items, value: value,
+            onPick: function (one) {
+                chosen(one);
+                const next = Array.from(root.querySelectorAll('.pick-chosen .btn')).find((node) => node.getAttribute('aria-label').startsWith('Change ' + label + ', now ') && node.closest('.auto-card') && node.closest('.pick').dataset.value === one.id);
+                if (next && document.activeElement !== next) next.focus();
+            },
+        }, more));
     }
 
     function days(on) {
@@ -233,8 +276,8 @@ const AutomationEditor = (function () {
     function reading(on, changes) {
         const box = el('div', 'auto-fields wide');
         const draw = function () {
-            const item = Array.from(readings.values()).find((one) => one.id === on.key);
-            const what = search(readings, 'auto-readings', on.key, function (one) {
+            const item = readings.find((one) => one.id === on.key);
+            const what = choose('What', readings, on.key, function (one) {
                 on.key = one.id;
                 on.name = one.name || '';
                 on.unit = one.unit || '';
@@ -242,15 +285,15 @@ const AutomationEditor = (function () {
                 delete on.op;
                 delete on.value;
                 draw();
-            });
-            const parts = [field('What', what, true)];
-            const choices = item ? item.choices : [];
+            }, { free: D.typedReading, name: on.name });
+            const parts = [what];
+            if (!on.key) { box.replaceChildren(what); return; }
+            const choices = item ? item.choices || [] : [];
             const ops = choices.length ? OPS.slice(0, 2) : OPS;
             parts.push(field('Test', pick(on, 'op', changes ? ops.concat([['changes', 'changes']]) : ops, choices.length ? 'is' : 'over', draw)));
             if (on.op !== 'changes') {
                 parts.push(field(item && item.unit ? 'This (' + item.unit + ')' : 'This', choices.length ? pick(on, 'value', choices.map((word) => [word, word]), choices[0]) : type(on, 'value', '')));
             }
-            if (item && item.now) parts.push(el('p', 'wide g-row-note', 'Now: ' + item.now));
             box.replaceChildren.apply(box, parts);
         };
         draw();
@@ -404,28 +447,38 @@ const AutomationEditor = (function () {
             input.value = input.value.slice(0, at) + '{' + name + '}' + input.value.slice(input.selectionEnd === null ? at : input.selectionEnd);
             input.dispatchEvent(new Event('input'));
         };
-        const live = search(readings, 'auto-readings', '', function (one) { if (one.id) { put(one.id); live.hidden = true; live.value = ''; input.focus(); } });
-        live.hidden = true;
-        live.setAttribute('aria-label', 'Reading to put in');
+        const live = el('div');
+        const away = () => { live.replaceChildren(); input.focus(); };
         const menu = el('select', 'input auto-add');
         menu.setAttribute('aria-label', 'Put a value in ' + spec.label);
         menu.append(new Option('Put a value in', ''), new Option('A reading, as it is then', 'reading'));
         menu.append.apply(menu, names.map((name) => new Option(name, name)));
         menu.addEventListener('change', function () {
-            if (menu.value === 'reading') { live.hidden = false; live.focus(); } else if (menu.value) put(menu.value);
+            if (menu.value === 'reading') {
+                live.replaceChildren(PickList.create({ label: 'Reading to put in', items: readings, free: D.typedReading, onPick: function (one) { put(one.id); away(); }, onCancel: away }));
+                live.querySelector('input').focus();
+            } else if (menu.value) put(menu.value);
             menu.value = '';
         });
         wrap.append(field(spec.label, input), menu, live);
         return wrap;
     }
 
-    function named(on, key, list, keep) {
-        const pairs = list.map((one) => [one.id, one.name]);
-        if (keep === false && !on[key]) pairs.unshift(['', 'Pick a TV']);
-        const node = pick(on, key, pairs, keep === false ? '' : (pairs.length ? pairs[0][0] : ''), write, keep);
-        function write() { if (key !== 'slug') on.name = node.selectedOptions.length && node.value ? node.selectedOptions[0].textContent : ''; }
-        write();
-        return node;
+    /** One of the person's own things. A short list is a menu, and a long one is a list to narrow. */
+    function named(on, spec, list) {
+        const known = list.some((one) => one.id === on[spec.key]);
+        if (!on[spec.key] && list.length && list.length <= SHORT) { on[spec.key] = list[0].id; if (spec.key !== 'slug') on.name = list[0].name; }
+        if (!list.length && !on[spec.key]) return el('p', 'wide g-row-note', spec.label + ': none found that can do this.');
+        if (list.length > SHORT) {
+            return choose(spec.label, list.map((one) => ({ id: one.id, text: one.name, about: KIND_NAMES[one.type] || '' })), on[spec.key], function (one) {
+                on[spec.key] = one.id;
+                if (spec.key !== 'slug') on.name = one.text;
+            }, { name: on.name });
+        }
+        const node = pick(on, spec.key, list.map((one) => [one.id, one.name]), on[spec.key], write);
+        function write() { if (spec.key !== 'slug') on.name = node.selectedOptions[0].textContent; }
+        if (known) write();
+        return field(spec.label, node, true);
     }
 
     function actionFields(on) {
@@ -443,27 +496,23 @@ const AutomationEditor = (function () {
                 case 'on':
                 case 'off': ways.append(check(on, spec.key, spec.type === 'on', spec.label)); break;
                 case 'choice': out.push(field(spec.label, pick(on, spec.key, Object.entries(spec.choices), Object.keys(spec.choices)[0]))); break;
-                case 'salvo': out.push(field(spec.label, named(on, spec.key, options.salvos), true)); break;
-                case 'target': {
-                    let list = options.targets;
-                    if (on.do === 'tv_tune') {
-                        list = list.filter((one) => one.type === 'roku' || one.type === 'android_tv' || one.type === 'samsung');
-                    }
-                    out.push(field(spec.label, named(on, spec.key, list, on.do !== 'tv_tune')));
-                    break;
-                }
-                case 'container': out.push(field(spec.label, named(on, spec.key, options.containers))); break;
-                case 'vm': out.push(field(spec.label, named(on, spec.key, options.vms))); break;
-                case 'entity': out.push(field(spec.label, search(entities, 'auto-entities', on.entity_id, function (one) {
+                case 'salvo': out.push(named(on, spec, options.salvos)); break;
+                case 'target': out.push(!spec.need ? field(spec.label, pick(on, 'target', [['', 'None']].concat(options.targets.map((one) => [one.id, one.name])), ''), true) : named(on, spec, D.targets(options.targets, on.do))); break;
+                case 'container': out.push(named(on, spec, options.containers)); break;
+                case 'vm': out.push(named(on, spec, options.vms)); break;
+                case 'entity': out.push(choose(spec.label, entities, on.entity_id, function (one) {
                     on.entity_id = one.id;
                     on.name = one.name || '';
                     delete on.service;
                     render();
-                }), true)); break;
+                }, { free: D.typedEntity, name: on.name })); break;
                 case 'service': {
                     const domain = (on.entity_id || '').split('.')[0];
-                    const own = (domain ? [domain, 'homeassistant'] : Object.keys(options.services)).flatMap((one) => (options.services[one] || []).map((name) => [one + '.' + name, (one === domain ? '' : one + ': ') + name.replaceAll('_', ' ')]));
-                    out.push(field(spec.label, pick(on, 'service', own, own.length ? (own.find((pair) => pair[0].endsWith('.turn_on')) || own[0])[0] : ''), true));
+                    const own = (domain ? [domain, 'homeassistant'] : Object.keys(options.services)).flatMap((one) => (options.services[one] || []).map((name) => ({ id: one + '.' + name, text: (name.charAt(0).toUpperCase() + name.slice(1)).replaceAll('_', ' '), about: one + '.' + name, group: one === domain ? '' : one === 'homeassistant' ? 'Home Assistant' : one.charAt(0).toUpperCase() + one.slice(1).replaceAll('_', ' ') })));
+                    // With nothing picked yet there is nothing to do to it, except from a list of every service.
+                    if (domain && !on.service && own.length) on.service = (own.find((one) => one.id.endsWith('.turn_on')) || own[0]).id;
+                    out.push(own.length && own.length <= SHORT ? field(spec.label, pick(on, 'service', own.map((one) => [one.id, one.text]), on.service || own[0].id), true)
+                        : choose(spec.label, own, on.service, (one) => { on.service = one.id; }, { free: D.typedEntity }));
                     break;
                 }
                 case 'data': {
@@ -482,11 +531,6 @@ const AutomationEditor = (function () {
             const just = check(on, 'just_do', false, 'Just do it, without asking me first');
             just.classList.add('wide');
             out.push(just);
-        }
-        if (on.do === 'home' || String(on.do || '').startsWith('ha_')) {
-            const yes = check(on, 'confirm', false, 'I confirm this Home Assistant action');
-            yes.classList.add('wide');
-            out.push(yes);
         }
         return out;
     }
@@ -568,7 +612,7 @@ const AutomationEditor = (function () {
         });
         const sources = { salvo: options.salvos, wake: options.targets, docker: options.containers, vm: options.vms, home: options.entities };
         node.append(adder('Add a step', [
-            ['Do', options.actions.filter((one) => one.can && (!sources[one.do] || sources[one.do].length)).map((one) => [one.do, one.label])],
+            ...['Everyday', 'Home Assistant', 'Wake Hub and TVs', 'Servers', 'Advanced'].map((title) => [title, options.actions.filter((one) => D.family(one.do) === title && one.can && (!sources[one.do] || sources[one.do].length) && (!one.do.startsWith('tv_') || D.targets(options.targets, one.do).length)).map((one) => [one.do, one.label])]).filter((pair) => pair[1].length),
             ['Decide', LOGIC.filter((pair) => pair[0] !== 'block' || options.blocks.length)],
         ], (kind) => steps.push(blank(kind))));
         return node;
@@ -597,18 +641,6 @@ const AutomationEditor = (function () {
         if (scroller) scroller.scrollTop = top;
     }
 
-    function list(id, items) {
-        let node = document.getElementById(id);
-        if (!node) { node = el('datalist'); node.id = id; document.body.append(node); }
-        const map = new Map();
-        items.forEach(function (one) {
-            const text = map.has(one.text) ? one.text + ' (' + one.id + ')' : one.text;
-            map.set(text, one);
-        });
-        node.replaceChildren.apply(node, Array.from(map.keys(), (text) => new Option('', text)));
-        return map;
-    }
-
     /** Draw the editor for one automation or block. Null is a new one. */
     function start(node, choices, saved, isBlock) {
         root = node;
@@ -616,11 +648,9 @@ const AutomationEditor = (function () {
         block = isBlock;
         draft = D.read(saved);
         const seen = new Set();
-        const all = options.entities.map((one) => ({ id: 'ha|' + one.id + '|state', text: one.name, name: one.name, unit: one.unit, choices: one.choices, now: one.now }))
-            .concat(options.readings.map((one) => ({ id: one.key, text: [one.subject || one.group, one.label].join(': '), name: [one.subject, one.label].filter(Boolean).join(' '), unit: one.unit, choices: one.choices || [] })))
-            .filter((one) => !seen.has(one.id) && seen.add(one.id));
-        readings = list('auto-readings', all);
-        entities = list('auto-entities', options.entities.map((one) => ({ id: one.id, text: one.name, name: one.name })));
+        const own = options.readings.map((one) => ({ id: one.key, text: [one.subject || one.group, one.label].join(': '), name: [one.subject, one.label].filter(Boolean).join(' '), group: one.group, unit: one.unit, choices: one.choices || [] }));
+        entities = D.things(options.entities);
+        readings = D.things(options.entities, (id) => 'ha|' + id + '|state').concat(own).filter((one) => !seen.has(one.id) && seen.add(one.id));
         render();
         return draft;
     }

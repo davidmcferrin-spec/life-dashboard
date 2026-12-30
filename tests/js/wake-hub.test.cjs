@@ -52,6 +52,7 @@ test('each hub type gets the actions that type accepts', () => {
     assert.equal(card.remoteOffKey('roku', 'Power'), true);
     assert.equal(card.remoteOffKey('roku', 'Home'), false);
     assert.equal(card.remoteOffKey('samsung', 'KEY_POWER'), true);
+    assert.equal(card.remoteOffKey('samsung', 'KEY_POWEROFF'), true);
     assert.equal(card.remoteOffKey('android_tv', 'Sleep'), true);
     assert.equal(card.actionsFor('plug').map((item) => item.action).join(','), 'on,off,cycle');
     assert.equal(card.actionsFor('outlet').map((item) => item.action).join(','), 'on,off,cycle');
@@ -323,12 +324,6 @@ test('app icons stay on the dashboard and reject a bad payload', () => {
     assert.equal(script.includes('textContent'), true);
     assert.equal(/innerHTML\s*=\s*[^;]*app\.name/.test(script), false);
     assert.equal(script.includes('data-wake-remote'), true);
-    assert.equal(script.includes('/install'), true);
-    assert.equal(script.includes('/input'), true);
-    assert.equal(script.includes('/media'), true);
-    assert.equal(script.includes('/channels'), true);
-    assert.equal(script.includes('/tune'), true);
-    assert.equal(script.includes("device.type === 'roku' || device.type === 'android_tv' || device.type === 'samsung'"), true);
     assert.equal(script.includes('data-wake-error'), true);
 });
 
@@ -364,6 +359,22 @@ test('the remote drawer shows tune for Roku, Android TV, and Samsung', () => {
     assert.ok(host.querySelector('[data-remote-tune="roku:6"]'));
     assert.ok(host.querySelector('[data-remote-tune="samsung:2"]'));
     assert.ok(host.querySelector('[data-remote-tune="android_tv:3"]'));
+    // Each remote has only what its TV can do.
+    assert.ok(host.querySelector('[data-remote-install="roku:6"]'));
+    assert.ok(host.querySelector('[data-remote-text="android_tv:3"]'));
+    assert.equal(host.querySelector('[data-remote-install="android_tv:3"]'), null);
+    assert.equal(host.querySelector('[data-remote-text="samsung:2"]'), null);
+    host.querySelectorAll('.wake-remote-form').forEach((form) => {
+        form.querySelectorAll('label').forEach((label) => {
+            assert.notEqual(label.querySelector('span').textContent, '');
+            assert.equal(label.querySelector('input').className, 'input');
+        });
+    });
+    host.querySelectorAll('[data-remote-key]').forEach((key) => assert.notEqual(key.getAttribute('aria-label'), null));
+    for (const [kind, keys] of Object.entries(card.remotes)) {
+        assert.equal(card.remoteOffKey(kind, keys.power), true, kind);
+    }
+    assert.equal(card.kindLabel('android_tv'), 'Android TV');
 });
 
 test('a tune error stays on the page alert line', () => {

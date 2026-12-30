@@ -78,8 +78,8 @@ final class WakeHubRemoteTest extends TestCase
             self::assertSame('confirmation_required', $e->codeName);
         }
         try {
-            WakeHubRemote::keys('samsung', ['key' => 'KEY_POWER']);
-            self::fail('KEY_POWER needs confirm');
+            WakeHubRemote::keys('samsung', ['key' => 'KEY_POWEROFF']);
+            self::fail('KEY_POWEROFF needs confirm');
         } catch (WakeHubException $e) {
             self::assertSame('confirmation_required', $e->codeName);
         }

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const Map = require('../../public/assets/js/travel-map.js');
 const Rules = require('../../public/assets/js/automations.js');
 const Draft = require('../../public/assets/js/automation-editor.js');
+const Pick = require('../../public/assets/js/pick-list.js');
 
 test('the map projects and draws flights', () => {
     assert.deepEqual(Map.project(0, 10).map(Math.round), [100, 0]);
@@ -79,14 +80,43 @@ test('settings are typed as lines, and lengths in their biggest unit', () => {
     assert.deepEqual(Draft.names([{ do: 'ai' }, { do: 'if', cases: [{ steps: [{ do: 'api', save_as: 'todos' }] }] }]), ['ai.text', 'todos']);
 });
 
-test('tune offers Roku, Android TV, and Samsung, and keeps the Channel field', () => {
-    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'public/assets/js/automation-editor.js'), 'utf8');
-    assert.equal(src.includes("on.do === 'tv_tune'"), true);
-    assert.equal(src.includes("one.type === 'roku' || one.type === 'android_tv' || one.type === 'samsung'"), true);
-    assert.equal(src.includes("tv.type === 'roku'"), false);
-    assert.equal(src.includes('delete on.channel'), false);
-    assert.equal(src.includes("named(on, spec.key, list, on.do !== 'tv_tune')"), true);
-    assert.equal(src.includes("pairs.unshift(['', 'Pick a TV'])"), true);
+test('a TV step offers only the TVs that can do it', () => {
+    const all = [{ id: 'amt:1', type: 'amt' }, { id: 'roku:1', type: 'roku' }, { id: 'samsung:1', type: 'samsung' }, { id: 'android_tv:1', type: 'android_tv' }];
+    const can = (step) => Draft.targets(all, step).map((one) => one.id);
+    assert.deepEqual(can('tv_tune'), ['roku:1', 'samsung:1', 'android_tv:1']);
+    assert.deepEqual(can('tv_text'), ['roku:1', 'android_tv:1']);
+    assert.deepEqual(can('tv_search'), ['roku:1']);
+    assert.equal(can('wake').length, 4);
+});
+
+test('entities stand under their kind, and an id can be typed', () => {
+    const things = Draft.things([{ id: 'sensor.den', name: 'Den' }, { id: 'light.den', name: 'Den lamp', now: 'On' }, { id: 'water_heater.tank', name: 'Tank' }], (id) => 'ha|' + id + '|state');
+    assert.deepEqual(things.map((one) => [one.id, one.group, one.about]), [['ha|light.den|state', 'Lights', 'light.den'], ['ha|sensor.den|state', 'Sensors', 'sensor.den'], ['ha|water_heater.tank|state', 'Water heater', 'water_heater.tank']]);
+    assert.equal(Draft.typedReading('sensor.den').id, 'ha|sensor.den|state');
+    assert.equal(Draft.typedReading('ha|light.den|brightness').id, 'ha|light.den|brightness');
+    assert.equal(Draft.typedReading('den'), null);
+    assert.equal(Draft.typedEntity('light.a, light.b').id, 'light.a, light.b');
+    assert.deepEqual(['home', 'ha_event', 'tv_key', 'vm', 'api', 'todo'].map(Draft.family), ['Home Assistant', 'Home Assistant', 'Wake Hub and TVs', 'Servers', 'Advanced', 'Everyday']);
+});
+
+test('a list is narrowed by every word, and stays in its groups', () => {
+    const items = [
+        { id: 'light.kitchen', text: 'Main kitchen light', group: 'Lights' }, { id: 'light.two', text: 'Kitchen counter', group: 'Lights' },
+        { id: 'sensor.k', text: 'Temperature', group: 'Sensors' }, { id: 'sensor.kitchen_t', text: 'Heat', group: 'Sensors' },
+    ];
+    const ids = (typed) => Pick.match(items, typed).map((one) => one.id);
+    assert.deepEqual(ids(''), items.map((one) => one.id));
+    assert.deepEqual(ids('kitchen'), ['light.two', 'light.kitchen', 'sensor.kitchen_t']);
+    assert.deepEqual(ids('light KITCHEN'), ['light.kitchen', 'light.two']);
+    assert.deepEqual(ids('sensors temp'), ['sensor.k']);
+    assert.deepEqual(ids('garage'), []);
+});
+
+test('nothing in the automations area uses a browser suggestion bubble', () => {
+    const read = (file) => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', file), 'utf8');
+    for (const file of ['public/assets/js/automation-editor.js', 'public/assets/js/automations.js', 'public/assets/js/pick-list.js', 'templates/automations.php']) {
+        assert.doesNotMatch(read(file), /datalist|\blist="/, file);
+    }
 });
 
 test('a distance is said in miles, then meters', () => {

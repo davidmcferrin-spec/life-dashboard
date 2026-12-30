@@ -6,6 +6,7 @@ namespace Dashboard\Tests\Integration;
 
 use Dashboard\Audit\AuditLog;
 use Dashboard\Automation\Actions;
+use Dashboard\Automation\AutomationRules;
 use Dashboard\Automation\AutomationRunner;
 use Dashboard\Automation\Facts;
 use Dashboard\Config;
@@ -58,9 +59,12 @@ final class WakeOffConfirmMigrationTest extends PgsqlTestCase
             (new Actions($this->db, $clock, $hub))->run(...)
         );
         $before = $runner->runNow($user, $id, true);
-        self::assertSame('failed', $before['status']);
-        self::assertFalse($before['ok']);
-        self::assertStringContainsString('confirm', strtolower((string) ($before['results'][0]['error'] ?? '')));
+        // "Just do it" is the only consent. A step saved without the old confirm key runs too.
+        self::assertSame('done', $before['status']);
+        self::assertTrue($before['ok']);
+        $power = array_values(array_filter($calls, static fn (array $call): bool => str_ends_with($call[1], '/power')));
+        self::assertCount(2, $power);
+        self::assertStringContainsString('"confirm":true', (string) $power[0][2]);
 
         $sql = (string) file_get_contents(Schema::pgsqlMigrationsDir() . '/0104_wake_off_confirm.sql');
         $this->db->pdo()->exec($sql);
@@ -88,6 +92,13 @@ final class WakeOffConfirmMigrationTest extends PgsqlTestCase
         self::assertCount(2, $power);
         self::assertStringContainsString('"confirm":true', (string) $power[0][2]);
         self::assertStringContainsString('"confirm":true', (string) $power[1][2]);
+
+        // Saving it again from the page drops the key that nothing reads now.
+        $rules = new AutomationRules($this->db, Facts::fromDatabase($this->db, $clock));
+        $rules->save($user, $id, ['name' => 'Night off', 'steps' => [$steps[0]]], static fn (string $scope): bool => true);
+        $saved = $rules->find($user, $id);
+        self::assertArrayNotHasKey('confirm', $saved['steps'][0]);
+        self::assertTrue($saved['steps'][0]['just_do']);
     }
 
     public function testPowerOnOtherActionsAndMalformedRowsStayAsTheyWere(): void

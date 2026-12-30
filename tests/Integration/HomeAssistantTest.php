@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Dashboard\Tests\Integration;
 
 use Dashboard\Config;
+use Dashboard\Automation\Actions;
 use Dashboard\Automation\Facts;
+use Dashboard\Automation\Known;
 use Dashboard\Home\HomeAssistant;
 use Dashboard\Home\HomeCoverage;
 use Dashboard\Home\HomeSettings;
 use Dashboard\Home\HomeSocket;
 use Dashboard\Homelab\HomelabException;
+use Dashboard\Settings\ToolPrefs;
 use Dashboard\Support\Clock;
 use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\NotFoundException;
@@ -120,12 +123,12 @@ final class HomeAssistantTest extends PgsqlTestCase
     public function testStatesAreShortAndCanBeNarrowed(): void
     {
         $all = $this->home()->states(['areas' => '1']);
-        self::assertSame(7, $all['total']);
-        self::assertSame(['Ada', 'Door camera', 'Front door', 'Home', 'Kitchen light', 'Office', 'Travel Mode'], array_column($all['states'], 'name'));
+        self::assertSame(8, $all['total']);
+        self::assertSame(['Ada', 'Door camera', 'Front door', 'Home', 'Kitchen light', 'Office', 'Printer', 'Travel Mode'], array_column($all['states'], 'name'));
         self::assertSame('Hall', $all['states'][2]['area']);
         self::assertSame(['lock.front'], array_column($this->home()->states(['domain' => 'lock'])['states'], 'entity_id'));
         self::assertSame(['light.kitchen'], array_column($this->home()->states(['area' => 'kitchen'])['states'], 'entity_id'));
-        self::assertSame(['total' => 7, 'states' => [['entity_id' => 'camera.door', 'name' => 'Door camera', 'state' => 'idle']]], $this->home()->states(['limit' => '1', 'offset' => '1']));
+        self::assertSame(['total' => 8, 'states' => [['entity_id' => 'camera.door', 'name' => 'Door camera', 'state' => 'idle']]], $this->home()->states(['limit' => '1', 'offset' => '1']));
         $two = $this->home()->state(['entity_id' => 'lock.front,light.gone']);
         self::assertSame([['lock.front'], ['light.gone']], [array_column($two['states'], 'entity_id'), $two['missing']]);
         $this->expectException(NotFoundException::class);
@@ -149,13 +152,78 @@ final class HomeAssistantTest extends PgsqlTestCase
     public function testSummaryNamesPeopleZonesAndTravel(): void
     {
         $summary = $this->home()->summary();
-        self::assertSame(7, $summary['entity_count']);
-        self::assertSame('Ada', $summary['people'][0]['name']);
-        self::assertSame('home', $summary['people'][0]['state']);
+        self::assertSame(8, $summary['entity_count']);
+        // The printer is home too, and it is not a person.
+        self::assertSame([['entity_id' => 'person.ada', 'name' => 'Ada', 'state' => 'home']], $summary['people']);
         self::assertSame('zone.home', $summary['zones'][0]['entity_id']);
         self::assertSame('input_boolean.travel_mode', $summary['travel'][0]['entity_id']);
-        (new HomeSettings($this->db))->save(['base_url' => 'http://127.0.0.1:' . self::$port, 'allowlist' => ''], $this->user);
-        self::assertArrayHasKey('service', $this->refused(fn () => $this->home()->call(['domain' => 'notify', 'service' => 'notify', 'data' => ['entity_id' => 'notify.phone'], 'confirm' => true])));
+    }
+
+    public function testEveryServiceCanBeCalledAfterAYes(): void
+    {
+        foreach (['button.press', 'siren.turn_on', 'lock.open', 'cover.toggle', 'alarm_control_panel.alarm_disarm', 'script.good_night', 'homeassistant.restart'] as $name) {
+            [$domain, $service] = explode('.', $name);
+            $call = ['domain' => $domain, 'service' => $service, 'data' => ['entity_id' => $domain . '.one']];
+            self::assertSame(['confirm'], array_keys($this->refused(fn () => $this->home()->call($call))), $name);
+            self::assertSame($name . ' ' . $domain . '.one', $this->home()->call($call + ['confirm' => true])['did']);
+        }
+    }
+
+    public function testAnAutomationsYesIsTheOnlyOne(): void
+    {
+        $known = new Known($this->db, $this->user, null, static fn (string $scope): bool => true);
+        $act = new Actions($this->db, new Clock('America/Chicago'));
+        foreach ([
+            ['do' => 'home', 'service' => 'button.press', 'entity_id' => 'button.one'],
+            ['do' => 'home', 'service' => 'lock.unlock', 'entity_id' => 'lock.front', 'just_do' => true],
+            ['do' => 'ha_event', 'event_type' => 'doorbell'],
+            ['do' => 'ha_set_state', 'entity_id' => 'sensor.note', 'state' => 'on'],
+            ['do' => 'ha_request', 'method' => 'POST', 'path' => '/api/services/button/press'],
+            ['do' => 'ha_command', 'type' => 'config/area_registry/create'],
+        ] as $step) {
+            $saved = Actions::clean($step, $known);
+            self::assertArrayNotHasKey('confirm', $saved);
+            self::assertSame(!isset($step['just_do']), Actions::asks($saved));
+            self::assertNull($act->run($this->user, $saved, 'test'));
+        }
+        foreach (Actions::KINDS as $kind) {
+            self::assertNotContains('confirm', array_column($kind['fields'], 0));
+        }
+    }
+
+    public function testThePersonsPlaceIsReadThroughTheRealList(): void
+    {
+        $clock = new Clock('America/Chicago', new \DateTimeImmutable('2026-12-29T18:00:00Z'));
+        ToolPrefs::save($this->db, $this->user, 'location', ['person_entity' => 'person.ada']);
+        $facts = Facts::fromDatabase($this->db, $clock);
+        $facts->location()->savePlace($this->user, null, ['name' => 'Home', 'kind' => 'home', 'where' => '40.0, -100.0']);
+        $facts->location()->poll($this->user);
+        $row = $this->db->fetchOne("SELECT latitude, accuracy_m FROM location_points WHERE user_id = ? AND who = 'me'", [$this->user]);
+        self::assertSame([40.0, 12], [(float) $row['latitude'], (int) $row['accuracy_m']]);
+        self::assertSame('Home', $facts->location()->now($this->user)['people'][0]['place']);
+        // An attribute that the short list leaves out is read from the entity.
+        self::assertSame('12', $facts->reading($this->user, 'ha|person.ada|gps_accuracy')['raw']);
+        self::assertNull($facts->reading($this->user, 'ha|person.ada|battery'));
+    }
+
+    public function testAHomeAssistantThatHangsIsWaitedForOnce(): void
+    {
+        $hung = stream_socket_server('tcp://127.0.0.1:0');
+        (new HomeSettings($this->db))->save(['base_url' => 'http://' . stream_socket_get_name($hung, false), 'api_secret' => 'good-token', 'timeout' => '1'], $this->user);
+        $facts = Facts::fromDatabase($this->db, new Clock('America/Chicago'));
+        $asked = microtime(true);
+        foreach (['light.kitchen|state', 'person.ada|gps_accuracy', 'lock.front|state', 'config|version', 'summary|people_home'] as $key) {
+            self::assertNull($facts->reading($this->user, 'ha|' . $key));
+        }
+        self::assertLessThan(2.5, microtime(true) - $asked);
+        fclose($hung);
+    }
+
+    public function testTheHousePagesPickDoesNotHideAnythingFromTheApi(): void
+    {
+        (new HomeSettings($this->db))->save(['base_url' => 'http://127.0.0.1:' . self::$port, 'entities' => 'light.kitchen'], $this->user);
+        self::assertSame(1, $this->home()->states(['picked' => '1'])['total']);
+        self::assertSame(8, $this->home()->states([])['total']);
     }
 
     public function testADoorUnlocksOnlyAfterAYes(): void

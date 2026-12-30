@@ -6,7 +6,9 @@ namespace Dashboard\Automation;
 
 use Dashboard\Alerts\AlertReadings;
 use Dashboard\DB\Database;
+use Dashboard\Home\HomeRead;
 use Dashboard\Home\HomeStates;
+use Dashboard\Homelab\HomelabException;
 use Dashboard\Location\LocationService;
 use Dashboard\Support\Clock;
 use Dashboard\WakeHub\WakeHubService;
@@ -33,6 +35,11 @@ final class Facts
 
     private bool $asked = false;
 
+    /** @var array<string, array<string, mixed>|null> */
+    private array $whole = [];
+
+    private bool $silent = false;
+
     /** @var array<int, AlertReadings> */
     private array $readings = [];
 
@@ -58,6 +65,8 @@ final class Facts
     {
         $this->asked = false;
         $this->states = null;
+        $this->whole = [];
+        $this->silent = false;
         $this->readings = [];
         $this->admins = [];
     }
@@ -108,6 +117,9 @@ final class Facts
     {
         if (\Dashboard\Home\HomeCoverage::isEntity($subject)) {
             return $this->entity($subject, $field);
+        }
+        if ($this->silent || ($this->asked && $this->states === null)) {
+            return null;
         }
         $home = new \Dashboard\Home\HomeAssistant($this->db, $this->clock);
         try {
@@ -181,7 +193,9 @@ final class Facts
 
                 return ['value' => (float) $n, 'text' => null, 'raw' => (string) $n, 'unit' => ''];
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            $this->silent = $e instanceof HomelabException && $e->codeName === 'unreachable';
+
             return null;
         }
 
@@ -191,14 +205,16 @@ final class Facts
     /** @return array<string, mixed>|null */
     private function entity(string $id, string $field): ?array
     {
-        $row = $this->home?->one($id);
-        if ($row === null) {
-            foreach ($this->states() ?? [] as $one) {
-                if (($one['entity_id'] ?? null) === $id) {
-                    $row = $one;
-                    break;
-                }
+        $row = null;
+        foreach ($this->states() ?? [] as $one) {
+            if (($one['entity_id'] ?? null) === $id) {
+                $row = $one;
+                break;
             }
+        }
+        // The list has the state and a few attributes. One that did not answer is not asked for again in this look.
+        if ($row !== null && $field !== 'state' && !array_key_exists($field, $row['attributes'] ?? []) && !in_array($field, HomeRead::CARRIED, true)) {
+            $row = $this->full($id);
         }
         if ($row !== null) {
             $raw = $field === 'state' ? ($row['state'] ?? null) : ($row['attributes'][$field] ?? null);
@@ -216,6 +232,17 @@ final class Facts
         }
 
         return null;
+    }
+
+    /** @return array<string, mixed>|null one entity with every attribute */
+    private function full(string $id): ?array
+    {
+        if (!array_key_exists($id, $this->whole)) {
+            $this->whole[$id] = $this->silent ? null : $this->home?->one($id);
+            $this->silent = $this->whole[$id] === null;
+        }
+
+        return $this->whole[$id];
     }
 
     /** @return array<string, mixed>|null */

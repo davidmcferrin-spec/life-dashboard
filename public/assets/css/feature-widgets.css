@@ -507,14 +507,37 @@ button[data-log-more][hidden] { display: none !important; }
 .wake-log-table th { color: var(--text-secondary); font-size: 0.75rem; font-weight: 500; }
 
 .wake-hub-btn[hidden] { display: none; }
-.wake-remote { display: flex; flex: 1 1 100%; flex-direction: column; gap: 0.45rem; padding: 0.35rem 0 0.2rem; }
+.wake-remote { display: grid; flex: 1 1 100%; gap: 16px 24px; grid-template-columns: 200px minmax(0, 1fr); margin: 4px 0 8px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-ctl, 8px); background: rgb(var(--tint, 128 128 128) / .03); }
 .wake-remote[hidden] { display: none !important; }
-.wake-remote-title { font-weight: 600; margin: 0; }
-.wake-remote-keys, .wake-remote-apps { display: flex; flex-wrap: wrap; gap: 0.3rem; }
-.wake-remote-form { align-items: center; display: flex; flex-wrap: wrap; gap: 0.35rem; }
-.wake-remote-form input { min-width: 8rem; }
-.wake-remote-app img { display: block; height: 24px; width: 24px; }
-.wake-remote-now, .wake-remote-info { color: var(--text-secondary); margin: 0; }
+.wake-remote-pad, .wake-remote-side { align-content: start; display: grid; gap: 12px; min-width: 0; }
+.wake-remote-keys { align-items: center; display: flex; gap: 6px; }
+.wake-remote-keys > span { color: var(--text-secondary); flex: 1; font-size: 13px; text-align: center; }
+.wake-remote-side .wake-remote-keys { flex-wrap: wrap; }
+body .wake-remote .wake-key.btn { align-items: center; display: inline-flex; flex: 1; height: 44px; justify-content: center; min-height: 44px; padding: 0; }
+.wake-key svg { height: 18px; width: 18px; }
+.wake-remote-dpad { display: grid; gap: 6px; grid-template-columns: repeat(3, 1fr); }
+.wake-key-up { grid-area: 1 / 2; }
+.wake-key-left { grid-area: 2 / 1; }
+.wake-key-ok { grid-area: 2 / 2; }
+.wake-key-right { grid-area: 2 / 3; }
+.wake-key-down { grid-area: 3 / 2; }
+.wake-remote-apps { display: flex; flex-wrap: wrap; gap: 6px; max-height: 150px; overflow-y: auto; }
+.wake-remote-app { align-items: center; display: inline-flex; gap: 8px; }
+.wake-remote-app img { border-radius: 4px; display: block; height: 20px; object-fit: contain; width: 27px; }
+.wake-remote-forms { display: grid; gap: 12px 16px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.wake-remote-form { align-items: end; display: flex; gap: 6px; min-width: 0; }
+.wake-remote-form label { color: var(--text-secondary); display: grid; flex: 1; font-size: 12px; gap: 5px; min-width: 0; }
+.wake-remote-form .input { margin: 0; min-width: 0; width: 100%; }
+.wake-remote-form .btn { flex: none; }
+.wake-remote-now, .wake-remote-info, .wake-remote-said { color: var(--text-secondary); font-size: 13px; margin: 0; }
+.wake-remote-now:empty, .wake-remote-info:empty, .wake-remote-said:empty { display: none; }
+.wake-remote-more summary { color: var(--text-secondary); cursor: pointer; font-size: 13px; min-height: 32px; }
+.wake-remote-more .wake-remote-info { margin-top: 12px; }
+@media (max-width: 700px) {
+    .wake-remote { grid-template-columns: minmax(0, 1fr); }
+    .wake-remote-pad { justify-self: center; max-width: 280px; width: 100%; }
+    .wake-remote-forms { grid-template-columns: minmax(0, 1fr); }
+}
 .wake-light { border: 0; display: grid; gap: 0.6rem; justify-items: start; margin: 0 0 1rem; padding: 0; }
 .wake-light legend { font-weight: 600; margin-bottom: 0.4rem; }
 .wake-light label { align-items: center; color: var(--text-secondary); display: grid; font-size: 0.85rem; gap: 0.75rem; grid-template-columns: 6rem 1fr; width: 100%; }

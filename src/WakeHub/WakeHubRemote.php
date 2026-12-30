@@ -55,7 +55,7 @@ final class WakeHubRemote
 
     public const ANDROID_OFF_KEYS = ['Sleep'];
 
-    public const SAMSUNG_OFF_KEYS = ['KEY_POWER'];
+    public const SAMSUNG_OFF_KEYS = ['KEY_POWER', 'KEY_POWEROFF'];
 
     public const MEDIA_TYPES = ['movie', 'series', 'season', 'episode', 'shortFormVideo', 'tvSpecial'];
 

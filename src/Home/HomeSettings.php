@@ -11,7 +11,7 @@ use Dashboard\Settings\SystemSettingsRepository;
 use Dashboard\Support\ValidationException;
 
 /**
- * Home Assistant URL, token, timeout, call allowlist, and optional dashboard entities.
+ * Home Assistant URL, token, timeout, and which entities the House page shows.
  * The token is encrypted with the other settings and is not returned to the browser.
  */
 final class HomeSettings
@@ -52,9 +52,6 @@ final class HomeSettings
             }
             $stored['timeout'] = (string) $timeout;
         }
-        if (array_key_exists('allowlist', $input)) {
-            $stored['allowlist'] = implode("\n", $this->pairs((string) $input['allowlist']));
-        }
         if (array_key_exists('entities', $input)) {
             $stored['entities'] = implode("\n", $this->ids((string) $input['entities']));
         }
@@ -62,7 +59,7 @@ final class HomeSettings
     }
 
     /**
-     * @return array{base_url: string, secret_hint: string, configured: bool, timeout: int, allowlist: string, entities: string}
+     * @return array{base_url: string, secret_hint: string, configured: bool, timeout: int, entities: string}
      */
     public function view(): array
     {
@@ -73,13 +70,12 @@ final class HomeSettings
             'secret_hint' => SecretMask::hint($stored['token'] ?? ''),
             'configured'  => ($stored['base_url'] ?? '') !== '' && ($stored['token'] ?? '') !== '',
             'timeout'     => $this->timeoutOf($stored),
-            'allowlist'   => $stored['allowlist'] ?? '',
             'entities'    => $stored['entities'] ?? '',
         ];
     }
 
     /**
-     * @return array{base: string, token: string, timeout: int, allow: list<string>, entities: list<string>}|null
+     * @return array{base: string, token: string, timeout: int, entities: list<string>}|null
      */
     public function connection(): ?array
     {
@@ -92,15 +88,8 @@ final class HomeSettings
             'base'     => rtrim((string) $stored['base_url'], '/'),
             'token'    => (string) $stored['token'],
             'timeout'  => $this->timeoutOf($stored),
-            'allow'    => $this->pairs($stored['allowlist'] ?? ''),
             'entities' => $this->ids($stored['entities'] ?? ''),
         ];
-    }
-
-    /** @return list<string> */
-    public function allowlist(): array
-    {
-        return $this->pairs($this->read()['allowlist'] ?? '');
     }
 
     /** @return list<string> */
@@ -133,7 +122,7 @@ final class HomeSettings
             return [];
         }
         $out = [];
-        foreach (['base_url', 'token', 'timeout', 'allowlist', 'entities'] as $key) {
+        foreach (['base_url', 'token', 'timeout', 'entities'] as $key) {
             if (isset($raw[$key]) && is_string($raw[$key]) && $raw[$key] !== '') {
                 $out[$key] = $raw[$key];
             } elseif (isset($raw[$key]) && is_int($raw[$key])) {
@@ -150,20 +139,6 @@ final class HomeSettings
         $timeout = isset($stored['timeout']) ? (int) $stored['timeout'] : self::TIMEOUT_DEFAULT;
 
         return $timeout >= 1 && $timeout <= 60 ? $timeout : self::TIMEOUT_DEFAULT;
-    }
-
-    /** @return list<string> */
-    private function pairs(string $text): array
-    {
-        $out = [];
-        foreach (preg_split('/[\s,]+/', $text) ?: [] as $one) {
-            $one = strtolower(trim($one));
-            if ($one !== '' && preg_match('/^[a-z0-9_]+\.[a-z0-9_]+$/', $one) === 1) {
-                $out[$one] = $one;
-            }
-        }
-
-        return array_values($out);
     }
 
     /** @return list<string> */

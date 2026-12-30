@@ -39,21 +39,6 @@ final class HomeAssistant
 
     private const POINTS = 1000;
 
-    /** Services the House page, automations, and MCP may call without the Settings allowlist. */
-    public const CONTROLS = [
-        'light' => ['turn_on', 'turn_off', 'toggle'],
-        'switch' => ['turn_on', 'turn_off', 'toggle'],
-        'fan' => ['turn_on', 'turn_off', 'toggle'],
-        'media_player' => ['turn_on', 'turn_off', 'toggle', 'media_play', 'media_pause', 'media_next_track', 'volume_set', 'select_source'],
-        'input_boolean' => ['turn_on', 'turn_off', 'toggle'],
-        'script' => ['turn_on', 'turn_off', 'toggle'],
-        'climate' => ['set_temperature', 'set_hvac_mode'],
-        'cover' => ['set_cover_position', 'open_cover', 'close_cover', 'stop_cover'],
-        'lock' => ['lock', 'unlock'],
-        'scene' => ['turn_on'],
-        'automation' => ['trigger'],
-    ];
-
     public function __construct(private readonly Database $db, private readonly Clock $clock) {}
 
     public function check(int $userId): void
@@ -76,39 +61,18 @@ final class HomeAssistant
      */
     public function summary(): array
     {
-        $read = $this->reader();
-        $bits = $read->summaryBits();
-        $people = [];
-        foreach (array_merge(self::ids($bits['people'] ?? []), self::ids($bits['trackers'] ?? [])) as $id) {
-            if (count($people) >= 8) {
-                break;
-            }
-            $people[] = $this->briefPerson($read->entity($id));
-        }
-        $zones = [];
-        foreach (self::ids($bits['zones'] ?? []) as $id) {
-            $row = $read->entity($id);
-            $zones[] = [
-                'entity_id' => $id,
-                'name' => self::friendly($row),
-                'state' => mb_substr(trim((string) ($row['state'] ?? '')), 0, 40),
-            ];
-        }
-        $travel = [];
-        foreach (self::ids($bits['travel'] ?? []) as $id) {
-            $row = $read->entity($id);
-            $travel[] = [
-                'entity_id' => $id,
-                'name' => self::friendly($row),
-                'state' => mb_substr(trim((string) ($row['state'] ?? '')), 0, 40),
-            ];
-        }
+        $bits = $this->reader()->summaryBits();
+        $rows = static fn (mixed $list): array => array_map(static fn (array $one): array => [
+            'entity_id' => mb_substr((string) ($one['entity_id'] ?? ''), 0, 200),
+            'name' => mb_substr(trim((string) ($one['name'] ?? '')), 0, 80),
+            'state' => mb_substr(trim((string) ($one['state'] ?? '')), 0, 40),
+        ], array_values(array_filter(is_array($list) ? $list : [], 'is_array')));
 
         return [
             'entity_count' => is_numeric($bits['count'] ?? null) ? (int) $bits['count'] : 0,
-            'people' => $people,
-            'zones' => $zones,
-            'travel' => $travel,
+            'people' => $rows($bits['people'] ?? null),
+            'zones' => $rows($bits['zones'] ?? null),
+            'travel' => $rows($bits['travel'] ?? null),
         ];
     }
 
@@ -136,7 +100,7 @@ final class HomeAssistant
     /**
      * Every entity in short, or the ones that match.
      *
-     * @param array<string, mixed> $query domain (comma separated), q, area, areas (adds each one's area), limit, offset
+     * @param array<string, mixed> $query domain (comma separated), q, area, areas (adds each one's area), limit, offset, picked (only what Settings picks for the House page)
      * @return array<string, mixed>
      */
     public function states(array $query): array
@@ -169,7 +133,7 @@ final class HomeAssistant
             throw new NotFoundException('Home Assistant has no area named ' . mb_substr($area, 0, 60) . '.');
         }
         $rows = [];
-        $shown = (new HomeSettings($this->db))->shown();
+        $shown = ($query['picked'] ?? '') === '1' ? (new HomeSettings($this->db))->shown() : [];
         foreach ($this->reader()->states() as $state) {
             $row = self::brief($state);
             if ($shown !== [] && !in_array($row['entity_id'], $shown, true)) {
@@ -299,13 +263,7 @@ final class HomeAssistant
         $service = self::slug($body, 'service');
         $data = self::object($body, 'data');
         $name = $domain . '.' . $service;
-        $open = self::dedicated($domain, $service) || in_array($domain, self::EASY, true) || in_array($name, self::EASY_SERVICES, true);
-        if (!$open) {
-            if (!in_array($name, (new HomeSettings($this->db))->allowlist(), true)) {
-                throw ValidationException::withFields(['service' => $name . ' is not on the Home Assistant allowlist in Settings.']);
-            }
-            self::confirmed($body, $name);
-        } elseif (self::needsConfirm($domain, $service, $data)) {
+        if (self::needsConfirm($domain, $service, $data)) {
             self::confirmed($body, $name);
         }
         $reply = $this->json('POST', '/api/services/' . $domain . '/' . $service, $data, ($body['return_response'] ?? false) === true ? ['return_response' => ''] : []);
@@ -335,11 +293,6 @@ final class HomeAssistant
         }
 
         return !in_array($domain, self::EASY, true) && !in_array($domain . '.' . $service, self::EASY_SERVICES, true);
-    }
-
-    public static function dedicated(string $domain, string $service): bool
-    {
-        return in_array($service, self::CONTROLS[$domain] ?? [], true);
     }
 
     /**
@@ -573,7 +526,7 @@ final class HomeAssistant
         };
     }
 
-    /** @return array{base: string, token: string, timeout: int, allow: list<string>, entities: list<string>} */
+    /** @return array{base: string, token: string, timeout: int, entities: list<string>} */
     private function connection(): array
     {
         return (new HomeSettings($this->db))->connection() ?? throw new HomelabException('Home Assistant is not connected. Add its address and token in Settings.', 'not_configured', 409);
@@ -584,44 +537,6 @@ final class HomeAssistant
         $connection = $this->connection();
 
         return new HomeRead($connection['base'], $connection['token'], $connection['timeout']);
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     * @return array{entity_id: string, name: string, state: string}
-     */
-    private function briefPerson(array $row): array
-    {
-        return [
-            'entity_id' => mb_substr((string) ($row['entity_id'] ?? ''), 0, 80),
-            'name' => self::friendly($row),
-            'state' => mb_substr(trim((string) ($row['state'] ?? '')), 0, 40),
-        ];
-    }
-
-    /** @param array<string, mixed> $row */
-    private static function friendly(array $row): string
-    {
-        $attributes = is_array($row['attributes'] ?? null) ? $row['attributes'] : [];
-        $name = $attributes['friendly_name'] ?? '';
-
-        return is_string($name) && trim($name) !== '' ? mb_substr(trim($name), 0, 80) : mb_substr((string) ($row['entity_id'] ?? ''), 0, 80);
-    }
-
-    /** @return list<string> */
-    private static function ids(mixed $value): array
-    {
-        if (!is_array($value)) {
-            return [];
-        }
-        $out = [];
-        foreach ($value as $id) {
-            if (is_string($id) && preg_match(self::ENTITY, $id) === 1) {
-                $out[] = $id;
-            }
-        }
-
-        return $out;
     }
 
     private function said(mixed $text): string

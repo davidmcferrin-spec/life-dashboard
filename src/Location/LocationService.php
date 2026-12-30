@@ -124,11 +124,11 @@ final class LocationService
         if ($wanted === [] || $this->home === null) {
             return [];
         }
-        $states = $this->home->all();
         $events = [];
-        foreach ($states ?? [] as $row) {
-            $who = array_search($row['entity_id'] ?? '', $wanted, true);
-            if ($who === false) {
+        foreach ($wanted as $who => $id) {
+            // The list leaves out where someone is, so each is read by itself.
+            $row = $this->home->one($id);
+            if ($row === null) {
                 continue;
             }
             $state = is_string($row['state'] ?? null) ? $row['state'] : '';

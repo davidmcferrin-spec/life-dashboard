@@ -8,7 +8,7 @@ $pageTitle = 'House';
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main" id="house-app">
     <header class="g-page-head">
-        <div><h1 class="g-page-title">House</h1><p class="g-page-sub" id="house-count" aria-live="polite">Loading…</p></div>
+        <div><h1 class="g-page-title">House</h1><p class="g-page-sub" id="house-count" aria-live="polite">Loading…</p><p class="g-page-sub" id="house-summary"></p></div>
         <div class="g-head-actions house-filter">
             <input class="input" type="search" id="house-find" placeholder="Find a device" aria-label="Find a device">
             <select class="input" id="house-kind" aria-label="Show">
@@ -17,7 +17,6 @@ $pageTitle = 'House';
         </div>
     </header>
     <p id="house-error" class="ld-error hidden" role="alert"></p>
-    <p id="house-summary" class="g-page-sub" aria-live="polite"></p>
     <div id="house-rooms"></div>
 
     <?php $modalId = 'house-modal'; $modalTitle = 'Device'; require __DIR__ . '/partials/modal-open.php'; ?>

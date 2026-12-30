@@ -207,7 +207,6 @@ final class ToolSettings
             return [
                 'base_url' => $view['base_url'],
                 'timeout' => $view['timeout'],
-                'allowlist' => $view['allowlist'],
                 'entities' => $view['entities'],
                 'api_secret' => '',
             ];
@@ -331,8 +330,7 @@ final class ToolSettings
                 ['name' => 'base_url', 'label' => 'Home Assistant URL', 'type' => 'text'],
                 ['name' => 'api_secret', 'label' => 'Long-lived token', 'type' => 'password'],
                 ['name' => 'timeout', 'label' => 'Timeout, seconds', 'type' => 'number'],
-                ['name' => 'allowlist', 'label' => 'Generic call allowlist', 'type' => 'textarea'],
-                ['name' => 'entities', 'label' => 'Entities on this page', 'type' => 'textarea'],
+                ['name' => 'entities', 'label' => 'Show only these entities, one id on each line', 'type' => 'textarea'],
             ],
             default => array_map(
                 static fn (array $field): array => ['name' => $field['name'], 'label' => $field['label'], 'type' => $field['type']],

@@ -2160,7 +2160,6 @@ $router->post('/settings/home', function () use ($auth, $db): void {
             'base_url'   => (string) ($_POST['base_url'] ?? ''),
             'api_secret' => (string) ($_POST['api_secret'] ?? ''),
             'timeout'    => (string) ($_POST['timeout'] ?? ''),
-            'allowlist'  => (string) ($_POST['allowlist'] ?? ''),
             'entities'   => (string) ($_POST['entities'] ?? ''),
         ], (int) $user['id']);
         \Dashboard\Support\SettingsFlash::ok('Home Assistant connection saved.');
