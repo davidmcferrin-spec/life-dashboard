@@ -1,0 +1,41 @@
+# Automations at once: one open connection to Home Assistant, and times, timers, and waits every few seconds.
+# Without it, lifedash-job@automations does the same every 2 minutes.
+#   journalctl -u lifedash-automations
+
+[Unit]
+Description=life-dashboard automations (live)
+After=lifedash-secrets.service postgresql.service network-online.target
+Requires=lifedash-secrets.service
+Wants=postgresql.service network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=lifedash
+Group=lifedash
+ExecStart=/usr/bin/php /srv/lifedash/app/cron/watch_automations.php
+# It ends by itself every 6 hours, and is started again.
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+KillMode=mixed
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/lifedash/app/storage
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

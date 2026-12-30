@@ -74,6 +74,7 @@ EXEMPT = {
     r"POST /api/v1/alerts/push": SECRET,
     r"(GET|POST) /api/v1/phone(/tap)?": COVERED,
     r"POST /api/v1/phone/location": PHONE,
+    r"POST /api/v1/phone/ask/\{id\}": COVERED,
     r"(GET|POST) /api/share/.*|POST /api/\w+/\{id\}/shares/link.*": SECRET,
     r"(GET|POST) /api/admin/cloud-storage|(GET|POST) /api/storage/(connect|disconnect|dismiss|dropbox-app|migrate|oauth).*": SECRET,
     r"POST /api/v1/life/hook/\{token\}|POST /api/v1/health/ingest|(GET|POST) /api/v1/strava/webhook": HOOK,

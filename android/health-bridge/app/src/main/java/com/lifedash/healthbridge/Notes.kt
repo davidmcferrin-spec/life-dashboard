@@ -20,6 +20,8 @@ import java.text.DateFormat
 /** Dashboard notifications on this phone: alerts, reminders, and messages. Timers have Alarms. */
 object Notes {
     const val DISMISS = "com.lifedash.healthbridge.NOTE_DISMISS"
+    const val YES = "com.lifedash.healthbridge.ASK_YES"
+    const val NO = "com.lifedash.healthbridge.ASK_NO"
     const val CHECK = "com.lifedash.healthbridge.NOTE_CHECK"
     const val ID = "id"
     const val TAG = "note"
@@ -69,6 +71,15 @@ object Notes {
         val dismiss = PendingIntent.getBroadcast(
             context, 0, Intent(DISMISS, data, context, NoteReceiver::class.java).putExtra(ID, note.id), PendingIntent.FLAG_IMMUTABLE,
         )
+        val answer = { action: String, name: Int ->
+            val tap = PendingIntent.getBroadcast(
+                context, 0, Intent(action, data, context, NoteReceiver::class.java).putExtra(ID, note.id), PendingIntent.FLAG_IMMUTABLE,
+            )
+            // A yes may open a door, so a locked phone has to be unlocked for it.
+            NotificationCompat.Action.Builder(R.drawable.ic_bell, context.getString(name), tap).setAuthenticationRequired(action == YES).build()
+        }
+        val actions = if (note.ask > 0) listOf(answer(YES, R.string.yes), answer(NO, R.string.no))
+        else listOf(NotificationCompat.Action.Builder(R.drawable.ic_bell, context.getString(R.string.dismiss), dismiss).build())
         val built = NotificationCompat.Builder(context, channel(context, if (note.pushed) QUIET else if (note.urgent) URGENT else NORMAL))
             .setSmallIcon(R.drawable.ic_bell)
             .setColor(ContextCompat.getColor(context, R.color.accent))
@@ -81,7 +92,7 @@ object Notes {
             .setAutoCancel(true)
             .setContentIntent(open)
             .setDeleteIntent(dismiss)
-            .addAction(R.drawable.ic_bell, context.getString(R.string.dismiss), dismiss)
+            .apply { actions.forEach(::addAction) }
             .build()
         NotificationManagerCompat.from(context).notify(TAG, note.id.toInt(), built)
     }
@@ -140,6 +151,7 @@ class NoteReceiver : BroadcastReceiver() {
                 Dash.sendSoon(context)
                 Where.tick(context)
             }
+            Notes.YES, Notes.NO -> Dash.answer(context, intent.getLongExtra(Notes.ID, 0), intent.action == Notes.YES)
             Notes.DISMISS -> Dash.readNote(context, intent.getLongExtra(Notes.ID, 0))
         }
     }

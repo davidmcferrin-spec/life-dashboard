@@ -106,6 +106,7 @@ for fpm in $(systemctl list-units --type=service --no-legend 'php*-fpm.service' 
 done
 install -m 0644 "$APP_DIR/deploy/systemd/lifedash-push.service" /etc/systemd/system/
 install -m 0644 "$APP_DIR/deploy/systemd/lifedash-mcp.service" /etc/systemd/system/
+install -m 0644 "$APP_DIR/deploy/systemd/lifedash-automations.service" /etc/systemd/system/
 install -m 0644 "$APP_DIR/deploy/systemd/lifedash-deploy.service" \
     "$APP_DIR/deploy/systemd/lifedash-deploy@.service" \
     "$APP_DIR/deploy/systemd/lifedash-deploy.path" /etc/systemd/system/
@@ -120,11 +121,13 @@ log "hermes and opencode"
 log "record revision"
 lifedash_write_revision "$APP_DIR" || die "could not record the deployed revision"
 
-log "restart realtime push and MCP"
+log "restart realtime push, MCP, and automations"
 systemctl enable lifedash-push.service >/dev/null
 systemctl restart lifedash-push.service
 systemctl enable lifedash-mcp.service >/dev/null
 systemctl restart lifedash-mcp.service
+systemctl enable lifedash-automations.service >/dev/null
+systemctl restart lifedash-automations.service
 
 log "verify"
 sleep 1
@@ -133,6 +136,7 @@ runuser -u lifedash -- "$VENV/bin/python" -c 'import psycopg' || die "venv pytho
 runuser -u lifedash -- "$VENV/bin/lifedash-healthcheck" >/dev/null || log "WARNING: lifedash-healthcheck reported warn/fail (run it for details)"
 systemctl is-active --quiet lifedash-push.service || log "WARNING: lifedash-push is not running — journalctl -u lifedash-push (dashboard falls back to polling)"
 systemctl is-active --quiet lifedash-mcp.service || log "WARNING: lifedash-mcp is not running — journalctl -u lifedash-mcp (/mcp stays 502 until it is)"
+systemctl is-active --quiet lifedash-automations.service || log "WARNING: lifedash-automations is not running — journalctl -u lifedash-automations (automations run every 2 minutes instead of at once)"
 lifedash_service_control_ready lifedash || die "service control is not ready"
 log "service control ready"
 if command -v ss >/dev/null; then

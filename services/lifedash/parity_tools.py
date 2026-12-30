@@ -36,7 +36,7 @@ DOCUMENT = {
 }
 PLACE = {"name": STR, "kind": {"type": "string", "enum": ["home", "office", "other"]}, "where": STR, "here": BOOL, "radius_m": INT}
 STAY = {"name": STR, "city": STR, "airport": STR, "check_in": STR, "check_out": STR, "where": STR, "notes": STR}
-RULE = {"name": STR, "enabled": BOOL, "trigger": OBJ, "conditions": OBJ, "actions": OBJS, "wait_minutes": INT, "cooldown_minutes": INT}
+AUTOMATION = {"name": STR, "enabled": BOOL, "triggers": OBJS, "only_if": OBJ, "steps": OBJS, "again": {"type": "string", "enum": ["skip", "restart"]}, "cooldown_minutes": INT, "ask_minutes": INT, "new_hook": BOOL}
 ALERT = {
     "name": STR, "reading": STR, "test": {"type": "string", "enum": ["above", "below", "is", "silent"]}, "threshold": NUM, "want": STR, "unit": STR,
     "for_minutes": INT, "repeat_minutes": INT, "urgent": BOOL, "web": BOOL, "phone": BOOL, "pod": BOOL, "tell_clear": BOOL, "enabled": BOOL,
@@ -375,21 +375,43 @@ ENTRIES: tuple[Entry, ...] = (
           "Any command in Home Assistant's WebSocket API: type and data. It covers what REST does not: config/device_registry/list, config/entity_registry/list, config/area_registry/create, lovelace/config, system_log/list, recorder/statistics_during_period, repairs/list_issues, trace/list. "
           "A subscribe command is listened to for seconds (5 unless given, at most 20) and answers with events. A command that may change something needs confirm true, so ask the person first. Requires homeassistant:write.",
           {"type": STR, "data": OBJ, "seconds": INT, "confirm": BOOL}, ("type",), sample={"type": "config/device_registry/list"}),
-    Entry("list_rules", "GET", "/api/v1/automations", "The if-this-then-that rules, each with when, only, and does in words, and its last run. Requires automations:read."),
-    Entry("list_rule_runs", "GET", "/api/v1/automations/runs", "What the rules did, newest first, with any error. Requires automations:read.", {"limit": INT}, sample={"limit": 20}),
-    Entry("list_rule_options", "GET", "/api/v1/automations/options",
-          "What a rule can use: places, alerts, Wake Hub salvos (with wakehub:read), Home Assistant entities with the services allowed on each, and Home Assistant sensors with what each can say (both with homeassistant:read and an admin's key). Requires automations:read."),
-    Entry("create_rule", "POST", "/api/v1/automations",
-          "Make a rule. trigger is {kind: arrive or leave, who: me or car, place_id}, {kind: alert_on or alert_off, alert_id}, {kind: state, entity_id, is} for a Home Assistant sensor such as a room being Occupied or Empty, or {kind: time, at: \"17:30\", days}. days are 1 Monday to 7 Sunday, and empty is every day. "
-          "conditions, all optional: where [{who, place_id, there: true or false}], state {entity_id, is}, after and before (HH:MM, may cross midnight), days. Sensors and what each can say are in list_rule_options, and they need homeassistant:read and an admin's key. "
-          "actions, 1 to 6: {do: notify, title, web, phone, pod, urgent}, {do: todo, title}, {do: salvo, slug}, {do: home, entity_id, service}. wait_minutes runs it only if it is still so by then. "
-          "It acts with nobody asked, so read the rule back to the person before you save it. It cannot unlock or open anything; ha_call_service can, with the person's yes. Each action also needs its own scope: notifications:write, todos:write, wakehub:write, or homeassistant:write. Requires automations:write.",
-          RULE, ("trigger", "actions"),
-          sample={"trigger": {"kind": "leave", "who": "car", "place_id": 1}, "actions": [{"do": "notify", "title": "The car left"}]}),
-    Entry("update_rule", "POST", "/api/v1/automations/{rule_id}", "Change a rule, or turn it off with enabled false. Omitted fields stay. trigger, conditions, and actions are replaced whole. Requires automations:write.",
-          {"rule_id": INT, **RULE}, sample={"rule_id": 1, "enabled": False}),
-    Entry("delete_rule", "POST", "/api/v1/automations/{rule_id}/delete", "Delete a rule and its history. confirm must be true. Requires automations:write.", {"rule_id": INT}, confirm=True, sample={"rule_id": 1}),
-    Entry("run_rule", "POST", "/api/v1/automations/{rule_id}/run", "Do a rule's actions now without checking its conditions. confirm must be true. Requires automations:write.", {"rule_id": INT}, confirm=True, sample={"rule_id": 1}),
+    Entry("list_automations", "GET", "/api/v1/automations",
+          "The automations, each with when, only, and does in words and its last run, the blocks, asks (what waits for the person's yes), and live: whether Home Assistant is heard at once. Requires automations:read."),
+    Entry("get_automation", "GET", "/api/v1/automations/{automation_id}", "One automation. Requires automations:read.", {"automation_id": INT}, sample={"automation_id": 1}),
+    Entry("list_automation_options", "GET", "/api/v1/automations/options",
+          "What an automation can use: actions with their fields and whether this key may use them, places, alerts, blocks, readings, Home Assistant entities (100 at most, so narrow with q) with what each can say, and services, Wake Hub salvos and targets, and Unraid containers and VMs. "
+          "Each source also needs its own read scope. Requires automations:read.", {"q": STR}, sample={"q": "office"}),
+    Entry("create_automation", "POST", "/api/v1/automations",
+          "Make an automation. Read it back to the person and try it with test_automation first. "
+          "triggers, any of which starts it, and none for one run by hand: {kind: arrive or leave, who: me or car, place_id, for_minutes}, {kind: reading, key, op: is, is_not, over, under, or changes, value, for_minutes}, {kind: alert, alert_id, on, for_minutes}, {kind: time, at: \"17:30\", days}, "
+          "{kind: sun, is: rise or set, offset_minutes, days}, {kind: every, minutes}, {kind: calendar, match, before_minutes}, {kind: timer, match}, {kind: webhook}, {kind: event, type, data} for a Home Assistant event. days are 1 Monday to 7 Sunday, and empty is every day. "
+          "A key is ha|sensor.office|state (or an attribute's name in place of state), wake|plug:2|power_w, or health|steps|today; list_automation_options has them. "
+          "only_if is one condition or null: {kind: all, any, or not, of: [conditions]}, {kind: place, who, place_id, there}, {kind: reading, key, op, value}, {kind: alert, alert_id, on}, {kind: between, after, before}, {kind: days, days}, {kind: sun, is: up or down}, {kind: compare, left: trigger.value or ai.text, op, value}, where op may also be contains. "
+          "steps run in order: {do: if, cases: [{when: condition, steps}], else: steps}, {do: wait, seconds}, {do: until, when, seconds, then: stop or go_on}, {do: repeat, times, when, steps}, {do: block, block_id, with}, {do: stop}, "
+          "{do: notify, title, body, web, phone, urgent, pod}, {do: home, service: light.turn_on, entity_id, data}, {do: salvo, slug}, {do: wake, target, action}, {do: music, command, uri, volume, device}, {do: timer, name, minutes}, {do: todo, title}, {do: shopping, title}, {do: note, page, text}, "
+          "{do: water, ml}, {do: ai, ask, save_as}, {do: docker or vm, id, action}, {do: api, method, path, data, save_as} for another dashboard address. "
+          "A step that changes something asks the person first and waits ask_minutes. just_do true skips that, so set it only when the person said so. A text can hold {trigger.value}, {trigger.name}, {now.time}, {ai.text}, {with.name}, or {a key}. "
+          "A webhook's address is in hook, once: give it to the person. again is what to do when it is set off while it still runs. Each step also needs its own scope. Requires automations:write.",
+          AUTOMATION, ("steps",),
+          sample={"triggers": [{"kind": "leave", "who": "car", "place_id": 1}], "steps": [{"do": "notify", "title": "The car left"}]}),
+    Entry("update_automation", "POST", "/api/v1/automations/{automation_id}", "Change an automation, or turn it off with enabled false. Omitted fields stay. triggers, only_if, and steps are replaced whole. new_hook true makes a new web address and ends the old one. Requires automations:write.",
+          {"automation_id": INT, **AUTOMATION}, sample={"automation_id": 1, "enabled": False}),
+    Entry("delete_automation", "POST", "/api/v1/automations/{automation_id}/delete", "Delete an automation and its history. confirm must be true. Requires automations:write.", {"automation_id": INT}, confirm=True, sample={"automation_id": 1}),
+    Entry("test_automation", "POST", "/api/v1/automations/test",
+          "A dry run: which way each if goes right now and what would be done, with nothing done. Give id for a saved one, or the fields of create_automation for one that is not saved. Requires automations:write.",
+          {"id": INT, "triggers": OBJS, "only_if": OBJ, "steps": OBJS}, sample={"id": 1}),
+    Entry("run_automation", "POST", "/api/v1/automations/{automation_id}/run", "Start an automation's steps now without checking only_if. Steps that ask the person still ask. confirm must be true. Requires automations:write.", {"automation_id": INT}, confirm=True, sample={"automation_id": 1}),
+    Entry("list_automation_runs", "GET", "/api/v1/automations/runs", "What the automations did, newest first, step by step, with any error. id narrows it to one. Requires automations:read.", {"limit": INT, "id": INT}, sample={"limit": 20}),
+    Entry("stop_automation_run", "POST", "/api/v1/automations/runs/{run_id}/stop", "Stop a run that waits or asks. Requires automations:write.", {"run_id": INT}, sample={"run_id": 1}),
+    Entry("list_automation_blocks", "GET", "/api/v1/automations/blocks", "The blocks, which are steps under one name, and what uses each. Requires automations:read."),
+    Entry("create_automation_block", "POST", "/api/v1/automations/blocks", "Save steps as a block that any automation can use. The steps are those of create_automation. {with.name} reads a value that the step using it gives. Requires automations:write.",
+          {"name": STR, "about": STR, "steps": OBJS}, ("name", "steps"), sample={"name": "Goodnight", "steps": [{"do": "salvo", "slug": "lights-off"}]}),
+    Entry("update_automation_block", "POST", "/api/v1/automations/blocks/{block_id}", "Change a block. It changes everywhere it is used, except in a run that already started. Omitted fields stay. Requires automations:write.",
+          {"block_id": INT, "name": STR, "about": STR, "steps": OBJS}, sample={"block_id": 1, "name": "Good night"}),
+    Entry("delete_automation_block", "POST", "/api/v1/automations/blocks/{block_id}/delete", "Delete a block that nothing uses. confirm must be true. Requires automations:write.", {"block_id": INT}, confirm=True, sample={"block_id": 1}),
+    Entry("list_automation_asks", "GET", "/api/v1/automations/asks", "What automations wait to be allowed to do, and until when. Requires automations:read."),
+    Entry("answer_automation_ask", "POST", "/api/v1/automations/asks/{ask_id}", "Pass on the person's yes or no. Never decide it yourself: it is asked because the person wants to be the one. Requires automations:write.",
+          {"ask_id": INT, "yes": BOOL}, ("ask_id", "yes"), sample={"ask_id": 1, "yes": False}),
     Entry("list_notifications", "GET", "/api/v1/notifications", "The latest 30 dashboard notifications and how many are unread. Requires notifications:read."),
     Entry("send_notification", "POST", "/api/v1/notifications",
           "Send the person a notification on the dashboard and in the phone app, which reads about every 10 minutes. urgent also pops up on the phone's screen. phone false keeps it on the dashboard. "

@@ -408,20 +408,52 @@ body.glass-shell .map-legend .stay i { width: 9px; height: 9px; border-radius: 1
 body.glass-shell #map-year { width: auto; }
 body.glass-shell #map-flights, body.glass-shell #map-stays { max-height: 420px; overflow-y: auto; }
 
-/* Rules */
+/* Automations */
 body.glass-shell .rules-side { display: grid; gap: 14px; }
 body.glass-shell #rules-app > .g-cols { margin-bottom: 14px; }
 body.glass-shell .rules-side .g-panel-head .btn { margin: 4px 10px 4px auto; }
-body.glass-shell #rule-form h3 { margin: 6px 0 0; font-size: 15px; font-weight: 600; }
 body.glass-shell #rule-form [hidden], body.glass-shell #place-form [hidden], body.glass-shell #source-form [hidden], body.glass-shell #stay-form [hidden] { display: none; }
-body.glass-shell .rule-actions { display: grid; gap: 10px; }
-body.glass-shell .rule-action { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-ctl); }
-body.glass-shell .rule-action > .btn { justify-self: start; }
-body.glass-shell .rule-ways { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+body.glass-shell #asks { margin-bottom: 14px; border-color: var(--warn); }
+body.glass-shell #rule-modal .app-modal-panel { width: min(860px, calc(100vw - 24px)); max-width: none; }
+body.glass-shell .auto-editor, body.glass-shell .auto-part, body.glass-shell .auto-flow, body.glass-shell .auto-group, body.glass-shell .auto-branches { display: grid; gap: 10px; min-width: 0; }
+body.glass-shell .auto-editor { gap: 20px; }
+body.glass-shell .auto-part h3 { margin: 0; font-size: 15px; font-weight: 600; }
+body.glass-shell .auto-card { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-ctl); background: rgb(var(--tint) / .03); }
+body.glass-shell .auto-card-head, body.glass-shell .auto-branch-head { display: flex; align-items: center; gap: 6px; }
+body.glass-shell .auto-card-head b, body.glass-shell .auto-branch-head b { margin-right: auto; font-size: 14px; font-weight: 600; }
+body.glass-shell .auto-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: end; min-width: 0; }
+body.glass-shell .auto-fields .wide { grid-column: 1 / -1; }
+body.glass-shell .auto-fields .g-row-note { margin: 0; }
+body.glass-shell .auto-branch { display: grid; gap: 10px; min-width: 0; padding-left: 12px; border-left: 2px solid var(--accent); }
+body.glass-shell .auto-then { font-size: 13px; font-weight: 600; }
+body.glass-shell .auto-condition { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
+body.glass-shell .auto-condition > :first-child { flex: 1; min-width: 0; }
+body.glass-shell .auto-condition .auto-group { padding-left: 12px; border-left: 2px solid var(--border); }
+body.glass-shell .g-form .auto-add { width: auto; max-width: 100%; justify-self: start; }
+body.glass-shell .auto-text { display: grid; gap: 6px; }
+body.glass-shell .auto-span, body.glass-shell .auto-days, body.glass-shell .auto-ways { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+body.glass-shell .auto-span { flex-wrap: nowrap; gap: 6px; }
+body.glass-shell .auto-days { gap: 6px; }
+body.glass-shell .auto-days [aria-pressed="true"] { background: var(--accent-fill); color: var(--accent-fill-ink); }
+body.glass-shell .auto-more summary, body.glass-shell .auto-run summary { cursor: pointer; }
+body.glass-shell .auto-more[open] summary { margin-bottom: 10px; }
+body.glass-shell .auto-test, body.glass-shell .auto-run ol { margin: 0; padding-left: 22px; list-style: decimal; font-size: 13px; color: var(--text-2); }
+body.glass-shell .auto-run { border-bottom: 1px solid var(--border); }
+body.glass-shell .auto-run:last-child { border-bottom: 0; }
+body.glass-shell .auto-run summary { list-style: none; color: var(--text); }
+body.glass-shell .auto-run summary::-webkit-details-marker { display: none; }
+body.glass-shell .auto-run .g-row { border-bottom: 0; }
+body.glass-shell .auto-run ol { padding: 0 16px 12px 36px; }
+body.glass-shell .auto-run ol .bad { color: var(--bad); }
+body.glass-shell .auto-run > .btn { margin: 0 16px 12px; }
 body.glass-shell #rule-delete, body.glass-shell #place-delete, body.glass-shell #source-forget, body.glass-shell #stay-delete { margin-right: auto; }
 @media (max-width: 1100px) { body.glass-shell #rules-list .g-row { flex-wrap: wrap; } body.glass-shell #rules-list .g-row > div:first-child { flex: 1 1 100%; } }
 @media (max-width: 700px) {
   body.glass-shell #map { height: 60vh; }
   body.glass-shell .map-tip { top: 62px; max-width: calc(100% - 24px); }
-  body.glass-shell #source-form .g-form-actions { flex-wrap: wrap; }
+  body.glass-shell #source-form .g-form-actions, body.glass-shell #rule-form .g-form-actions { flex-wrap: wrap; }
+  body.glass-shell .auto-fields { grid-template-columns: minmax(0, 1fr); }
+  body.glass-shell .auto-condition { flex-direction: column; align-items: stretch; }
+  body.glass-shell .auto-condition > .btn { align-self: flex-start; }
+  body.glass-shell .auto-card { padding: 10px; }
 }

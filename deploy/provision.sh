@@ -339,6 +339,7 @@ source "$APP_DIR/deploy/lib/deploy-guard.sh"
 lifedash_write_revision "$APP_DIR" || warn "could not record the deployed revision"
 install -m 0644 "$APP_DIR/deploy/systemd/lifedash-push.service" /etc/systemd/system/
 install -m 0644 "$APP_DIR/deploy/systemd/lifedash-mcp.service" /etc/systemd/system/
+install -m 0644 "$APP_DIR/deploy/systemd/lifedash-automations.service" /etc/systemd/system/
 systemctl daemon-reload
 if [[ -f /etc/lifedash/app.env.cred ]]; then
     systemctl enable lifedash-push.service >/dev/null
@@ -347,10 +348,14 @@ if [[ -f /etc/lifedash/app.env.cred ]]; then
     systemctl enable lifedash-mcp.service >/dev/null
     systemctl restart lifedash-mcp.service
     info "lifedash-mcp: $(systemctl is-active lifedash-mcp.service)"
+    systemctl enable lifedash-automations.service >/dev/null
+    systemctl restart lifedash-automations.service
+    info "lifedash-automations: $(systemctl is-active lifedash-automations.service)"
 else
     systemctl enable lifedash-push.service >/dev/null
     systemctl enable lifedash-mcp.service >/dev/null
-    warn "lifedash-push and lifedash-mcp enabled but not started (no secrets yet)"
+    systemctl enable lifedash-automations.service >/dev/null
+    warn "lifedash-push, lifedash-mcp, and lifedash-automations enabled but not started (no secrets yet)"
 fi
 
 # -----------------------------------------------------------------------------

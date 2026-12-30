@@ -6,6 +6,7 @@ namespace Dashboard\Api\V1;
 
 use Dashboard\Automation\AutomationRules;
 use Dashboard\Automation\AutomationRunner;
+use Dashboard\Automation\Facts;
 use Dashboard\Home\HomeStates;
 use Dashboard\Location\Airports;
 use Dashboard\Location\Cities;
@@ -17,11 +18,12 @@ use Dashboard\Settings\ToolPrefs;
 use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\ValidationException;
 use Dashboard\Tracking\Services;
-use Dashboard\WakeHub\WakeHubService;
 
-/** The phone app (phone:write), places, location, and the travel map (location:read, location:write), and the rules (automations:read, automations:write). */
+/** The phone app (phone:write), places, location, and the travel map (location:read, location:write), and automations (automations:read, automations:write). */
 final class LocationApi
 {
+    private ?Facts $facts = null;
+
     public function __construct(
         private readonly ApiRunner $runner,
         private readonly Services $svc,
@@ -46,6 +48,13 @@ final class LocationApi
             $this->runner()->moved($u, $added['events']);
 
             return ['stored' => $added['stored'], 'place' => $this->location()->now($u)['people'][0]['place']];
+        }));
+
+        // The phone's Yes and No. The person is holding it, so its key needs no other scope.
+        $r->post('/api/v1/phone/ask/{id}', $write(function (int $u, array $p) use ($run): array {
+            $yes = $run->body()['yes'] ?? null;
+
+            return $this->runner()->answer($u, (int) $p['id'], is_bool($yes) ? $yes : throw ValidationException::withFields(['yes' => 'yes must be true or false.']));
         }));
 
         $r->get('/api/v1/location/now', $read(fn (int $u): array => $this->location()->now($u) + ['can_control' => $this->admin($u)]));
@@ -89,29 +98,48 @@ final class LocationApi
         $r->post('/api/v1/location/stays/{id}', $write(fn (int $u, array $p): array => $this->map()->saveStay($u, (int) $p['id'], $run->body())));
         $r->post('/api/v1/location/stays/{id}/delete', $write(fn (int $u, array $p): array => $this->map()->deleteStay($u, (int) $p['id'], $confirm())));
 
-        $r->get('/api/v1/automations', $read(fn (int $u): array => $this->rules()->list($u)));
-        $r->get('/api/v1/automations/runs', $read(fn (int $u): array => $this->rules()->runs($u, is_numeric($_GET['limit'] ?? null) ? (int) $_GET['limit'] : 30)));
-        $r->get('/api/v1/automations/options', $read(function (int $u): array {
-            $salvos = [];
-            try {
-                $salvos = $this->can('wakehub:read') ? WakeHubService::fromDatabase($this->svc->db)->salvos($u)['salvos'] : [];
-            } catch (\Throwable) {
-                // Wake Hub is optional. Its list is empty when it is not set or does not answer.
-            }
+        $rules = fn (): AutomationRules => new AutomationRules($this->svc->db, $this->facts());
+        $r->get('/api/v1/automations', $read(static fn (int $u): array => $rules()->list($u)));
+        $r->get('/api/v1/automations/runs', $read(static fn (int $u): array => $rules()->runs($u, is_numeric($_GET['limit'] ?? null) ? (int) $_GET['limit'] : 30, is_numeric($_GET['id'] ?? null) ? (int) $_GET['id'] : null)));
+        $r->get('/api/v1/automations/options', $read(fn (int $u): array => $rules()->options($u, $this->can(...), is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '', $run->actor()->kind === 'user' ? PHP_INT_MAX : 100)));
+        $r->get('/api/v1/automations/asks', $read(static fn (int $u): array => ['asks' => $rules()->asks($u)]));
+        $r->get('/api/v1/automations/blocks', $read(static fn (int $u): array => ['blocks' => $rules()->blocks($u)]));
+        $r->post('/api/v1/automations', $write(fn (int $u): array => $rules()->save($u, null, $run->body(), $this->can(...)), 201));
+        $r->post('/api/v1/automations/test', $write(function (int $u) use ($run, $rules): array {
+            $body = $run->body();
+            $id = filter_var($body['id'] ?? null, FILTER_VALIDATE_INT);
+            $old = $id === false ? null : $rules()->find($u, $id);
 
-            return $this->rules()->options($u, $salvos, $this->can('homeassistant:read') ? new HomeStates($this->svc->db) : null);
+            return $this->runner()->rehearse($u, $rules()->clean($u, $body, $old, $this->can(...)));
         }));
-        $r->post('/api/v1/automations', $write(fn (int $u): array => $this->rules()->save($u, null, $run->body(), $this->can(...)), 201));
-        $r->post('/api/v1/automations/{id}', $write(fn (int $u, array $p): array => $this->rules()->save($u, (int) $p['id'], $run->body(), $this->can(...))));
-        $r->post('/api/v1/automations/{id}/delete', $write(fn (int $u, array $p): array => $this->rules()->delete($u, (int) $p['id'], $confirm())));
-        $r->post('/api/v1/automations/{id}/run', $write(function (int $u, array $p) use ($confirm): array {
-            $rule = $this->rules()->find($u, (int) $p['id']);
-            $this->rules()->allowed($u, $rule['actions'], $this->can(...));
-            if (!$confirm()) {
-                throw ValidationException::withFields(['confirm' => 'Running a rule by hand needs confirm set to true.']);
+        $r->post('/api/v1/automations/blocks', $write(fn (int $u): array => $rules()->saveBlock($u, null, $run->body(), $this->can(...)), 201));
+        $r->post('/api/v1/automations/blocks/{id}', $write(fn (int $u, array $p): array => $rules()->saveBlock($u, (int) $p['id'], $run->body(), $this->can(...))));
+        $r->post('/api/v1/automations/blocks/{id}/delete', $write(static fn (int $u, array $p): array => $rules()->deleteBlock($u, (int) $p['id'], $confirm())));
+        $r->post('/api/v1/automations/runs/{id}/stop', $write(fn (int $u, array $p): array => $this->runner()->stop($u, (int) $p['id'])));
+        $r->post('/api/v1/automations/asks/{id}', $write(function (int $u, array $p) use ($run, $rules): array {
+            $yes = $run->body()['yes'] ?? null;
+            if (!is_bool($yes)) {
+                throw ValidationException::withFields(['yes' => 'yes must be true or false.']);
+            }
+            foreach ($yes ? $rules()->asks($u) : [] as $ask) {
+                if ($ask['id'] === (int) $p['id']) {
+                    $rules()->allowed($u, (int) $this->svc->db->fetchScalar('SELECT automation_id FROM automation_runs WHERE id = ?', [$ask['run_id']]), $this->can(...));
+                }
             }
 
-            return $this->runner()->runNow($u, (int) $p['id']);
+            return $this->runner()->answer($u, (int) $p['id'], $yes);
+        }));
+        $r->get('/api/v1/automations/{id}', $read(static fn (int $u, array $p): array => $rules()->get($u, (int) $p['id'])));
+        $r->post('/api/v1/automations/{id}', $write(fn (int $u, array $p): array => $rules()->save($u, (int) $p['id'], $run->body(), $this->can(...))));
+        $r->post('/api/v1/automations/{id}/delete', $write(static fn (int $u, array $p): array => $rules()->delete($u, (int) $p['id'], $confirm())));
+        $r->post('/api/v1/automations/{id}/run', $write(function (int $u, array $p) use ($run, $rules, $confirm): array {
+            $rules()->allowed($u, (int) $p['id'], $this->can(...));
+            if (!$confirm()) {
+                throw ValidationException::withFields(['confirm' => 'Running it by hand needs confirm set to true.']);
+            }
+
+            // The person who pressed Run has said yes. An assistant's run still asks them.
+            return ['run' => $this->runner()->runNow($u, (int) $p['id'], $run->actor()->kind === 'user')];
         }));
     }
 
@@ -125,7 +153,7 @@ final class LocationApi
 
     private function admin(int $userId): bool
     {
-        return $this->rules()->admin($userId);
+        return $this->facts()->admin($userId);
     }
 
     private function phone(): PhoneService
@@ -143,13 +171,13 @@ final class LocationApi
         return new TravelMap($this->svc->db, $this->svc->clock);
     }
 
-    private function rules(): AutomationRules
+    private function facts(): Facts
     {
-        return new AutomationRules($this->svc->db, new HomeStates($this->svc->db));
+        return $this->facts ??= Facts::fromDatabase($this->svc->db, $this->svc->clock);
     }
 
     private function runner(): AutomationRunner
     {
-        return AutomationRunner::fromDatabase($this->svc->db, $this->svc->clock);
+        return new AutomationRunner($this->svc->db, $this->facts());
     }
 }

@@ -95,7 +95,7 @@ object Dash {
                     continue
                 }
                 if (!Outbox.final(error.code)) throw error
-                if (kind == Outbox.TAP) Notes.refused(context, words(row), error.message.orEmpty())
+                if (kind == Outbox.TAP || kind == Outbox.ANSWER) Notes.refused(context, words(row), error.message.orEmpty())
             }
             synchronized(lock) { state.outbox = state.outbox.without(sent.map { it.getString("uid") }.toSet()) }
             // The photo leaves with its row, so a phone that stops in between only sends it twice.
@@ -104,7 +104,7 @@ object Dash {
     }
 
     /** What a refused tap was about, for its notification. */
-    private fun words(row: JSONObject): String = row.optString("title").ifBlank { row.getJSONObject("body").optString("text") }.take(80)
+    private fun words(row: JSONObject): String = row.optString("title").ifBlank { row.optJSONObject("body")?.optString("text").orEmpty() }.take(80)
 
     fun photos(context: Context): File = File(context.filesDir, "shared").apply { mkdirs() }
 
@@ -169,6 +169,13 @@ object Dash {
                 }
                 api.post("/phone/tap", body)
                 synchronized(lock) { state.lists = Lists.taken(state.lists, row) }
+            }
+            Outbox.ANSWER -> try {
+                val told = api.post("/phone/ask/${row.getLong("ask")}", JSONObject().put("yes", row.getBoolean("yes"))).optString("answer")
+                if (told == "late") Notes.refused(context, words(row), context.getString(R.string.ask_late))
+            } catch (error: ApiException) {
+                if (error.code != 403) throw error
+                Notes.refused(context, words(row), error.message.orEmpty())
             }
             Outbox.READ -> try {
                 api.post("/notifications/${row.getLong("id")}/read", JSONObject())
@@ -241,7 +248,7 @@ object Dash {
         try {
             val answer = api.get("/notifications?phone=1")
             synchronized(lock) {
-                val leaving = state.outbox.items().filter { it.getString("kind") == Outbox.READ }.map { it.getLong("id") }
+                val leaving = state.outbox.items().filter { it.getString("kind") in setOf(Outbox.READ, Outbox.ANSWER) }.map { it.getLong("id") }
                 state.saveNotes(Note.fromAnswer(answer).filter { it.id !in leaving }, Note.newest(answer))
             }
             state.notesRefused = false
@@ -257,6 +264,16 @@ object Dash {
         if (id <= 0) return
         val state = PhoneState(context)
         push(context, state, JSONObject().put("kind", Outbox.READ).put("id", id)) {
+            state.notes = state.notes.filter { it.id != id }
+        }
+        Notes.quiet(context, id)
+    }
+
+    /** Yes or no to what an automation asks. The dashboard closes the notification everywhere. */
+    fun answer(context: Context, id: Long, yes: Boolean) {
+        val state = PhoneState(context)
+        val note = state.notes.firstOrNull { it.id == id && it.ask > 0 } ?: return
+        push(context, state, JSONObject().put("kind", Outbox.ANSWER).put("id", id).put("ask", note.ask).put("yes", yes).put("title", note.title)) {
             state.notes = state.notes.filter { it.id != id }
         }
         Notes.quiet(context, id)

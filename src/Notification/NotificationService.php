@@ -33,7 +33,7 @@ final class NotificationService
     {
         $column = self::column($channel);
         $rows = $this->db->fetchAll(
-            'SELECT id, title, body, href, kind, urgent, web, phone, pod, pushed, read_at, created_at
+            'SELECT id, title, body, href, kind, urgent, web, phone, pod, pushed, ask_id, read_at, created_at
              FROM notifications
              WHERE user_id = ? AND ' . $column . '
              ORDER BY created_at DESC, id DESC
@@ -99,7 +99,7 @@ final class NotificationService
         $row = $this->db->fetchOne(
             'INSERT INTO notifications (user_id, title, body, href, kind, urgent, web, phone, pod, pushed)
              VALUES (?, ?, ?, ?, ?, ?::int::boolean, ?::int::boolean, ?::int::boolean, ?::int::boolean, ?::int::boolean)
-             RETURNING id, title, body, href, kind, urgent, web, phone, pod, pushed, read_at, created_at',
+             RETURNING id, title, body, href, kind, urgent, web, phone, pod, pushed, ask_id, read_at, created_at',
             [$userId, $title, $body, $storedHref, $kind, (int) $urgent, (int) $web, (int) $phone, (int) $pod, (int) $pushed]
         );
         if ($row === null) {
@@ -125,7 +125,7 @@ final class NotificationService
             [$userId, $id]
         );
         $row = $this->db->fetchOne(
-            'SELECT id, title, body, href, kind, urgent, web, phone, pod, pushed, read_at, created_at
+            'SELECT id, title, body, href, kind, urgent, web, phone, pod, pushed, ask_id, read_at, created_at
              FROM notifications WHERE user_id = ? AND id = ?',
             [$userId, $id]
         );
@@ -214,6 +214,7 @@ final class NotificationService
             'phone'      => in_array($row['phone'], [true, 1, '1', 't'], true),
             'pod'        => in_array($row['pod'], [true, 1, '1', 't'], true),
             'pushed'     => in_array($row['pushed'], [true, 1, '1', 't'], true),
+            'ask_id'     => $row['ask_id'] === null ? null : (int) $row['ask_id'],
             'read'       => $row['read_at'] !== null && (string) $row['read_at'] !== '',
             'created_at' => $this->stamp((string) $row['created_at']),
         ];

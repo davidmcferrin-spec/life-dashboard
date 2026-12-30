@@ -7,6 +7,7 @@ namespace Dashboard\Tests\Integration;
 use Dashboard\Config;
 use Dashboard\Home\HomeAssistant;
 use Dashboard\Home\HomeSettings;
+use Dashboard\Home\HomeSocket;
 use Dashboard\Homelab\HomelabException;
 use Dashboard\Support\Clock;
 use Dashboard\Support\ForbiddenException;
@@ -68,6 +69,21 @@ final class HomeAssistantTest extends PgsqlTestCase
     private function connect(string $token): void
     {
         (new HomeSettings($this->db))->save(['base_url' => 'http://127.0.0.1:' . self::$port, 'api_secret' => $token], $this->user);
+    }
+
+    public function testAConnectionThatStaysOpenIsHeard(): void
+    {
+        $socket = HomeSocket::connect('http://127.0.0.1:' . self::$port, 'good-token');
+        $socket->tell(['id' => 7, 'type' => 'subscribe_events', 'event_type' => 'state_changed']);
+        $first = $socket->next(5.0);
+        self::assertSame(['result', 7, true], [$first['type'], $first['id'], $first['success']]);
+        self::assertSame('state_changed', $socket->next(5.0)['event']['event_type']);
+        // The stand-in also answers the pong. After that it is quiet, and quiet is null.
+        $socket->next(0.5);
+        self::assertNull($socket->next(0.5));
+        $socket->close();
+        $this->expectException(\RuntimeException::class);
+        HomeSocket::connect('http://127.0.0.1:' . self::$port, 'bad-token');
     }
 
     private function home(): HomeAssistant

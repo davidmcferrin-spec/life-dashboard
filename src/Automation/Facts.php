@@ -1,0 +1,193 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dashboard\Automation;
+
+use Dashboard\Alerts\AlertReadings;
+use Dashboard\DB\Database;
+use Dashboard\Home\HomeStates;
+use Dashboard\Location\LocationService;
+use Dashboard\Support\Clock;
+use Dashboard\WakeHub\WakeHubService;
+
+/**
+ * What is so right now, for triggers, conditions, and {values} in a text. Null always means that it is not
+ * known, and never that it is false. Each source is asked once per check.
+ *
+ * A reading is source|subject|field: wake, ping, and host as in AlertReadings, ha|entity|state or an
+ * attribute's name, and health|metric|today.
+ */
+final class Facts
+{
+    public const SOURCES = ['wake', 'ping', 'host', 'ha', 'health'];
+
+    /** health field => [label, unit, column] */
+    public const HEALTH = [
+        'steps' => ['Steps today', 'steps', 'steps'], 'sleep_hours' => ['Sleep last night', 'h', 'sleep_minutes / 60'], 'resting_hr' => ['Resting heart rate', 'bpm', 'resting_hr'],
+        'readiness' => ['Readiness', '%', 'readiness_score'], 'water_ml' => ['Water today', 'ml', ''],
+    ];
+
+    /** @var list<array<string, mixed>>|null */
+    private ?array $states = null;
+
+    private bool $asked = false;
+
+    /** @var array<int, AlertReadings> */
+    private array $readings = [];
+
+    /** @var array<int, bool> */
+    private array $admins = [];
+
+    public function __construct(
+        private readonly Database $db,
+        public readonly Clock $clock,
+        private readonly LocationService $location,
+        private readonly ?HomeStates $home = null,
+    ) {}
+
+    public static function fromDatabase(Database $db, Clock $clock, ?HomeStates $home = null): self
+    {
+        $home ??= new HomeStates($db);
+
+        return new self($db, $clock, new LocationService($db, $clock, $home), $home);
+    }
+
+    /** Ask everything again. */
+    public function forget(): void
+    {
+        $this->asked = false;
+        $this->states = null;
+        $this->readings = [];
+        $this->admins = [];
+    }
+
+    public function location(): LocationService
+    {
+        return $this->location;
+    }
+
+    public function admin(int $userId): bool
+    {
+        return $this->admins[$userId] ??= (int) $this->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]) === 1;
+    }
+
+    /** @return list<array<string, mixed>>|null every Home Assistant entity, or null when it did not answer */
+    public function states(): ?array
+    {
+        if (!$this->asked) {
+            $this->asked = true;
+            $this->states = $this->home?->configured() ? $this->home->all() : null;
+        }
+
+        return $this->states;
+    }
+
+    /** @return array{value: ?float, text: ?string, raw: string, unit: string}|null text is in plain words, and raw is what the source says */
+    public function reading(int $userId, string $key): ?array
+    {
+        [$source, $subject, $field] = AlertReadings::parts($key);
+        if ($source === 'ha') {
+            // Home Assistant is one login for the whole server.
+            return $this->admin($userId) ? $this->entity($subject, $field) : null;
+        }
+        if ($source === 'health') {
+            return $this->health($userId, $subject);
+        }
+        if (!in_array($source, ['wake', 'ping', 'host'], true)) {
+            return null;
+        }
+        $this->readings[$userId] ??= new AlertReadings($this->db, WakeHubService::fromDatabase($this->db), $userId, $this->admin($userId));
+        $now = $this->readings[$userId]->now($key);
+
+        return $now === null ? null : $now + ['raw' => $now['text'] ?? self::plain((float) $now['value'])];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function entity(string $id, string $field): ?array
+    {
+        foreach ($this->states() ?? [] as $row) {
+            if (($row['entity_id'] ?? null) !== $id) {
+                continue;
+            }
+            $raw = $field === 'state' ? ($row['state'] ?? null) : ($row['attributes'][$field] ?? null);
+            $raw = is_bool($raw) ? ($raw ? 'true' : 'false') : (is_scalar($raw) ? trim((string) $raw) : '');
+            if ($raw === '' || in_array($raw, ['unknown', 'unavailable'], true)) {
+                return null;
+            }
+            $said = $field === 'state' ? HomeStates::reading([$row], $id) : null;
+            $number = is_numeric($raw) ? (float) $raw : null;
+
+            return [
+                'value' => $said['value'] ?? $number, 'text' => $said['text'] ?? ($number === null ? $raw : null), 'raw' => $raw,
+                'unit' => $said['unit'] ?? '',
+            ];
+        }
+
+        return null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function health(int $userId, string $field): ?array
+    {
+        $today = $this->clock->today();
+        if ($field === 'water_ml') {
+            $services = new \Dashboard\Tracking\Services($this->db, $this->clock);
+            $value = (new \Dashboard\Health\WaterLog($services))->today($userId)['total_ml'];
+        } elseif (isset(self::HEALTH[$field])) {
+            $value = $this->db->fetchScalar('SELECT ' . self::HEALTH[$field][2] . ' FROM health_daily WHERE user_id = ? AND day = ?', [$userId, $today]);
+        } else {
+            return null;
+        }
+
+        return is_numeric($value) ? ['value' => (float) $value, 'text' => null, 'raw' => self::plain((float) $value), 'unit' => self::HEALTH[$field][1]] : null;
+    }
+
+    public function isAt(int $userId, string $who, int $placeId): ?bool
+    {
+        return $this->location->isAt($userId, $who, $placeId);
+    }
+
+    /** Whether an alert is on. One that is turned off is not. */
+    public function alert(int $userId, int $alertId): ?bool
+    {
+        $row = $this->db->fetchOne('SELECT state, enabled FROM alert_rules WHERE id = ? AND user_id = ?', [$alertId, $userId]);
+
+        return $row === null ? null : $row['state'] === 'firing' && in_array($row['enabled'], [true, 1, '1', 't'], true);
+    }
+
+    /** @return array{0: int, 1: int}|null when the sun rises and sets at Home on this local day */
+    public function sun(int $userId, ?string $day = null): ?array
+    {
+        $home = $this->db->fetchOne("SELECT latitude, longitude FROM places WHERE user_id = ? AND kind = 'home'", [$userId]);
+        if ($home === null) {
+            return null;
+        }
+        $noon = (new \DateTimeImmutable(($day ?? $this->clock->today()) . ' 12:00', $this->clock->timezone()))->getTimestamp();
+        $sun = date_sun_info($noon, (float) $home['latitude'], (float) $home['longitude']);
+
+        return is_int($sun['sunrise']) && is_int($sun['sunset']) ? [$sun['sunrise'], $sun['sunset']] : null;
+    }
+
+    public function local(): \DateTimeImmutable
+    {
+        return $this->clock->now()->setTimezone($this->clock->timezone());
+    }
+
+    /** 72.0 as 72, and 72.456 as 72.46 */
+    public static function plain(float $value): string
+    {
+        return rtrim(rtrim(number_format($value, 2, '.', ''), '0'), '.');
+    }
+
+    /** @param array{value: ?float, text: ?string, raw: string, unit: string} $reading */
+    public static function say(array $reading): string
+    {
+        if ($reading['value'] === null) {
+            return $reading['text'] ?? $reading['raw'];
+        }
+        $unit = $reading['unit'];
+
+        return self::plain($reading['value']) . ($unit === '' ? '' : (preg_match('/^[%°]/u', $unit) === 1 ? '' : ' ') . $unit);
+    }
+}

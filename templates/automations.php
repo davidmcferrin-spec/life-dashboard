@@ -1,22 +1,30 @@
 <?php
 /** @var array<string, mixed> $user */
-$pageTitle = 'Rules';
+$pageTitle = 'Automations';
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
 <body class="page glass-shell min-h-screen">
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 <main class="dash-main" id="rules-app" data-timezone="<?= e(\Dashboard\Support\Clock::fromConfig()->timezone()->getName()) ?>">
     <header class="g-page-head">
-        <div><h1 class="g-page-title">Rules</h1><p class="g-page-sub" id="rules-count">Loading…</p></div>
-        <div class="g-head-actions"><button type="button" class="btn-primary" id="rule-new">New rule</button></div>
+        <div><h1 class="g-page-title">Automations</h1><p class="g-page-sub" id="rules-count">Loading…</p></div>
+        <div class="g-head-actions"><button type="button" class="btn-primary" id="rule-new">New automation</button></div>
     </header>
     <p id="rules-error" class="ld-error hidden" role="alert"></p>
+    <section class="g-panel" id="asks" aria-labelledby="asks-title" hidden>
+        <div class="g-panel-head"><h2 class="g-panel-title" id="asks-title">Waiting for your OK</h2></div>
+        <div class="g-home-list" id="asks-list"></div>
+    </section>
     <div class="g-cols">
         <section class="g-panel w4" aria-labelledby="rules-title">
-            <div class="g-panel-head"><h2 class="g-panel-title" id="rules-title">When this, do that</h2></div>
+            <div class="g-panel-head"><h2 class="g-panel-title" id="rules-title">What runs by itself</h2></div>
             <div class="g-home-list" id="rules-list"><p class="g-empty">Loading…</p></div>
         </section>
         <div class="w2 rules-side">
+            <section class="g-panel" aria-labelledby="blocks-title">
+                <div class="g-panel-head"><h2 class="g-panel-title" id="blocks-title">Blocks</h2><button type="button" class="btn" id="block-new">Add</button></div>
+                <div class="g-home-list" id="blocks-list"></div>
+            </section>
             <section class="g-panel" aria-labelledby="who-title">
                 <div class="g-panel-head"><h2 class="g-panel-title" id="who-title">Where now</h2><button type="button" class="btn" id="source-open">Settings</button></div>
                 <div class="g-home-list" id="who-list"></div>
@@ -32,47 +40,33 @@ $pageTitle = 'Rules';
         <div class="g-home-list" id="runs-list"></div>
     </section>
 
-    <?php $modalId = 'rule-modal'; $modalTitle = 'New rule'; require __DIR__ . '/partials/modal-open.php'; ?>
+    <?php $modalId = 'rule-modal'; $modalTitle = 'New automation'; require __DIR__ . '/partials/modal-open.php'; ?>
         <form id="rule-form" class="g-form" novalidate>
-            <h3 class="full">When</h3>
-            <label class="full">What happens
-                <select class="input" name="kind">
-                    <option value="me arrive">I arrive at</option><option value="me leave">I leave</option>
-                    <option value="car arrive">The car arrives at</option><option value="car leave">The car leaves</option>
-                    <option value="time">It is a time of day</option>
-                    <option value="state">A room or sensor changes</option>
-                    <option value="alert_on">An alert starts</option><option value="alert_off">An alert is over</option>
-                </select>
-            </label>
-            <label class="full" data-for="place">Place<select class="input" name="place_id"></select></label>
-            <label class="full" data-for="alert">Alert<select class="input" name="alert_id"></select></label>
-            <label data-for="state">Home Assistant sensor<select class="input" name="sensor"></select></label>
-            <label data-for="state">Changes to<select class="input" name="sensor_is"></select></label>
-            <label class="full" data-for="time">Time<input class="input" type="time" name="at"></label>
-            <label class="full" data-for="time">Days
-                <select class="input" name="trigger_days"></select>
-            </label>
-            <label class="full" data-for="wait">Wait first
-                <select class="input" name="wait_minutes"><option value="0">No, act at once</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select>
-            </label>
-
-            <h3 class="full">Only if</h3>
-            <label>I am<select class="input" name="where_me"></select></label>
-            <label>The car is<select class="input" name="where_car"></select></label>
-            <label id="if-sensor">This room or sensor<select class="input" name="if_sensor"></select></label>
-            <label id="if-is">Is<select class="input" name="if_is"></select></label>
-            <label data-for="window">After<input class="input" type="time" name="after"></label>
-            <label data-for="window">Before<input class="input" type="time" name="before"></label>
-            <label class="full" data-for="window">Days<select class="input" name="days"></select></label>
-
-            <h3 class="full">Do</h3>
-            <div class="full rule-actions" id="rule-actions"></div>
-            <div class="full"><button type="button" class="btn" id="action-add">Add another</button></div>
-
-            <label class="full">Name<input class="input" name="name" maxlength="80" placeholder="Written from the rule when blank"></label>
+            <label class="full">Name<input class="input" name="name" maxlength="80"></label>
+            <label class="full" data-block>What it is for<input class="input" name="about" maxlength="300"></label>
+            <p class="full g-row-note" id="rule-problems"></p>
+            <div class="full auto-editor" id="rule-editor"></div>
+            <details class="full auto-more" data-rule>
+                <summary>More</summary>
+                <div class="auto-fields">
+                    <label>If it is set off while it still runs<select class="input" name="again"><option value="skip">Let the first one finish</option><option value="restart">Stop it and start again</option></select></label>
+                    <label>Rest after it ran<select class="input" name="cooldown_minutes"><option value="">Picked for you</option><option value="0">None</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select></label>
+                    <label>Wait for my answer<select class="input" name="ask_minutes"><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="60">1 hour</option><option value="240">4 hours</option><option value="1440">1 day</option></select></label>
+                    <label class="check"><input type="checkbox" name="new_hook"> Make a new web address. The old one stops working</label>
+                </div>
+            </details>
+            <ol class="full auto-test" id="rule-test" aria-live="polite"></ol>
             <p class="g-form-error" role="alert" hidden></p>
-            <div class="g-form-actions"><button type="button" class="btn-danger" id="rule-delete">Delete</button><button type="button" class="btn" data-close>Cancel</button><button class="btn-primary" type="submit">Save</button></div>
+            <div class="g-form-actions"><button type="button" class="btn-danger" id="rule-delete">Delete</button><button type="button" class="btn" id="rule-try">Try it</button><button type="button" class="btn" data-close>Cancel</button><button class="btn-primary" type="submit">Save</button></div>
         </form>
+    <?php require __DIR__ . '/partials/modal-close.php'; ?>
+
+    <?php $modalId = 'hook-modal'; $modalTitle = 'Its web address'; require __DIR__ . '/partials/modal-open.php'; ?>
+        <div class="g-form">
+            <p class="full g-row-note">Copy it now. It is a password, so it is not shown again. Call it with POST. What you send as JSON can be used in the steps as {trigger.data.name}.</p>
+            <label class="full">Address<input class="input" id="hook-address" readonly></label>
+            <div class="g-form-actions"><button type="button" class="btn" id="hook-copy">Copy</button><button type="button" class="btn-primary" data-close>Done</button></div>
+        </div>
     <?php require __DIR__ . '/partials/modal-close.php'; ?>
 
     <?php $modalId = 'place-modal'; $modalTitle = 'Add place'; require __DIR__ . '/partials/modal-open.php'; ?>
@@ -93,7 +87,7 @@ $pageTitle = 'Rules';
 
     <?php $modalId = 'source-modal'; $modalTitle = 'Location settings'; require __DIR__ . '/partials/modal-open.php'; ?>
         <form id="source-form" class="g-form" novalidate>
-            <p class="full g-row-note">The phone app sends your location about once an hour when you turn that on in the app. Home Assistant is read every 2 minutes, so rules act sooner with it.</p>
+            <p class="full g-row-note">The phone app sends your location about once an hour when you turn that on in the app. Home Assistant is heard at once, so automations act sooner with it.</p>
             <label class="full" data-admin>Me, in Home Assistant<select class="input" name="person_entity"></select></label>
             <label class="full" data-admin>The car, in Home Assistant<select class="input" name="car_entity"></select></label>
             <label class="full">Keep location history for
@@ -107,6 +101,7 @@ $pageTitle = 'Rules';
 <?php require __DIR__ . '/partials/app-shell-close.php'; ?>
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
 <script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/automation-editor.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/automations.js?v=<?= e($assetVer) ?>"></script>
 </body>
 </html>

@@ -112,7 +112,7 @@ final class NavMap
                     ['label' => 'House', 'href' => '/house', 'icon' => 'house', 'admin' => true],
                     ['label' => 'Wake', 'href' => '/wake', 'icon' => 'zap'],
                     ['label' => 'Alerts', 'href' => '/alerts', 'icon' => 'bell'],
-                    ['label' => 'Rules', 'href' => '/automations', 'icon' => 'workflow'],
+                    ['label' => 'Automations', 'href' => '/automations', 'icon' => 'workflow'],
                     ['label' => 'Agents', 'href' => '/agents', 'icon' => 'bot', 'admin' => true],
                     ['label' => 'Hermes', 'href' => '/hermes', 'icon' => 'message-square', 'admin' => true],
                     ['label' => 'Repos', 'href' => '/repos', 'icon' => 'git-compare', 'admin' => true],

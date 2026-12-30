@@ -105,7 +105,7 @@ class SystemHealthService
             'scheduleHint'  => 'Every 5 min',
         ],
         'automations' => [
-            'label'         => 'Rules and location',
+            'label'         => 'Automations and location',
             'log'           => 'automations.log',
             'staleMinutes'  => 15,
             'scheduleHint'  => 'Every 2 min',
