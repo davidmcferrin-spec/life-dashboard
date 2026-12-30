@@ -428,6 +428,23 @@
     .wake-salvo-row { align-items: stretch; flex-direction: column; }
     .wake-salvo-btn { justify-content: center; }
 }
+.wake-hub [data-wake-error] {
+    align-items: flex-start;
+    display: flex;
+    gap: 0.5rem;
+    justify-content: space-between;
+}
+.wake-hub [data-wake-error].hidden,
+.wake-hub [data-wake-error][hidden] { display: none; }
+.wake-hub-error-dismiss {
+    background: transparent;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+    flex: 0 0 auto;
+    padding: 0;
+}
+.wake-hub-error-dismiss svg { display: block; height: 14px; width: 14px; }
 .wake-hub-head { align-items: center; display: flex; gap: 0.75rem; }
 .wake-hub-manage { align-self: flex-start; }
 .wake-hub-head .section-title { margin: 0; }

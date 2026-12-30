@@ -321,7 +321,6 @@ test('app icons stay on the dashboard and reject a bad payload', () => {
     assert.equal(card.nowApp({ app: { id: '12', name: 'News' } }), 'News');
     assert.equal(card.infoLine({ model: 'Q80', android_version: '12', manufacturer: 'Samsung' }), 'Q80 · 12 · Samsung');
     assert.equal(script.includes('textContent'), true);
-    assert.equal(script.includes('GlassShell.fail'), true);
     assert.equal(/innerHTML\s*=\s*[^;]*app\.name/.test(script), false);
     assert.equal(script.includes('data-wake-remote'), true);
     assert.equal(script.includes('/install'), true);
@@ -370,8 +369,94 @@ test('the remote drawer shows tune for Roku, Android TV, and Samsung', () => {
 test('a tune error stays on the page alert line', () => {
     const card = fs.readFileSync(path.join(root, 'templates/partials/wake-hub-card.php'), 'utf8');
     assert.match(card, /id="wake-error"[^>]*role="alert"/);
-    assert.equal(script.includes('GlassShell.fail'), true);
+    assert.match(card, /data-wake-error-dismiss[^>]*aria-label="Dismiss"/);
+    assert.match(card, /lucide\/x\.svg/);
     assert.equal(script.includes('data-wake-error'), true);
+    assert.equal(script.includes('data-wake-error-dismiss'), true);
+});
+
+function wakeAlertHost(document) {
+    const host = document.createElement('div');
+    host.setAttribute('data-wake-hub', '');
+    host.setAttribute('data-wake-remote', '');
+    const status = document.createElement('p');
+    status.setAttribute('data-wake-status', '');
+    const line = document.createElement('div');
+    line.className = 'ld-error hidden';
+    line.setAttribute('id', 'wake-error');
+    line.setAttribute('role', 'alert');
+    line.setAttribute('data-wake-error', '');
+    line.hidden = true;
+    const text = document.createElement('span');
+    text.setAttribute('data-wake-error-text', '');
+    const dismiss = document.createElement('button');
+    dismiss.setAttribute('data-wake-error-dismiss', '');
+    dismiss.setAttribute('aria-label', 'Dismiss');
+    line.appendChild(text);
+    line.appendChild(dismiss);
+    const list = document.createElement('ul');
+    list.setAttribute('data-wake-list', '');
+    host.appendChild(status);
+    host.appendChild(line);
+    host.appendChild(list);
+    document.body.appendChild(host);
+    return host;
+}
+
+test('the Wake alert can be dismissed, cleared by that device, and survives a repaint', () => {
+    const { document } = fakeDom();
+    const sandbox = {
+        console,
+        document,
+        fetch: async () => ({ ok: true, json: async () => ({}) }),
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(script, sandbox);
+    const card = sandbox.WakeHubCard;
+    const host = wakeAlertHost(document);
+    const line = host.querySelector('[data-wake-error]');
+    const text = host.querySelector('[data-wake-error-text]');
+    const devices = [
+        { id: 'roku:6', type: 'roku', name: 'Den', enabled: true, reachable: true },
+        { id: 'roku:7', type: 'roku', name: 'Office', enabled: true, reachable: true },
+    ];
+    card.listed.set(host, devices);
+    card.paint(host, devices, '2 devices');
+
+    card.showWakeError(new Error('This device cannot tune channels'), 'roku:6');
+    assert.equal(line.hidden, false);
+    assert.equal(text.textContent, 'This device cannot tune channels');
+    card.dismissWakeError();
+    assert.equal(line.hidden, true);
+    assert.equal(text.textContent, '');
+
+    card.showWakeError(new Error('This device cannot tune channels'), 'roku:6');
+    card.clearWakeError('roku:6');
+    assert.equal(line.hidden, true);
+
+    card.showWakeError(new Error('This device cannot tune channels'), 'roku:6');
+    card.clearWakeError('roku:7');
+    assert.equal(line.hidden, false);
+    assert.equal(text.textContent, 'This device cannot tune channels');
+
+    const drawer = host.querySelector('[data-wake-drawer="roku:6"]');
+    drawer.hidden = false;
+    card.openDrawers.set(host, new Set(['roku:6']));
+    drawer.replaceChildren();
+    const form = document.createElement('form');
+    form.dataset.remoteText = 'roku:6';
+    const input = document.createElement('input');
+    input.name = 'text';
+    input.value = 'keep me';
+    form.appendChild(input);
+    drawer.appendChild(form);
+    card.dismissWakeError();
+    card.paint(host, devices, '2 devices');
+    const again = host.querySelector('[data-wake-drawer="roku:6"]');
+    assert.equal(again.hidden, false);
+    assert.equal(again.querySelector('input').value, 'keep me');
+    assert.equal(line.hidden, true);
+    assert.equal(host.querySelector('[data-wake-error]'), line);
 });
 
 function fakeDom() {
