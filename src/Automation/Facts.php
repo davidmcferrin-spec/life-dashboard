@@ -89,7 +89,7 @@ final class Facts
         [$source, $subject, $field] = AlertReadings::parts($key);
         if ($source === 'ha') {
             // Home Assistant is one login for the whole server.
-            return $this->admin($userId) ? $this->entity($subject, $field) : null;
+            return $this->admin($userId) ? $this->ha($subject, $field) : null;
         }
         if ($source === 'health') {
             return $this->health($userId, $subject);
@@ -103,13 +103,104 @@ final class Facts
         return $now === null ? null : $now + ['raw' => $now['text'] ?? self::plain((float) $now['value'])];
     }
 
+    /** @return array{value: ?float, text: ?string, raw: string, unit: string}|null */
+    private function ha(string $subject, string $field): ?array
+    {
+        if (\Dashboard\Home\HomeCoverage::isEntity($subject)) {
+            return $this->entity($subject, $field);
+        }
+        $home = new \Dashboard\Home\HomeAssistant($this->db, $this->clock);
+        try {
+            if ($subject === 'config' && $field === 'version') {
+                $version = (string) (($home->config()['config']['version'] ?? ''));
+
+                return $version === '' ? null : ['value' => null, 'text' => $version, 'raw' => $version, 'unit' => ''];
+            }
+            if ($subject === 'components' && $field === 'count') {
+                $n = count($home->components()['components']);
+
+                return ['value' => (float) $n, 'text' => null, 'raw' => (string) $n, 'unit' => ''];
+            }
+            if ($subject === 'summary' && $field === 'people_home') {
+                $n = count(array_filter($home->summary()['people'], static fn (array $one): bool => ($one['state'] ?? '') === 'home'));
+
+                return ['value' => (float) $n, 'text' => null, 'raw' => (string) $n, 'unit' => ''];
+            }
+            if ($subject === 'events' && $field === 'count') {
+                $n = count($home->events()['events']);
+
+                return ['value' => (float) $n, 'text' => null, 'raw' => (string) $n, 'unit' => ''];
+            }
+            if ($subject === 'calendars' && $field === 'count') {
+                $n = count($home->calendars()['calendars']);
+
+                return ['value' => (float) $n, 'text' => null, 'raw' => (string) $n, 'unit' => ''];
+            }
+            if ($subject === 'error_log' && $field === 'lines') {
+                $n = (int) $home->errorLog(['lines' => '1'])['total'];
+
+                return ['value' => (float) $n, 'text' => null, 'raw' => (string) $n, 'unit' => ''];
+            }
+            if (str_starts_with($subject, 'area.') && $field === 'count') {
+                $id = substr($subject, 5);
+                foreach ($home->areas()['areas'] as $area) {
+                    if (($area['id'] ?? '') === $id || mb_strtolower((string) ($area['name'] ?? '')) === mb_strtolower($id)) {
+                        $n = count($area['entities'] ?? []);
+
+                        return ['value' => (float) $n, 'text' => (string) ($area['name'] ?? $id), 'raw' => (string) $n, 'unit' => ''];
+                    }
+                }
+
+                return null;
+            }
+            if (str_starts_with($subject, 'history.') && $field === 'state') {
+                $id = substr($subject, 8);
+                $points = $home->history(['entity_id' => $id])['history'][0]['points'] ?? [];
+                $last = $points === [] ? null : $points[array_key_last($points)];
+                $raw = is_array($last) ? trim((string) ($last['state'] ?? '')) : '';
+
+                return $raw === '' ? null : ['value' => is_numeric($raw) ? (float) $raw : null, 'text' => is_numeric($raw) ? null : $raw, 'raw' => $raw, 'unit' => ''];
+            }
+            if (str_starts_with($subject, 'logbook.') && $field === 'state') {
+                $id = substr($subject, 8);
+                $entries = $home->logbook(['entity_id' => $id])['entries'];
+                $last = $entries === [] ? null : $entries[array_key_last($entries)];
+                $raw = is_array($last) ? trim((string) ($last['state'] ?? $last['message'] ?? '')) : '';
+
+                return $raw === '' ? null : ['value' => null, 'text' => mb_substr($raw, 0, 80), 'raw' => mb_substr($raw, 0, 200), 'unit' => ''];
+            }
+            if (str_starts_with($subject, 'services.') && $field === 'count') {
+                $domain = substr($subject, 9);
+                $n = count($home->services(['domain' => $domain])['services']);
+
+                return ['value' => (float) $n, 'text' => null, 'raw' => (string) $n, 'unit' => ''];
+            }
+            if (str_starts_with($subject, 'calendar.') && $field === 'count') {
+                $id = substr($subject, 9);
+                $n = count($home->calendarEvents(['entity_id' => $id])['events']);
+
+                return ['value' => (float) $n, 'text' => null, 'raw' => (string) $n, 'unit' => ''];
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return null;
+    }
+
     /** @return array<string, mixed>|null */
     private function entity(string $id, string $field): ?array
     {
-        foreach ($this->states() ?? [] as $row) {
-            if (($row['entity_id'] ?? null) !== $id) {
-                continue;
+        $row = $this->home?->one($id);
+        if ($row === null) {
+            foreach ($this->states() ?? [] as $one) {
+                if (($one['entity_id'] ?? null) === $id) {
+                    $row = $one;
+                    break;
+                }
             }
+        }
+        if ($row !== null) {
             $raw = $field === 'state' ? ($row['state'] ?? null) : ($row['attributes'][$field] ?? null);
             $raw = is_bool($raw) ? ($raw ? 'true' : 'false') : (is_scalar($raw) ? trim((string) $raw) : '');
             if ($raw === '' || in_array($raw, ['unknown', 'unavailable'], true)) {

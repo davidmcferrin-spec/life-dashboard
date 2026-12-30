@@ -6,6 +6,7 @@ namespace Dashboard\Automation;
 
 use Dashboard\Alerts\AlertReadings;
 use Dashboard\DB\Database;
+use Dashboard\Home\HomeCoverage;
 use Dashboard\Home\HomeStates;
 use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\ValidationException;
@@ -112,7 +113,8 @@ final class Known
         if ($ok && $source === 'health') {
             $ok = isset(Facts::HEALTH[$subject]);
         }
-        if (!$ok || ($source === 'ha' && preg_match('/^[a-z0-9_]+\.[a-z0-9_]+$/', $subject) !== 1)) {
+        $haOk = $source !== 'ha' || HomeCoverage::allowsSubject($subject);
+        if (!$ok || !$haOk) {
             throw ValidationException::withFields([$field => 'key must be a reading, such as ha|sensor.office_temperature|state or wake|plug:2|power_w.']);
         }
         match ($source) {
@@ -126,7 +128,7 @@ final class Known
         $unit = is_string($input['unit'] ?? null) ? mb_substr(trim($input['unit']), 0, 12) : '';
         if ($source === 'health') {
             [$name, $unit] = Facts::HEALTH[$subject];
-        } elseif ($source === 'ha') {
+        } elseif ($source === 'ha' && HomeCoverage::isEntity($subject)) {
             $row = $this->entity($subject);
             if ($row !== null) {
                 $friendly = is_string($row['attributes']['friendly_name'] ?? null) ? trim($row['attributes']['friendly_name']) : '';

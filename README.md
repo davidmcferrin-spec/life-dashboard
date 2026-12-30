@@ -88,13 +88,13 @@ Money has accounts, transactions, budget, debt snowball, recurring bills, envelo
 
 ### House and automations
 
-`/house` shows Home Assistant's devices by room, for an admin. A row has the one action that fits now, and Details has every other action, a camera's picture, the last 24 hours, and everything the device reports. Unlocking, opening, switches, scenes, and scripts ask first. The same is at `/api/v1/homeassistant` and in the `ha_` MCP tools, and it is all of Home Assistant's API: each REST call has its own tool, `ha_request` reaches any other REST address, and `ha_command` sends any WebSocket command and can listen for up to 20 seconds. A key needs `homeassistant:read` or `homeassistant:write`, which only an admin can grant on Settings → AI connections. Not covered: a live video stream, a file upload, and an answer over 8 MB.
+`/house` shows Home Assistant's devices by room, for an admin. A row has the one action that fits now, and Details has every other action, a camera's picture, the last 24 hours, and everything the device reports. Unlocking, opening, switches, scenes, and scripts ask first. The same is at `/api/v1/homeassistant` and in the `ha_` MCP tools, and it is all of Home Assistant's API: each REST call has its own tool, `ha_request` reaches any other REST address, and `ha_command` sends any WebSocket command and can listen for up to 20 seconds. Lists are read as compact template JSON, and one entity is read by id. Settings hold the URL, the encrypted token, the timeout, the generic-call allowlist, and optional House entities. A key needs `homeassistant:read` or `homeassistant:write`, which only an admin can grant on Settings → AI connections. Not covered: a live video stream, a file upload, and an answer over 8 MB.
 
 `/automations` is for anything the dashboard can see and anything it can do. Each automation has three parts:
 
-- **When any of these happens:** you or the car arrives or leaves, any Home Assistant entity or attribute changes or passes a number, a Wake Hub, uptime, server, or health reading, an alert, a time, sunrise or sunset, every so often, a calendar event, a finished timer, a Home Assistant event, or a call to the automation's own web address. Most can be asked to stay so for some minutes first.
+- **When any of these happens:** you or the car arrives or leaves, any Home Assistant entity or attribute changes or passes a number, a Home Assistant area, presence, history, or the other readable House facts, a Wake Hub, uptime, server, or health reading, an alert, a time, sunrise or sunset, every so often, a calendar event, a finished timer, a Home Assistant event, or a call to the automation's own web address. Most can be asked to stay so for some minutes first.
 - **Only if:** conditions in groups of all, any, or none, as deep as needed. One of them is day or night by the sun at Home, where each end can be moved up to 240 minutes, such as from 5 minutes before sunset to 5 minutes after sunrise.
-- **Do:** steps in order, with if, or else if, and otherwise, wait, wait until, repeat, and stop. A step can send a notification, call any Home Assistant service, run a Wake Hub salvo or device, control Spotify, start a timer, add a todo or something to buy, write in the vault, log water, ask the assistant, act on an Unraid container or VM, or call another address of the dashboard's own API.
+- **Do:** steps in order, with if, or else if, and otherwise, wait, wait until, repeat, and stop. A step can send a notification, call any Home Assistant service, set or delete a Home Assistant state, fire an event, render a template, check config, run an intent, call a Home Assistant address, send a WebSocket command, run a Wake Hub salvo or device, control Spotify, start a timer, add a todo or something to buy, write in the vault, log water, ask the assistant, act on an Unraid container or VM, or call another address of the dashboard's own API.
 
 A **block** is steps under one name. Change it once and it changes in every automation that uses it. A text can hold live values, such as `{trigger.value}` or `{ha|sensor.office|state}`.
 
@@ -134,7 +134,7 @@ Ollama, Hermes, and OpenCode run on the same machine and are reached through the
 
 ### MCP
 
-`lifedash-mcp` registers 711 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
+`lifedash-mcp` registers 712 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
 
 ### Other features
 
@@ -625,7 +625,7 @@ Samsung Health stays on the phone. The Android app in `android/health-bridge/` r
 
 ## MCP
 
-`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 711 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
+`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 712 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
 
 Scopes are `{area}:read` or `{area}:write`. `read`, `write`, and `*` cover the core areas. They do not grant `health:write`, `fitness:write`, `strava:read`, `strava:write`, homelab scopes, `agents:*`, `fs:*`, `repos:*`, `pages:bulk`, `system:read`, or `system:deploy`. Homelab scopes are `sonarr`, `radarr`, `prowlarr`, `qbittorrent`, `unraid`, `jellyfin`, and `plex`. Write includes read for that same service.
 

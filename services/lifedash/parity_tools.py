@@ -339,6 +339,8 @@ ENTRIES: tuple[Entry, ...] = (
     # Home Assistant
     Entry("ha_config", "GET", "/api/v1/homeassistant/config", "Home Assistant's version, units, time zone, and state. "
           "Every ha_ tool needs an admin's key. Requires homeassistant:read."),
+    Entry("ha_summary", "GET", "/api/v1/homeassistant/summary",
+          "People and presence, zones, Travel Mode input_booleans, and how many entities answered. Nothing is invented. Requires homeassistant:read."),
     Entry("ha_components", "GET", "/api/v1/homeassistant/components", "The integrations loaded in Home Assistant. Requires homeassistant:read."),
     Entry("ha_list_areas", "GET", "/api/v1/homeassistant/areas", "The rooms in Home Assistant, with the entities in each. Requires homeassistant:read."),
     Entry("ha_list_states", "GET", "/api/v1/homeassistant/states",

@@ -90,6 +90,63 @@ final class WakeOffConfirmMigrationTest extends PgsqlTestCase
         self::assertStringContainsString('"confirm":true', (string) $power[1][2]);
     }
 
+    public function testPowerOnOtherActionsAndMalformedRowsStayAsTheyWere(): void
+    {
+        $this->migrate();
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $this->db->execute("INSERT INTO users (username, email, password_hash, is_admin) VALUES ('ada', 'a@x', 'h', 1)");
+        $user = (int) $this->db->lastInsertId();
+
+        $on = [['do' => 'wake', 'target' => 'roku:6', 'action' => 'on', 'just_do' => true]];
+        $other = [['do' => 'notify', 'title' => 'Hi', 'web' => true, 'phone' => false, 'urgent' => false, 'pod' => false]];
+        $malformed = ['not' => 'a list'];
+        $junk = [1, 'x', ['do' => 'wake', 'target' => 'roku:6', 'action' => 'on']];
+        $onId = (int) $this->db->fetchScalar(
+            "INSERT INTO automations (user_id, name, triggers, steps) VALUES (?, 'Power on', '[]'::jsonb, ?::jsonb) RETURNING id",
+            [$user, json_encode($on, JSON_THROW_ON_ERROR)]
+        );
+        $otherId = (int) $this->db->fetchScalar(
+            "INSERT INTO automations (user_id, name, triggers, steps) VALUES (?, 'Tell me', '[]'::jsonb, ?::jsonb) RETURNING id",
+            [$user, json_encode($other, JSON_THROW_ON_ERROR)]
+        );
+        $badId = (int) $this->db->fetchScalar(
+            "INSERT INTO automations (user_id, name, triggers, steps) VALUES (?, 'Broken', '[]'::jsonb, ?::jsonb) RETURNING id",
+            [$user, json_encode($malformed, JSON_THROW_ON_ERROR)]
+        );
+        $junkId = (int) $this->db->fetchScalar(
+            "INSERT INTO automations (user_id, name, triggers, steps) VALUES (?, 'Junk', '[]'::jsonb, ?::jsonb) RETURNING id",
+            [$user, json_encode($junk, JSON_THROW_ON_ERROR)]
+        );
+        $this->db->execute(
+            "INSERT INTO automation_blocks (user_id, name, steps) VALUES (?, 'On', ?::jsonb)",
+            [$user, json_encode($on, JSON_THROW_ON_ERROR)]
+        );
+        $this->db->execute(
+            "INSERT INTO automation_runs (automation_id, at, why, ok, status, program) VALUES (?, '2026-12-30 00:00:00', 'Run by hand', true, 'ready', ?::jsonb)",
+            [$onId, json_encode([['op' => 'act', 'step' => $on[0]]], JSON_THROW_ON_ERROR)]
+        );
+
+        $before = [
+            'on' => (string) $this->db->fetchScalar('SELECT steps FROM automations WHERE id = ?', [$onId]),
+            'other' => (string) $this->db->fetchScalar('SELECT steps FROM automations WHERE id = ?', [$otherId]),
+            'bad' => (string) $this->db->fetchScalar('SELECT steps FROM automations WHERE id = ?', [$badId]),
+            'junk' => (string) $this->db->fetchScalar('SELECT steps FROM automations WHERE id = ?', [$junkId]),
+            'block' => (string) $this->db->fetchScalar('SELECT steps FROM automation_blocks WHERE user_id = ?', [$user]),
+            'program' => (string) $this->db->fetchScalar('SELECT program FROM automation_runs WHERE automation_id = ?', [$onId]),
+        ];
+
+        $sql = (string) file_get_contents(Schema::pgsqlMigrationsDir() . '/0104_wake_off_confirm.sql');
+        $this->db->pdo()->exec($sql);
+
+        self::assertSame($before['on'], (string) $this->db->fetchScalar('SELECT steps FROM automations WHERE id = ?', [$onId]));
+        self::assertSame($before['other'], (string) $this->db->fetchScalar('SELECT steps FROM automations WHERE id = ?', [$otherId]));
+        self::assertSame($before['bad'], (string) $this->db->fetchScalar('SELECT steps FROM automations WHERE id = ?', [$badId]));
+        self::assertSame($before['junk'], (string) $this->db->fetchScalar('SELECT steps FROM automations WHERE id = ?', [$junkId]));
+        self::assertSame($before['block'], (string) $this->db->fetchScalar('SELECT steps FROM automation_blocks WHERE user_id = ?', [$user]));
+        self::assertSame($before['program'], (string) $this->db->fetchScalar('SELECT program FROM automation_runs WHERE automation_id = ?', [$onId]));
+        self::assertArrayNotHasKey('confirm', json_decode($before['on'], true)[0]);
+    }
+
     /**
      * @param list<array{0: string, 1: string, 2: ?string}> $calls
      */

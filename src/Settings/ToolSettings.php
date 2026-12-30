@@ -35,6 +35,9 @@ final class ToolSettings
     {
         $tool = self::normalize($tool);
         $part = $this->part($tool, $part);
+        if ($tool === 'house') {
+            $this->assertHouseAdmin($userId);
+        }
         $fields = $part !== '' ? $this->homelabFields($userId, $part) : $this->fieldsFor($userId, $tool);
         $values = $part !== '' ? $this->homelabValues($userId, $part) : $this->read($userId, $tool);
         if ($scopes !== null && $tool === 'homelab') {
@@ -63,6 +66,9 @@ final class ToolSettings
     {
         $tool = self::normalize($tool);
         $part = $this->part($tool, $part);
+        if ($tool === 'house') {
+            $this->assertHouseAdmin($userId);
+        }
         if ($this->fieldsFor($userId, $tool) === []) {
             throw ValidationException::withFields(['tool' => 'This tool has no drawer fields.']);
         }
@@ -81,6 +87,7 @@ final class ToolSettings
             'pantry', 'meals' => $this->savePantry($userId, $input),
             'homelab' => $this->saveHomelab($userId, $input),
             'wake' => $this->saveWake($userId, $input),
+            'house' => $this->saveHouse($userId, $input),
             default => ToolPrefs::save($this->db, $userId, $tool, $input),
         };
 
@@ -193,6 +200,17 @@ final class ToolSettings
             $view = (new WakeHubSettings($this->db))->view($userId);
 
             return ['base_url' => (string) ($view['base_url'] ?? '')];
+        }
+        if ($tool === 'house') {
+            $view = (new \Dashboard\Home\HomeSettings($this->db))->view();
+
+            return [
+                'base_url' => $view['base_url'],
+                'timeout' => $view['timeout'],
+                'allowlist' => $view['allowlist'],
+                'entities' => $view['entities'],
+                'api_secret' => '',
+            ];
         }
 
         return [];
@@ -308,6 +326,13 @@ final class ToolSettings
             ],
             'wake' => [
                 ['name' => 'base_url', 'label' => 'Wake Hub URL', 'type' => 'text'],
+            ],
+            'house' => [
+                ['name' => 'base_url', 'label' => 'Home Assistant URL', 'type' => 'text'],
+                ['name' => 'api_secret', 'label' => 'Long-lived token', 'type' => 'password'],
+                ['name' => 'timeout', 'label' => 'Timeout, seconds', 'type' => 'number'],
+                ['name' => 'allowlist', 'label' => 'Generic call allowlist', 'type' => 'textarea'],
+                ['name' => 'entities', 'label' => 'Entities on this page', 'type' => 'textarea'],
             ],
             default => array_map(
                 static fn (array $field): array => ['name' => $field['name'], 'label' => $field['label'], 'type' => $field['type']],
@@ -673,6 +698,27 @@ final class ToolSettings
             return;
         }
         $wake->save($userId, ['base_url' => (string) $input['base_url']]);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    private function saveHouse(int $userId, array $input): void
+    {
+        try {
+            (new \Dashboard\Home\HomeSettings($this->db))->save($input, $userId);
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\InvalidArgumentException $e) {
+            throw ValidationException::withFields(['base_url' => $e->getMessage()]);
+        }
+    }
+
+    private function assertHouseAdmin(int $userId): void
+    {
+        if ((int) $this->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]) !== 1) {
+            throw new ForbiddenException('Only an admin can use Home Assistant.');
+        }
     }
 
     /**

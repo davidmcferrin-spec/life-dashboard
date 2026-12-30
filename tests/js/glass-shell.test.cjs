@@ -26,6 +26,12 @@ test('palette ignores stale responses and failed actions use the banner', functi
     assert.match(js, /showBanner/);
 });
 
+test('a drawer save error stays in the open form', function () {
+    assert.match(close, /id="tool-settings-error"[^>]*role="alert"/);
+    assert.match(js, /tool-settings-error/);
+    assert.match(js, /line\.hidden = false/);
+});
+
 test('dialogs trap focus and restore the trigger', function () {
     assert.match(close, /id="tool-settings"[^>]*role="dialog"/);
     assert.match(close, /aria-modal="true"/);

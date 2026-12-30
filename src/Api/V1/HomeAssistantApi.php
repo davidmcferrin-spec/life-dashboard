@@ -19,6 +19,7 @@ final class HomeAssistantApi
     public function register(Router $r): void
     {
         $r->get('/api/v1/homeassistant/config', $this->read(static fn (HomeAssistant $home): array => $home->config()));
+        $r->get('/api/v1/homeassistant/summary', $this->read(static fn (HomeAssistant $home): array => $home->summary()));
         $r->get('/api/v1/homeassistant/components', $this->read(static fn (HomeAssistant $home): array => $home->components()));
         $r->get('/api/v1/homeassistant/areas', $this->read(static fn (HomeAssistant $home): array => $home->areas()));
         $r->get('/api/v1/homeassistant/states', $this->read(static fn (HomeAssistant $home): array => $home->states($_GET)));

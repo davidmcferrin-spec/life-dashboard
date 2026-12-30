@@ -58,6 +58,7 @@ $glassCrumb = $glassCrumb ?? 'Home';
     <div class="g-drawer-head"><?php $glassIcon('sliders-horizontal'); ?><span id="tool-settings-title"><?= e($glassCrumb) ?> settings</span><button type="button" class="g-iconbtn" id="tool-settings-close" aria-label="Close"><?php $glassIcon('x'); ?></button></div>
     <form class="g-drawer-body" id="tool-settings-form">
         <div id="tool-settings-fields"></div>
+        <p class="g-form-error" id="tool-settings-error" role="alert" hidden></p>
         <div class="g-drawer-actions">
             <button class="g-btn primary" type="submit" id="tool-settings-save" hidden>Save</button>
             <a class="g-link" id="tool-settings-all" href="<?= e($glassSettingsHref !== '' ? $glassSettingsHref : '/settings') ?>">All settings</a>

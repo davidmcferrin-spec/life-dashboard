@@ -17,6 +17,7 @@ $pageTitle = 'House';
         </div>
     </header>
     <p id="house-error" class="ld-error hidden" role="alert"></p>
+    <p id="house-summary" class="g-page-sub" aria-live="polite"></p>
     <div id="house-rooms"></div>
 
     <?php $modalId = 'house-modal'; $modalTitle = 'Device'; require __DIR__ . '/partials/modal-open.php'; ?>

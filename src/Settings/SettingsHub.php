@@ -54,7 +54,7 @@ final class SettingsHub
             ['key' => 'homelab', 'label' => 'Homelab', 'hint' => 'Apps on the LAN', 'href' => '/settings/homelab'],
             ['key' => 'wake', 'label' => 'Wake and power', 'hint' => 'Devices and outlets', 'href' => '/settings/wake-hub'],
             ['key' => 'pings', 'label' => 'Uptime checks', 'hint' => 'What to watch', 'href' => '/settings/pings'],
-            ['key' => 'home', 'label' => 'Home Assistant', 'hint' => 'LAN URL and token', 'href' => '/settings/home'],
+            ['key' => 'home', 'label' => 'Home Assistant', 'hint' => 'LAN URL, token, timeout, and allowlist', 'href' => '/settings/home'],
             ['key' => 'host', 'label' => 'System', 'hint' => 'Host readings', 'href' => '/settings/host', 'admin' => true],
             ['key' => 'system', 'label' => 'System health', 'hint' => 'Services on this box', 'href' => '/settings/system', 'admin' => true],
             ['key' => 'backups', 'label' => 'Backups', 'hint' => 'Where the copies go', 'href' => '/settings/backups', 'admin' => true],

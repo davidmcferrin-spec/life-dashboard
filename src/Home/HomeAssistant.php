@@ -39,6 +39,21 @@ final class HomeAssistant
 
     private const POINTS = 1000;
 
+    /** Services the House page, automations, and MCP may call without the Settings allowlist. */
+    public const CONTROLS = [
+        'light' => ['turn_on', 'turn_off', 'toggle'],
+        'switch' => ['turn_on', 'turn_off', 'toggle'],
+        'fan' => ['turn_on', 'turn_off', 'toggle'],
+        'media_player' => ['turn_on', 'turn_off', 'toggle', 'media_play', 'media_pause', 'media_next_track', 'volume_set', 'select_source'],
+        'input_boolean' => ['turn_on', 'turn_off', 'toggle'],
+        'script' => ['turn_on', 'turn_off', 'toggle'],
+        'climate' => ['set_temperature', 'set_hvac_mode'],
+        'cover' => ['set_cover_position', 'open_cover', 'close_cover', 'stop_cover'],
+        'lock' => ['lock', 'unlock'],
+        'scene' => ['turn_on'],
+        'automation' => ['trigger'],
+    ];
+
     public function __construct(private readonly Database $db, private readonly Clock $clock) {}
 
     public function check(int $userId): void
@@ -52,6 +67,49 @@ final class HomeAssistant
     public function config(): array
     {
         return ['config' => $this->json('GET', '/api/config')];
+    }
+
+    /**
+     * People, zones, Travel Mode, and how many entities answered. Nothing is invented.
+     *
+     * @return array<string, mixed>
+     */
+    public function summary(): array
+    {
+        $read = $this->reader();
+        $bits = $read->summaryBits();
+        $people = [];
+        foreach (array_merge(self::ids($bits['people'] ?? []), self::ids($bits['trackers'] ?? [])) as $id) {
+            if (count($people) >= 8) {
+                break;
+            }
+            $people[] = $this->briefPerson($read->entity($id));
+        }
+        $zones = [];
+        foreach (self::ids($bits['zones'] ?? []) as $id) {
+            $row = $read->entity($id);
+            $zones[] = [
+                'entity_id' => $id,
+                'name' => self::friendly($row),
+                'state' => mb_substr(trim((string) ($row['state'] ?? '')), 0, 40),
+            ];
+        }
+        $travel = [];
+        foreach (self::ids($bits['travel'] ?? []) as $id) {
+            $row = $read->entity($id);
+            $travel[] = [
+                'entity_id' => $id,
+                'name' => self::friendly($row),
+                'state' => mb_substr(trim((string) ($row['state'] ?? '')), 0, 40),
+            ];
+        }
+
+        return [
+            'entity_count' => is_numeric($bits['count'] ?? null) ? (int) $bits['count'] : 0,
+            'people' => $people,
+            'zones' => $zones,
+            'travel' => $travel,
+        ];
     }
 
     /** @return array<string, mixed> */
@@ -111,8 +169,12 @@ final class HomeAssistant
             throw new NotFoundException('Home Assistant has no area named ' . mb_substr($area, 0, 60) . '.');
         }
         $rows = [];
-        foreach ($this->json('GET', '/api/states') as $state) {
+        $shown = (new HomeSettings($this->db))->shown();
+        foreach ($this->reader()->states() as $state) {
             $row = self::brief($state);
+            if ($shown !== [] && !in_array($row['entity_id'], $shown, true)) {
+                continue;
+            }
             if (($domains !== [] && !in_array(strstr($row['entity_id'], '.', true), $domains, true))
                 || ($find !== '' && !str_contains(mb_strtolower($row['name'] . ' ' . $row['entity_id']), $find))
                 || ($wanted !== null && ($areas[$row['entity_id']] ?? null) !== $wanted)) {
@@ -134,12 +196,23 @@ final class HomeAssistant
     public function state(array $query): array
     {
         $ids = self::entities($query, 50);
-        if (count($ids) === 1) {
-            return ['states' => [$this->json('GET', '/api/states/' . $ids[0])]];
+        $found = [];
+        $missing = [];
+        foreach ($ids as $id) {
+            try {
+                $found[] = $this->reader()->entity($id);
+            } catch (HomelabException $e) {
+                if ($e->status !== 404) {
+                    throw $e;
+                }
+                $missing[] = $id;
+            }
         }
-        $found = array_column($this->json('GET', '/api/states'), null, 'entity_id');
+        if (count($ids) === 1 && $found === []) {
+            throw new NotFoundException('Home Assistant does not have that.');
+        }
 
-        return ['states' => array_values(array_intersect_key($found, array_flip($ids))), 'missing' => array_values(array_diff($ids, array_keys($found)))];
+        return count($ids) === 1 ? ['states' => $found] : ['states' => $found, 'missing' => $missing];
     }
 
     /**
@@ -226,7 +299,13 @@ final class HomeAssistant
         $service = self::slug($body, 'service');
         $data = self::object($body, 'data');
         $name = $domain . '.' . $service;
-        if (self::needsConfirm($domain, $service, $data)) {
+        $open = self::dedicated($domain, $service) || in_array($domain, self::EASY, true) || in_array($name, self::EASY_SERVICES, true);
+        if (!$open) {
+            if (!in_array($name, (new HomeSettings($this->db))->allowlist(), true)) {
+                throw ValidationException::withFields(['service' => $name . ' is not on the Home Assistant allowlist in Settings.']);
+            }
+            self::confirmed($body, $name);
+        } elseif (self::needsConfirm($domain, $service, $data)) {
             self::confirmed($body, $name);
         }
         $reply = $this->json('POST', '/api/services/' . $domain . '/' . $service, $data, ($body['return_response'] ?? false) === true ? ['return_response' => ''] : []);
@@ -256,6 +335,11 @@ final class HomeAssistant
         }
 
         return !in_array($domain, self::EASY, true) && !in_array($domain . '.' . $service, self::EASY_SERVICES, true);
+    }
+
+    public static function dedicated(string $domain, string $service): bool
+    {
+        return in_array($service, self::CONTROLS[$domain] ?? [], true);
     }
 
     /**
@@ -467,19 +551,14 @@ final class HomeAssistant
         $connection = $this->connection();
         // An empty list would be sent as [], and Home Assistant wants an object.
         $data = $body === null ? null : json_encode($body === [] ? new \stdClass() : $body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $reply = JsonHttp::send(
-            $method,
-            $connection['base'] . $path . ($query === [] ? '' : '?' . http_build_query($query)),
-            ['Authorization' => 'Bearer ' . $connection['token']] + ($data === null ? [] : ['Content-Type' => 'application/json']),
-            $data,
-            $method === 'GET' ? 20 : 30,
-            HomeStates::MAX_BYTES
-        );
+        $read = new HomeRead($connection['base'], $connection['token'], $connection['timeout']);
+        $reply = $read->send($method, $path . ($query === [] ? '' : '?' . http_build_query($query)), $data);
+        $reply = ['status' => $reply['status'], 'body' => $reply['body'], 'type' => $reply['type'], 'cut' => $reply['cut'], 'error' => $reply['error']];
         if ($reply['status'] === 0) {
             throw new HomelabException($reply['error'] . ($method === 'GET' ? '' : ' It may still have been done, so look before you try again.'), 'unreachable', 502);
         }
         if ($reply['cut']) {
-            throw new HomelabException('The answer is too large. Ask for less at a time.', 'too_large', 502);
+            throw new HomelabException('Home Assistant sent more than 8 MB. Ask for less at a time.', 'too_large', 502);
         }
         if ($reply['status'] >= 200 && $reply['status'] < 300) {
             return ['status' => $reply['status'], 'body' => $reply['body'], 'type' => $reply['type']];
@@ -494,10 +573,55 @@ final class HomeAssistant
         };
     }
 
-    /** @return array{base: string, token: string} */
+    /** @return array{base: string, token: string, timeout: int, allow: list<string>, entities: list<string>} */
     private function connection(): array
     {
         return (new HomeSettings($this->db))->connection() ?? throw new HomelabException('Home Assistant is not connected. Add its address and token in Settings.', 'not_configured', 409);
+    }
+
+    private function reader(): HomeRead
+    {
+        $connection = $this->connection();
+
+        return new HomeRead($connection['base'], $connection['token'], $connection['timeout']);
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array{entity_id: string, name: string, state: string}
+     */
+    private function briefPerson(array $row): array
+    {
+        return [
+            'entity_id' => mb_substr((string) ($row['entity_id'] ?? ''), 0, 80),
+            'name' => self::friendly($row),
+            'state' => mb_substr(trim((string) ($row['state'] ?? '')), 0, 40),
+        ];
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function friendly(array $row): string
+    {
+        $attributes = is_array($row['attributes'] ?? null) ? $row['attributes'] : [];
+        $name = $attributes['friendly_name'] ?? '';
+
+        return is_string($name) && trim($name) !== '' ? mb_substr(trim($name), 0, 80) : mb_substr((string) ($row['entity_id'] ?? ''), 0, 80);
+    }
+
+    /** @return list<string> */
+    private static function ids(mixed $value): array
+    {
+        if (!is_array($value)) {
+            return [];
+        }
+        $out = [];
+        foreach ($value as $id) {
+            if (is_string($id) && preg_match(self::ENTITY, $id) === 1) {
+                $out[] = $id;
+            }
+        }
+
+        return $out;
     }
 
     private function said(mixed $text): string

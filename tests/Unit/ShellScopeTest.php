@@ -24,6 +24,10 @@ final class ShellScopeTest extends TestCase
         self::assertFalse(Scope::allows(['*'], 'fitness:write'));
         self::assertSame('spotify:read', Scope::forPath('/api/v1/settings/tool/spotify', false));
         self::assertSame('wakehub:write', Scope::forPath('/api/v1/settings/tool/wake', true));
+        self::assertSame('homeassistant:read', Scope::forPath('/api/v1/settings/tool/house', false));
+        self::assertSame('homeassistant:write', Scope::forPath('/api/v1/settings/tool/house', true));
+        self::assertFalse(Scope::allows(['system:read'], 'homeassistant:write'));
+        self::assertFalse(Scope::allows(['*'], 'homeassistant:write'));
         self::assertSame('money:read', Scope::forPath('/api/v1/settings/tool/money', false));
         self::assertSame('pantry:write', Scope::forPath('/api/v1/settings/tool/meals', true));
         self::assertSame('home:read', Scope::forPath('/api/v1/settings/tool/home', false));
