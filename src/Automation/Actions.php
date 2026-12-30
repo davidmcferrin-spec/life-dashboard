@@ -39,6 +39,14 @@ final class Actions
     public const KINDS = [
         'notify' => ['label' => 'Tell me', 'scope' => 'notifications:write', 'fields' => [['title', 'What to say', 'text', true], ['body', 'More text', 'long', false], ['web', 'Dashboard', 'on', false], ['phone', 'Phone', 'on', false], ['urgent', 'Pop up on the phone', 'off', false], ['pod', 'Voice pod', 'off', false]]],
         'home' => ['label' => 'Home Assistant', 'scope' => 'homeassistant:write', 'admin' => true, 'fields' => [['entity_id', 'What', 'entity', false], ['service', 'Do', 'service', true], ['data', 'Settings', 'data', false]]],
+        'ha_set_state' => ['label' => 'Set a Home Assistant state', 'scope' => 'homeassistant:write', 'admin' => true, 'fields' => [['entity_id', 'Entity', 'text', true], ['state', 'State', 'text', true], ['data', 'Attributes', 'data', false]]],
+        'ha_delete_state' => ['label' => 'Delete a Home Assistant state', 'scope' => 'homeassistant:write', 'admin' => true, 'fields' => [['entity_id', 'Entity', 'text', true]]],
+        'ha_event' => ['label' => 'Fire a Home Assistant event', 'scope' => 'homeassistant:write', 'admin' => true, 'fields' => [['event_type', 'Event', 'text', true], ['data', 'Data', 'data', false]]],
+        'ha_template' => ['label' => 'Render a Home Assistant template', 'scope' => 'homeassistant:write', 'admin' => true, 'fields' => [['template', 'Template', 'long', true], ['save_as', 'Name for the answer', 'name', false]]],
+        'ha_check_config' => ['label' => 'Check Home Assistant config', 'scope' => 'homeassistant:write', 'admin' => true, 'fields' => []],
+        'ha_intent' => ['label' => 'Run a Home Assistant intent', 'scope' => 'homeassistant:write', 'admin' => true, 'fields' => [['name', 'Intent', 'text', true], ['data', 'Data', 'data', false]]],
+        'ha_request' => ['label' => 'Call a Home Assistant address', 'scope' => 'homeassistant:write', 'admin' => true, 'fields' => [['method', 'Method', ['GET' => 'Read', 'POST' => 'Write', 'PUT' => 'Put', 'PATCH' => 'Patch', 'DELETE' => 'Delete'], true], ['path', 'Address', 'text', true], ['data', 'Body', 'data', false]]],
+        'ha_command' => ['label' => 'Send a Home Assistant command', 'scope' => 'homeassistant:write', 'admin' => true, 'fields' => [['type', 'Command', 'text', true], ['data', 'Data', 'data', false]]],
         'salvo' => ['label' => 'Wake Hub salvo', 'scope' => 'wakehub:write', 'fields' => [['slug', 'Salvo', 'salvo', true]]],
         'wake' => ['label' => 'Wake Hub device', 'scope' => 'wakehub:write', 'fields' => [['target', 'Device', 'target', true], ['action', 'Do', ['wake' => 'Wake', 'on' => 'Turn on', 'off' => 'Turn off', 'cycle' => 'Power cycle', 'reboot' => 'Reboot', 'shutdown' => 'Shut down', 'set' => 'Set the light'], true], ['confirm', 'I confirm this can turn it off', 'off', false], ['method', 'How', ['auto' => 'Auto', 'wol' => 'Wake-on-LAN', 'pdu' => 'PDU', 'amt' => 'AMT', 'jetkvm' => 'JetKVM', 'plug' => 'Plug', 'ups' => 'UPS', 'roku' => 'Roku', 'samsung' => 'Samsung', 'android_tv' => 'Android TV'], false], ['light', 'Light settings', 'data', false]]],
         'wake_read' => ['label' => 'Read Wake Hub', 'scope' => 'wakehub:read', 'fields' => [['what', 'Read', ['settings' => 'Settings', 'test' => 'Test the connection', 'devices' => 'Devices', 'salvos' => 'Salvos', 'status' => 'Status', 'power_log' => 'Power log', 'metrics' => 'Metrics', 'apps' => 'Apps', 'active_app' => 'Active app', 'icon' => 'App icon', 'media' => 'Now playing', 'channels' => 'Channels', 'device_info' => 'Device info'], true], ['target', 'Device', 'target', false], ['app_id', 'App id', 'text', false], ['save_as', 'Name for the answer', 'name', false]]],
@@ -62,7 +70,7 @@ final class Actions
     ];
 
     /** These change nothing, so there is nothing to allow. */
-    private const FREE = ['notify', 'ai', 'wake_read'];
+    private const FREE = ['notify', 'ai', 'ha_template', 'ha_check_config', 'wake_read'];
 
     /** Keys, files, code, deploys, money, and automations themselves stay out of reach of something that runs alone. */
     private const API_CLOSED = '#^/api/v1/(tokens|oauth|hermes|settings|system|fs|repos|opencode|agents|ollama|money|invest|automations|phone|preferences|audit|homelab|homeassistant)(/|$)|/settings(/|$)|\.\.|//#';
@@ -177,6 +185,43 @@ final class Actions
                 }
                 $name = is_string($input['name'] ?? null) ? mb_substr(trim($input['name']), 0, 100) : '';
                 $out += $name === '' ? [] : ['name' => $name];
+                [$domain, $service] = explode('.', $out['service'], 2);
+                $data = ($out['data'] ?? []) + (isset($out['entity_id']) ? ['entity_id' => array_map('trim', explode(',', $out['entity_id']))] : []);
+                $needs = HomeAssistant::needsConfirm($domain, $service, $data)
+                    || (!HomeAssistant::dedicated($domain, $service) && !in_array($domain, ['light', 'fan', 'media_player', 'climate', 'humidifier', 'vacuum', 'input_boolean', 'input_number', 'input_select', 'input_text', 'input_datetime', 'number', 'select', 'text', 'timer', 'counter', 'todo'], true));
+                if ($needs) {
+                    if (($input['confirm'] ?? false) !== true) {
+                        throw $bad('This Home Assistant action needs confirm set by the person who saves it.');
+                    }
+                    $out['confirm'] = true;
+                }
+                break;
+            case 'ha_set_state':
+            case 'ha_delete_state':
+                if (preg_match('/^[a-z0-9_]+\.[a-z0-9_]+$/', $out['entity_id']) !== 1) {
+                    throw $bad('entity_id must be like light.kitchen.');
+                }
+                if (($input['confirm'] ?? false) !== true) {
+                    throw $bad('This Home Assistant action needs confirm set by the person who saves it.');
+                }
+                $out['confirm'] = true;
+                break;
+            case 'ha_event':
+            case 'ha_intent':
+            case 'ha_request':
+            case 'ha_command':
+                if (($input['confirm'] ?? false) !== true && $out['do'] !== 'ha_request') {
+                    throw $bad('This Home Assistant action needs confirm set by the person who saves it.');
+                }
+                if ($out['do'] === 'ha_request' && ($out['method'] ?? '') !== 'GET' && ($input['confirm'] ?? false) !== true) {
+                    throw $bad('This Home Assistant action needs confirm set by the person who saves it.');
+                }
+                if (($input['confirm'] ?? false) === true) {
+                    $out['confirm'] = true;
+                }
+                break;
+            case 'ha_template':
+                $out += ['save_as' => 'ha'];
                 break;
             case 'salvo':
                 if (preg_match('/^[A-Za-z0-9][A-Za-z0-9-]{0,80}$/', $out['slug']) !== 1) {
@@ -306,6 +351,14 @@ final class Actions
         return match ($step['do']) {
             'notify' => 'tell me "' . $step['title'] . '"',
             'home' => rtrim(str_replace('_', ' ', substr($step['service'], (int) strpos($step['service'], '.') + 1)) . ' ' . $target),
+            'ha_set_state' => 'set ' . ($step['entity_id'] ?? '') . ' to ' . ($step['state'] ?? ''),
+            'ha_delete_state' => 'delete the state of ' . ($step['entity_id'] ?? ''),
+            'ha_event' => 'fire ' . ($step['event_type'] ?? ''),
+            'ha_template' => 'render a Home Assistant template',
+            'ha_check_config' => 'check Home Assistant config',
+            'ha_intent' => 'run the intent ' . ($step['name'] ?? ''),
+            'ha_request' => ($step['method'] ?? 'GET') . ' ' . ($step['path'] ?? ''),
+            'ha_command' => 'send ' . ($step['type'] ?? ''),
             'salvo' => 'run the Wake Hub salvo ' . $step['slug'],
             'wake', 'docker', 'vm' => $labels('action') . ' ' . $target,
             'wake_read' => 'read Wake Hub ' . str_replace('_', ' ', (string) $step['what']),
@@ -347,7 +400,41 @@ final class Actions
             case 'home':
                 [$domain, $service] = explode('.', $step['service'], 2);
                 $data = ($step['data'] ?? []) + (isset($step['entity_id']) ? ['entity_id' => array_map('trim', explode(',', $step['entity_id']))] : []);
-                (new HomeAssistant($this->db, $this->clock))->call(['domain' => $domain, 'service' => $service, 'data' => $data, 'confirm' => true]);
+                $needs = HomeAssistant::needsConfirm($domain, $service, $data)
+                    || (!HomeAssistant::dedicated($domain, $service) && !in_array($domain, ['light', 'fan', 'media_player', 'climate', 'humidifier', 'vacuum', 'input_boolean', 'input_number', 'input_select', 'input_text', 'input_datetime', 'number', 'select', 'text', 'timer', 'counter', 'todo'], true));
+                (new HomeAssistant($this->db, $this->clock))->call(['domain' => $domain, 'service' => $service, 'data' => $data, 'confirm' => !$needs || ($step['confirm'] ?? false) === true]);
+
+                return null;
+            case 'ha_set_state':
+                (new HomeAssistant($this->db, $this->clock))->setState(['entity_id' => $step['entity_id'], 'state' => $step['state'], 'attributes' => $step['data'] ?? [], 'confirm' => ($step['confirm'] ?? false) === true]);
+
+                return null;
+            case 'ha_delete_state':
+                (new HomeAssistant($this->db, $this->clock))->deleteState(['entity_id' => $step['entity_id'], 'confirm' => ($step['confirm'] ?? false) === true]);
+
+                return null;
+            case 'ha_event':
+                (new HomeAssistant($this->db, $this->clock))->fire(['event_type' => $step['event_type'], 'data' => $step['data'] ?? [], 'confirm' => ($step['confirm'] ?? false) === true]);
+
+                return null;
+            case 'ha_template':
+                $text = (new HomeAssistant($this->db, $this->clock))->template(['template' => $step['template']])['text'];
+
+                return ['text' => $text];
+            case 'ha_check_config':
+                (new HomeAssistant($this->db, $this->clock))->checkConfig();
+
+                return null;
+            case 'ha_intent':
+                (new HomeAssistant($this->db, $this->clock))->intent(['name' => $step['name'], 'data' => $step['data'] ?? [], 'confirm' => ($step['confirm'] ?? false) === true]);
+
+                return null;
+            case 'ha_request':
+                (new HomeAssistant($this->db, $this->clock))->request(['method' => $step['method'], 'path' => $step['path'], 'body' => $step['data'] ?? [], 'confirm' => ($step['confirm'] ?? false) === true]);
+
+                return null;
+            case 'ha_command':
+                (new HomeAssistant($this->db, $this->clock))->command(['type' => $step['type'], 'data' => $step['data'] ?? [], 'confirm' => ($step['confirm'] ?? false) === true]);
 
                 return null;
             case 'salvo':

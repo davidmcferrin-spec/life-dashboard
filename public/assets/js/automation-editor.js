@@ -478,6 +478,11 @@ const AutomationEditor = (function () {
             just.classList.add('wide');
             out.push(just);
         }
+        if (on.do === 'home' || String(on.do || '').startsWith('ha_')) {
+            const yes = check(on, 'confirm', false, 'I confirm this Home Assistant action');
+            yes.classList.add('wide');
+            out.push(yes);
+        }
         return out;
     }
 

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Home;
 
 use Dashboard\DB\Database;
-use Dashboard\Support\JsonHttp;
+use Dashboard\Homelab\HomelabException;
 
 /**
  * A short, fact-backed read of Home Assistant.
@@ -22,66 +22,52 @@ final class HomeStatus
     {
         $settings = new HomeSettings($this->db);
         $view = $settings->view();
-        $connection = $settings->connection();
-        if ($connection === null) {
+        $read = HomeRead::fromSettings($settings);
+        if ($read === null) {
             return [
                 'configured' => false,
                 'reachable'  => false,
                 'detail'     => 'Home Assistant is not connected. Add the URL and token in Settings.',
                 'people'     => [],
+                'zones'      => [],
+                'travel'     => [],
             ];
         }
-        $headers = ['Authorization' => 'Bearer ' . $connection['token']];
-        $root = JsonHttp::get($connection['base'] . '/api/', $headers, 5, $connection['token']);
-        if ($root['status'] < 200 || $root['status'] >= 300) {
+        try {
+            $read->ping();
+        } catch (HomelabException $e) {
             return [
                 'configured' => true,
                 'base_url'   => $view['base_url'],
                 'reachable'  => false,
-                'detail'     => $root['error'] !== '' ? $root['error'] : 'Home Assistant did not answer.',
+                'detail'     => $e->getMessage(),
                 'people'     => [],
+                'zones'      => [],
+                'travel'     => [],
             ];
         }
-        $states = JsonHttp::get($connection['base'] . '/api/states', $headers, 5, $connection['token'], HomeStates::MAX_BYTES);
-        if ($states['json'] === null || !array_is_list($states['json'])) {
+        try {
+            $summary = (new HomeAssistant($this->db, new \Dashboard\Support\Clock('UTC')))->summary();
+        } catch (HomelabException $e) {
             return [
                 'configured' => true,
                 'base_url'   => $view['base_url'],
                 'reachable'  => true,
-                'detail'     => 'Home Assistant answered. The state list was not readable.',
+                'detail'     => $e->getMessage(),
                 'people'     => [],
+                'zones'      => [],
+                'travel'     => [],
             ];
-        }
-        $people = [];
-        foreach ($states['json'] as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-            $id = (string) ($row['entity_id'] ?? '');
-            if (!str_starts_with($id, 'person.')) {
-                continue;
-            }
-            $name = '';
-            $attributes = $row['attributes'] ?? null;
-            if (is_array($attributes) && isset($attributes['friendly_name']) && is_string($attributes['friendly_name'])) {
-                $name = mb_substr(trim($attributes['friendly_name']), 0, 80);
-            }
-            $people[] = [
-                'entity_id' => mb_substr($id, 0, 80),
-                'name'      => $name,
-                'state'     => mb_substr(trim((string) ($row['state'] ?? '')), 0, 40),
-            ];
-            if (count($people) >= 5) {
-                break;
-            }
         }
 
         return [
             'configured'   => true,
             'base_url'     => $view['base_url'],
             'reachable'    => true,
-            'entity_count' => count($states['json']),
-            'people'       => $people,
+            'entity_count' => $summary['entity_count'],
+            'people'       => $summary['people'],
+            'zones'        => $summary['zones'],
+            'travel'       => $summary['travel'],
             'detail'       => 'Home Assistant answered.',
         ];
     }

@@ -16,6 +16,7 @@ final class HomeAssistantScopeTest extends TestCase
     public function testItIsGrantedOnlyByName(): void
     {
         self::assertSame('homeassistant:read', Scope::forPath('/api/v1/homeassistant/states', false));
+        self::assertSame('homeassistant:read', Scope::forPath('/api/v1/homeassistant/summary', false));
         self::assertSame('homeassistant:write', Scope::forPath('/api/v1/homeassistant/call', true));
         self::assertSame('home:read', Scope::forPath('/api/v1/home/briefing', false));
         foreach (['read', 'write', '*'] as $broad) {

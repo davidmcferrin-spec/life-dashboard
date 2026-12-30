@@ -385,7 +385,7 @@ final class LocationRulesTest extends PgsqlTestCase
             } catch (ValidationException) {
             }
         }
-        $lock = [['do' => 'if', 'cases' => [['when' => $den, 'steps' => [['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock.unlock', 'name' => 'Front door']]]]]];
+        $lock = [['do' => 'if', 'cases' => [['when' => $den, 'steps' => [['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock.unlock', 'name' => 'Front door', 'confirm' => true]]]]]];
         self::assertSame(['(if Den is Empty: unlock Front door (asks first))'], $this->rule(['steps' => $lock])['does']);
         $rules = $this->rules();
         $block = $rules->saveBlock($this->user, null, ['name' => 'Door', 'steps' => $lock], static fn (): bool => true)['block'];
@@ -571,7 +571,7 @@ final class LocationRulesTest extends PgsqlTestCase
 
     public function testItAsksFirstUnlessItIsToldToJustDoIt(): void
     {
-        $unlock = ['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock.unlock', 'name' => 'Front door'];
+        $unlock = ['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock.unlock', 'name' => 'Front door', 'confirm' => true];
         $id = $this->flow([['do' => 'notify', 'title' => 'Here'], $unlock, ['do' => 'salvo', 'slug' => 'porch'], ['do' => 'salvo', 'slug' => 'hall', 'just_do' => true]], ['name' => 'Door', 'triggers' => [['kind' => 'time', 'at' => '08:00']], 'ask_minutes' => 30]);
         $this->db->execute("UPDATE automations SET saved_at = '2027-01-01 00:00:00'");
         self::assertSame(1, $this->runner('2027-01-04 08:01')->tick()['started']);
@@ -789,7 +789,7 @@ final class LocationRulesTest extends PgsqlTestCase
     public function testThePhoneRunsOnlyWhatWasPickedForItAndOnce(): void
     {
         $free = $this->flow([['do' => 'salvo', 'slug' => 'porch', 'just_do' => true]], ['name' => 'Porch', 'on_phone' => true]);
-        $door = $this->flow([['do' => 'if', 'cases' => [['when' => ['kind' => 'days', 'days' => []], 'steps' => [['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock.unlock', 'name' => 'Front door']]]]]], ['name' => 'Door', 'on_phone' => true]);
+        $door = $this->flow([['do' => 'if', 'cases' => [['when' => ['kind' => 'days', 'days' => []], 'steps' => [['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock.unlock', 'name' => 'Front door', 'confirm' => true]]]]]], ['name' => 'Door', 'on_phone' => true]);
         $hidden = $this->flow([['do' => 'salvo', 'slug' => 'hall', 'just_do' => true]], ['name' => 'Hall']);
         self::assertSame([['Door', true], ['Porch', false]], array_map(static fn (array $one): array => [$one['name'], $one['asks']], $this->rules()->onPhone($this->user)));
         self::assertSame([], $this->rules()->onPhone($this->other));

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Dashboard\Home;
 
 use Dashboard\DB\Database;
-use Dashboard\Support\JsonHttp;
+use Dashboard\Homelab\HomelabException;
 
 /** Home Assistant's entities as readings: a number with its unit, or a state in plain words. */
 final class HomeStates
@@ -38,13 +38,38 @@ final class HomeStates
         if ($this->read !== null) {
             return ($this->read)();
         }
-        $connection = (new HomeSettings($this->db))->connection();
-        if ($connection === null) {
+        $read = HomeRead::fromSettings(new HomeSettings($this->db));
+        if ($read === null) {
             return null;
         }
-        $states = JsonHttp::get($connection['base'] . '/api/states', ['Authorization' => 'Bearer ' . $connection['token']], 8, $connection['token'], self::MAX_BYTES)['json'];
+        try {
+            return $read->states();
+        } catch (HomelabException) {
+            return null;
+        }
+    }
 
-        return is_array($states) && array_is_list($states) ? array_values(array_filter($states, 'is_array')) : null;
+    /** @return array<string, mixed>|null one entity with every attribute, or null when it is missing or Home Assistant did not answer */
+    public function one(string $id): ?array
+    {
+        if ($this->read !== null) {
+            foreach (($this->read)() ?? [] as $row) {
+                if (($row['entity_id'] ?? null) === $id) {
+                    return $row;
+                }
+            }
+
+            return null;
+        }
+        $read = HomeRead::fromSettings(new HomeSettings($this->db));
+        if ($read === null) {
+            return null;
+        }
+        try {
+            return $read->entity($id);
+        } catch (HomelabException) {
+            return null;
+        }
     }
 
     /**

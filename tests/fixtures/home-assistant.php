@@ -12,6 +12,9 @@ $states = [
     ['entity_id' => 'lock.front', 'state' => 'locked', 'attributes' => ['friendly_name' => 'Front door'], 'last_changed' => '2026-12-29T00:00:00+00:00'],
     ['entity_id' => 'sensor.office', 'state' => '71.5', 'attributes' => ['friendly_name' => 'Office', 'unit_of_measurement' => '°F', 'device_class' => 'temperature']],
     ['entity_id' => 'camera.door', 'state' => 'idle', 'attributes' => ['friendly_name' => 'Door camera']],
+    ['entity_id' => 'person.ada', 'state' => 'home', 'attributes' => ['friendly_name' => 'Ada'], 'last_changed' => '2026-12-29T00:00:00+00:00'],
+    ['entity_id' => 'zone.home', 'state' => '1', 'attributes' => ['friendly_name' => 'Home'], 'last_changed' => '2026-12-29T00:00:00+00:00'],
+    ['entity_id' => 'input_boolean.travel_mode', 'state' => 'off', 'attributes' => ['friendly_name' => 'Travel Mode'], 'last_changed' => '2026-12-29T00:00:00+00:00'],
 ];
 
 function readBytes($client, int $size): string
@@ -83,11 +86,20 @@ while ($client = stream_socket_accept($server, 60)) {
     $type = 'application/json';
     $out = match (true) {
         !str_contains($head, 'Authorization: Bearer good-token') => null,
+        $path === '/api/' => ['message' => 'API running.'],
+        $path === '/api/config' && $query === [] => ['version' => '2026.12.0', 'location_name' => 'Home'],
+        $path === '/api/components' => ['light', 'lock'],
+        $path === '/api/events' => [['event' => 'state_changed']],
+        $path === '/api/calendars' => [['entity_id' => 'calendar.home']],
         $path === '/api/states' => $states,
         $method === 'GET' && str_starts_with($path, '/api/states/') => array_column($states, null, 'entity_id')[substr($path, 12)] ?? false,
         $path === '/api/services' && $method === 'GET' => [['domain' => 'lock', 'services' => ['lock' => ['name' => 'Lock', 'fields' => []], 'unlock' => ['name' => 'Unlock', 'fields' => ['code' => []]]]], ['domain' => 'light', 'services' => ['turn_on' => ['name' => 'Turn on', 'fields' => ['brightness_pct' => []]], 'turn_off' => ['name' => 'Turn off', 'fields' => []]]]],
-        $path === '/api/template' => str_contains($body['template'], 'areas()') ? '[{"id":"kitchen","name":"Kitchen","entities":["light.kitchen"]},{"id":"hall","name":"Hall","entities":["lock.front"]}]' : 'It is ' . $body['template'],
+        $path === '/api/template' && str_contains((string) ($body['template'] ?? ''), 'lifedash-states') => array_map(static fn (array $row): array => ['entity_id' => $row['entity_id'], 'state' => $row['state'], 'last_changed' => $row['last_changed'] ?? null, 'attributes' => ['friendly_name' => $row['attributes']['friendly_name'] ?? $row['entity_id'], 'unit_of_measurement' => $row['attributes']['unit_of_measurement'] ?? null, 'device_class' => $row['attributes']['device_class'] ?? null]], $states),
+        $path === '/api/template' && str_contains((string) ($body['template'] ?? ''), 'lifedash-summary') => ['count' => count($states), 'people' => ['person.ada'], 'trackers' => [], 'zones' => ['zone.home'], 'travel' => ['input_boolean.travel_mode']],
+        $path === '/api/template' => str_contains((string) ($body['template'] ?? ''), 'areas()') ? '[{"id":"kitchen","name":"Kitchen","entities":["light.kitchen"]},{"id":"hall","name":"Hall","entities":["lock.front"]}]' : 'It is ' . ($body['template'] ?? ''),
         str_starts_with($path, '/api/history/period/') => [[['entity_id' => 'lock.front', 'state' => 'locked', 'last_changed' => '2026-12-29T00:00:00+00:00'], ['state' => 'unlocked', 'last_changed' => '2026-12-29T01:00:00+00:00']]],
+        str_starts_with($path, '/api/logbook/') => [['entity_id' => 'lock.front', 'state' => 'unlocked', 'message' => 'unlocked', 'when' => '2026-12-29T01:00:00+00:00']],
+        str_starts_with($path, '/api/calendars/') => [['summary' => 'Dentist', 'start' => '2026-12-30T15:00:00+00:00', 'end' => '2026-12-30T16:00:00+00:00']],
         $path === '/api/error_log' => "first\nurl?token=abc123\ngood-token here",
         str_starts_with($path, '/api/camera_proxy/') => base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),
         str_starts_with($path, '/api/services/') && isset($query['return_response']) => ['changed_states' => [], 'service_response' => ['ok' => true]],

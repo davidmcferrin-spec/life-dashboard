@@ -147,10 +147,20 @@ const HouseView = (function () {
 
     function read() {
         const mine = ++turn;
-        return api.get('/homeassistant/states?areas=1&limit=5000').then(function (data) {
+        return Promise.all([
+            api.get('/homeassistant/states?areas=1&limit=5000'),
+            api.get('/homeassistant/summary').catch(function () { return null; }),
+        ]).then(function (pair) {
             if (mine !== turn) return;
             errorLine.classList.add('hidden');
-            states = data.states;
+            states = pair[0].states;
+            const sum = pair[1];
+            const line = $('house-summary');
+            if (sum && line) {
+                const people = (sum.people || []).map(function (one) { return one.name + ' ' + one.state; }).join(', ');
+                const travel = (sum.travel || []).map(function (one) { return one.name + ' ' + one.state; }).join(', ');
+                line.textContent = [people, travel, sum.entity_count ? sum.entity_count + ' entities' : ''].filter(Boolean).join(' · ');
+            }
             draw();
         }).catch(function (err) {
             if (mine !== turn) return;

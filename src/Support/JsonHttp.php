@@ -99,6 +99,7 @@ final class JsonHttp
             preg_match('/certificate verify failed|did not match expected CN|peer certificate/i', $warnings) === 1 => 'The certificate does not match this address or is not trusted. Use the name on the certificate.',
             stripos($warnings, 'Connection refused') !== false => 'The connection was refused. Check the port, and that the service is running.',
             preg_match('/getaddrinfo|name or service not known/i', $warnings) === 1 => 'That name was not found. Check the address.',
+            preg_match('/timed out|timeout/i', $warnings) === 1 => 'The service did not answer in time.',
             // PHP says this when the service took the connection and then dropped it.
             stripos($warnings, 'HTTP request failed') !== false => 'The service dropped the connection. It may be restarting.',
             default => 'The service did not answer.',
