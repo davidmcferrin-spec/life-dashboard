@@ -273,6 +273,20 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "wake_hub_power_action": {"device_id": 1, "action": "on", "confirm": False},
     "wake_hub_plug_power_log": {"device_id": "plug:2"},
     "wake_hub_run_salvo": {"salvo": "night", "confirm": True},
+    "wake_hub_tv_apps": {"device_id": "roku:1"},
+    "wake_hub_tv_active_app": {"device_id": "roku:1"},
+    "wake_hub_tv_icon": {"device_id": "roku:1", "app_id": "12"},
+    "wake_hub_tv_media": {"device_id": "roku:1"},
+    "wake_hub_tv_channels": {"device_id": "roku:1"},
+    "wake_hub_tv_device_info": {"device_id": "roku:1"},
+    "wake_hub_tv_key": {"device_id": "roku:1", "key": "Home"},
+    "wake_hub_tv_text": {"device_id": "roku:1", "text": "hi"},
+    "wake_hub_tv_launch": {"device_id": "roku:1", "app_id": "12"},
+    "wake_hub_tv_install": {"device_id": "roku:1", "app_id": "12"},
+    "wake_hub_tv_input": {"device_id": "roku:1", "params": {"contentId": "x"}},
+    "wake_hub_tv_search": {"device_id": "roku:1", "keyword": "news"},
+    "wake_hub_tv_pair": {"device_id": "samsung:1"},
+    "wake_hub_tv_remote_pair": {"device_id": "android_tv:1"},
     "sonarr_lookup": {"term": "show"},
     "sonarr_add": {"title": "Show", "tvdb_id": 1, "quality_profile_id": 1, "root_folder": "/tv"},
     "sonarr_search": {"id": 1},
@@ -345,6 +359,9 @@ def scope_for_path(path: str, write: bool) -> str | list[str]:
     full = path.split("?", 1)[0]
     if full == "/api/v1/fs" or full.startswith("/api/v1/fs/"):
         return "fs" + (":write" if write else ":read")
+    # /metrics on a Wake Hub device is still Wake Hub, not the metrics area.
+    if full == "/api/v1/wakehub" or full.startswith("/api/v1/wakehub/"):
+        return "wakehub" + (":write" if write else ":read")
     if full == "/api/v1/repos" or full.startswith("/api/v1/repos/"):
         return "repos" + (":write" if write else ":read")
     if full.startswith("/api/v1/homeassistant/"):

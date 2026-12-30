@@ -10,14 +10,14 @@ if (empty($wakeIconsReady)) {
             readfile($path);
         }
     };
-    foreach (['play' => 'play', 'on' => 'activity', 'off' => 'wifi-off', 'cycle' => 'refresh-cw', 'reboot' => 'rotate-ccw', 'shutdown' => 'circle-alert', 'server' => 'server', 'log' => 'chart-line', 'light' => 'sun'] as $key => $file) {
+    foreach (['play' => 'play', 'on' => 'activity', 'off' => 'wifi-off', 'cycle' => 'refresh-cw', 'reboot' => 'rotate-ccw', 'shutdown' => 'circle-alert', 'server' => 'server', 'log' => 'chart-line', 'light' => 'sun', 'remote' => 'monitor', 'more' => 'chevron-down'] as $key => $file) {
         echo '<template id="wake-ico-' . e($key) . '">';
         $wakeIcon($file);
         echo '</template>';
     }
 }
 ?>
-<div class="wake-hub" data-wake-hub>
+<div class="wake-hub" data-wake-hub<?php if (!empty($wakeRemote)) { echo ' data-wake-remote'; } ?>>
     <div class="wake-salvo-row" data-wake-salvos hidden></div>
     <div class="wake-hub-head">
         <h2 class="section-title">

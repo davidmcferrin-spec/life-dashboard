@@ -46,6 +46,13 @@ test('each hub type gets the actions that type accepts', () => {
     assert.equal(card.canWake('device'), true);
     assert.equal(card.canWake('roku'), false);
     assert.equal(card.actionsFor('roku').map((item) => item.action).join(','), 'on,off');
+    assert.equal(card.actionsFor('samsung').map((item) => item.action).join(','), 'on,off');
+    assert.equal(card.actionsFor('android_tv').map((item) => item.action).join(','), 'on,off');
+    assert.equal(card.isTv('samsung'), true);
+    assert.equal(card.remoteOffKey('roku', 'Power'), true);
+    assert.equal(card.remoteOffKey('roku', 'Home'), false);
+    assert.equal(card.remoteOffKey('samsung', 'KEY_POWER'), true);
+    assert.equal(card.remoteOffKey('android_tv', 'Sleep'), true);
     assert.equal(card.actionsFor('plug').map((item) => item.action).join(','), 'on,off,cycle');
     assert.equal(card.actionsFor('outlet').map((item) => item.action).join(','), 'on,off,cycle');
     assert.equal(card.actionsFor('pdu').length, 0);
@@ -58,6 +65,7 @@ test('errors name an unconfigured or unreachable hub', () => {
     assert.match(card.errorText({ code: 'wakehub_unreachable', error: 'Wake Hub is unreachable at http://hub.lan:9000.' }), /unreachable/);
     assert.match(card.errorText({ code: 'wakehub_unauthorized', error: 'Wake Hub rejected the token.' }), /rejected the token/);
     assert.match(card.errorText({ code: 'confirmation_required', error: 'off can turn a machine off or cycle its power. Set confirm to true to send it.' }), /Set confirm to true/);
+    assert.equal(card.errorText({ code: 'wakehub_update', error: 'Update Wake Hub to use this.' }), 'Update Wake Hub to use this.');
     assert.equal(script.includes('window.confirm'), false);
     assert.equal(script.includes('AppModal'), true);
     assert.equal(script.includes('Bearer'), false);
@@ -302,4 +310,22 @@ test('a light channel offers what it can do and sends only what changed', () => 
     assert.equal(JSON.stringify(card.lightBody(rgbw, 'rgb', '#0a0b0c')), '{"action":"set","confirm":false,"component":"rgbw","channel":0,"rgb":[10,11,12]}');
     assert.equal(card.lightBody(cct, 'ct', '4200').ct, 4200);
     assert.equal(card.lightChannels({}).length, 0);
+});
+
+test('app icons stay on the dashboard and reject a bad payload', () => {
+    const card = load();
+    const png = 'data:image/png;base64,iVBORw0KGgo=';
+    assert.equal(card.iconSrc({ content_type: 'image/png', size: 12, data_base64: 'iVBORw0KGgo=' }), png);
+    assert.equal(card.iconSrc({ content_type: 'text/html', size: 12, data_base64: 'abc' }), '');
+    assert.equal(card.iconSrc({ content_type: 'image/png', size: 300000, data_base64: 'abc' }), '');
+    assert.equal(card.nowApp({ app: { id: '12', name: 'News' } }), 'News');
+    assert.equal(card.infoLine({ model: 'Q80', android_version: '12', manufacturer: 'Samsung' }), 'Q80 · 12 · Samsung');
+    assert.equal(script.includes('textContent'), true);
+    assert.equal(script.includes('GlassShell.error'), true);
+    assert.equal(/innerHTML\s*=\s*[^;]*app\.name/.test(script), false);
+    assert.equal(script.includes('data-wake-remote'), true);
+    assert.equal(script.includes('/install'), true);
+    assert.equal(script.includes('/input'), true);
+    assert.equal(script.includes('/media'), true);
+    assert.equal(script.includes('/channels'), true);
 });

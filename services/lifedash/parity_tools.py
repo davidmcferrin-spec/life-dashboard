@@ -464,7 +464,7 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("wake_hub_save_settings", "POST", "/api/v1/wakehub/settings", "Save the Wake Hub address or token. A blank token keeps the saved one. Requires wakehub:write.",
           {"base_url": STR, "token": STR}, sample={"base_url": "http://wake.local:8000"}),
     Entry("wake_hub_test", "POST", "/api/v1/wakehub/test", "Ask Wake Hub for its devices to check the connection. Requires wakehub:read."),
-    Entry("wake_hub_device_metrics", "GET", "/api/v1/wakehub/devices/{device_id}/metrics", "Readings Wake Hub has for one device. Requires metrics:read.",
+    Entry("wake_hub_device_metrics", "GET", "/api/v1/wakehub/devices/{device_id}/metrics", "Readings Wake Hub has for one device. Requires wakehub:read.",
           {"device_id": INT}, sample={"device_id": 1}),
     Entry("tool_usage", "GET", "/api/v1/audit/usage",
           "How many times each key called each tool, how many of those calls failed, and when it was last used. "

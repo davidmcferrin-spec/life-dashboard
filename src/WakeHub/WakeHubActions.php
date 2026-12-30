@@ -16,7 +16,7 @@ final class WakeHubActions
 
     public const DESTRUCTIVE = ['off', 'cycle', 'reboot', 'shutdown'];
 
-    public const METHODS = ['auto', 'wol', 'pdu', 'amt', 'jetkvm', 'plug', 'ups', 'roku'];
+    public const METHODS = ['auto', 'wol', 'pdu', 'amt', 'jetkvm', 'plug', 'ups', 'roku', 'samsung', 'android_tv'];
 
     /** The outputs a light controller can have. */
     public const COMPONENTS = ['light', 'rgb', 'rgbw', 'cct', 'switch'];
@@ -104,9 +104,10 @@ final class WakeHubActions
                 default => 'reboot',
             };
         }
-        if ($kind === 'roku') {
+        if ($kind === 'roku' || $kind === 'samsung' || $kind === 'android_tv') {
             if ($action !== 'on' && $action !== 'off') {
-                throw ValidationException::withFields(['action' => 'A Roku can be turned on or off.']);
+                $label = $kind === 'roku' ? 'A Roku' : ($kind === 'samsung' ? 'A Samsung TV' : 'An Android TV');
+                throw ValidationException::withFields(['action' => $label . ' can be turned on or off.']);
             }
 
             return $action;

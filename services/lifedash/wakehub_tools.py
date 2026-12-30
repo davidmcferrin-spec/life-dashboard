@@ -14,14 +14,33 @@ _EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
 _ACTIONS = ("on", "off", "cycle", "reboot", "shutdown")
 _LIGHT = ("channel", "component", "brightness", "rgb", "white", "ct")
 _DESTRUCTIVE = frozenset({"off", "cycle", "reboot", "shutdown"})
-_METHODS = ("auto", "wol", "pdu", "amt", "jetkvm", "plug", "ups", "roku")
+_METHODS = ("auto", "wol", "pdu", "amt", "jetkvm", "plug", "ups", "roku", "samsung", "android_tv")
+_TV_READ = (
+    "wake_hub_tv_apps",
+    "wake_hub_tv_active_app",
+    "wake_hub_tv_icon",
+    "wake_hub_tv_media",
+    "wake_hub_tv_channels",
+    "wake_hub_tv_device_info",
+)
+_TV_WRITE = (
+    "wake_hub_tv_key",
+    "wake_hub_tv_text",
+    "wake_hub_tv_launch",
+    "wake_hub_tv_install",
+    "wake_hub_tv_input",
+    "wake_hub_tv_search",
+    "wake_hub_tv_pair",
+    "wake_hub_tv_remote_pair",
+)
+_OFF_KEYS = frozenset({"PowerOff", "Power", "Sleep", "KEY_POWER"})
 
 WAKEHUB_TOOLS: list[dict[str, Any]] = [
     {
         "name": "wake_hub_list_devices",
         "description": (
-            "Everything Wake Hub can control: Wake-on-LAN devices, AMT, PDUs and their outlets, plugs, JetKVM, UPS, and Roku. "
-            "Each row has type, hub_id, and id. id is a composite such as amt:4 or pdu:1:3 so ids from different collections do not collide. "
+            "Everything Wake Hub can control: Wake-on-LAN devices, AMT, PDUs and their outlets, plugs, JetKVM, UPS, Roku, Samsung, and Android TV. "
+            "Each row has type, hub_id, and id. id is a composite such as amt:4, roku:5, samsung:2, android_tv:3, or pdu:1:3 so ids from different collections do not collide. "
             "A bare number is still the Wake-on-LAN device with that id. "
             "Requires wakehub:read. The error text is Wake Hub's own message when the hub answers. The token is not returned."
         ),
@@ -31,7 +50,7 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
         "name": "wake_hub_device_status",
         "description": (
             "Read status for one Wake Hub target. device_id may be a number (a Wake-on-LAN device) or a composite id "
-            "such as amt:4, pdu:1, pdu:1:3, plug:2, jetkvm:1, ups:1, or roku:5. "
+            "such as amt:4, pdu:1, pdu:1:3, plug:2, jetkvm:1, ups:1, roku:5, samsung:2, or android_tv:3. "
             "Requires wakehub:read. The result includes sent, reachable, and elapsed_s when the hub sends them. "
             "A plug's result.power_w is the live watts when the plug reports them, and result.power_w_at is the UTC time of that reading. "
             "A Shelly also returns firmware, firmware_id, and firmware_status."
@@ -62,9 +81,9 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
         "name": "wake_hub_power_action",
         "description": (
             "Power one Wake Hub target: on, off, cycle, reboot, or shutdown. "
-            "device_id is a number for a Wake-on-LAN device, or a composite id: amt:4, pdu:1:3, plug:2, jetkvm:1, ups:1, roku:5. "
-            "method (wol, pdu, amt, jetkvm, plug, ups, roku, or auto) applies to a device. Other types use their own hub endpoint. "
-            "A Roku accepts on and off. A plug or PDU outlet accepts on, off, and cycle. "
+            "device_id is a number for a Wake-on-LAN device, or a composite id: amt:4, pdu:1:3, plug:2, jetkvm:1, ups:1, roku:5, samsung:2, android_tv:3. "
+            "method (wol, pdu, amt, jetkvm, plug, ups, roku, samsung, android_tv, or auto) applies to a device. Other types use their own hub endpoint. "
+            "A Roku, Samsung TV, or Android TV accepts on and off. A plug or PDU outlet accepts on, off, and cycle. "
             "set is for a Shelly light controller, which is a plug: send brightness (0 to 100), rgb ([red, green, blue]), white (0 to 255), or ct in Kelvin. "
             "channel and component pick one output, and wake_hub_device_status lists them in result.channels. "
             "off, cycle, reboot, and shutdown are refused unless confirm is true. "
@@ -142,6 +161,228 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "wake_hub_tv_apps",
+        "description": (
+            "List apps on a Roku or Android TV. device_id is roku:5 or android_tv:3. "
+            "Requires wakehub:read. An older Wake Hub answers Update Wake Hub to use this."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"device_id": {"type": "string"}},
+            "required": ["device_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_active_app",
+        "description": (
+            "Read the app a Roku has open. device_id is roku:5. "
+            "Requires wakehub:read. An older Wake Hub answers Update Wake Hub to use this."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"device_id": {"type": "string"}},
+            "required": ["device_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_icon",
+        "description": (
+            "Read one Roku app icon through the dashboard. device_id is roku:5. app_id is digits or dev. "
+            "The icon is size-capped and returned as data_base64. It is never a LAN address. "
+            "Requires wakehub:read. An older Wake Hub answers Update Wake Hub to use this."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "app_id": {"type": "string"},
+            },
+            "required": ["device_id", "app_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_media",
+        "description": (
+            "Read what a Roku is playing. device_id is roku:5. "
+            "Requires wakehub:read. An older Wake Hub answers Update Wake Hub to use this."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"device_id": {"type": "string"}},
+            "required": ["device_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_channels",
+        "description": (
+            "List a Roku TV's channels. device_id is roku:5. "
+            "Requires wakehub:read. An older Wake Hub answers Update Wake Hub to use this."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"device_id": {"type": "string"}},
+            "required": ["device_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_device_info",
+        "description": (
+            "Read device info for a Roku or Android TV. device_id is roku:5 or android_tv:3. "
+            "Requires wakehub:read. An older Wake Hub answers Update Wake Hub to use this."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"device_id": {"type": "string"}},
+            "required": ["device_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_key",
+        "description": (
+            "Send a remote key or key sequence to a Roku, Samsung TV, or Android TV. "
+            "device_id is roku:5, samsung:2, or android_tv:3. Send key or keys. "
+            "PowerOff, Power, Sleep, and KEY_POWER are refused unless confirm is true. "
+            "Requires wakehub:write. The call is written to the audit log."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "key": {"type": "string"},
+                "keys": {"type": "array", "items": {"type": "string"}},
+                "event": {"type": "string", "enum": ["press", "down", "up"]},
+                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 400},
+                "confirm": {"type": "boolean"},
+            },
+            "required": ["device_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_text",
+        "description": (
+            "Type text on a Roku or Android TV. device_id is roku:5 or android_tv:3. text is at most 200 characters. "
+            "Requires wakehub:write. The call is written to the audit log."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "text": {"type": "string"},
+                "delay_ms": {"type": "integer", "minimum": 0, "maximum": 100},
+            },
+            "required": ["device_id", "text"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_launch",
+        "description": (
+            "Launch an app on a Roku or Android TV. device_id is roku:5 or android_tv:3. "
+            "A Roku takes app_id. An Android TV takes app, a package name or a deep link. "
+            "Requires wakehub:write. The call is written to the audit log."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "app_id": {"type": "string"},
+                "app": {"type": "string"},
+                "content_id": {"type": "string"},
+                "media_type": {"type": "string"},
+            },
+            "required": ["device_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_install",
+        "description": (
+            "Open a Roku channel's install page. device_id is roku:5. app_id is digits or dev. "
+            "Requires wakehub:write. The call is written to the audit log."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "app_id": {"type": "string"},
+            },
+            "required": ["device_id", "app_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_input",
+        "description": (
+            "Send named input parameters to the open Roku app. device_id is roku:5. params is an object of short names and values. "
+            "Requires wakehub:write. The call is written to the audit log."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "params": {"type": "object"},
+            },
+            "required": ["device_id", "params"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_search",
+        "description": (
+            "Search on a Roku. device_id is roku:5. keyword is required. type, title, and season are optional. "
+            "Requires wakehub:write. The call is written to the audit log."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "keyword": {"type": "string"},
+                "type": {"type": "string"},
+                "title": {"type": "string"},
+                "season": {"type": "string"},
+            },
+            "required": ["device_id", "keyword"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_pair",
+        "description": (
+            "Pair a Samsung TV, or start ADB pairing on an Android TV. device_id is samsung:2 or android_tv:3. "
+            "Requires wakehub:write. The call is written to the audit log."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"device_id": {"type": "string"}},
+            "required": ["device_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_remote_pair",
+        "description": (
+            "Start or finish Google TV remote pairing on an Android TV. device_id is android_tv:3. "
+            "Omit code to start. Send the 6-character code from the TV to finish. "
+            "Requires wakehub:write. The call is written to the audit log."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "code": {"type": "string"},
+            },
+            "required": ["device_id"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -171,7 +412,7 @@ def resolve_wakehub(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
         if "method" in args:
             method = args["method"]
             if not isinstance(method, str) or method not in _METHODS:
-                raise ValueError("method must be auto, wol, pdu, amt, jetkvm, plug, or ups.")
+                raise ValueError("method must be auto, wol, pdu, amt, jetkvm, plug, ups, roku, samsung, or android_tv.")
             body["method"] = method
         body.update({key: args[key] for key in _LIGHT if key in args})
         return "POST", "/api/v1/wakehub/devices/" + _target_path(device_id) + "/power", body
@@ -182,6 +423,8 @@ def resolve_wakehub(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
         return "GET", "/api/v1/wakehub/salvos", None
     if name == "wake_hub_run_salvo":
         return _run_salvo(args)
+    if name in _TV_READ or name in _TV_WRITE:
+        return _tv(name, args)
     return None
 
 
@@ -243,6 +486,116 @@ def _target_path(device_id: str) -> str:
 def _empty(name: str, args: dict[str, Any]) -> None:
     if args:
         raise ValueError(f"{name} takes no arguments.")
+
+
+def _tv(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, Any] | None]:
+    device_id = args.get("device_id")
+    if not isinstance(device_id, str) or device_id.strip() != device_id or "/" in device_id or " " in device_id:
+        raise ValueError("device_id must be a target such as roku:5, samsung:2, or android_tv:3.")
+    path = "/api/v1/wakehub/devices/" + _target_path(device_id)
+    if name == "wake_hub_tv_apps":
+        _only(name, args, {"device_id"})
+        return "GET", path + "/apps", None
+    if name == "wake_hub_tv_active_app":
+        _only(name, args, {"device_id"})
+        return "GET", path + "/active-app", None
+    if name == "wake_hub_tv_icon":
+        _only(name, args, {"device_id", "app_id"})
+        app_id = args.get("app_id")
+        if not isinstance(app_id, str) or re.fullmatch(r"(?:dev|[0-9]{1,16})", app_id.strip()) is None:
+            raise ValueError("app_id must be digits or dev.")
+        return "GET", path + "/icon?" + urlencode({"app_id": app_id.strip()}), None
+    if name == "wake_hub_tv_media":
+        _only(name, args, {"device_id"})
+        return "GET", path + "/media", None
+    if name == "wake_hub_tv_channels":
+        _only(name, args, {"device_id"})
+        return "GET", path + "/channels", None
+    if name == "wake_hub_tv_device_info":
+        _only(name, args, {"device_id"})
+        return "GET", path + "/device-info", None
+    if name == "wake_hub_tv_key":
+        _only(name, args, {"device_id", "key", "keys", "event", "delay_ms", "confirm"})
+        body: dict[str, Any] = {}
+        keys: list[str] = []
+        if "keys" in args:
+            if not isinstance(args["keys"], list) or not args["keys"]:
+                raise ValueError("keys must be a list.")
+            keys.extend(str(one) for one in args["keys"])
+            body["keys"] = args["keys"]
+        if "key" in args and args["key"] not in (None, ""):
+            if not isinstance(args["key"], str):
+                raise ValueError("key must be text.")
+            keys.append(args["key"])
+            body["key"] = args["key"]
+        if not keys:
+            raise ValueError("Send key or keys.")
+        confirm = args.get("confirm", False)
+        if confirm is not True and confirm is not False:
+            raise ValueError("confirm must be true or false.")
+        if any(one in _OFF_KEYS for one in keys) and confirm is not True:
+            raise ValueError("That key can turn the TV off. Set confirm to true to send it.")
+        body["confirm"] = confirm is True
+        if "event" in args:
+            body["event"] = args["event"]
+        if "delay_ms" in args:
+            body["delay_ms"] = args["delay_ms"]
+        return "POST", path + "/key", body
+    if name == "wake_hub_tv_text":
+        _only(name, args, {"device_id", "text", "delay_ms"})
+        text = args.get("text")
+        if not isinstance(text, str) or text == "":
+            raise ValueError("text cannot be empty.")
+        if len(text) > 200:
+            raise ValueError("text is limited to 200 characters.")
+        body = {"text": text}
+        if "delay_ms" in args:
+            body["delay_ms"] = args["delay_ms"]
+        return "POST", path + "/text", body
+    if name == "wake_hub_tv_launch":
+        _only(name, args, {"device_id", "app_id", "app", "content_id", "media_type"})
+        body = {key: args[key] for key in ("app_id", "app", "content_id", "media_type") if key in args}
+        if "app_id" not in body and "app" not in body:
+            raise ValueError("launch needs app_id or app.")
+        return "POST", path + "/launch", body
+    if name == "wake_hub_tv_install":
+        _only(name, args, {"device_id", "app_id"})
+        app_id = args.get("app_id")
+        if not isinstance(app_id, str) or app_id.strip() == "":
+            raise ValueError("app_id must be digits or dev.")
+        return "POST", path + "/install", {"app_id": app_id}
+    if name == "wake_hub_tv_input":
+        _only(name, args, {"device_id", "params"})
+        params = args.get("params")
+        if not isinstance(params, dict) or not params:
+            raise ValueError("input needs at least one named parameter.")
+        return "POST", path + "/input", {"params": params}
+    if name == "wake_hub_tv_search":
+        _only(name, args, {"device_id", "keyword", "type", "title", "season"})
+        keyword = args.get("keyword")
+        if not isinstance(keyword, str) or keyword.strip() == "":
+            raise ValueError("search needs a short keyword.")
+        body = {"keyword": keyword}
+        for key in ("type", "title", "season"):
+            if key in args and args[key] not in (None, ""):
+                body[key] = args[key]
+        return "POST", path + "/search", body
+    if name == "wake_hub_tv_pair":
+        _only(name, args, {"device_id"})
+        return "POST", path + "/pair", {}
+    if name == "wake_hub_tv_remote_pair":
+        _only(name, args, {"device_id", "code"})
+        body = {}
+        if "code" in args and args["code"] not in (None, ""):
+            body["code"] = args["code"]
+        return "POST", path + "/remote-pair", body
+    raise ValueError(name)
+
+
+def _only(name: str, args: dict[str, Any], allowed: set[str]) -> None:
+    unknown = set(args) - allowed
+    if unknown:
+        raise ValueError(f"{name} accepts only {', '.join(sorted(allowed))}.")
 
 
 def _device_id(args: dict[str, Any], name: str) -> str:

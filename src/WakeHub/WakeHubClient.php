@@ -114,6 +114,8 @@ final class WakeHubClient
             'jetkvm' => '/api/v1/jetkvm/' . $target->id . '/status',
             'ups' => '/api/v1/ups/' . $target->id . '/status',
             'roku' => '/api/v1/rokus/' . $target->id . '/status',
+            'samsung' => '/api/v1/samsung/' . $target->id . '/status',
+            'android_tv' => '/api/v1/android-tvs/' . $target->id . '/status',
             default => '',
         };
         if ($path === '') {
@@ -185,6 +187,12 @@ final class WakeHubClient
         } elseif ($target->kind === 'roku') {
             $path = '/api/v1/rokus/' . $target->id . '/power';
             $body = ['action' => $wire, 'confirm' => $confirm];
+        } elseif ($target->kind === 'samsung') {
+            $path = '/api/v1/samsung/' . $target->id . '/power';
+            $body = ['action' => $wire, 'confirm' => $confirm];
+        } elseif ($target->kind === 'android_tv') {
+            $path = '/api/v1/android-tvs/' . $target->id . '/power';
+            $body = ['action' => $wire, 'confirm' => $confirm];
         } else {
             throw new WakeHubException('That Wake Hub target cannot take a power action.', 'wakehub_invalid', 422);
         }
@@ -209,6 +217,24 @@ final class WakeHubClient
         }
 
         return $rows;
+    }
+
+    /**
+     * @param array<string, mixed>|null $body
+     * @return array<string, mixed>
+     */
+    public function get(string $path): array
+    {
+        return $this->object($this->call('GET', $path, null, self::TIMEOUT_READ), 'read');
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    public function post(string $path, array $body, int $timeout = self::TIMEOUT_POWER): array
+    {
+        return $this->object($this->call('POST', $path, $body, $timeout), 'write');
     }
 
     /**

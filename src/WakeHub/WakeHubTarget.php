@@ -30,7 +30,7 @@ final class WakeHubTarget
             return new self('device', $id, null, 'device:' . $id);
         }
         $text = rawurldecode(trim((string) $raw));
-        if (preg_match('/^(device|amt|plug|jetkvm|ups|roku):([1-9][0-9]*)$/', $text, $m) === 1) {
+        if (preg_match('/^(device|amt|plug|jetkvm|ups|roku|samsung|android_tv):([1-9][0-9]*)$/', $text, $m) === 1) {
             return new self($m[1], (int) $m[2], null, $m[1] . ':' . $m[2]);
         }
         if (preg_match('/^pdu:([1-9][0-9]*)$/', $text, $m) === 1) {
@@ -40,6 +40,6 @@ final class WakeHubTarget
             return new self('outlet', (int) $m[1], (int) $m[2], 'pdu:' . $m[1] . ':' . $m[2]);
         }
 
-        throw ValidationException::withFields(['device_id' => 'device_id must be a device number or a target such as amt:4 or pdu:1:3.']);
+        throw ValidationException::withFields(['device_id' => 'device_id must be a device number or a target such as amt:4, roku:5, samsung:2, android_tv:3, or pdu:1:3.']);
     }
 }

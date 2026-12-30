@@ -37,7 +37,7 @@ final class AlertReadings
     private const WAKE_STATES = [
         'device' => ['Up', 'Down'],
         'ups' => ['On line', 'On battery', 'Off'],
-        'plug' => ['On', 'Off'], 'outlet' => ['On', 'Off'], 'amt' => ['On', 'Off'], 'roku' => ['On', 'Off'], 'jetkvm' => ['On', 'Off'], 'pdu' => ['Up'],
+        'plug' => ['On', 'Off'], 'outlet' => ['On', 'Off'], 'amt' => ['On', 'Off'], 'roku' => ['On', 'Off'], 'samsung' => ['On', 'Off'], 'android_tv' => ['On', 'Off'], 'jetkvm' => ['On', 'Off'], 'pdu' => ['Up'],
     ];
 
     /** A sample older than this is no answer. The host is sampled every 5 to 60 minutes. */

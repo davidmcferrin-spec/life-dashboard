@@ -8,7 +8,7 @@ $pageTitle = 'Wake';
 <main class="dash-main mx-auto py-6 platform-page">
     <?php $pageEyebrow = 'LAN'; $pageHeading = 'Wake'; require __DIR__ . '/partials/page-heading.php'; ?>
     <section class="platform-card wake-hub-page">
-        <?php require __DIR__ . '/partials/wake-hub-card.php'; ?>
+        <?php $wakeRemote = true; require __DIR__ . '/partials/wake-hub-card.php'; ?>
     </section>
 </main>
 <?php require __DIR__ . '/partials/app-shell-close.php'; ?>

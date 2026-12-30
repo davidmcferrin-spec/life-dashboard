@@ -25,6 +25,8 @@ final class WakeHubState
             'plug' => self::plug($result),
             'outlet' => self::toggle($result['on'] ?? null),
             'roku' => self::roku($result),
+            'samsung' => self::tv($result),
+            'android_tv' => self::tv($result),
             'amt' => self::amt($result),
             'jetkvm' => self::jetkvm($result),
             'ups' => self::ups($result),
@@ -92,6 +94,19 @@ final class WakeHubState
         }
 
         return self::toggle(is_bool($result['on'] ?? null) ? $result['on'] : null, $model);
+    }
+
+    /** @return array{level: string, label: string, detail: string} */
+    private static function tv(array $result): array
+    {
+        $model = trim((string) ($result['model'] ?? ''));
+        $app = trim((string) ($result['app'] ?? ''));
+        $detail = $app !== '' ? ($model !== '' ? $model . ' · ' . $app : $app) : $model;
+        if (($result['power_state'] ?? '') === 'Standby') {
+            return self::state('down', 'Standby', $detail);
+        }
+
+        return self::toggle(is_bool($result['on'] ?? null) ? $result['on'] : null, $detail);
     }
 
     /** @return array{level: string, label: string, detail: string} */

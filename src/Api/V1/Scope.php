@@ -238,6 +238,10 @@ final class Scope
         if ($path === '/api/v1/fs' || str_starts_with($path, '/api/v1/fs/')) {
             return 'fs' . ($write ? ':write' : ':read');
         }
+        // /metrics on a Wake Hub device is still Wake Hub, not the metrics area.
+        if ($path === '/api/v1/wakehub' || str_starts_with($path, '/api/v1/wakehub/')) {
+            return 'wakehub' . ($write ? ':write' : ':read');
+        }
         if ($path === '/api/v1/repos' || str_starts_with($path, '/api/v1/repos/')) {
             return 'repos' . ($write ? ':write' : ':read');
         }
