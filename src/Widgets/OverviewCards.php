@@ -240,6 +240,7 @@ final class OverviewCards
             if ($parsed === false) {
                 continue;
             }
+            $times = \Dashboard\Flight\FlightTimes::of($flight);
             $origin = trim((string) ($flight['origin_display'] ?: $flight['origin_icao'] ?: ''));
             $dest = trim((string) ($flight['dest_display'] ?: $flight['dest_icao'] ?: ''));
             $title = (string) $flight['ident'];
@@ -248,8 +249,8 @@ final class OverviewCards
             }
             $agenda[] = [
                 'sort'     => '0 ' . $parsed->format('Y-m-d H:i:s'),
-                'time'     => $parsed->format('g:i A'),
-                'datetime' => $parsed->format('Y-m-d\TH:i:s'),
+                'time'     => $times['departs_text'],
+                'datetime' => $times['departs_at'],
                 'title'    => $title,
                 'href'     => '/settings/flights',
             ];

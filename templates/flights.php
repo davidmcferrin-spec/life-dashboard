@@ -51,7 +51,7 @@ $flightIcon = static function (string $name): void {
             <header class="flight-modal-head">
                 <div class="flight-modal-heading">
                     <h2 id="flight-add-title" class="flight-modal-title">Add flight</h2>
-                    <p class="flight-modal-desc">Ident and departure are required. Arrival and origin are optional.</p>
+                    <p class="flight-modal-desc">Enter the times as they are on the ticket.</p>
                 </div>
                 <button type="button" class="app-modal-close" data-close aria-label="Close"><?php $flightIcon('x'); ?></button>
             </header>
@@ -61,23 +61,28 @@ $flightIcon = static function (string $name): void {
                     <input id="flight-ident" type="text" name="ident" required placeholder="UA500" maxlength="16" class="input" autocomplete="off">
                 </div>
                 <div class="flight-field">
+                    <label class="flight-label" for="flight-origin">From</label>
+                    <input id="flight-origin" name="origin_icao" type="text" maxlength="8" autocomplete="off" autocapitalize="characters" required placeholder="SFO" class="input">
+                    <p class="flight-help">Airport code, such as SFO or KSFO.</p>
+                </div>
+                <div class="flight-field">
                     <label class="flight-label" for="flight-departure">Departure</label>
-                    <input id="flight-departure" type="datetime-local" name="departure_at" required class="input">
-                    <p class="flight-help">Local time at this dashboard.</p>
+                    <input id="flight-departure" name="departure_local" type="datetime-local" required class="input">
+                    <p class="flight-help">As on the ticket: the local time at that airport.</p>
+                </div>
+                <div class="flight-field">
+                    <label class="flight-label" for="flight-dest">To</label>
+                    <input id="flight-dest" name="dest_icao" type="text" maxlength="8" autocomplete="off" autocapitalize="characters" placeholder="ORD" class="input">
+                    <p class="flight-help">Airport code. Needed for an arrival time.</p>
                 </div>
                 <div class="flight-field">
                     <label class="flight-label" for="flight-arrival">Arrival</label>
-                    <input id="flight-arrival" type="datetime-local" name="arrival_at" class="input">
-                    <p class="flight-help">Optional.</p>
-                </div>
-                <div class="flight-field">
-                    <label class="flight-label" for="flight-origin">Origin</label>
-                    <input id="flight-origin" type="text" name="origin_icao" placeholder="KORD" maxlength="8" class="input" autocomplete="off">
-                    <p class="flight-help">Optional ICAO airport code.</p>
+                    <input id="flight-arrival" name="arrival_local" type="datetime-local" class="input">
+                    <p class="flight-help">Optional. The local time where it lands.</p>
                 </div>
                 <p id="flight-add-error" class="flight-error hidden" role="alert"></p>
                 <div class="flight-form-actions">
-                    <button type="submit" class="btn-primary">Add watch</button>
+                    <button type="submit" id="flight-add-submit" class="btn-primary">Add watch</button>
                     <button type="button" class="btn" data-close>Cancel</button>
                 </div>
             </form>
@@ -97,6 +102,7 @@ $flightIcon = static function (string $name): void {
             <div id="flight-detail-body" class="flight-detail-body"></div>
             <footer class="flight-modal-foot">
                 <a id="flight-detail-link" class="btn" target="_blank" rel="noopener noreferrer" hidden>View on FlightAware</a>
+                <button type="button" id="flight-detail-edit" class="btn">Edit</button>
                 <button type="button" id="flight-detail-delete" class="btn-danger">Delete</button>
             </footer>
         </div>
@@ -111,6 +117,7 @@ $flightIcon = static function (string $name): void {
 </main>
 <?php require __DIR__ . '/partials/app-shell-close.php'; ?>
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
+<script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/flights-manage.js?v=<?= e($assetVer) ?>"></script>
 </body>
 </html>

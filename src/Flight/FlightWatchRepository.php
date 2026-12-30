@@ -61,7 +61,7 @@ final class FlightWatchRepository
 
         // The travel map keeps the flight after its watch is gone.
         foreach ($this->db->fetchAll(
-            "SELECT user_id, ident, departure_at, COALESCE(NULLIF(origin_icao, ''), origin_display) AS origin, COALESCE(NULLIF(dest_icao, ''), dest_display) AS dest
+            "SELECT user_id, ident, departure_at, origin_icao, origin_display, COALESCE(NULLIF(origin_icao, ''), origin_display) AS origin, COALESCE(NULLIF(dest_icao, ''), dest_display) AS dest
              FROM user_flight_watches WHERE completed_at IS NOT NULL AND completed_at <= ? AND COALESCE(status_label, '') NOT ILIKE '%cancel%'",
             [$cutoffDatetime]
         ) as $row) {
@@ -74,7 +74,7 @@ final class FlightWatchRepository
             }
             $this->db->execute(
                 'INSERT INTO travel_flights (user_id, ident, origin, dest, flown_on) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
-                [(int) $row['user_id'], (string) $row['ident'], $origin['iata'], $dest['iata'], substr((string) $row['departure_at'], 0, 10)]
+                [(int) $row['user_id'], (string) $row['ident'], $origin['iata'], $dest['iata'], substr(FlightTimes::of($row)['departs_at'], 0, 10)]
             );
         }
 

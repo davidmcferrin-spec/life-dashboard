@@ -1,6 +1,6 @@
 # Map data
 
-- `airports.csv`: IATA code, ICAO code, name, city, country, latitude, longitude. Made from the airportsdata package 20261229 (MIT, copyright Mike Borsetti, includes data from mwgg/Airports, copyright mwgg). Only airports with an IATA code are kept.
+- `airports.csv`: IATA code, ICAO code, name, city, country, latitude, longitude, time zone. Made from the airportsdata package 20261229 (MIT, copyright Mike Borsetti, includes data from mwgg/Airports, copyright mwgg). Only airports with an IATA code are kept.
 - `cities.csv`: name, state or province (US and Canada), country, latitude, longitude, population, the biggest first. From [GeoNames](https://www.geonames.org) (CC BY 4.0), through the all-the-cities package 3.1.0 (MIT, copyright 2018 Nabil Ashraf). US cities of 1,000 people or more and others of 15,000 or more. It names a place on the Rules page, so no map service is asked.
 - `public/assets/geo/world.json`: land and borders from Natural Earth (public domain, through world-atlas 2.0.2) and state lines from the US Census (public domain, through us-atlas 3.0.1), simplified to SVG paths. Units are tenths of a degree in Web Mercator. Antarctica is left out.
 

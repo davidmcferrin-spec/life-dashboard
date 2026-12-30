@@ -1,7 +1,7 @@
 /**
  * lifedash-api.js — /api/v1 client + shared formatting helpers.
  *
- * Exposes window.LD = { api, esc, fmt, water, status, debounce }.
+ * Exposes window.LD = { api, esc, fmt, water, flightTime, status, debounce }.
  * All mutating calls send the CSRF header (csrf.js). Errors are thrown as
  * LD.ApiError with .status and .fields (422 field map) so callers can show them.
  */
@@ -126,6 +126,31 @@
         },
     };
 
+    /**
+     * A flight's time where the airport is, then on this device when its clock reads differently.
+     * With no zone the airport is not known, and only this device's time is given.
+     * `day` is the flight's own day (YYYY-MM-DD). A time on another day names it.
+     */
+    function flightTime(iso, zone, day) {
+        const at = new Date(iso || '');
+        if (Number.isNaN(at.getTime())) return '';
+        const read = (timeZone) => {
+            const part = (options) => new Intl.DateTimeFormat('en-US', Object.assign({ timeZone }, options)).format(at);
+            const wall = {};
+            new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(at).forEach((one) => { wall[one.type] = one.value; });
+            return {
+                wall: part({ dateStyle: 'short', timeStyle: 'short' }),
+                day: wall.year + '-' + wall.month + '-' + wall.day,
+                week: part({ weekday: 'short' }),
+                clock: part({ hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).replace(/\u202f/g, ' '),
+            };
+        };
+        const here = read(undefined);
+        const there = zone ? read(zone) : here;
+        const text = (day && there.day !== day ? there.week + ' ' : '') + there.clock;
+        return there.wall === here.wall ? text : text + ' (' + (here.day !== there.day ? here.week + ' ' : '') + here.clock + ' your time)';
+    }
+
     const fmt = {
         number(v, decimals) {
             if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
@@ -233,5 +258,5 @@
         return wrapped;
     }
 
-    window.LD = Object.assign(window.LD || {}, { api, ApiError, esc, fmt, water, status, debounce });
+    window.LD = Object.assign(window.LD || {}, { api, ApiError, esc, fmt, water, flightTime, status, debounce });
 })();

@@ -61,29 +61,33 @@ GAP_TOOLS: list[dict[str, Any]] = [
     ),
     _tool(
         "list_flights",
-        "Flight watches. all true includes flights that have left the dashboard. Requires flights:read.",
+        "Flight watches. all true includes flights that have left the dashboard. Say departs_text and arrives_text: the time at that airport, with the dashboard's own time in brackets when it differs. departs_at and arrives_at are the same moments with the airport's offset. departure_at and arrival_at are the dashboard's time. A null departs_zone or arrives_zone means that airport is not known. Requires flights:read.",
         {"all": {"type": "boolean"}},
     ),
     _tool(
         "create_flight",
-        "Watch a flight. ident and departure_at are required. Requires flights:write.",
+        "Watch a flight. ident and departure_local are required. Give departure_local and arrival_local exactly as on the ticket (2027-01-04 15:10), and do not convert them: each is read in the time zone of its airport, so origin_icao and dest_icao go with them. A code can be SFO or KSFO. departure_at and arrival_at are for a time in the dashboard's zone, or one with an offset (2027-01-04T15:10:00-08:00). Requires flights:write.",
         {
             "ident": {"type": "string"},
             "departure_at": {"type": "string"},
             "arrival_at": {"type": "string"},
+            "departure_local": {"type": "string"},
+            "arrival_local": {"type": "string"},
             "origin_icao": {"type": "string"},
             "dest_icao": {"type": "string"},
         },
-        ["ident", "departure_at"],
+        ["ident"],
     ),
     _tool(
         "update_flight",
-        "Change a flight watch. Requires flights:write.",
+        "Change a flight watch. Omitted fields stay. departure_local and arrival_local are as on the ticket, as in create_flight, and an empty arrival_local removes the arrival. Changing only an airport does not move the time. Requires flights:write.",
         {
             "flight_id": {"type": "integer"},
             "ident": {"type": "string"},
             "departure_at": {"type": "string"},
             "arrival_at": {"type": ["string", "null"]},
+            "departure_local": {"type": "string"},
+            "arrival_local": {"type": ["string", "null"]},
             "origin_icao": {"type": ["string", "null"]},
             "dest_icao": {"type": ["string", "null"]},
         },
@@ -331,9 +335,9 @@ def resolve_gap(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, An
     if name == "list_flights":
         return "GET", "/api/flights" + _flag(args, "all"), None
     if name == "create_flight":
-        return "POST", "/api/flights/create", _pick(args, ("ident", "departure_at", "arrival_at", "origin_icao", "dest_icao"))
+        return "POST", "/api/flights/create", _pick(args, ("ident", "departure_at", "arrival_at", "departure_local", "arrival_local", "origin_icao", "dest_icao"))
     if name == "update_flight":
-        return "POST", f"/api/flights/{_id(args, 'flight_id')}/update", _pick(args, ("ident", "departure_at", "arrival_at", "origin_icao", "dest_icao"))
+        return "POST", f"/api/flights/{_id(args, 'flight_id')}/update", _pick(args, ("ident", "departure_at", "arrival_at", "departure_local", "arrival_local", "origin_icao", "dest_icao"))
     if name == "delete_flight":
         return "POST", f"/api/flights/{_id(args, 'flight_id')}/delete", {}
     if name == "list_packages":

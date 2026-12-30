@@ -45,6 +45,8 @@ final class FlightsHandler
                 isset($body['arrival_at']) ? (string) $body['arrival_at'] : null,
                 isset($body['origin_icao']) ? (string) $body['origin_icao'] : null,
                 isset($body['dest_icao']) ? (string) $body['dest_icao'] : null,
+                isset($body['departure_local']) ? (string) $body['departure_local'] : null,
+                isset($body['arrival_local']) ? (string) $body['arrival_local'] : null,
             );
         } catch (\InvalidArgumentException $e) {
             jsonResponse(['error' => $e->getMessage()], 422);

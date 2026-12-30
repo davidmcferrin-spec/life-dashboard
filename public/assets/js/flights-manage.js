@@ -81,19 +81,11 @@ if (detailModal) bindModal(detailModal);
 
 let flightById = new Map();
 
-function fromLocalInputValue(val) {
-    if (!val) return '';
-    const d = new Date(val);
-    const pad = n => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
-}
-
 function stampDay(value) {
     const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
     return match ? match[1] + '-' + match[2] + '-' + match[3] : '';
 }
 
-// departure_at is a wall clock in flight.timezone and has no offset.
 function todayInZone(timeZone) {
     try {
         const parts = new Intl.DateTimeFormat('en-US', {
@@ -130,9 +122,13 @@ function monthDay(value) {
     return { month: MONTHS[Number(match[2]) - 1] || '', day: match[3] };
 }
 
-function clock(value) {
-    const match = String(value || '').match(/(\d{2}):(\d{2})/);
-    return match ? match[1] + ':' + match[2] : '';
+// The airport's day. departs_at is written in the airport's own time.
+function leaves(flight) {
+    return window.LD.flightTime(flight.departs_at, flight.departs_zone) || '—';
+}
+
+function lands(flight) {
+    return window.LD.flightTime(flight.arrives_at, flight.arrives_zone, stampDay(flight.departs_at));
 }
 
 function longDate(value) {
@@ -178,7 +174,7 @@ function statusTone(flight) {
 
 function countdown(flight) {
     if (flight.airborne) return 'In flight';
-    const days = dayDiff(flight.departure_at, flight.timezone);
+    const days = dayDiff(flight.departs_at, flight.departs_zone || flight.timezone);
     if (days === null) return 'Next departure';
     if (days > 1) return 'Next departure · ' + days + ' days';
     if (days === 1) return 'Next departure · 1 day';
@@ -190,15 +186,13 @@ function pickNext(flights) {
     const open = flights.filter((flight) => !flight.is_complete);
     const pool = open.length ? open : flights.slice();
     const upcoming = pool.filter((flight) => {
-        const days = dayDiff(flight.departure_at, flight.timezone);
+        const days = dayDiff(flight.departs_at, flight.departs_zone || flight.timezone);
         return days !== null && days >= 0;
     }).sort((a, b) => {
-        const delta = dayDiff(a.departure_at, a.timezone) - dayDiff(b.departure_at, b.timezone);
-        if (delta !== 0) return delta;
-        return String(a.departure_at).localeCompare(String(b.departure_at));
+        return Date.parse(a.departs_at) - Date.parse(b.departs_at);
     });
     if (upcoming.length) return upcoming[0];
-    return pool.slice().sort((a, b) => String(b.departure_at).localeCompare(String(a.departure_at)))[0] || null;
+    return pool.slice().sort((a, b) => Date.parse(b.departs_at) - Date.parse(a.departs_at))[0] || null;
 }
 
 function heroSub(flight) {
@@ -206,7 +200,7 @@ function heroSub(flight) {
     const to = airport(flight, 'dest');
     const parts = [];
     if ((from || to) && flight.ident) parts.push(String(flight.ident));
-    const when = longDate(flight.departure_at);
+    const when = longDate(flight.departs_at);
     if (when) parts.push(when);
     return parts.join(' · ');
 }
@@ -238,16 +232,14 @@ function heroHtml(flight) {
 }
 
 function cardMeta(flight) {
-    const depart = clock(flight.departure_at);
-    const arrive = clock(flight.arrival_at);
-    let text = depart || '—';
-    if (arrive) text += ' to ' + arrive;
+    let text = leaves(flight);
+    if (flight.arrives_at) text += ' to ' + lands(flight);
     if (flight.in_poll_window) text += ' · polling now';
     return text;
 }
 
 function cardHtml(flight) {
-    const date = monthDay(flight.departure_at);
+    const date = monthDay(flight.departs_at);
     const route = routeText(flight);
     const tone = statusTone(flight);
     const status = flight.status_label || 'Scheduled';
@@ -270,23 +262,27 @@ function detailDesc(flight) {
     const parts = [];
     const route = routeText(flight);
     if (flight.ident && route !== String(flight.ident)) parts.push(String(flight.ident));
-    const when = longDate(flight.departure_at);
+    const when = longDate(flight.departs_at);
     if (when) parts.push(when);
-    if (flight.timezone) parts.push(String(flight.timezone));
     return parts.join(' · ');
 }
 
 function detailMeta(flight) {
     const parts = [];
     if (flight.in_poll_window) parts.push('Polling now');
+    if (!flight.departs_zone) parts.push('Add the airport it leaves from to see its local time');
+    if (flight.arrives_at && !flight.arrives_zone) parts.push('Add the airport it lands at to see its local time');
     if (flight.last_checked_at) parts.push('Last checked ' + flight.last_checked_at);
     return parts.join(' · ');
 }
 
 function detailCell(label, icon, value, valueClass) {
     const mark = icon ? '<span class="flight-icon" aria-hidden="true">' + icon + '</span>' : '';
+    // The person's own time goes on its own line under the airport's.
+    const [main, own] = String(value).split(' (');
     return '<div><span class="flight-detail-label">' + esc(label) + '</span>'
-        + '<strong class="flight-detail-value ' + valueClass + '">' + mark + esc(value) + '</strong></div>';
+        + '<strong class="flight-detail-value ' + valueClass + '">' + mark + esc(own ? main : value) + '</strong>'
+        + (own ? '<span class="flight-detail-label">' + esc(own.replace(/\)$/, '')) + '</span>' : '') + '</div>';
 }
 
 function detailHtml(flight) {
@@ -294,8 +290,8 @@ function detailHtml(flight) {
     const meta = detailMeta(flight);
     return ''
         + '<div class="flight-modal-details">'
-        + detailCell('Departure', icons.takeoff, clock(flight.departure_at) || '—', '')
-        + detailCell('Arrival', icons.landing, clock(flight.arrival_at) || '—', '')
+        + detailCell('Departure', icons.takeoff, leaves(flight), '')
+        + detailCell('Arrival', icons.landing, lands(flight) || '—', '')
         + detailCell('Status', '', flight.status_label || 'Scheduled', 'flight-tone-' + tone)
         + '</div>'
         + (meta ? '<p class="flight-detail-meta">' + esc(meta) + '</p>' : '');
@@ -390,27 +386,47 @@ document.getElementById('flight-detail-delete')?.addEventListener('click', async
     }
 });
 
-document.getElementById('flight-add-open')?.addEventListener('click', () => {
+/** The form for a new flight, or for one that is there. The times are what the ticket says. */
+function openForm(flight) {
+    const form = document.getElementById('flight-add-form');
+    form.reset();
+    form.dataset.id = flight ? String(flight.id) : '';
+    // An arrival that cannot be shown yet is kept when the field stays empty.
+    form.dataset.keepArrival = flight && flight.arrives_at && !flight.arrives_zone ? '1' : '';
+    document.getElementById('flight-add-title').textContent = flight ? 'Edit flight' : 'Add flight';
+    document.getElementById('flight-add-submit').textContent = flight ? 'Save' : 'Add watch';
+    if (flight) {
+        form.elements.ident.value = flight.ident;
+        form.elements.origin_icao.value = airport(flight, 'origin');
+        form.elements.dest_icao.value = airport(flight, 'dest');
+        // Without the airport the saved time is not the ticket's, so it is asked again.
+        if (flight.departs_zone) form.elements.departure_local.value = flight.departs_at.slice(0, 16);
+        if (flight.arrives_at && flight.arrives_zone) form.elements.arrival_local.value = flight.arrives_at.slice(0, 16);
+    }
     clearFieldError('flight-add-error');
     openModal(addModal);
+}
+
+document.getElementById('flight-add-open')?.addEventListener('click', () => openForm(null));
+
+document.getElementById('flight-detail-edit')?.addEventListener('click', () => {
+    const flight = flightById.get(String(document.getElementById('flight-detail-delete').dataset.id));
+    if (!flight) return;
+    closeModal(detailModal);
+    openForm(flight);
 });
 
-document.getElementById('flight-add-form')?.addEventListener('submit', async e => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    const body = {
-        ident: fd.get('ident'),
-        departure_at: fromLocalInputValue(fd.get('departure_at')),
-        arrival_at: fd.get('arrival_at') ? fromLocalInputValue(fd.get('arrival_at')) : null,
-        origin_icao: fd.get('origin_icao') || null,
-    };
+document.getElementById('flight-add-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const body = Object.fromEntries(new FormData(form));
+    if (!body.arrival_local && form.dataset.keepArrival) delete body.arrival_local;
     clearFieldError('flight-add-error');
-    const { res, data } = await api('/api/flights/create', { method: 'POST', body: JSON.stringify(body) });
+    const { res, data } = await api(form.dataset.id ? `/api/flights/${form.dataset.id}/update` : '/api/flights/create', { method: 'POST', body: JSON.stringify(body) });
     if (!res.ok) {
-        showFieldError('flight-add-error', data.error || 'Could not add flight.');
+        showFieldError('flight-add-error', data.error || 'Could not save the flight.');
         return;
     }
-    e.target.reset();
     closeModal(addModal);
     loadList();
 });

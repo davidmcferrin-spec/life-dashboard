@@ -210,7 +210,7 @@ final class DashboardFacts
         }
         $line .= $days > 1 ? ', in ' . $days . ' days.' : ($days === 1 ? ', tomorrow.' : ($days === 0 ? ', today.' : ', under way now.'));
         foreach (array_slice($next['flights'], 0, 2) as $flight) {
-            $line .= ' Flight ' . $flight['ident'] . ' leaves ' . (new \DateTimeImmutable($flight['departs_at']))->format('D M j \a\t g:i A') . '.';
+            $line .= ' Flight ' . $flight['ident'] . ' leaves ' . (new \DateTimeImmutable($flight['departs_at']))->format('D M j \a\t ') . $flight['departs_text'] . '.';
         }
 
         return $line;

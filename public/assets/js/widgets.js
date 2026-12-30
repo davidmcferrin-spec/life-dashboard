@@ -196,7 +196,7 @@ if (!window.LD.states) {
 
 function formatCountdown(isoDep) {
     const nowMs = window.DashboardTime?.nowMs() ?? Date.now();
-    const diff = new Date(isoDep.replace(' ', 'T')).getTime() - nowMs;
+    const diff = Date.parse(isoDep) - nowMs;
     if (diff <= 0) return 'departed / in progress';
     const h = Math.floor(diff / 3600000);
     const m = Math.floor((diff % 3600000) / 60000);
@@ -261,8 +261,8 @@ async function loadFlightsWidget() {
                 <div class="mono widget-mono-sm text-faint flight-route truncate">
                     ${esc(f.origin_display || '---')} → ${esc(f.dest_display || '---')}
                 </div>
-                <div class="mono widget-mono-sm text-faint mt-1 truncate">
-                    Departs ${formatCountdown(f.departure_at)}
+                <div class="mono widget-mono-sm text-faint mt-1">
+                    Departs ${esc(window.LD.flightTime(f.departs_at, f.departs_zone))}, ${formatCountdown(f.departs_at)}
                     <span class="flight-poll-hint">${f.in_poll_window ? '' : ' · 24h prior'}</span>
                 </div>
             </${rowTag}>

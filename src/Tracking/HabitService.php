@@ -775,6 +775,7 @@ final class HabitService
                 'kind'  => 'flight',
                 'title' => $title,
                 'at'    => (string) $flight['departure_at'],
+                'time'  => \Dashboard\Flight\FlightTimes::of($flight)['departs_text'],
                 'href'  => '/settings/flights',
             ];
         }
