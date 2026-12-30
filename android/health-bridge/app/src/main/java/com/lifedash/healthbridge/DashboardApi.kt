@@ -20,6 +20,10 @@ class DashboardApi(private val store: SettingsStore) {
 
     fun post(path: String, body: JSONObject): JSONObject = call("POST", path, body)
 
+    /** Runs an automation. The dashboard answers when its steps are done, or when it waits for something. */
+    fun run(id: Long, uid: String, sure: Boolean): JSONObject =
+        call("POST", "/phone/run", JSONObject().put("id", id).put("client_id", uid).put("sure", sure), 45_000)
+
     private fun call(method: String, path: String, body: JSONObject?, wait: Int = 15_000, opened: (HttpURLConnection) -> Unit = {}): JSONObject {
         val connection = URL(store.baseUrl + "/api/v1" + path).openConnection() as HttpURLConnection
         try {

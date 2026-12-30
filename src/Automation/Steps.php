@@ -141,6 +141,27 @@ final class Steps
     }
 
     /**
+     * Whether any step would ask the person first, blocks included. One whose block is gone is not known, so it does.
+     *
+     * @param list<array<string, mixed>> $steps
+     */
+    public static function ask(array $steps, Known $known): bool
+    {
+        try {
+            $program = self::program($steps, $known);
+        } catch (ValidationException) {
+            return true;
+        }
+        foreach ($program as $op) {
+            if ($op['op'] === 'act' && Actions::asks($op['step'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param list<array<string, mixed>> $steps
      * @param list<int> $inside the blocks these steps are in
      * @param list<array<string, mixed>> $ops

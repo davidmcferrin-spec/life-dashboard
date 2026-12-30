@@ -100,6 +100,8 @@ A **block** is steps under one name. Change it once and it changes in every auto
 
 Every step that does something asks first, on the dashboard and on the phone with Yes and No. No answer in time means no. Tick Just do it on a step to skip that. Sending a notification and asking the assistant never ask. The phone app looks about every 10 minutes, so a question can take that long to reach it. Turn on **Alerts at once** in the app's settings, or use an ntfy server, to get it within seconds.
 
+Tick **Show in the phone app** on an automation to run it from the phone. The app lists only the ticked ones on its Automations page, and offers the same ones for a 1x1 widget. One whose steps all say Just do it runs at a tap. Any other shows its steps and asks first.
+
 Try it shows which way each if goes now, and does nothing. What ran shows every step of each run. A test that cannot be answered stops the run; it never counts as otherwise. An automation that starts 30 times in 10 minutes is turned off and says so. Automations cannot reach money, files, code, settings, keys, or deploys, and hold no codes or passwords: set a lock's default code in Home Assistant.
 
 `lifedash-automations` keeps one connection to Home Assistant open, so a sensor acts in about a second. If it stops, everything is still checked every 2 minutes. A web address runs on a POST. Opened in a browser it shows a Run it button, so a link preview never sets it off. It works from wherever the dashboard can be reached, so Cloudflare Access stops calls from outside unless `/hooks/` is let through there.

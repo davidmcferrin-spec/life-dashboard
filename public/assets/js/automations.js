@@ -130,12 +130,12 @@ const AutomationView = (function () {
         fill($('rules-list'), state.rules.map(function (one) {
             const [word, color] = V.status(one);
             const last = one.last_run ? ' Last ran ' + when(one.last_run.at) + '.' : '';
-            return row(one.name, V.sentence(one) + last, [
+            return row(one.name, V.sentence(one) + last, (one.on_phone ? [el('span', 'g-chip neutral', 'On the phone')] : []).concat([
                 el('span', 'g-chip ' + color, word),
                 button('Run', 'Run ' + one.name + ' now', () => run(one)),
                 button(one.enabled ? 'Turn off' : 'Turn on', (one.enabled ? 'Turn off ' : 'Turn on ') + one.name, () => post('/automations/' + one.id, { enabled: !one.enabled })),
                 button('Edit', 'Edit ' + one.name, () => openRule(one, false)),
-            ]);
+            ]));
         }), state.places.length ? 'Pick New automation. For example: when the car leaves Home, turn the lights off.' : 'Add Home under Places first. Then an automation can act when you or the car come and go.');
         fill($('blocks-list'), state.blocks.map((one) => row(one.name, one.about || one.does.join(', then ') + '.', [button('Edit', 'Edit ' + one.name, () => openRule(one, true))])), 'A block is steps under one name that any automation can use.');
         fill($('who-list'), state.people.map(function (one) {
@@ -189,6 +189,8 @@ const AutomationView = (function () {
                 f[key].value = draft[key];
                 f[key].oninput = f[key].onchange = () => { draft[key] = f[key].value; };
             });
+            f.on_phone.checked = draft.on_phone;
+            f.on_phone.onchange = () => { draft.on_phone = f.on_phone.checked; };
             ruleForm.querySelectorAll('[data-rule]').forEach((node) => { node.hidden = asBlock; });
             ruleForm.querySelectorAll('[data-block]').forEach((node) => { node.hidden = !asBlock; });
             f.new_hook.closest('label').hidden = asBlock || !one || !one.triggers.some((trigger) => trigger.kind === 'webhook');

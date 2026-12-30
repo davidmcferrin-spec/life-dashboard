@@ -48,14 +48,14 @@ const AutomationDraft = (function () {
         const one = saved || {};
         return {
             name: one.name || '', about: one.about || '', triggers: (one.triggers || []).map((t) => Object.assign({}, t)), only_if: open(one.only_if), steps: walk(one.steps, open),
-            again: one.again || 'skip', cooldown_minutes: one.cooldown_minutes === undefined ? '' : String(one.cooldown_minutes), ask_minutes: String(one.ask_minutes || 60),
+            again: one.again || 'skip', cooldown_minutes: one.cooldown_minutes === undefined ? '' : String(one.cooldown_minutes), ask_minutes: String(one.ask_minutes || 60), on_phone: one.on_phone === true,
         };
     }
 
     function body(draft, block) {
         const steps = walk(draft.steps, close);
         if (block) return { name: draft.name, about: draft.about, steps: steps };
-        const out = { name: draft.name, triggers: draft.triggers, only_if: close(draft.only_if), steps: steps, again: draft.again, ask_minutes: Number(draft.ask_minutes) };
+        const out = { name: draft.name, triggers: draft.triggers, only_if: close(draft.only_if), steps: steps, again: draft.again, ask_minutes: Number(draft.ask_minutes), on_phone: draft.on_phone };
         if (draft.cooldown_minutes !== '') out.cooldown_minutes = Number(draft.cooldown_minutes);
         return out;
     }

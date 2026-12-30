@@ -39,6 +39,7 @@ object Widgets {
             manager.updateAppWidget(it, ListWidget.draw(context))
             manager.notifyAppWidgetViewDataChanged(it, R.id.lines)
         }
+        manager.getAppWidgetIds(ComponentName(context, AutoWidget::class.java)).forEach { manager.updateAppWidget(it, AutoWidget.draw(context, it)) }
     }
 
     fun water(context: Context): RemoteViews {

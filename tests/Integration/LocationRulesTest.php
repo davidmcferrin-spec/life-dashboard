@@ -785,4 +785,38 @@ final class LocationRulesTest extends PgsqlTestCase
         self::assertSame(1, $this->runner('2027-01-04 08:20')->tick()['ran']);
         self::assertSame('light.turn_off', $this->done[0]['service']);
     }
+
+    public function testThePhoneRunsOnlyWhatWasPickedForItAndOnce(): void
+    {
+        $free = $this->flow([['do' => 'salvo', 'slug' => 'porch', 'just_do' => true]], ['name' => 'Porch', 'on_phone' => true]);
+        $door = $this->flow([['do' => 'if', 'cases' => [['when' => ['kind' => 'days', 'days' => []], 'steps' => [['do' => 'home', 'entity_id' => 'lock.front', 'service' => 'lock.unlock', 'name' => 'Front door']]]]]], ['name' => 'Door', 'on_phone' => true]);
+        $hidden = $this->flow([['do' => 'salvo', 'slug' => 'hall', 'just_do' => true]], ['name' => 'Hall']);
+        self::assertSame([['Door', true], ['Porch', false]], array_map(static fn (array $one): array => [$one['name'], $one['asks']], $this->rules()->onPhone($this->user)));
+        self::assertSame([], $this->rules()->onPhone($this->other));
+
+        $runner = $this->runner('2027-01-04 08:00');
+        $first = $runner->fromPhone($this->user, $free, 'tap-00000001', false);
+        self::assertSame([false, 'done', 'Run from the phone'], [$first['again'], $first['run']['status'], $first['run']['why']]);
+        self::assertTrue($runner->fromPhone($this->user, $free, 'tap-00000001', false)['again']);
+        self::assertSame(['porch'], array_column($this->done, 'slug'));
+
+        foreach ([[$this->user, $hidden], [$this->other, $free]] as [$who, $id]) {
+            try {
+                $runner->fromPhone($who, $id, 'tap-00000002', true);
+                self::fail('It ran.');
+            } catch (NotFoundException) {
+            }
+        }
+        try {
+            $runner->fromPhone($this->user, $door, 'tap-00000003', false);
+            self::fail('It ran without a yes.');
+        } catch (\Dashboard\Support\ConflictException $e) {
+            self::assertSame('needs_yes', $e->codeName);
+        }
+        self::assertNotSame('asking', $runner->fromPhone($this->user, $door, 'tap-00000003', true)['run']['status']);
+
+        // Saving something else leaves the pick as it was.
+        $this->rules()->save($this->user, $free, ['name' => 'Front porch'], static fn (): bool => true);
+        self::assertContains('Front porch', array_column($this->rules()->onPhone($this->user), 'name'));
+    }
 }

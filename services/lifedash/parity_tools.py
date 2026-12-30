@@ -36,7 +36,7 @@ DOCUMENT = {
 }
 PLACE = {"name": STR, "kind": {"type": "string", "enum": ["home", "office", "other"]}, "where": STR, "here": BOOL, "radius_m": INT}
 STAY = {"name": STR, "city": STR, "airport": STR, "check_in": STR, "check_out": STR, "where": STR, "notes": STR}
-AUTOMATION = {"name": STR, "enabled": BOOL, "triggers": OBJS, "only_if": OBJ, "steps": OBJS, "again": {"type": "string", "enum": ["skip", "restart"]}, "cooldown_minutes": INT, "ask_minutes": INT, "new_hook": BOOL}
+AUTOMATION = {"name": STR, "enabled": BOOL, "triggers": OBJS, "only_if": OBJ, "steps": OBJS, "again": {"type": "string", "enum": ["skip", "restart"]}, "cooldown_minutes": INT, "ask_minutes": INT, "new_hook": BOOL, "on_phone": BOOL}
 ALERT = {
     "name": STR, "reading": STR, "test": {"type": "string", "enum": ["above", "below", "is", "silent"]}, "threshold": NUM, "want": STR, "unit": STR,
     "for_minutes": INT, "repeat_minutes": INT, "urgent": BOOL, "web": BOOL, "phone": BOOL, "pod": BOOL, "tell_clear": BOOL, "enabled": BOOL,
@@ -391,7 +391,7 @@ ENTRIES: tuple[Entry, ...] = (
           "{do: notify, title, body, web, phone, urgent, pod}, {do: home, service: light.turn_on, entity_id, data}, {do: salvo, slug}, {do: wake, target, action}, {do: music, command, uri, volume, device}, {do: timer, name, minutes}, {do: todo, title}, {do: shopping, title}, {do: note, page, text}, "
           "{do: water, ml}, {do: ai, ask, save_as}, {do: docker or vm, id, action}, {do: api, method, path, data, save_as} for another dashboard address. "
           "A step that changes something asks the person first and waits ask_minutes. just_do true skips that, so set it only when the person said so. A text can hold {trigger.value}, {trigger.name}, {now.time}, {ai.text}, {with.name}, or {a key}. "
-          "A webhook's address is in hook, once: give it to the person. again is what to do when it is set off while it still runs. Each step also needs its own scope. Requires automations:write.",
+          "A webhook's address is in hook, once: give it to the person. again is what to do when it is set off while it still runs. on_phone true lists it in the phone app, where the person can run it by hand or put it on a widget. Each step also needs its own scope. Requires automations:write.",
           AUTOMATION, ("steps",),
           sample={"triggers": [{"kind": "leave", "who": "car", "place_id": 1}], "steps": [{"do": "notify", "title": "The car left"}]}),
     Entry("update_automation", "POST", "/api/v1/automations/{automation_id}", "Change an automation, or turn it off with enabled false. Omitted fields stay. triggers, only_if, and steps are replaced whole. new_hook true makes a new web address and ends the old one. Requires automations:write.",

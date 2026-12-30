@@ -1,16 +1,21 @@
 package com.lifedash.healthbridge
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.content.Intent
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.WorkManager
@@ -39,6 +44,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 /** The app on a pretend phone, with a pretend dashboard on this machine. */
 @RunWith(RobolectricTestRunner::class)
@@ -62,6 +68,10 @@ class PhoneTest {
     private var notifications = JSONArray()
     private var phoneStatus = 200
     private val open = linkedMapOf(1 to "Call", 2 to "Post")
+    private var autos: JSONArray? = null
+    private var ran = JSONObject().put("status", "done").put("ok", true).put("results", JSONArray())
+    private var runFails = 0
+    private val runs = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
     private val taps = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
     private val started = mutableListOf<JSONObject>()
     private val server = MockWebServer()
@@ -88,6 +98,12 @@ class PhoneTest {
                     }
                     path == "/phone" -> JSONObject().put("today", "2030-01-01").put("shopping", JSONArray())
                         .put("todos", JSONArray(open.map { JSONObject().put("id", it.key).put("title", it.value).put("due", JSONObject.NULL) }))
+                        .put("automations", autos)
+                    path == "/phone/run" -> {
+                        runs += JSONObject(request.body.readUtf8())
+                        if (runs.size <= runFails) return MockResponse().setResponseCode(502).setBody("bad gateway")
+                        JSONObject().put("ok", true).put("again", false).put("run", ran)
+                    }
                     path.startsWith("/phone/") -> {
                         val body = JSONObject(request.body.readUtf8())
                         if (status == 200) {
@@ -747,5 +763,97 @@ class PhoneTest {
         } finally {
             service.destroy()
         }
+    }
+
+    private fun auto(id: Long, name: String, asks: Boolean) =
+        JSONObject().put("id", id).put("name", name).put("does", JSONArray().put("unlock Front door")).put("asks", asks)
+
+    /** A new widget, with this picked in the page that Android opens for it. */
+    private fun widget(label: String): Int {
+        val manager = AppWidgetManager.getInstance(app)
+        val id = shadowOf(manager).createWidget(AutoWidget::class.java, R.layout.widget_auto)
+        shadowOf(manager).addBoundWidget(id, AppWidgetProviderInfo().apply { provider = ComponentName(app, AutoWidget::class.java) })
+        val page = Robolectric.buildActivity(PickActivity::class.java, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)).setup().get()
+        val list = page.findViewById<LinearLayout>(R.id.picks)
+        (0 until list.childCount).map { list.getChildAt(it) as Button }.first { it.text.toString() == label }.performClick()
+        assertTrue(page.isFinishing)
+        assertEquals(Activity.RESULT_OK, shadowOf(page).resultCode)
+        return id
+    }
+
+    private fun shown(widget: Int): View = AutoWidget.draw(app, widget).apply(app, FrameLayout(app))
+
+    private fun words(widget: Int, id: Int) = shown(widget).findViewById<TextView>(id).text.toString()
+
+    @Test
+    fun aWidgetRunsWhatWasPickedForItAndSaysHowItWent() = runBlocking {
+        autos = JSONArray().put(auto(3, "Porch", false)).put(auto(4, "Door", true))
+        Dash.refresh(app)
+        val porch = widget("Porch")
+        assertEquals("Porch", words(porch, R.id.auto_name))
+        runFails = 1
+        val tap = Intent(AutoWidget.RUN).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, porch)
+        AutoWidget().onReceive(app, tap)
+        // A second tap while it runs is the same press.
+        AutoWidget().onReceive(app, tap)
+        assertTrue(soon { state.run(3)?.state == AutoRun.DONE })
+        assertEquals("Done", words(porch, R.id.auto_said))
+        // The dashboard lost the first try. The second carries the same id, so it cannot run twice.
+        assertEquals(2, runs.size)
+        assertEquals(runs[0].getString("client_id"), runs[1].getString("client_id"))
+        assertEquals(listOf(3L, false), listOf(runs[0].getLong("id"), runs[0].getBoolean("sure")))
+
+        // One that asks never runs from a tap alone. It opens the page for it.
+        val door = widget("Door")
+        AutoWidget().onReceive(app, Intent(AutoWidget.RUN).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, door))
+        assertNull(state.run(4))
+        shown(door).performClick()
+        val opened = shadowOf(app).nextStartedActivity
+        assertEquals(listOf(AutomationsActivity::class.java.name, 4L), listOf(opened.component?.className, opened.getLongExtra(AutomationsActivity.ASK, 0)))
+
+        // Taken off the phone on the dashboard: the widget says so and offers another.
+        autos = JSONArray().put(auto(4, "Door", true))
+        Dash.refresh(app)
+        assertEquals(listOf("Porch", "Pick one"), listOf(words(porch, R.id.auto_name), words(porch, R.id.auto_said)))
+        AutoWidget().onReceive(app, tap)
+        assertEquals(2, runs.size)
+        AutoWidget().onDeleted(app, intArrayOf(porch))
+        assertNull(state.picked(porch))
+    }
+
+    @Test
+    fun thePageAsksBeforeItRunsOneThatAsks() = runBlocking {
+        autos = JSONArray().put(auto(4, "Door", true))
+        ran = JSONObject().put("status", "failed").put("results", JSONArray().put(JSONObject().put("ok", false).put("error", "The lock is jammed.")))
+        Dash.refresh(app)
+        val page = Robolectric.buildActivity(AutomationsActivity::class.java).setup().get()
+        page.findViewById<Button>(R.id.auto_button).performClick()
+        assertEquals(0, runs.size)
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(soon { state.run(4)?.state == AutoRun.FAILED })
+        assertEquals(listOf(1, true, "The lock is jammed."), listOf(runs.size, runs[0].getBoolean("sure"), state.run(4)?.said))
+        page.finish()
+    }
+
+    @Test
+    fun aTapThatCouldNotGoOutIsDroppedAndSaysSo() = runBlocking {
+        autos = JSONArray().put(auto(3, "Porch", false))
+        Dash.refresh(app)
+        server.shutdown()
+        RunWorker.start(app, Auto(3, "Porch", emptyList(), false), sure = false, widget = true)
+        assertTrue(soon { state.run(3)?.state == AutoRun.FAILED })
+        assertEquals("The dashboard did not answer, so nothing ran.", state.run(3)?.said)
+        assertEquals(0, state.outbox.size)
+        assertTrue(soon { notes.any { it.notification.extras.getString(Notification.EXTRA_TITLE) == "Porch did not run as it should" } })
+    }
+
+    @Test
+    fun anOlderDashboardLeavesTheAutomationsOut() = runBlocking {
+        Dash.refresh(app)
+        assertNull(state.automations)
+        val page = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        assertEquals(View.GONE, page.findViewById<View>(R.id.open_automations).visibility)
+        page.finish()
     }
 }

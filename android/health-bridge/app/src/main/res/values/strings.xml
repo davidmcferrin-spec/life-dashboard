@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Life dashboard</string>
     <string name="privacy_title">Why this app reads Health Connect</string>
-    <string name="privacy_body">This app reads Health Connect records on this phone, including activity, body measurements, vitals, nutrition, and sessions. Cycle records are not read. It sends those readings, the water, drinks, and bowel movements you log, the timers you start, and what you add or share only to the dashboard address you type in the app, with the token you paste there. It does not include a built-in server address. Location is off until you turn it on in this app\'s settings. It then sends where this phone is to the same address, and to nobody else. Nothing is shown to anyone else on the phone. You can revoke the Health Connect permission in the system settings.</string>
+    <string name="privacy_body">This app reads Health Connect records on this phone, including activity, body measurements, vitals, nutrition, and sessions. Cycle records are not read. It sends those readings, the water, drinks, and bowel movements you log, the timers you start, the automations you run, and what you add or share only to the dashboard address you type in the app, with the token you paste there. It does not include a built-in server address. Location is off until you turn it on in this app\'s settings. It then sends where this phone is to the same address, and to nobody else. Nothing is shown to anyone else on the phone. You can revoke the Health Connect permission in the system settings.</string>
     <string name="settings">Settings</string>
     <string name="back">Back</string>
     <string name="water">Water</string>
@@ -183,6 +183,27 @@
     <string name="silent_title">The dashboard is not answering</string>
     <string name="silent_body">No answer since %1$s, and this phone is online. Alerts cannot reach you until it is back.</string>
     <string name="refused_title">The dashboard did not take this</string>
+    <string name="automations">Automations</string>
+    <string name="auto_list">Run list</string>
+    <string name="auto_run">Run</string>
+    <string name="auto_run_named">Run %1$s</string>
+    <string name="auto_ask">Run %1$s?</string>
+    <string name="auto_ask_help">You are saying yes to every step. Its Only if is not checked.</string>
+    <string name="auto_going">Running…</string>
+    <string name="auto_done">Done</string>
+    <string name="auto_started">Started</string>
+    <string name="auto_failed">Failed</string>
+    <string name="auto_pick">Pick one</string>
+    <string name="auto_pick_title">What this button does</string>
+    <string name="auto_all">Open the list of automations</string>
+    <string name="auto_choose">Choose which show here</string>
+    <string name="auto_empty">No automation is picked for this phone. On the dashboard, open Automations, edit one, and tick Show in the phone app.</string>
+    <string name="auto_unread">Automations show after the next read from the dashboard. An older dashboard has to be updated first.</string>
+    <string name="auto_unreached">The dashboard did not answer, so nothing ran.</string>
+    <string name="auto_late">The phone held this back for too long, so nothing ran. Try again.</string>
+    <string name="auto_unknown">The dashboard did not answer in time. What ran, on its Automations page, shows whether this did.</string>
+    <string name="auto_widget">One automation on a button, or the list of them</string>
+    <string name="not_run_title">%1$s did not run as it should</string>
     <string name="where">Location</string>
     <string name="awake">Alerts while the app is closed</string>
     <string name="live">Alerts at once</string>

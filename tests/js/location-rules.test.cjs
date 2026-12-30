@@ -57,7 +57,7 @@ test('the editor gives back what was saved', () => {
     const sun = { kind: 'sun', is: 'up' };
     const act = { do: 'salvo', slug: 'x', just_do: true };
     const saved = {
-        name: 'N', triggers: [{ kind: 'time', at: '08:00', days: [] }], again: 'restart', cooldown_minutes: 5, ask_minutes: 15,
+        name: 'N', triggers: [{ kind: 'time', at: '08:00', days: [] }], again: 'restart', cooldown_minutes: 5, ask_minutes: 15, on_phone: true,
         only_if: { kind: 'any', of: [day, { kind: 'not', of: [{ kind: 'any', of: [sun, day] }] }] },
         steps: [
             { do: 'if', cases: [{ when: day, steps: [act] }, { when: { kind: 'not', of: [sun] }, steps: [{ do: 'until', when: sun, seconds: 60, then: 'stop' }] }], else: [{ do: 'repeat', times: 3, when: sun, steps: [act] }] },

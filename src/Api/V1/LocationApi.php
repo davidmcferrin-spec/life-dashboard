@@ -38,7 +38,7 @@ final class LocationApi
         $confirm = fn (): bool => ($run->body()['confirm'] ?? false) === true;
 
         // The phone app. One path and one scope, so Cloudflare Access and the token need one entry each.
-        $r->get('/api/v1/phone', $read(fn (int $u): array => $this->phone()->lists($u)));
+        $r->get('/api/v1/phone', $read(fn (int $u): array => $this->phone()->lists($u) + ['automations' => (new AutomationRules($this->svc->db, $this->facts()))->onPhone($u)]));
         $r->get('/api/v1/phone/live', $read(function (int $u) use ($run): array {
             // A browser's session is locked while it waits, and pages have their own live connection.
             $key = $run->tokenId() ?? throw new ForbiddenException('Only the phone app waits here.');
@@ -63,6 +63,13 @@ final class LocationApi
             $yes = $run->body()['yes'] ?? null;
 
             return $this->runner()->answer($u, (int) $p['id'], is_bool($yes) ? $yes : throw ValidationException::withFields(['yes' => 'yes must be true or false.']));
+        }));
+
+        $r->post('/api/v1/phone/run', $write(function (int $u) use ($run): array {
+            $body = $run->body();
+            $uid = $body['client_id'] ?? '';
+
+            return $this->runner()->fromPhone($u, is_int($body['id'] ?? null) ? $body['id'] : 0, is_string($uid) ? $uid : '', ($body['sure'] ?? false) === true);
         }));
 
         $r->get('/api/v1/location/now', $read(fn (int $u): array => $this->location()->now($u) + ['can_control' => $this->admin($u)]));
