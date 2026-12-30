@@ -1,0 +1,195 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dashboard\Tests\Integration;
+
+use Dashboard\Config;
+use Dashboard\Home\HomeAssistant;
+use Dashboard\Home\HomeSettings;
+use Dashboard\Homelab\HomelabException;
+use Dashboard\Support\Clock;
+use Dashboard\Support\ForbiddenException;
+use Dashboard\Support\NotFoundException;
+use Dashboard\Support\ValidationException;
+
+final class HomeAssistantTest extends PgsqlTestCase
+{
+    /** @var resource|null */
+    private static $server = null;
+
+    private static int $port = 0;
+
+    private int $user;
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        $socket = stream_socket_server('tcp://127.0.0.1:0');
+        self::$port = (int) substr(strrchr((string) stream_socket_get_name($socket, false), ':'), 1);
+        fclose($socket);
+        $null = ['file', '/dev/null', 'w'];
+        self::$server = proc_open([PHP_BINARY, dirname(__DIR__) . '/fixtures/home-assistant.php', (string) self::$port], [['file', '/dev/null', 'r'], $null, $null], $pipes) ?: null;
+        for ($i = 0; $i < 50; $i++) {
+            $try = @stream_socket_client('tcp://127.0.0.1:' . self::$port, $code, $text, 1);
+            if ($try !== false) {
+                fclose($try);
+                break;
+            }
+            usleep(100_000);
+        }
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (self::$server !== null) {
+            proc_terminate(self::$server);
+            proc_close(self::$server);
+        }
+        parent::tearDownAfterClass();
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->migrate();
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $this->db->execute("INSERT INTO users (username, email, password_hash, is_admin) VALUES ('ada', 'ada@x', 'h', 1)");
+        $this->user = (int) $this->db->lastInsertId();
+        $this->connect('good-token');
+    }
+
+    protected function tearDown(): void
+    {
+        Config::overlay('APP_SECRET', null);
+        parent::tearDown();
+    }
+
+    private function connect(string $token): void
+    {
+        (new HomeSettings($this->db))->save(['base_url' => 'http://127.0.0.1:' . self::$port, 'api_secret' => $token], $this->user);
+    }
+
+    private function home(): HomeAssistant
+    {
+        return new HomeAssistant($this->db, new Clock('America/Chicago', new \DateTimeImmutable('2026-12-29T18:00:00Z')));
+    }
+
+    /** @return array<string, string> */
+    private function refused(callable $do): array
+    {
+        try {
+            $do();
+        } catch (ValidationException $e) {
+            return $e->fields();
+        }
+        self::fail('That was allowed.');
+    }
+
+    public function testStatesAreShortAndCanBeNarrowed(): void
+    {
+        $all = $this->home()->states(['areas' => '1']);
+        self::assertSame(4, $all['total']);
+        self::assertSame(['Door camera', 'Front door', 'Kitchen light', 'Office'], array_column($all['states'], 'name'));
+        self::assertSame('Hall', $all['states'][1]['area']);
+        self::assertSame(['lock.front'], array_column($this->home()->states(['domain' => 'lock'])['states'], 'entity_id'));
+        self::assertSame(['light.kitchen'], array_column($this->home()->states(['area' => 'kitchen'])['states'], 'entity_id'));
+        self::assertSame(['total' => 4, 'states' => [['entity_id' => 'lock.front', 'name' => 'Front door', 'state' => 'locked', 'changed' => '2026-12-29T00:00:00+00:00']]], $this->home()->states(['limit' => '1', 'offset' => '1']));
+        $two = $this->home()->state(['entity_id' => 'lock.front,light.gone']);
+        self::assertSame([['lock.front'], ['light.gone']], [array_column($two['states'], 'entity_id'), $two['missing']]);
+        $this->expectException(NotFoundException::class);
+        $this->home()->states(['area' => 'Attic']);
+    }
+
+    public function testADoorUnlocksOnlyAfterAYes(): void
+    {
+        $unlock = ['domain' => 'lock', 'service' => 'unlock', 'data' => ['entity_id' => 'lock.front', 'code' => '0000']];
+        self::assertArrayHasKey('confirm', $this->refused(fn () => $this->home()->call($unlock)));
+        self::assertArrayHasKey('confirm', $this->refused(fn () => $this->home()->call($unlock + ['confirm' => 'true'])));
+        $done = $this->home()->call($unlock + ['confirm' => true]);
+        // The code is not repeated, since what was done goes to the audit log.
+        self::assertSame('lock.unlock lock.front', $done['did']);
+        self::assertSame('done', $done['changed'][0]['state']);
+        self::assertSame('light.turn_on light.kitchen', $this->home()->call(['domain' => 'light', 'service' => 'turn_on', 'data' => ['entity_id' => 'light.kitchen']])['did']);
+        self::assertSame(['ok' => true], $this->home()->call(['domain' => 'weather', 'service' => 'get_forecasts', 'data' => ['entity_id' => 'weather.home'], 'return_response' => true])['response']);
+        $services = $this->home()->services(['domain' => 'lock'])['services'];
+        self::assertSame([false, true], [$services['lock']['needs_confirm'], $services['unlock']['needs_confirm']]);
+    }
+
+    public function testWhatNeedsAYes(): void
+    {
+        foreach ([['lock', 'open'], ['cover', 'open_cover'], ['switch', 'turn_off'], ['scene', 'turn_on'], ['script', 'turn_on'], ['alarm_control_panel', 'alarm_disarm'], ['homeassistant', 'restart'], ['shell_command', 'x']] as [$domain, $service]) {
+            self::assertTrue(HomeAssistant::needsConfirm($domain, $service, ['entity_id' => $domain . '.x']), $domain);
+        }
+        foreach ([['lock', 'lock'], ['cover', 'close_cover'], ['light', 'turn_off'], ['media_player', 'media_pause']] as [$domain, $service]) {
+            self::assertFalse(HomeAssistant::needsConfirm($domain, $service, ['entity_id' => $domain . '.x']), $domain);
+        }
+        // A call that could reach many devices.
+        foreach ([[], ['entity_id' => 'all'], ['entity_id' => ['light.a', 'all']], ['entity_id' => 'light.a', 'area_id' => 'den'], ['entity_id' => []]] as $data) {
+            self::assertTrue(HomeAssistant::needsConfirm('light', 'turn_off', $data));
+        }
+    }
+
+    public function testHistoryLogAndPictures(): void
+    {
+        $history = $this->home()->history(['entity_id' => 'lock.front', 'start' => '2026-12-28']);
+        self::assertSame(['2026-12-28T00:00:00-06:00', '2026-12-29T12:00:00-06:00'], [$history['start'], $history['end']]);
+        self::assertSame(['locked', 'unlocked'], array_column($history['history'][0]['points'], 'state'));
+        self::assertArrayHasKey('end', $this->refused(fn () => $this->home()->history(['entity_id' => 'lock.front', 'start' => '2027-01-01'])));
+        self::assertArrayHasKey('start', $this->refused(fn () => $this->home()->history(['entity_id' => 'lock.front', 'start' => 'yesterday'])));
+        self::assertSame(['total' => 3, 'lines' => ['url?token=[hidden]', '[hidden] here']], $this->home()->errorLog(['lines' => '2']));
+        self::assertSame('image/png', $this->home()->camera(['entity_id' => 'camera.door'])['image']['type']);
+        self::assertSame('It is hi', $this->home()->template(['template' => 'hi'])['text']);
+    }
+
+    public function testAnyOtherAddressCanBeReached(): void
+    {
+        self::assertSame(['method' => 'GET', 'path' => '/api/config', 'query' => ['a' => '1'], 'raw' => ''], $this->home()->request(['path' => '/api/config?a=1'])['result']);
+        $save = ['method' => 'POST', 'path' => '/api/config/automation/config/7', 'body' => []];
+        self::assertArrayHasKey('confirm', $this->refused(fn () => $this->home()->request($save)));
+        // An empty body is an object, which is what Home Assistant wants.
+        self::assertSame('{}', $this->home()->request($save + ['confirm' => true])['result']['raw']);
+        self::assertArrayHasKey('confirm', $this->refused(fn () => $this->home()->request(['path' => '/api/webhook/x'])));
+        foreach (['http://box.example/api/', '/auth/token', '/api/../auth', '/api/%2e%2e/auth', '/api//x', "/api/x\r\nHost: y", '/api/stream', '/api/x#y'] as $path) {
+            self::assertArrayHasKey('path', $this->refused(fn () => $this->home()->request(['path' => $path])), $path);
+        }
+    }
+
+    public function testAWebSocketCommand(): void
+    {
+        $list = $this->home()->command(['type' => 'config/device_registry/list', 'data' => ['id' => 9, 'x' => 1]]);
+        self::assertSame(['id' => 1, 'type' => 'config/device_registry/list', 'x' => 1], $list['result']);
+        $heard = $this->home()->command(['type' => 'subscribe_events', 'seconds' => 1]);
+        self::assertSame([['event_type' => 'state_changed']], $heard['events']);
+        $change = ['type' => 'config/area_registry/create', 'data' => ['name' => str_repeat('a', 300)]];
+        self::assertArrayHasKey('confirm', $this->refused(fn () => $this->home()->command($change)));
+        self::assertSame(300, strlen($this->home()->command($change + ['confirm' => true])['result']['name']));
+        self::assertStringContainsString('Unknown command.', $this->refused(fn () => $this->home()->command(['type' => 'nope', 'confirm' => true]))['type']);
+        foreach (['call_service', 'execute_script', 'config/auth/create', 'auth/long_lived_access_token', 'fire_event', 'backup/generate', 'config/entity_registry/remove'] as $type) {
+            self::assertArrayHasKey('confirm', $this->refused(fn () => $this->home()->command(['type' => $type])), $type);
+        }
+    }
+
+    public function testABadTokenIsSaidPlainly(): void
+    {
+        $this->connect('wrong-token');
+        foreach ([fn () => $this->home()->config(), fn () => $this->home()->command(['type' => 'get_config'])] as $do) {
+            try {
+                $do();
+                self::fail('A bad token was accepted.');
+            } catch (HomelabException $e) {
+                self::assertStringContainsString('refused the token', $e->getMessage());
+                self::assertSame(502, $e->status);
+            }
+        }
+    }
+
+    public function testOnlyAnAdminMayUseIt(): void
+    {
+        $this->home()->check($this->user);
+        $this->db->execute("INSERT INTO users (username, email, password_hash, is_admin) VALUES ('bob', 'bob@x', 'h', 0)");
+        $other = (int) $this->db->lastInsertId();
+        $this->expectException(ForbiddenException::class);
+        $this->home()->check($other);
+    }
+}

@@ -6,6 +6,7 @@ namespace Dashboard\Alerts;
 
 use Dashboard\DB\Database;
 use Dashboard\Notification\NotificationService;
+use Dashboard\Settings\BackupSettings;
 use Dashboard\System\SystemHealthService;
 
 /**
@@ -103,11 +104,12 @@ final class JobWatch
         if ($new !== []) {
             $this->tell(
                 count($new) === 1 ? $new[0]['label'] . ' ' . self::word($new[0]['state']) : count($new) . ' scheduled jobs need a look',
-                count($new) === 1 ? $new[0]['detail'] : implode(' ', array_map(static fn (array $one): string => $one['label'] . ' ' . self::word($one['state']) . '.', $new))
+                count($new) === 1 ? $new[0]['detail'] : implode(' ', array_map(static fn (array $one): string => $one['label'] . ' ' . self::word($one['state']) . '.', $new)),
+                count($new) === 1 && $new[0]['job'] === self::BACKUP ? '/settings/backups' : '/settings/system'
             );
         }
         if ($over !== []) {
-            $this->tell(count($over) === 1 ? $over[0]['label'] . ' works again' : count($over) . ' scheduled jobs work again', count($over) === 1 ? '' : implode(', ', array_column($over, 'label')) . '.');
+            $this->tell(count($over) === 1 ? $over[0]['label'] . ' works again' : count($over) . ' scheduled jobs work again', count($over) === 1 ? '' : implode(', ', array_column($over, 'label')) . '.', '/settings/system');
         }
 
         return ['told' => count($new), 'over' => count($over)];
@@ -135,17 +137,17 @@ final class JobWatch
         if ($now - $at > self::BACKUP_LATE) {
             return ['state' => 'late', 'detail' => 'The last one finished ' . self::ago($now - $at) . ' ago.'] + $row;
         }
-        if (($raw['offsite'] ?? false) !== true) {
-            return ['state' => 'local', 'detail' => 'The copies are on this server\'s own disk. Set up S3 or Dropbox in /etc/lifedash/backup.env.'] + $row;
+        if (($raw['offsite'] ?? false) !== true && !(new BackupSettings($this->db))->staysHere()) {
+            return ['state' => 'local', 'detail' => 'The copies are on this server\'s own disk. Pick Dropbox or S3 on Settings, Backups.'] + $row;
         }
 
         return ['state' => 'ok', 'detail' => ''] + $row;
     }
 
-    private function tell(string $title, string $body): void
+    private function tell(string $title, string $body, string $href): void
     {
         foreach ($this->db->fetchAll('SELECT id FROM users WHERE is_admin = 1 ORDER BY id') as $user) {
-            $this->notes->create((int) $user['id'], mb_substr($title, 0, 160), mb_substr($body, 0, 1000), '/settings/system', 'job');
+            $this->notes->create((int) $user['id'], mb_substr($title, 0, 160), mb_substr($body, 0, 1000), $href, 'job');
         }
     }
 

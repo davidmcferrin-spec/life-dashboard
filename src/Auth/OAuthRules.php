@@ -162,7 +162,7 @@ final class OAuthRules
     }
 
     /**
-     * system scopes and repos scopes are not offered to a non-admin consent screen.
+     * system, repos, and Home Assistant scopes are not offered to a non-admin consent screen.
      *
      * @param list<string> $scopes
      * @return list<string>
@@ -178,6 +178,8 @@ final class OAuthRules
             static fn (string $scope): bool => !in_array($scope, Scope::EXPLICIT, true)
                 && $scope !== 'repos:read'
                 && $scope !== 'repos:write'
+                && $scope !== 'homeassistant:read'
+                && $scope !== 'homeassistant:write'
         ));
     }
 
@@ -260,7 +262,7 @@ final class OAuthRules
         $out[] = 'spotify:playback';
         $out[] = Scope::BULK;
         foreach (array_merge(Scope::HOMELAB, Scope::GUARDED, Scope::PRIVILEGED) as $area) {
-            if (!$admin && $area === 'repos') {
+            if (!$admin && ($area === 'repos' || $area === 'homeassistant')) {
                 continue;
             }
             $out[] = $area . ':read';

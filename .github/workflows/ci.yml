@@ -93,6 +93,8 @@ jobs:
         run: bash tests/shell/deploy-confirm.sh
       - name: Service control and cloudflared unit choice
         run: bash tests/shell/service-control.sh
+      - name: Backup helpers
+        run: bash tests/shell/backup.sh
       - name: Ollama loopback bind
         run: bash tests/shell/ollama.sh
       - name: Hermes and OpenCode on loopback Ollama

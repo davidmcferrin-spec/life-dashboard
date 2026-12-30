@@ -14,6 +14,7 @@ use Dashboard\Documents\DocumentService;
 use Dashboard\Home\HomeBriefing;
 use Dashboard\Home\HomeStates;
 use Dashboard\Notification\NotificationService;
+use Dashboard\Settings\BackupSettings;
 use Dashboard\Support\Clock;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
@@ -228,6 +229,11 @@ final class AgendaTest extends PgsqlTestCase
             $watch->run($now + 200600);
             $watch->run($now + 200900);
             self::assertSame('Nightly backup has no copy off this server', $titles($this->user)[3]);
+            $latest = (new NotificationService($this->db))->list($this->user)['notifications'][0];
+            self::assertSame('/settings/backups', $latest['href']);
+            self::assertStringNotContainsString('.env', $latest['body']);
+            (new BackupSettings($this->db))->save(['where' => 'here'], $this->user);
+            self::assertSame('ok', $watch->states($now + 200900)[0]['state'], 'keeping it here was a choice');
         } finally {
             unlink($file);
         }

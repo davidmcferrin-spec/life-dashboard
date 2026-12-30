@@ -4418,6 +4418,17 @@ def _result(text: str, is_error: bool = False) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
+def _picture(text: str) -> dict[str, Any] | None:
+    """A camera's answer as a picture the model can see, in place of base64 text."""
+    try:
+        answer = json.loads(text)
+        image = answer["image"]
+        shown = {"type": "image", "data": str(image["data"]), "mimeType": str(image["type"])}
+        return {"content": [{"type": "text", "text": str(answer["entity_id"])}, shown], "isError": False}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 class RateDecision:
     """One sliding-window check. retry_after is seconds until a slot frees."""
 
@@ -4859,6 +4870,8 @@ def handle_message(
         # PHP 401 is an auth failure. Claude's connector looks for HTTP 401,
         # not a JSON-RPC error inside HTTP 200.
         result = _result(text, is_error=status >= 400)
+        if name == "ha_camera" and status < 400:
+            result = _picture(text) or result
         result["rate_limit"] = {"limit": decision.limit, "remaining": decision.remaining}
         return reply(result, http_status=401 if status == 401 else 200)
 

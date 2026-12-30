@@ -279,6 +279,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("test_push_relay", "POST", "/api/v1/alerts/push/test", "Send a test push through the saved ntfy server. Needs an admin's key. Requires alerts:write."),
     Entry("list_job_states", "GET", "/api/v1/system/jobs",
           "The nightly backup and every scheduled job: ok, failed, late, local (a backup with no copy off this server), or unknown (never run here), with the last run. Needs an admin's key. Requires system:read."),
+    Entry("get_backup_settings", "GET", "/api/v1/system/backup",
+          "Where the nightly backup is copied (dropbox, s3, here for this server only, or blank when nothing was picked), how the last one went, and whether one is running. No secret is shown. The recovery key is only on Settings, Backups. Needs an admin's key. Requires system:read."),
+    Entry("save_backup_settings", "POST", "/api/v1/system/backup",
+          "Pick where the nightly backup is copied. where is dropbox (the one already connected), s3, or here. s3 also needs s3_endpoint, s3_bucket, s3_key_id, and s3_secret. keep_days is how long the copies on this server stay. Omitted fields stay. Then use run_backup to try it, and tell the person to save the recovery key from Settings, Backups. Needs an admin's key. Requires system:deploy.",
+          {"where": {"type": "string", "enum": ["dropbox", "s3", "here"]}, "folder": STR, "keep_days": INT, "s3_endpoint": STR, "s3_bucket": STR, "s3_key_id": STR, "s3_secret": STR}, sample={"where": "dropbox"}),
+    Entry("run_backup", "POST", "/api/v1/system/backup/run", "Start a backup now. get_backup_settings says how it went. Needs an admin's key. Requires system:deploy."),
     # Calendar and documents
     Entry("list_calendar_events", "GET", "/api/v1/calendar/events",
           "What is on the person's calendars, all of them at once. from and to are YYYY-MM-DD and default to today and 30 days on. starts_at is their local time, and null for an all day event. "
@@ -329,15 +335,54 @@ ENTRIES: tuple[Entry, ...] = (
           STAY, ("name", "check_in", "check_out"), sample={"name": "Hotel", "airport": "BNA", "check_in": "2026-01-01", "check_out": "2026-01-03"}),
     Entry("update_hotel_stay", "POST", "/api/v1/location/stays/{stay_id}", "Change a hotel stay. Omitted fields stay, and a blank where clears the spot. Requires location:write.", {"stay_id": INT, **STAY}, sample={"stay_id": 1, "city": "Nashville"}),
     Entry("delete_hotel_stay", "POST", "/api/v1/location/stays/{stay_id}/delete", "Delete a hotel stay. confirm must be true. Requires location:write.", {"stay_id": INT}, confirm=True, sample={"stay_id": 1}),
+    # Home Assistant
+    Entry("ha_config", "GET", "/api/v1/homeassistant/config", "Home Assistant's version, units, time zone, and state. "
+          "Every ha_ tool needs an admin's key. Requires homeassistant:read."),
+    Entry("ha_components", "GET", "/api/v1/homeassistant/components", "The integrations loaded in Home Assistant. Requires homeassistant:read."),
+    Entry("ha_list_areas", "GET", "/api/v1/homeassistant/areas", "The rooms in Home Assistant, with the entities in each. Requires homeassistant:read."),
+    Entry("ha_list_states", "GET", "/api/v1/homeassistant/states",
+          "Every Home Assistant entity in short: id, name, state, unit, and when it changed. Narrow it with domain (light, or light,switch), q (part of a name or id), or area. total counts every match, and limit is 200 unless given. Requires homeassistant:read.",
+          {"domain": STR, "q": STR, "area": STR, "limit": INT, "offset": INT}, sample={"domain": "lock"}),
+    Entry("ha_get_state", "GET", "/api/v1/homeassistant/state", "One entity with every attribute, or up to 50 separated by commas. Requires homeassistant:read.", {"entity_id": STR}, ("entity_id",), sample={"entity_id": "light.kitchen"}),
+    Entry("ha_history", "GET", "/api/v1/homeassistant/history",
+          "The states of up to 20 entities over time, the newest 1000 of each. start and end are local times and default to the last 24 hours. Home Assistant keeps about 10 days. For longer, use ha_command recorder/statistics_during_period. Requires homeassistant:read.",
+          {"entity_id": STR, "start": STR, "end": STR, "attributes": BOOL}, ("entity_id",), sample={"entity_id": "sensor.office"}),
+    Entry("ha_logbook", "GET", "/api/v1/homeassistant/logbook", "What happened in Home Assistant, in the last 24 hours unless start and end say otherwise. Requires homeassistant:read.", {"entity_id": STR, "start": STR, "end": STR}, sample={"entity_id": "lock.front"}),
+    Entry("ha_error_log", "GET", "/api/v1/homeassistant/error-log", "The end of Home Assistant's log, 100 lines unless given. An install that keeps no log file has ha_command system_log/list instead. Requires homeassistant:read.", {"lines": INT}, sample={"lines": 50}),
+    Entry("ha_list_services", "GET", "/api/v1/homeassistant/services", "The services Home Assistant has, by domain. With domain, each one's fields and whether it needs confirm. Requires homeassistant:read.", {"domain": STR}, sample={"domain": "lock"}),
+    Entry("ha_list_events", "GET", "/api/v1/homeassistant/events", "The event types Home Assistant is listening for. Requires homeassistant:read."),
+    Entry("ha_list_calendars", "GET", "/api/v1/homeassistant/calendars", "The calendars in Home Assistant. The person's own are in list_calendar_events. Requires homeassistant:read."),
+    Entry("ha_calendar_events", "GET", "/api/v1/homeassistant/calendar-events", "The events of one Home Assistant calendar, for the next 30 days unless start and end say otherwise. Requires homeassistant:read.", {"entity_id": STR, "start": STR, "end": STR}, ("entity_id",), sample={"entity_id": "calendar.home"}),
+    Entry("ha_camera", "GET", "/api/v1/homeassistant/camera", "A still picture from a camera, now. width is 960 unless given. Requires homeassistant:read.", {"entity_id": STR, "width": INT}, ("entity_id",), sample={"entity_id": "camera.door"}),
+    Entry("ha_call_service", "POST", "/api/v1/homeassistant/call",
+          "Do something in Home Assistant: domain, service, and data with entity_id and what the service takes, such as {domain: light, service: turn_on, data: {entity_id: light.kitchen, brightness_pct: 40}}. "
+          "Lights, fans, media, climate, vacuums, helpers, and locking or closing run at once. Everything else needs confirm true: unlocking or opening, alarms, switches, scenes, scripts, and any call with no entity_id or with an area. Ask the person before you set it. "
+          "A lock's code goes in data.code. return_response is for a service that answers. Requires homeassistant:write.",
+          {"domain": STR, "service": STR, "data": OBJ, "return_response": BOOL, "confirm": BOOL}, ("domain", "service"),
+          sample={"domain": "lock", "service": "unlock", "data": {"entity_id": "lock.front"}, "confirm": True}),
+    Entry("ha_set_state", "POST", "/api/v1/homeassistant/state", "Change what Home Assistant shows for an entity, or add one. The device itself is not touched; use ha_call_service for that. confirm must be true. Requires homeassistant:write.",
+          {"entity_id": STR, "state": STR, "attributes": OBJ}, ("entity_id", "state"), confirm=True, sample={"entity_id": "sensor.note", "state": "ok"}),
+    Entry("ha_delete_state", "POST", "/api/v1/homeassistant/state/delete", "Remove an entity's state from Home Assistant. confirm must be true. Requires homeassistant:write.", {"entity_id": STR}, ("entity_id",), confirm=True, sample={"entity_id": "sensor.note"}),
+    Entry("ha_fire_event", "POST", "/api/v1/homeassistant/event", "Fire an event in Home Assistant. Automations there may act on it. confirm must be true. Requires homeassistant:write.", {"event_type": STR, "data": OBJ}, ("event_type",), confirm=True, sample={"event_type": "test_event"}),
+    Entry("ha_render_template", "POST", "/api/v1/homeassistant/template", "Render a Home Assistant template and return its text. Changes nothing. Requires homeassistant:write.", {"template": STR, "variables": OBJ}, ("template",), sample={"template": "{{ states('sun.sun') }}"}),
+    Entry("ha_check_config", "POST", "/api/v1/homeassistant/check-config", "Check Home Assistant's configuration files, before a restart. Changes nothing. Requires homeassistant:write."),
+    Entry("ha_handle_intent", "POST", "/api/v1/homeassistant/intent", "Run one of Home Assistant's intents by name, such as HassTurnOn. confirm must be true. Requires homeassistant:write.", {"name": STR, "data": OBJ}, ("name",), confirm=True, sample={"name": "HassTurnOn", "data": {"name": "Kitchen"}}),
+    Entry("ha_request", "POST", "/api/v1/homeassistant/request",
+          "Any other address in Home Assistant's REST API: method, path starting with /api/, and body. Use it for what has no ha_ tool, such as /api/config/automation/config/{id} to read or save an automation. Anything but GET needs confirm true, so ask the person first. Requires homeassistant:write.",
+          {"method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]}, "path": STR, "body": OBJ, "confirm": BOOL}, ("path",), sample={"method": "GET", "path": "/api/config"}),
+    Entry("ha_command", "POST", "/api/v1/homeassistant/command",
+          "Any command in Home Assistant's WebSocket API: type and data. It covers what REST does not: config/device_registry/list, config/entity_registry/list, config/area_registry/create, lovelace/config, system_log/list, recorder/statistics_during_period, repairs/list_issues, trace/list. "
+          "A subscribe command is listened to for seconds (5 unless given, at most 20) and answers with events. A command that may change something needs confirm true, so ask the person first. Requires homeassistant:write.",
+          {"type": STR, "data": OBJ, "seconds": INT, "confirm": BOOL}, ("type",), sample={"type": "config/device_registry/list"}),
     Entry("list_rules", "GET", "/api/v1/automations", "The if-this-then-that rules, each with when, only, and does in words, and its last run. Requires automations:read."),
     Entry("list_rule_runs", "GET", "/api/v1/automations/runs", "What the rules did, newest first, with any error. Requires automations:read.", {"limit": INT}, sample={"limit": 20}),
     Entry("list_rule_options", "GET", "/api/v1/automations/options",
-          "What a rule can use: places, alerts, Wake Hub salvos (with wakehub:read), Home Assistant entities with the services allowed on each, and Home Assistant sensors with what each can say (both with home:read and an admin's key). Requires automations:read."),
+          "What a rule can use: places, alerts, Wake Hub salvos (with wakehub:read), Home Assistant entities with the services allowed on each, and Home Assistant sensors with what each can say (both with homeassistant:read and an admin's key). Requires automations:read."),
     Entry("create_rule", "POST", "/api/v1/automations",
           "Make a rule. trigger is {kind: arrive or leave, who: me or car, place_id}, {kind: alert_on or alert_off, alert_id}, {kind: state, entity_id, is} for a Home Assistant sensor such as a room being Occupied or Empty, or {kind: time, at: \"17:30\", days}. days are 1 Monday to 7 Sunday, and empty is every day. "
-          "conditions, all optional: where [{who, place_id, there: true or false}], state {entity_id, is}, after and before (HH:MM, may cross midnight), days. Sensors and what each can say are in list_rule_options, and they need home:read and an admin's key. "
+          "conditions, all optional: where [{who, place_id, there: true or false}], state {entity_id, is}, after and before (HH:MM, may cross midnight), days. Sensors and what each can say are in list_rule_options, and they need homeassistant:read and an admin's key. "
           "actions, 1 to 6: {do: notify, title, web, phone, pod, urgent}, {do: todo, title}, {do: salvo, slug}, {do: home, entity_id, service}. wait_minutes runs it only if it is still so by then. "
-          "It acts with nobody asked, so read the rule back to the person before you save it. It cannot unlock or open anything. Each action also needs its own scope: notifications:write, todos:write, wakehub:write, or home:write. Requires automations:write.",
+          "It acts with nobody asked, so read the rule back to the person before you save it. It cannot unlock or open anything; ha_call_service can, with the person's yes. Each action also needs its own scope: notifications:write, todos:write, wakehub:write, or homeassistant:write. Requires automations:write.",
           RULE, ("trigger", "actions"),
           sample={"trigger": {"kind": "leave", "who": "car", "place_id": 1}, "actions": [{"do": "notify", "title": "The car left"}]}),
     Entry("update_rule", "POST", "/api/v1/automations/{rule_id}", "Change a rule, or turn it off with enabled false. Omitted fields stay. trigger, conditions, and actions are replaced whole. Requires automations:write.",
@@ -448,9 +493,10 @@ def resolve_parity(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str,
     path = entry.path
     for slot in entry.slots:
         path = path.replace("{" + slot + "}", _slot(slot, args[slot]))
-    rest = {key: value for key, value in args.items() if key not in entry.slots and key != "confirm"}
+    rest = {key: value for key, value in args.items() if key not in entry.slots}
+    # A POST sends confirm on, since the page's route checks it too.
     if entry.method == "GET":
-        query = {key: value for key, value in rest.items() if value is not None and value != ""}
+        query = {key: value for key, value in rest.items() if key != "confirm" and value is not None and value != ""}
         return "GET", path + ("?" + urlencode(query) if query else ""), None
     if name == "add_packing_items":
         return "POST", path, {"add": _packing(rest["items"])}

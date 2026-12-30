@@ -88,6 +88,8 @@ Money has accounts, transactions, budget, debt snowball, recurring bills, envelo
 
 ### Rules
 
+`/house` shows Home Assistant's devices by room, for an admin. A row has the one action that fits now, and Details has every other action, a camera's picture, the last 24 hours, and everything the device reports. Unlocking, opening, switches, scenes, and scripts ask first. The same is at `/api/v1/homeassistant` and in the `ha_` MCP tools, and it is all of Home Assistant's API: each REST call has its own tool, `ha_request` reaches any other REST address, and `ha_command` sends any WebSocket command and can listen for up to 20 seconds. A key needs `homeassistant:read` or `homeassistant:write`, which only an admin can grant on Settings → AI connections. Not covered: a live video stream, a file upload, and an answer over 8 MB.
+
 `/automations` does something when you or the car arrives at or leaves a place, when a Home Assistant sensor changes, such as a room becoming occupied or empty, when an alert starts or ends, or at a time of day. It can also wait first, and run only if you, the car, or a sensor is where or what you say. A rule can send a notification, add a todo, run a Wake Hub salvo, or control a short list of Home Assistant devices. It cannot unlock or open anything. Set places such as Home there. A room inside the house is too small for GPS, so use its occupancy sensor. Your position comes from the phone app about once an hour, or from a Home Assistant person or device tracker every 2 minutes, which is what makes an arrival quick. The car's comes from Home Assistant.
 
 ### Calendar and documents
@@ -116,7 +118,7 @@ Ollama, Hermes, and OpenCode run on the same machine and are reached through the
 
 ### MCP
 
-`lifedash-mcp` registers 661 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
+`lifedash-mcp` registers 686 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
 
 ### Other features
 
@@ -138,7 +140,7 @@ Ollama, Hermes, and OpenCode run on the same machine and are reached through the
 | Scheduling | systemd timers (`deploy/systemd/`) — replaces the Dreamhost crontab |
 | Secrets | `systemd-creds` (TPM2-bound) → decrypted to tmpfs at boot |
 | Access | LAN HTTPS (`dash.<domain>`, Let's Encrypt via Cloudflare DNS) + UniFi Teleport remotely · Cloudflare Tunnel (`dash.<domain>` for the app, `mcp.<domain>` for MCP) |
-| Backups | `pg_dump` nightly + restic offsite (S3 or Dropbox via rclone) |
+| Backups | `pg_dump` nightly, and a restic copy to Dropbox or S3 set on Settings → Backups |
 
 ## Project Structure
 
@@ -215,7 +217,6 @@ life-dashboard additions:
 │   ├── provision.sh         # Server configuration (called by setup.sh; idempotent)
 │   ├── apache/ php/ postgresql/ systemd/
 │   ├── bin/                 # lifedash-deploy, -env, -backup, -job, -tunnel-setup
-│   └── backup.env.example
 ├── services/                # Python package `lifedash` (config, db, log, healthcheck)
 ├── scripts/
 │   ├── migrate-sqlite-to-pgsql.php   # One-shot import from personal-dashboard
@@ -364,16 +365,11 @@ opencode --version
 
 `opencode-serve.service` listens on `0.0.0.0:4096` with basic auth so the LAN can reach it. UFW allows that port from the same LAN CIDR as SSH and the dashboard, and refuses `0.0.0.0/0` and `::/0`. Deploy installs the unit and leaves it stopped until `/etc/lifedash/opencode-serve.env` has `OPENCODE_SERVER_PASSWORD`. When that unit is already running, a changed unit file is restarted. The port is not added to cloudflared or OpenTunnel. Ollama stays on `127.0.0.1:11434`. Details: [docs/deploy/opencode-preflight.md](docs/deploy/opencode-preflight.md).
 
-### 7. Offsite backups (when you choose S3 or Dropbox)
+### 7. Backups off this server
 
-```bash
-sudo cp /etc/lifedash/backup.env.example /etc/lifedash/backup.env && sudo nano /etc/lifedash/backup.env
-openssl rand -base64 32 | sudo tee /etc/lifedash/restic.pass >/dev/null && sudo chmod 600 /etc/lifedash/restic.pass
-sudo lifedash-backup init
-sudo systemctl start lifedash-backup && journalctl -u lifedash-backup -n 30
-```
+Open **Settings → Backups** and pick Dropbox (the one already connected on Settings → Clipboard) or an S3 bucket. Saving starts a backup right away, so you see whether it works. There is no file to edit and no command to run. Until a place is picked, the nightly `pg_dump` stays in `/var/backups/lifedash` only.
 
-Until then, nightly `pg_dump`s go to `/var/backups/lifedash` only (7 days). **Save the restic password in your password manager** — without it the backups are unrecoverable.
+**Save the recovery key from that page in your password manager.** Without it the copies cannot be opened. To restore on a new server, run `restic restore latest` with that key as `RESTIC_PASSWORD` and the same place as `RESTIC_REPOSITORY`.
 
 ### 8. Cloudflare Tunnel (dashboard and MCP)
 
@@ -415,7 +411,7 @@ LAN access by IP is unchanged. A forwarded `https` scheme is trusted only when t
 | Boot secrets | `APP_SECRET` and the database password stay in the environment `setup.sh` installs (`sudo lifedash-env edit` is only for those) |
 | Run a job now | `sudo systemctl start lifedash-job@feeds` (feeds, flights, packages, pings, stocks, shares, prune, media, reddit, routines, plaid, stocksheet, host, strava, alerts, calendar, automations) |
 | Job logs | `storage/logs/<job>.log` · `journalctl -u 'lifedash-job@*'` |
-| Backup now / list | `sudo systemctl start lifedash-backup` · `sudo lifedash-backup snapshots` |
+| Backup now / list | Settings → Backups · `sudo lifedash-backup snapshots` |
 | PHP errors | `storage/logs/php-error.log` · `/var/log/apache2/lifedash_error.log` |
 | CheckMK | local check `lifedash` is installed automatically if the agent is present |
 | Realtime push | `systemctl status lifedash-push` · `journalctl -u lifedash-push -o cat \| jq` (UI falls back to 60 s polling while it is down) |
@@ -467,7 +463,7 @@ Manage watches at `/packages`; active in-transit packages appear on the dashboar
 
 | Carrier | Live status on dashboard | Setup |
 |---|---|---|
-| UPS | Yes | Settings → Setup → Packages, or `UPS_CLIENT_ID` / `UPS_CLIENT_SECRET` in `.env` until those are saved — [UPS Developer Portal](https://developer.ups.com) |
+| UPS | Yes | Settings → Setup → Packages — [UPS Developer Portal](https://developer.ups.com) |
 | FedEx | Yes | Settings → Setup → Packages, or `FEDEX_CLIENT_ID` / `FEDEX_CLIENT_SECRET` — [FedEx Developer Portal](https://developer.fedex.com) |
 | DHL | Yes | Settings → Setup → Packages, or `DHL_API_KEY` — [DHL Developer](https://developer.dhl.com) (unified tracking API) |
 | USPS | Link only | No API key; deep link to USPS tracking (recipient API requires shipper MID) |
@@ -612,7 +608,7 @@ Samsung Health stays on the phone. The Android app in `android/health-bridge/` r
 
 ## MCP
 
-`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 661 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
+`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 686 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
 
 Scopes are `{area}:read` or `{area}:write`. `read`, `write`, and `*` cover the core areas. They do not grant `health:write`, `fitness:write`, `strava:read`, `strava:write`, homelab scopes, `agents:*`, `fs:*`, `repos:*`, `pages:bulk`, `system:read`, or `system:deploy`. Homelab scopes are `sonarr`, `radarr`, `prowlarr`, `qbittorrent`, `unraid`, `jellyfin`, and `plex`. Write includes read for that same service.
 

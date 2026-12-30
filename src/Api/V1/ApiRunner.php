@@ -462,6 +462,10 @@ final class ApiRunner
                 $extra['model'] = $model;
             }
         }
+        // What was called and on what. Its data can hold a lock's code, so that is not kept.
+        if ($entity === 'home_assistant' && is_string($payload['did'] ?? null)) {
+            $extra['did'] = mb_substr($payload['did'], 0, 240);
+        }
         if ($entity === 'wake_hub') {
             if (isset($payload['device_id']) && is_numeric($payload['device_id'])) {
                 $extra['device_id'] = (int) $payload['device_id'];
@@ -632,6 +636,9 @@ final class ApiRunner
         if ($path === '/api/v1/repos' || str_starts_with($path, '/api/v1/repos/')) {
             return 'repos';
         }
+        if (str_starts_with($path, '/api/v1/homeassistant/')) {
+            return 'home_assistant';
+        }
         if (str_contains($path, '/health/medications/') && str_contains($path, '/doses')) {
             return 'medication_dose';
         }
@@ -711,6 +718,7 @@ final class ApiRunner
             '/radarr'               => 'radarr',
             '/system/host'          => 'host',
             '/system/jobs'          => 'host',
+            '/system/backup'        => 'host',
             '/system/deploy'        => 'deploy',
             '/assist'               => 'assist',
         ];

@@ -87,6 +87,21 @@ final class ExtendedApi
             $this->assertSystemAdmin($u);
             return ['jobs' => \Dashboard\Alerts\JobWatch::fromDatabase($this->svc->db)->states()];
         }, 200, false, 'system:read'));
+        $r->get('/api/v1/system/backup', fn () => $this->run(function (int $u): array {
+            $this->assertSystemAdmin($u);
+            return (new \Dashboard\Settings\BackupSettings($this->svc->db))->view($u);
+        }, 200, false, 'system:read'));
+        $r->post('/api/v1/system/backup', fn () => $this->run(function (int $u): array {
+            $this->assertSystemAdmin($u);
+            $settings = new \Dashboard\Settings\BackupSettings($this->svc->db);
+            $settings->save($this->runner->body(), $u);
+            return $settings->view($u);
+        }, 200, true, 'system:deploy'));
+        $r->post('/api/v1/system/backup/run', fn () => $this->run(function (int $u): array {
+            $this->assertSystemAdmin($u);
+            (new \Dashboard\Settings\BackupSettings($this->svc->db))->runNow();
+            return ['started' => true];
+        }, 200, true, 'system:deploy'));
         $r->get('/api/v1/system/host/metrics', fn () => $this->run(function (int $u): array {
             $this->assertSystemAdmin($u);
             $host = $this->host();
@@ -1053,6 +1068,7 @@ final class ExtendedApi
         (new AlertApi($this->runner, $this->svc))->register($r);
         (new AgendaApi($this->runner, $this->svc))->register($r);
         (new LocationApi($this->runner, $this->svc))->register($r);
+        (new HomeAssistantApi($this->runner, $this->svc))->register($r);
     }
 
     private function registerWakeHub(Router $r): void

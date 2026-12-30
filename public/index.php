@@ -327,6 +327,11 @@ $router->get('/automations', function () use ($auth): void {
     require VIEWS_DIR . '/automations.php';
 });
 
+$router->get('/house', function () use ($auth): void {
+    $user = $auth->requireAdmin();
+    require VIEWS_DIR . '/house.php';
+});
+
 $router->get('/alerts', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/alerts.php';
@@ -2134,6 +2139,61 @@ $router->post('/settings/home', function () use ($auth, $db): void {
         \Dashboard\Support\SettingsFlash::error($e->getMessage());
     }
     redirect('/settings/home');
+});
+
+$router->get('/settings/backups', function () use ($auth, $db): void {
+    $user = $auth->requireAdmin();
+    $backup = (new \Dashboard\Settings\BackupSettings($db))->view((int) $user['id']);
+    $recoveryKey = '';
+    require VIEWS_DIR . '/settings/backups.php';
+});
+
+$router->post('/settings/backups', function () use ($auth, $db): void {
+    validateCsrf();
+    $user = $auth->requireAdmin();
+    $settings = new \Dashboard\Settings\BackupSettings($db);
+    try {
+        $settings->save(array_intersect_key($_POST, array_flip(['where', 'folder', 'keep_days', 's3_endpoint', 's3_bucket', 's3_key_id', 's3_secret'])), (int) $user['id']);
+    } catch (\Dashboard\Support\ValidationException $e) {
+        \Dashboard\Support\SettingsFlash::error(implode(' ', $e->fields()) ?: $e->getMessage());
+        redirect('/settings/backups');
+    }
+    // A backup right away is also the test of what was saved.
+    try {
+        $settings->runNow();
+        \Dashboard\Support\SettingsFlash::ok('Saved. A backup is starting, to try it out.');
+    } catch (\Dashboard\Support\ValidationException $e) {
+        \Dashboard\Support\SettingsFlash::error('Saved, but a backup could not be started. ' . $e->getMessage());
+        redirect('/settings/backups');
+    }
+    redirect('/settings/backups?started=1');
+});
+
+$router->post('/settings/backups/run', function () use ($auth, $db): void {
+    validateCsrf();
+    $auth->requireAdmin();
+    try {
+        (new \Dashboard\Settings\BackupSettings($db))->runNow();
+    } catch (\Dashboard\Support\ValidationException $e) {
+        \Dashboard\Support\SettingsFlash::error($e->getMessage());
+        redirect('/settings/backups');
+    }
+    redirect('/settings/backups?started=1');
+});
+
+$router->post('/settings/backups/key', function () use ($auth, $db): void {
+    validateCsrf();
+    $user = $auth->requireAdmin();
+    // Only a person who is signed in sees this, never a key or an AI.
+    if (\Dashboard\Api\AgentAccess::currentUser() !== null) {
+        http_response_code(403);
+        return;
+    }
+    $settings = new \Dashboard\Settings\BackupSettings($db);
+    $backup = $settings->view((int) $user['id']);
+    $recoveryKey = $settings->recoveryKey();
+    header('Cache-Control: no-store');
+    require VIEWS_DIR . '/settings/backups.php';
 });
 
 $router->get('/settings/life', function () use ($auth, $lifedash): void {

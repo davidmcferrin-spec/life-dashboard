@@ -318,7 +318,6 @@ install -m 0644 "$APP_DIR"/deploy/systemd/lifedash-job@.service "$APP_DIR"/deplo
 ln -sfn "$APP_DIR/deploy/bin/lifedash-backup" /usr/local/sbin/lifedash-backup
 ln -sfn "$APP_DIR/deploy/bin/lifedash-deploy" /usr/local/sbin/lifedash-deploy
 ln -sfn "$APP_DIR/deploy/bin/lifedash-tunnel-setup" /usr/local/sbin/lifedash-tunnel-setup
-[[ -f /etc/lifedash/backup.env ]] || install -m 0600 "$APP_DIR/deploy/backup.env.example" /etc/lifedash/backup.env.example
 systemctl daemon-reload
 for t in feeds flights packages pings stocks shares prune media reddit routines plaid stocksheet host strava alerts calendar automations; do
     systemctl enable --now "lifedash-job-$t.timer" >/dev/null
@@ -499,8 +498,7 @@ else
     echo " Dashboard: http://${LAN_IP:-<server-ip>}/  (HTTP only — set --ui-host/--acme-email/--cf-token-file for HTTPS)"
 fi
 cat <<EOF
- Offsite backups: copy /etc/lifedash/backup.env.example → backup.env, fill in, then
-   sudo lifedash-backup init
+ Copies of the backup off this server: Settings → Backups
  Public dashboard and MCP, when ready:
    sudo lifedash-tunnel-setup dash.<your-domain> mcp.<your-domain>
 EOF

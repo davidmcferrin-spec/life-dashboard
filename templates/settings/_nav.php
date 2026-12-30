@@ -71,6 +71,7 @@ if (!function_exists('settings_nav_groups')) {
                 'ollama'        => ['Local AI', '/settings/ollama'],
                 'assist'        => ['Assist', '/settings/assist'],
                 'tunnel'        => ['Tunnel', '/settings/tunnel'],
+                'backups'       => ['Backups', '/settings/backups'],
                 'host'          => ['System', '/settings/host'],
                 'system'        => ['System health', '/settings/system'],
                 'cloud-storage' => ['Cloud file defaults', '/settings/cloud-storage'],

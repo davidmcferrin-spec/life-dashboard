@@ -97,7 +97,7 @@ final class LocationApi
                 // Wake Hub is optional. Its list is empty when it is not set or does not answer.
             }
 
-            return $this->rules()->options($u, $salvos, $this->can('home:read') ? new HomeStates($this->svc->db) : null);
+            return $this->rules()->options($u, $salvos, $this->can('homeassistant:read') ? new HomeStates($this->svc->db) : null);
         }));
         $r->post('/api/v1/automations', $write(fn (int $u): array => $this->rules()->save($u, null, $run->body(), $this->can(...)), 201));
         $r->post('/api/v1/automations/{id}', $write(fn (int $u, array $p): array => $this->rules()->save($u, (int) $p['id'], $run->body(), $this->can(...))));

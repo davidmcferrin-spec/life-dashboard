@@ -29,6 +29,7 @@ final class ServiceControl
         'ollama-pull',
         'ollama-remove',
         'digest-check',
+        'backup-now',
     ];
 
     public function __construct(private readonly ?string $spoolDir = null) {}

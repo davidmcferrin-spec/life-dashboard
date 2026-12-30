@@ -39,6 +39,7 @@ final class JsonHttpReasonTest extends TestCase
     {
         self::assertStringContainsString('certificate', JsonHttp::reason("Peer certificate CN=`box.example' did not match expected CN=`10.0.0.1'"));
         self::assertStringContainsString('name was not found', JsonHttp::reason('php_network_getaddresses: getaddrinfo for box.example failed'));
+        self::assertSame('The service dropped the connection. It may be restarting.', JsonHttp::reason('file_get_contents(http://box.example/): Failed to open stream: HTTP request failed!'));
         self::assertSame('The service did not answer.', JsonHttp::reason('file_get_contents(https://box.example/?key=abc): Failed to open stream: Connection timed out'));
     }
 }
