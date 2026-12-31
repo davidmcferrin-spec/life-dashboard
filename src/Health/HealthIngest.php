@@ -17,6 +17,8 @@ final class HealthIngest
 {
     public const MAX_RECORDS = 500;
     public const MAX_BYTES = 1000000;
+    /** History read from a Samsung Health export. What the phone sent for the same day always wins. */
+    public const IMPORTED = 'samsung_health';
 
     public function __construct(
         private readonly Database $db,
@@ -26,7 +28,7 @@ final class HealthIngest
 
     /**
      * @param array<string, mixed> $body
-     * @return array{ok: bool, counts: array<string, int>, rejected: int}
+     * @return array{ok: bool, counts: array<string, int>, rejected: int, covered: int} covered is how many imported records the phone already had
      */
     public function ingest(int $userId, array $body): array
     {
@@ -47,9 +49,11 @@ final class HealthIngest
         if ($parsed === [] && $windows === [] && $warning !== null) {
             $this->rememberError($userId, $warning);
 
-            return ['ok' => true, 'counts' => $counts, 'rejected' => $rejected];
+            return ['ok' => true, 'counts' => $counts, 'rejected' => $rejected, 'covered' => 0];
         }
-        $this->db->transaction(function () use ($userId, $parsed, $windows, $warning, &$counts, &$days): void {
+        $imported = self::isImport($body);
+        $covered = 0;
+        $this->db->transaction(function () use ($userId, $parsed, $windows, $warning, $imported, &$counts, &$days, &$covered): void {
             foreach ($windows as $window) {
                 $rows = $this->db->fetchAll(
                     'SELECT started_at, ended_at, zone_offset_minutes, kind FROM health_samples
@@ -122,12 +126,54 @@ final class HealthIngest
                 );
                 $counts[$record['kind']]++;
             }
+            $covered = $this->dropCovered($userId, array_keys($days));
             $this->rollDays($userId, array_keys($days));
             $this->syncSessions($userId, $windows, $parsed);
-            $this->remember($userId, $counts, $warning);
+            if (!$imported) {
+                $this->remember($userId, $counts, $warning);
+            }
         });
 
-        return ['ok' => true, 'counts' => $counts, 'rejected' => $rejected];
+        return ['ok' => true, 'counts' => $counts, 'rejected' => $rejected, 'covered' => $imported ? $covered : 0];
+    }
+
+    /**
+     * An import says nothing about whether the phone still syncs, so it leaves the last sync alone.
+     *
+     * @param array<string, mixed> $body
+     */
+    public static function isImport(array $body): bool
+    {
+        return ($body['source'] ?? null) === self::IMPORTED;
+    }
+
+    /**
+     * Take out imported records of a kind that Health Connect has on the same day. It runs on every ingest,
+     * so it makes no difference which of the two came first and nothing is counted twice.
+     *
+     * @param list<string> $days
+     */
+    private function dropCovered(int $userId, array $days): int
+    {
+        if ($days === []) {
+            return 0;
+        }
+        $day = static fn (string $t): string => "((CASE WHEN {$t}.kind = 'sleep' THEN COALESCE({$t}.ended_at, {$t}.started_at) ELSE {$t}.started_at END) + ({$t}.zone_offset_minutes * INTERVAL '1 minute'))::date";
+        $family = static fn (string $t): string => "(CASE WHEN {$t}.kind = 'steps_bucket' THEN 'steps_day' ELSE {$t}.kind END)";
+        $near = static fn (string $t): string => "{$t}.started_at >= ?::date - INTERVAL '3 days' AND {$t}.started_at < ?::date + INTERVAL '3 days'";
+        $from = min($days);
+        $to = max($days);
+
+        return $this->db->execute(
+            'DELETE FROM health_samples s
+             WHERE s.user_id = ? AND s.source = ? AND ' . $near('s') . ' AND ' . $day('s') . ' IN (' . implode(',', array_fill(0, count($days), '?')) . ')
+               AND EXISTS (
+                    SELECT 1 FROM health_samples h
+                    WHERE h.user_id = s.user_id AND h.source = \'health_connect\' AND ' . $near('h') . '
+                      AND ' . $family('h') . ' = ' . $family('s') . ' AND ' . $day('h') . ' = ' . $day('s') . '
+               )',
+            [$userId, self::IMPORTED, $from, $to, ...$days, $from, $to]
+        );
     }
 
     public function rememberError(int $userId, string $error): void
@@ -896,16 +942,19 @@ final class HealthIngest
     private function dayPoints(int $userId, string $day): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT kind, value, value_min, value_max, detail, started_at, ended_at, zone_offset_minutes
+            'SELECT kind, source, value, value_min, value_max, detail, started_at, ended_at, zone_offset_minutes
              FROM health_samples
              WHERE user_id = ?
+               -- A record is at most 36 hours long and an offset at most 14, so no other can belong to this day.
+               AND started_at >= ?::date - INTERVAL \'3 days\' AND started_at < ?::date + INTERVAL \'3 days\'
                AND (
                     (kind = \'sleep\' AND (COALESCE(ended_at, started_at) + (zone_offset_minutes * INTERVAL \'1 minute\'))::date = ?::date)
                     OR (kind <> \'sleep\' AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date = ?::date)
                )
              ORDER BY started_at',
-            [$userId, $day, $day]
+            [$userId, $day, $day, $day, $day]
         );
+        $allImported = $rows !== [] && array_unique(array_column($rows, 'source')) === [self::IMPORTED];
         $stepsDay = null;
         $stepsBuckets = 0.0;
         $sessions = [];
@@ -1016,6 +1065,14 @@ final class HealthIngest
                 $present[$metric] = true;
                 $extras[$metric] = round($value, 3);
             }
+        }
+
+        if ($allImported) {
+            foreach ($points as &$point) {
+                $point['provenance']['provider'] = 'Samsung Health export';
+                $point['provenance']['source'] = self::IMPORTED;
+            }
+            unset($point);
         }
 
         return [
@@ -1161,23 +1218,31 @@ final class HealthIngest
         if (!$exerciseTouched) {
             return;
         }
-        foreach ($windows as $window) {
-            if ($window['kind'] !== 'exercise') {
-                continue;
+        // Only the time around what changed. Years of older workouts are not written again at each sync.
+        $from = '0001-01-01 00:00:00';
+        $to = '9999-01-01 00:00:00';
+        $deletes = array_filter($parsed, static fn (array $record): bool => $record['kind'] === 'exercise' && $record['op'] === 'delete');
+        if ($deletes === []) {
+            $starts = [];
+            foreach ($windows as $window) {
+                if ($window['kind'] === 'exercise') {
+                    array_push($starts, $window['start'], $window['end']);
+                }
             }
-            $this->db->execute(
-                'DELETE FROM health_workouts
-                 WHERE user_id = ? AND dedupe_key LIKE \'hc:health_connect:exercise:%\'
-                   AND started_at >= ? AND started_at < ?',
-                [$userId, $window['start'], $window['end']]
-            );
+            foreach ($parsed as $record) {
+                if ($record['kind'] === 'exercise') {
+                    $starts[] = $record['started_at'];
+                }
+            }
+            $from = gmdate('Y-m-d H:i:s', strtotime(min($starts) . ' UTC') - 2 * 86400);
+            $to = gmdate('Y-m-d H:i:s', strtotime(max($starts) . ' UTC') + 2 * 86400);
         }
         $rows = $this->db->fetchAll(
-            'SELECT external_id, started_at, ended_at, value, detail, zone_offset_minutes, dedupe_key
+            'SELECT source, external_id, started_at, ended_at, value, detail, zone_offset_minutes, dedupe_key
              FROM health_samples
-             WHERE user_id = ? AND kind = \'exercise\' AND source = \'health_connect\'
+             WHERE user_id = ? AND kind = \'exercise\' AND source IN (\'health_connect\', ?) AND started_at >= ? AND started_at < ?
              ORDER BY started_at',
-            [$userId]
+            [$userId, self::IMPORTED, $from, $to]
         );
         $keep = [];
         foreach ($rows as $row) {
@@ -1186,13 +1251,14 @@ final class HealthIngest
             $title = mb_substr((string) ($detail['title'] ?? 'Exercise'), 0, 80, 'UTF-8');
             $sport = isset($detail['exercise_type']) ? mb_substr((string) $detail['exercise_type'], 0, 32, 'UTF-8') : null;
             $minutes = $row['value'] !== null ? (float) $row['value'] : ($detail['duration_min'] ?? null);
-            $dedupe = 'hc:health_connect:exercise:' . ($row['external_id'] ?: $row['dedupe_key']);
+            $imported = $row['source'] === self::IMPORTED;
+            $dedupe = substr('hc:' . $row['source'] . ':exercise:' . ($row['external_id'] ?: $row['dedupe_key']), 0, 160);
             $keep[$dedupe] = true;
             $this->db->execute(
                 'INSERT INTO health_workouts (
                     user_id, title, started_at, ended_at, minutes, authority, provenance, dedupe_key,
                     sport, zone_offset_minutes
-                 ) VALUES (?, ?, ?, ?, ?, \'health_connect\', ?::jsonb, ?, ?, ?)
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
                  ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
                     title = EXCLUDED.title, started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at,
                     minutes = EXCLUDED.minutes, sport = EXCLUDED.sport, zone_offset_minutes = EXCLUDED.zone_offset_minutes',
@@ -1202,16 +1268,19 @@ final class HealthIngest
                     (string) $row['started_at'],
                     $row['ended_at'],
                     $minutes,
-                    json_encode(['provider' => 'Health Connect', 'source' => 'health_connect'], JSON_THROW_ON_ERROR),
-                    substr($dedupe, 0, 160),
+                    $imported ? 'samsung' : 'health_connect',
+                    json_encode($imported ? ['provider' => 'Samsung Health export', 'source' => self::IMPORTED] : ['provider' => 'Health Connect', 'source' => 'health_connect'], JSON_THROW_ON_ERROR),
+                    $dedupe,
                     $sport,
                     (int) $row['zone_offset_minutes'],
                 ]
             );
         }
         $existing = $this->db->fetchAll(
-            'SELECT dedupe_key FROM health_workouts WHERE user_id = ? AND dedupe_key LIKE \'hc:health_connect:exercise:%\'',
-            [$userId]
+            'SELECT dedupe_key FROM health_workouts
+             WHERE user_id = ? AND (dedupe_key LIKE \'hc:health_connect:exercise:%\' OR dedupe_key LIKE \'hc:samsung_health:exercise:%\')
+               AND started_at >= ? AND started_at < ?',
+            [$userId, $from, $to]
         );
         foreach ($existing as $row) {
             if (!isset($keep[(string) $row['dedupe_key']])) {
@@ -1221,7 +1290,6 @@ final class HealthIngest
                 );
             }
         }
-        unset($parsed);
     }
 
     /**

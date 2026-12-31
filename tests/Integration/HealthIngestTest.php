@@ -91,6 +91,44 @@ final class HealthIngestTest extends PgsqlTestCase
         self::assertSame(0, $ingest->recountSleep());
     }
 
+    public function testAnImportNeverCountsOnTopOfThePhoneWhicheverComesFirst(): void
+    {
+        $clock = new Clock('America/Chicago', new \DateTimeImmutable('2026-12-08 18:00:00', new \DateTimeZone('UTC')));
+        $ingest = new HealthIngest($this->db, $clock);
+        $batch = static fn (string $source, string $day, int $steps, string $id): array => ['source' => $source, 'records' => [
+            ['type' => 'steps', 'id' => 'steps-' . $day, 'start' => $day . 'T00:00:00Z', 'end' => date('Y-m-d', strtotime($day . ' +1 day')) . 'T00:00:00Z', 'count' => $steps],
+            ['type' => 'exercise', 'id' => $id, 'start' => $day . 'T15:00:00Z', 'end' => $day . 'T15:30:00Z', 'zone_offset_minutes' => -360, 'exercise_type' => 'walking', 'title' => 'Walking'],
+        ]];
+        $weight = static fn (string $day): array => ['type' => 'weight', 'id' => 'w-' . $day, 'start' => $day . 'T13:00:00Z', 'zone_offset_minutes' => -360, 'kg' => 80];
+        $steps = fn (string $day): ?float => ($v = $this->db->fetchScalar('SELECT steps FROM health_daily WHERE user_id = ? AND day = ?', [$this->user, $day])) === null ? null : (float) $v;
+        $workouts = fn (): array => array_map(static fn (array $r): array => array_values($r), $this->db->fetchAll('SELECT authority, minutes::int AS m, started_at::date AS d FROM health_workouts WHERE user_id = ? ORDER BY started_at', [$this->user]));
+
+        // The phone first.
+        $ingest->ingest($this->user, $batch('health_connect', '2026-12-05', 5000, 'hc-a'));
+        $synced = $ingest->status($this->user);
+        $body = $batch('samsung_health', '2026-12-05', 5100, 'sh-a');
+        $body['records'][] = $weight('2026-12-05');
+        $old = $batch('samsung_health', '2019-03-01', 7000, 'sh-old');
+        $answer = $ingest->ingest($this->user, ['source' => 'samsung_health', 'records' => [...$old['records'], ...$body['records']]]);
+        self::assertSame(2, $answer['covered']);
+        self::assertSame([7000.0, 5000.0], [$steps('2019-03-01'), $steps('2026-12-05')]);
+        self::assertSame(80.0, (float) $this->db->fetchScalar('SELECT weight_kg FROM health_daily WHERE user_id = ? AND day = ?', [$this->user, '2026-12-05']));
+        self::assertSame([['samsung', 30, '2019-03-01'], ['health_connect', 30, '2026-12-05']], $workouts());
+        self::assertSame('Samsung Health export', $this->db->fetchScalar("SELECT provenance->>'provider' FROM health_points WHERE user_id = ? AND metric = 'steps' AND day = '2019-03-01'", [$this->user]));
+        // The last phone sync is still the phone's.
+        self::assertSame($synced, $ingest->status($this->user));
+
+        // The same import again.
+        $ingest->ingest($this->user, $old);
+        self::assertSame(7000.0, $steps('2019-03-01'));
+        self::assertCount(2, $workouts());
+
+        // Then the phone loads the same old day.
+        $ingest->ingest($this->user, $batch('health_connect', '2019-03-01', 6990, 'hc-old'));
+        self::assertSame(6990.0, $steps('2019-03-01'));
+        self::assertSame([['health_connect', 30, '2019-03-01'], ['health_connect', 30, '2026-12-05']], $workouts());
+    }
+
     public function testNewMetricsRollUpAndStayQueryable(): void
     {
         $clock = new Clock('America/Chicago', new \DateTimeImmutable('2026-12-08 18:00:00', new \DateTimeZone('UTC')));
