@@ -16,7 +16,7 @@ final class HealthKinds
         'basal_temp', 'vo2_max', 'exercise', 'planned_exercise', 'active_kcal',
         'total_kcal', 'distance', 'floors', 'hydration', 'glucose', 'nutrition',
         'elevation', 'speed', 'power', 'cycle_rpm', 'steps_cadence', 'wheelchair',
-        'mindfulness',
+        'mindfulness', 'snoring', 'sleep_apnea',
     ];
 
     public const METRICS = [
@@ -27,6 +27,7 @@ final class HealthKinds
         'hydration', 'glucose', 'nutrition_kcal', 'protein_g', 'carb_g', 'fat_g',
         'fiber_g', 'sugar_g', 'sodium_g', 'elevation', 'speed', 'power', 'cycle_rpm',
         'steps_cadence', 'wheelchair', 'mindful_min', 'exercise_min',
+        'snoring_min', 'sleep_apnea',
     ];
 
     /**
@@ -167,7 +168,8 @@ final class HealthKinds
             'cycle_rpm' => 'rpm',
             'steps_cadence' => 'spm',
             'wheelchair' => 'count',
-            'mindful_min', 'exercise_min', 'sleep' => 'min',
+            'mindful_min', 'exercise_min', 'sleep', 'snoring_min' => 'min',
+            'sleep_apnea' => 'result',
             'steps' => 'count',
             'body' => 'lb',
             'resting_hr' => 'bpm',

@@ -861,7 +861,7 @@ final class HealthIngest
                 SELECT user_id, value, detail, started_at, ended_at,
                        (COALESCE(ended_at, started_at) + (zone_offset_minutes * INTERVAL '1 minute'))::date AS day,
                        COUNT(*) OVER (PARTITION BY user_id, (COALESCE(ended_at, started_at) + (zone_offset_minutes * INTERVAL '1 minute'))::date) AS sessions
-                FROM health_samples WHERE kind = 'sleep' AND value IS NOT NULL
+                FROM health_samples WHERE kind = 'sleep' AND source = 'health_connect' AND value IS NOT NULL
              ) s WHERE sessions > 1"
         );
         $days = [];
@@ -899,6 +899,7 @@ final class HealthIngest
             'SELECT kind, value, value_min, value_max, detail, started_at, ended_at, zone_offset_minutes
              FROM health_samples
              WHERE user_id = ?
+               AND source <> \'samsung_health_export\'
                AND (
                     (kind = \'sleep\' AND (COALESCE(ended_at, started_at) + (zone_offset_minutes * INTERVAL \'1 minute\'))::date = ?::date)
                     OR (kind <> \'sleep\' AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date = ?::date)

@@ -1,0 +1,3 @@
+﻿com.samsung.shealth.blood_glucose,1,2
+com.samsung.health.blood_glucose.start_time,com.samsung.health.blood_glucose.glucose,com.samsung.health.blood_glucose.meal_type,com.samsung.health.blood_glucose.measurement_type,com.samsung.health.blood_glucose.time_offset,com.samsung.health.blood_glucose.datauuid,com.samsung.health.blood_glucose.pkg_name,com.samsung.health.blood_glucose.deviceuuid
+2025-05-06 05:02:41.304,6.1058235,80013,-1,UTC-0500,gl-1,com.sec.android.app.shealth,dev1

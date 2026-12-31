@@ -1,0 +1,6 @@
+﻿com.samsung.shealth.step_daily_trend,1,6
+day_time,count,source_type,update_time,datauuid,pkg_name,deviceuuid,source_pkg_name
+2026-10-19 00:00:00.000,2068,0,2026-10-20 05:00:01.451,st-a,com.sec.android.app.shealth,dev1,com.sec.android.app.shealth
+2026-10-19 00:00:00.000,8000,-2,2026-10-19 12:00:00.000,st-b,com.sec.android.app.shealth,dev1,com.sec.android.app.shealth
+2026-10-19 00:00:00.000,8100,-2,2026-10-20 05:00:01.451,st-c,com.sec.android.app.shealth,dev1,com.sec.android.app.shealth
+1735689600000,5000,-2,2025-01-01 01:00:00.000,st-d,com.sec.android.app.shealth,dev1,com.sec.android.app.shealth

@@ -1,0 +1,5 @@
+﻿com.samsung.health.weight,1,13
+start_time,weight,update_time,time_offset,deviceuuid,pkg_name,datauuid,body_fat,fat_free_mass,total_body_water,basal_metabolic_rate,skeletal_muscle
+2024-05-01 12:00:00.000,80.0,2024-05-01 12:00:00.000,UTC-0500,dev1,com.sec.android.app.shealth,w-other,20.0,60.0,40.0,1600,30.0
+2024-05-01 13:00:00.000,81.0,2024-05-01 13:00:00.000,UTC-0500,dev1,com.qingniu.renpho,w-qing,21.0,61.0,41.0,1610,31.0
+2024-05-01 14:00:00.000,82.0,2024-05-01 14:00:00.000,UTC-0500,dev1,com.renpho.health,w-renpho,22.0,62.0,42.0,1620,32.0

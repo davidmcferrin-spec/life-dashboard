@@ -1,0 +1,4 @@
+﻿com.samsung.shealth.tracker.oxygen_saturation,1,5
+com.samsung.health.oxygen_saturation.start_time,com.samsung.health.oxygen_saturation.spo2,com.samsung.health.oxygen_saturation.time_offset,com.samsung.health.oxygen_saturation.datauuid,com.samsung.health.oxygen_saturation.pkg_name,com.samsung.health.oxygen_saturation.deviceuuid
+2026-03-19 05:44:00.000,92.0,UTC-0500,ox-1,com.sec.android.app.shealth,dev1
+2026-03-19 18:00:00.000,96.0,UTC-0500,ox-2,com.sec.android.app.shealth,dev1

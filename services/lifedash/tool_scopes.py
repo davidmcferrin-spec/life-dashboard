@@ -370,6 +370,9 @@ def scope_for_path(path: str, write: bool) -> str | list[str]:
         return "repos" + (":write" if write else ":read")
     if full.startswith("/api/v1/homeassistant/"):
         return "homeassistant" + (":write" if write else ":read")
+    # Samsung Health export import writes health rows and is admin-only in the handler.
+    if full == "/api/v1/health/import":
+        return "health:write"
     if full == "/api/v1/phone" or full.startswith("/api/v1/phone/"):
         return "phone" + (":write" if write else ":read")
     if full == "/api/v1/opencode" or full.startswith("/api/v1/opencode/"):

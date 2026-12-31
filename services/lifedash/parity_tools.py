@@ -422,6 +422,11 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("mark_notification_read", "POST", "/api/v1/notifications/{notification_id}/read", "Mark one notification read. It leaves the phone too. Requires notifications:write.",
           {"notification_id": INT}, sample={"notification_id": 1}),
     Entry("mark_all_notifications_read", "POST", "/api/v1/notifications/read", "Mark every notification in the dashboard's list read. Requires notifications:write."),
+    Entry("health_import_points", "POST", "/api/v1/health/import",
+          "Import a batch of Samsung Health export points. source is samsung_health_export, authority is samsung, and dry_run true counts without writing. "
+          "A Health Connect or manual point for the same metric and day is left alone. Needs an admin key. Requires health:write.",
+          {"source": STR, "authority": STR, "dry_run": BOOL, "points": OBJS}, ("points",),
+          sample={"source": "samsung_health_export", "authority": "samsung", "dry_run": True, "points": [{"metric": "steps", "day": "2024-05-01", "value": 1, "external_id": "steps:2024-05-01"}]}),
     Entry("get_water", "GET", "/api/v1/health/water", "Today's water and the goal, in ml, water_unit, the unit the person sees, and today's AG1 and coffees. Requires health:read."),
     Entry("log_water", "POST", "/api/v1/health/water",
           "Add water in ml to the water_ml tracker, or take some back with a negative amount. The same client_id is counted once. date is YYYY-MM-DD within the last 7 days. Requires health:write.",

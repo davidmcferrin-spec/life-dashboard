@@ -159,6 +159,14 @@ final class PlatformApi
 
             return (new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock))->summary($u, $days);
         }));
+        $r->post('/api/v1/health/import', fn () => $this->run(function (int $u): array {
+            $flag = $this->svc->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$u]);
+            if ((int) $flag !== 1) {
+                throw new \Dashboard\Support\ForbiddenException('Samsung Health import requires an admin.');
+            }
+
+            return (new \Dashboard\Health\HealthImport($this->svc->db, $this->svc->clock))->import($u, $this->runner->body());
+        }, 200, true));
         $r->get('/api/v1/health/ingest', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock))->status($u)));
         $r->post('/api/v1/health/ingest', fn () => $this->run(function (int $u): array {
             $ingest = new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock);

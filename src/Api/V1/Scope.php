@@ -251,6 +251,10 @@ final class Scope
         if (str_starts_with($path, '/api/v1/homeassistant/')) {
             return 'homeassistant' . ($write ? ':write' : ':read');
         }
+        // Samsung Health export import writes health rows and is admin-only in the handler.
+        if ($path === '/api/v1/health/import') {
+            return 'health:write';
+        }
         // /api/v1/alerts/phone belongs to alerts.
         if ($path === '/api/v1/phone' || str_starts_with($path, '/api/v1/phone/')) {
             return 'phone' . ($write ? ':write' : ':read');

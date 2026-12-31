@@ -70,6 +70,14 @@ Water is always stored in millilitres. AG1 is logged once a day. AG1 and the fir
 
 The Android app in `android/health-bridge/` posts Health Connect samples, logs water, AG1, coffee, and bowel movements, rings timers, shows dashboard notifications, and offers a newer build from GitHub Releases. See [Phone app and Strava](#phone-app-and-strava).
 
+A Samsung Health export folder or zip is imported with `scripts/import_samsung_health.py`. The script stays on the machine that holds the export. Point it at a later export and run it again: days that already have a Health Connect or manual point are skipped, and a Samsung row is updated only when its value changed. Dry run:
+
+```bash
+LIFEDASH_TOKEN=… python3 scripts/import_samsung_health.py /path/to/export --dry-run --base-url https://dashboard.example
+```
+
+`--token-env` names the variable that holds the token (default `LIFEDASH_TOKEN`). `--only steps,sleep` and `--since 2018-01-01` narrow the run. The same batch is `POST /api/v1/health/import` and the MCP tool `health_import_points`. Both need `health:write` and an admin.
+
 ### Money, shopping, and kitchen
 
 Money has accounts, transactions, budget, debt snowball, recurring bills, envelopes, payday, sinking funds, Baby Step, food week, bills due, retirement, and credit score. Bank balances use Plaid. Keys are entered on Money. A one-time CSV import is in `docs/money-import.md`.
@@ -134,7 +142,7 @@ Ollama, Hermes, and OpenCode run on the same machine and are reached through the
 
 ### MCP
 
-`lifedash-mcp` registers 712 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
+`lifedash-mcp` registers 713 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
 
 ### Other features
 
@@ -625,7 +633,7 @@ Samsung Health stays on the phone. The Android app in `android/health-bridge/` r
 
 ## MCP
 
-`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 712 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
+`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 713 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
 
 Scopes are `{area}:read` or `{area}:write`. `read`, `write`, and `*` cover the core areas. They do not grant `health:write`, `fitness:write`, `strava:read`, `strava:write`, homelab scopes, `agents:*`, `fs:*`, `repos:*`, `pages:bulk`, `system:read`, or `system:deploy`. Homelab scopes are `sonarr`, `radarr`, `prowlarr`, `qbittorrent`, `unraid`, `jellyfin`, and `plex`. Write includes read for that same service.
 

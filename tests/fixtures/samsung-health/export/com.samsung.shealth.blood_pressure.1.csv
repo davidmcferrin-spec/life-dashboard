@@ -1,0 +1,3 @@
+﻿com.samsung.shealth.blood_pressure,1,4
+com.samsung.health.blood_pressure.start_time,com.samsung.health.blood_pressure.systolic,com.samsung.health.blood_pressure.diastolic,com.samsung.health.blood_pressure.pulse,com.samsung.health.blood_pressure.time_offset,com.samsung.health.blood_pressure.deviceuuid,com.samsung.health.blood_pressure.pkg_name,com.samsung.health.blood_pressure.datauuid
+2018-03-26 12:45:00.000,122.0,83.0,72,UTC-0500,dev1,com.sec.android.app.shealth,bp-1

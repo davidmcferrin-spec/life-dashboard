@@ -1,0 +1,3 @@
+﻿com.samsung.health.height,1,5
+start_time,height,time_offset,deviceuuid,pkg_name,datauuid
+2018-03-26 22:45:51.916,175.26,UTC-0500,dev1,com.sec.android.app.shealth,h-1

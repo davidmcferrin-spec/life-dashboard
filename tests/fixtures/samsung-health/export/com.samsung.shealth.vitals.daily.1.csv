@@ -1,0 +1,3 @@
+﻿com.samsung.shealth.vitals.daily,1,2
+day_time,shr_average,spo2_average,respiratory_rate_average,datauuid,pkg_name,deviceuuid
+1735689600000,69.0,91.0,13.8,vit-1,com.sec.android.app.shealth,dev1

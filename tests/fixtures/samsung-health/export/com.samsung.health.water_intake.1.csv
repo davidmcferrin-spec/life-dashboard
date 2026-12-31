@@ -1,0 +1,4 @@
+﻿com.samsung.health.water_intake,1,6
+start_time,amount,time_offset,datauuid,pkg_name,deviceuuid
+2018-05-12 18:36:11.942,250.0,UTC-0500,wa-1,com.sec.android.app.shealth,dev1
+2018-05-12 20:00:00.000,300.0,UTC-0500,wa-2,com.sec.android.app.shealth,dev1
