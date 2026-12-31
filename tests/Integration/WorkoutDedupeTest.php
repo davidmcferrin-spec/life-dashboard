@@ -1,0 +1,232 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dashboard\Tests\Integration;
+
+use Dashboard\Api\V1\ApiV1;
+use Dashboard\Auth\Auth;
+use Dashboard\Health\HealthDays;
+use Dashboard\Health\HealthIngest;
+use Dashboard\Health\HealthService;
+use Dashboard\Health\WorkoutDedupe;
+use Dashboard\Router\Router;
+use Dashboard\Support\CapturedResponse;
+use Dashboard\Support\Clock;
+use Dashboard\Tracking\Services;
+
+final class WorkoutDedupeTest extends PgsqlTestCase
+{
+    private int $admin;
+    private int $member;
+    private Services $svc;
+    private Clock $clock;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->migrate();
+        $this->clock = new Clock('UTC', new \DateTimeImmutable('2026-03-21 18:00:00', new \DateTimeZone('UTC')));
+        $this->db->execute(
+            'INSERT INTO users (username, email, password_hash, is_admin) VALUES (?, ?, ?, 1)',
+            ['ada', 'ada@x', 'h']
+        );
+        $this->admin = (int) $this->db->lastInsertId();
+        $this->db->execute(
+            'INSERT INTO users (username, email, password_hash, is_admin) VALUES (?, ?, ?, 0)',
+            ['bob', 'bob@x', 'h']
+        );
+        $this->member = (int) $this->db->lastInsertId();
+        $this->svc = new Services($this->db, $this->clock);
+    }
+
+    protected function tearDown(): void
+    {
+        putenv('LIFEDASH_TEST_CAPTURE');
+        unset($_SERVER['HTTP_AUTHORIZATION'], $_SERVER['HTTP_X_LIFEDASH_TOOL'], $_SERVER['REQUEST_URI'], $_SERVER['REQUEST_METHOD'], $_GET);
+        parent::tearDown();
+    }
+
+    public function testDryRunWritesNothingAndASecondApplyChangesNothing(): void
+    {
+        $this->insert(1, 'health_connect', 'walking', '2026-03-21 15:00:00', '2026-03-21 15:30:00', 30);
+        $this->insert(2, 'health_connect', 'walking', '2026-03-21 15:00:00', '2026-03-21 15:30:00', 30);
+        $dedupe = new WorkoutDedupe($this->db, $this->clock, new HealthService($this->db, $this->clock), $this->svc->audit);
+        $preview = $dedupe->run($this->admin, ['since' => '2026-03-21', 'until' => '2026-03-21'], false);
+        self::assertTrue($preview['dry_run']);
+        self::assertSame(2, $preview['totals']['workouts_before']);
+        self::assertSame(1, $preview['totals']['workouts_after']);
+        self::assertSame(1, $preview['totals']['superseded_count']);
+        self::assertNull($this->db->fetchScalar('SELECT superseded_by FROM health_workouts WHERE user_id = ? AND dedupe_key = ?', [$this->admin, 'w2']));
+
+        $first = $dedupe->run($this->admin, ['dry_run' => false, 'confirm' => true, 'since' => '2026-03-21', 'until' => '2026-03-21'], false);
+        self::assertFalse($first['dry_run']);
+        self::assertNotNull($first['run']);
+        $kept = (int) $this->db->fetchScalar('SELECT count(*) FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL', [$this->admin]);
+        self::assertSame(1, $kept);
+        $again = $dedupe->run($this->admin, ['dry_run' => false, 'confirm' => true, 'since' => '2026-03-21', 'until' => '2026-03-21'], false);
+        self::assertSame(0, $again['totals']['superseded_count']);
+        self::assertSame(1, (int) $this->db->fetchScalar('SELECT count(*) FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL', [$this->admin]));
+        self::assertSame(30.0, (float) $this->db->fetchScalar(
+            'SELECT value FROM health_points WHERE user_id = ? AND metric = ? AND day = ?',
+            [$this->admin, 'exercise_min', '2026-03-21']
+        ));
+    }
+
+    public function testPartialOverlapKeepsBothAndExerciseMinIsTheUnion(): void
+    {
+        $this->insert(1, 'health_connect', 'walking', '2026-03-21 14:00:00', '2026-03-21 14:30:00', 30);
+        $this->insert(2, 'health_connect', 'walking', '2026-03-21 14:20:00', '2026-03-21 14:50:00', 30);
+        $dedupe = new WorkoutDedupe($this->db, $this->clock, new HealthService($this->db, $this->clock));
+        $done = $dedupe->run($this->admin, ['dry_run' => false, 'confirm' => true], false);
+        self::assertSame(2, $done['totals']['workouts_after']);
+        self::assertSame(0, $done['totals']['superseded_count']);
+        self::assertSame(50.0, $done['totals']['minutes_unique']);
+        self::assertSame(50.0, (float) $this->db->fetchScalar(
+            'SELECT value FROM health_points WHERE user_id = ? AND metric = ? AND day = ?',
+            [$this->admin, 'exercise_min', '2026-03-21']
+        ));
+    }
+
+    public function testRestoreClearsASupersededRow(): void
+    {
+        $this->insert(1, 'health_connect', 'walking', '2026-03-21 15:00:00', '2026-03-21 15:30:00', 30);
+        $this->insert(2, 'health_connect', 'walking', '2026-03-21 15:00:00', '2026-03-21 15:30:00', 30);
+        $dedupe = new WorkoutDedupe($this->db, $this->clock, new HealthService($this->db, $this->clock));
+        $done = $dedupe->run($this->admin, ['dry_run' => false, 'confirm' => true], false);
+        $gone = (int) $this->db->fetchScalar('SELECT id FROM health_workouts WHERE user_id = ? AND superseded_by IS NOT NULL', [$this->admin]);
+        $back = $dedupe->restore($this->admin, ['id' => $gone]);
+        self::assertSame([$gone], $back['restored']);
+        self::assertNull($this->db->fetchScalar('SELECT superseded_by FROM health_workouts WHERE id = ?', [$gone]));
+        $listed = (new HealthService($this->db, $this->clock))->workouts($this->admin, '2026-03-21', '2026-03-21');
+        self::assertCount(2, $listed['workouts']);
+        $again = $dedupe->restore($this->admin, ['run' => $done['run']]);
+        self::assertSame([], $again['restored']);
+    }
+
+    public function testReadersLeaveSupersededRowsOut(): void
+    {
+        $this->insert(1, 'health_connect', 'walking', '2026-03-21 15:00:00', '2026-03-21 15:30:00', 30);
+        $this->insert(2, 'health_connect', 'walking', '2026-03-21 15:00:00', '2026-03-21 15:30:00', 30);
+        (new WorkoutDedupe($this->db, $this->clock, new HealthService($this->db, $this->clock)))
+            ->run($this->admin, ['dry_run' => false, 'confirm' => true], false);
+        $health = new HealthService($this->db, $this->clock);
+        self::assertCount(1, $health->workouts($this->admin, '2026-03-21', '2026-03-21')['workouts']);
+        self::assertCount(2, $health->workouts($this->admin, '2026-03-21', '2026-03-21', true)['workouts']);
+        $day = (new HealthDays($this->db, $this->clock))->oneDay($this->admin, '2026-03-21');
+        self::assertCount(1, $day['workouts']);
+    }
+
+    public function testTheSameHealthConnectIdUpdatesInPlace(): void
+    {
+        $ingest = new HealthIngest($this->db, $this->clock);
+        $body = [
+            'source' => 'health_connect',
+            'records' => [[
+                'type' => 'exercise',
+                'id' => 'walk-1',
+                'start' => '2026-03-21T15:00:00Z',
+                'end' => '2026-03-21T15:30:00Z',
+                'exercise_type' => 'walking',
+                'title' => 'Walk',
+                'origin_pkg' => 'com.sec.android.app.shealth',
+            ]],
+        ];
+        $ingest->ingest($this->admin, $body);
+        $body['records'][0]['end'] = '2026-03-21T15:40:00Z';
+        $ingest->ingest($this->admin, $body);
+        self::assertSame(1, (int) $this->db->fetchScalar('SELECT count(*) FROM health_workouts WHERE user_id = ?', [$this->admin]));
+        self::assertSame(40.0, (float) $this->db->fetchScalar('SELECT minutes FROM health_workouts WHERE user_id = ?', [$this->admin]));
+        self::assertSame('com.sec.android.app.shealth', $this->db->fetchScalar('SELECT origin_pkg FROM health_workouts WHERE user_id = ?', [$this->admin]));
+    }
+
+    public function testAWithingsCopyAfterASamsungWalkIsSuperseded(): void
+    {
+        $ingest = new HealthIngest($this->db, $this->clock);
+        $ingest->ingest($this->admin, [
+            'source' => 'health_connect',
+            'records' => [[
+                'type' => 'exercise',
+                'id' => 'samsung-walk',
+                'start' => '2026-03-21T15:00:12Z',
+                'end' => '2026-03-21T15:30:40Z',
+                'exercise_type' => 'walking',
+                'title' => 'Walk',
+                'origin_pkg' => 'com.sec.android.app.shealth',
+            ]],
+        ]);
+        $ingest->ingest($this->admin, [
+            'source' => 'health_connect',
+            'records' => [[
+                'type' => 'exercise',
+                'id' => 'withings-walk',
+                'start' => '2026-03-21T15:00:00Z',
+                'end' => '2026-03-21T15:31:00Z',
+                'exercise_type' => 'walking',
+                'title' => 'Walk',
+                'origin_pkg' => 'com.withings.wiscale2',
+            ]],
+        ]);
+        self::assertSame(2, (int) $this->db->fetchScalar('SELECT count(*) FROM health_workouts WHERE user_id = ?', [$this->admin]));
+        self::assertSame(1, (int) $this->db->fetchScalar('SELECT count(*) FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL', [$this->admin]));
+        $kept = $this->db->fetchOne('SELECT origin_pkg, superseded_by FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL', [$this->admin]);
+        self::assertNotNull($kept['origin_pkg']);
+        self::assertNull($kept['superseded_by']);
+        self::assertSame(1, (int) $this->db->fetchScalar('SELECT count(*) FROM health_workouts WHERE user_id = ? AND superseded_by IS NOT NULL', [$this->admin]));
+    }
+
+    public function testManualExerciseMinIsLeftAlone(): void
+    {
+        $this->insert(1, 'health_connect', 'walking', '2026-03-21 15:00:00', '2026-03-21 15:30:00', 30);
+        $this->insert(2, 'health_connect', 'walking', '2026-03-21 15:00:00', '2026-03-21 15:30:00', 30);
+        $this->db->execute(
+            'INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, dedupe_key)
+             VALUES (?, \'exercise_min\', \'2026-03-21\', 12, \'min\', \'manual\', \'{}\'::jsonb, \'manual:ex:2026-03-21\')',
+            [$this->admin]
+        );
+        (new WorkoutDedupe($this->db, $this->clock, new HealthService($this->db, $this->clock)))
+            ->run($this->admin, ['dry_run' => false, 'confirm' => true], false);
+        self::assertSame(12.0, (float) $this->db->fetchScalar(
+            'SELECT value FROM health_points WHERE user_id = ? AND dedupe_key = ?',
+            [$this->admin, 'manual:ex:2026-03-21']
+        ));
+    }
+
+    public function testDedupeNeedsAnAdminAndHealthWrite(): void
+    {
+        $memberWrite = (string) $this->svc->tokens->create($this->member, 'member', ['health:write'])['token'];
+        $adminRead = (string) $this->svc->tokens->create($this->admin, 'reader', ['health:read'])['token'];
+        $adminWrite = (string) $this->svc->tokens->create($this->admin, 'writer', ['health:write'])['token'];
+        self::assertSame(403, $this->post($memberWrite, '/api/v1/health/workouts/dedupe')->status);
+        self::assertSame(403, $this->post($adminRead, '/api/v1/health/workouts/dedupe')->status);
+        $ok = $this->post($adminWrite, '/api/v1/health/workouts/dedupe');
+        self::assertSame(200, $ok->status);
+        self::assertTrue($ok->payload['dry_run']);
+    }
+
+    private function insert(int $n, string $authority, string $sport, string $start, string $end, float $minutes): void
+    {
+        $this->db->execute(
+            'INSERT INTO health_workouts (user_id, title, started_at, ended_at, minutes, authority, sport, provenance, dedupe_key, zone_offset_minutes)
+             VALUES (?, ?, ?, ?, ?, ?, ?, \'{}\'::jsonb, ?, 0)',
+            [$this->admin, $sport, $start, $end, $minutes, $authority, $sport, 'w' . $n]
+        );
+    }
+
+    private function post(string $token, string $uri): CapturedResponse
+    {
+        $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $token;
+        $_SERVER['REQUEST_URI'] = $uri;
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_GET = [];
+        putenv('LIFEDASH_TEST_CAPTURE=1');
+        try {
+            $router = new Router();
+            (new ApiV1(new Auth($this->db), $this->svc))->register($router);
+            $router->dispatch();
+            self::fail('The route did not return JSON for ' . $uri);
+        } catch (CapturedResponse $response) {
+            return $response;
+        }
+    }
+}

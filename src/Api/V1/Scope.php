@@ -261,6 +261,9 @@ final class Scope
         if (preg_match('#/api/v1/settings/tool(?:/([a-z0-9_-]+))?/?$#', $path, $toolMatch) === 1) {
             return self::toolSettingsScope((string) ($toolMatch[1] ?? ''), $write);
         }
+        if ($path === '/api/v1/health/workouts/dedupe' || $path === '/api/v1/health/workouts/restore') {
+            return 'health:write';
+        }
         foreach (array_merge(self::HOMELAB, self::GUARDED, self::PRIVILEGED) as $area) {
             if ($area === 'fs' || $area === 'repos' || $area === 'phone') {
                 continue;

@@ -78,14 +78,16 @@ final class HealthService
     /**
      * @return array{workouts: list<array<string, mixed>>}
      */
-    public function workouts(int $userId, string $from, string $to): array
+    public function workouts(int $userId, string $from, string $to, bool $includeSuperseded = false): array
     {
         [$from, $to] = $this->range($from, $to);
+        $live = $includeSuperseded ? '' : ' AND superseded_by IS NULL';
         $rows = $this->db->fetchAll(
             'SELECT id, title, started_at, ended_at, minutes, authority, provenance,
-                    sport, distance_m, elevation_m, avg_hr, zone_offset_minutes
+                    sport, distance_m, elevation_m, avg_hr, zone_offset_minutes, origin_pkg,
+                    superseded_by, superseded_reason
              FROM health_workouts
-             WHERE user_id = ? AND CAST(started_at AS date) >= ? AND CAST(started_at AS date) <= ?
+             WHERE user_id = ? AND CAST(started_at AS date) >= ? AND CAST(started_at AS date) <= ?' . $live . '
              ORDER BY started_at DESC
              LIMIT 100',
             [$userId, $from, $to]
@@ -652,6 +654,8 @@ final class HealthService
             'distance_m' => isset($row['distance_m']) && $row['distance_m'] !== null ? (float) $row['distance_m'] : null,
             'elevation_m'=> isset($row['elevation_m']) && $row['elevation_m'] !== null ? (float) $row['elevation_m'] : null,
             'avg_hr'     => isset($row['avg_hr']) && $row['avg_hr'] !== null ? (float) $row['avg_hr'] : null,
+            'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
+            'superseded_by' => isset($row['superseded_by']) && $row['superseded_by'] !== null ? (int) $row['superseded_by'] : null,
             'provenance' => is_array($provenance) ? $provenance : [],
         ];
     }

@@ -69,7 +69,7 @@ final class HealthDays
                     UNION
                     SELECT day FROM health_points WHERE user_id = ? AND value IS NOT NULL
                     UNION
-                    SELECT ' . $workoutDay . ' AS day FROM health_workouts WHERE user_id = ?
+                    SELECT ' . $workoutDay . ' AS day FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL
                     UNION
                     SELECT ' . $sampleDay . ' AS day
                     FROM health_samples WHERE user_id = ? AND kind IN (\'exercise\', \'mindfulness\')
@@ -119,7 +119,7 @@ final class HealthDays
     /**
      * @return array<string, mixed>
      */
-    public function oneDay(int $userId, string $day, bool $asOf = false): array
+    public function oneDay(int $userId, string $day, bool $asOf = false, bool $includeSuperseded = false): array
     {
         $day = $this->parseDay($day, 'date');
         $recorded = $this->recordedForDays($userId, [$day])[$day] ?? [];
@@ -159,7 +159,7 @@ final class HealthDays
             'units' => $this->units($userId),
             'recorded' => $recorded,
             'as_of' => $asOfRows,
-            'workouts' => $this->workouts($userId, $day),
+            'workouts' => $this->workouts($userId, $day, $includeSuperseded),
             'mindfulness' => $this->sessions($userId, $day, 'mindfulness'),
             'exercise' => $this->sessions($userId, $day, 'exercise'),
         ];
@@ -185,14 +185,16 @@ final class HealthDays
     /**
      * @return list<array<string, mixed>>
      */
-    private function workouts(int $userId, string $day): array
+    private function workouts(int $userId, string $day, bool $includeSuperseded = false): array
     {
         $localDay = $this->localDaySql('started_at', 'zone_offset_minutes');
+        $live = $includeSuperseded ? '' : ' AND superseded_by IS NULL';
         $rows = $this->db->fetchAll(
-            'SELECT id, title, started_at, ended_at, minutes, authority, sport, distance_m, elevation_m, avg_hr
+            'SELECT id, title, started_at, ended_at, minutes, authority, sport, distance_m, elevation_m, avg_hr,
+                    superseded_by, superseded_reason, origin_pkg
              FROM health_workouts
              WHERE user_id = ?
-               AND ' . $localDay . ' = ?::date
+               AND ' . $localDay . ' = ?::date' . $live . '
              ORDER BY started_at',
             [$userId, $day]
         );
@@ -209,6 +211,8 @@ final class HealthDays
                 'distance_m' => isset($row['distance_m']) && $row['distance_m'] !== null ? (float) $row['distance_m'] : null,
                 'elevation_m' => isset($row['elevation_m']) && $row['elevation_m'] !== null ? (float) $row['elevation_m'] : null,
                 'avg_hr' => isset($row['avg_hr']) && $row['avg_hr'] !== null ? (float) $row['avg_hr'] : null,
+                'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
+                'superseded_by' => isset($row['superseded_by']) && $row['superseded_by'] !== null ? (int) $row['superseded_by'] : null,
             ];
         }
 
@@ -222,15 +226,30 @@ final class HealthDays
     {
         $daySql = $this->localDaySql('started_at', 'zone_offset_minutes');
         $rows = $this->db->fetchAll(
-            'SELECT started_at, ended_at, value, detail
+            'SELECT started_at, ended_at, value, detail, source, external_id, dedupe_key
              FROM health_samples
              WHERE user_id = ? AND kind = ?
                AND ' . $daySql . ' = ?::date
              ORDER BY started_at',
             [$userId, $kind, $day]
         );
+        $hidden = [];
+        if ($kind === 'exercise') {
+            foreach ($this->db->fetchAll(
+                'SELECT dedupe_key FROM health_workouts WHERE user_id = ? AND superseded_by IS NOT NULL',
+                [$userId]
+            ) as $gone) {
+                $hidden[(string) $gone['dedupe_key']] = true;
+            }
+        }
         $out = [];
         foreach ($rows as $row) {
+            if ($kind === 'exercise') {
+                $key = 'hc:' . $row['source'] . ':exercise:' . ($row['external_id'] ?: $row['dedupe_key']);
+                if (isset($hidden[$key])) {
+                    continue;
+                }
+            }
             $detail = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
             $detail = is_array($detail) ? $detail : [];
             $out[] = [
@@ -328,7 +347,7 @@ final class HealthDays
         $sampleDay = $this->localDaySql('started_at', 'zone_offset_minutes');
         $rows = $this->db->fetchAll(
             'SELECT DISTINCT day FROM (
-                SELECT ' . $workoutDay . ' AS day FROM health_workouts WHERE user_id = ?
+                SELECT ' . $workoutDay . ' AS day FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL
                 UNION
                 SELECT ' . $sampleDay . ' AS day FROM health_samples WHERE user_id = ? AND kind = \'exercise\'
              ) activity

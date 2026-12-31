@@ -677,7 +677,8 @@ class BridgeSync(private val context: Context) {
                 localRecords.put(span("exercise", row.metadata.id, row.startTime, row.endTime)
                     .put("exercise_type", exerciseName(row.exerciseType))
                     .put("title", row.title ?: "")
-                    .put("notes", row.notes ?: ""))
+                    .put("notes", row.notes ?: "")
+                    .put("origin_pkg", row.metadata.dataOrigin.packageName))
             }
             localWindows.put(window("exercise", start, end))
         }
@@ -686,7 +687,8 @@ class BridgeSync(private val context: Context) {
                 readAll(client, PlannedExerciseSessionRecord::class, filter).forEach { row ->
                     localRecords.put(span("planned_exercise", row.metadata.id, row.startTime, row.endTime)
                         .put("exercise_type", exerciseName(row.exerciseType))
-                        .put("title", row.title ?: ""))
+                        .put("title", row.title ?: "")
+                        .put("origin_pkg", row.metadata.dataOrigin.packageName))
                 }
                 localWindows.put(window("planned_exercise", start, end))
             }

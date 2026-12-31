@@ -422,6 +422,15 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("mark_notification_read", "POST", "/api/v1/notifications/{notification_id}/read", "Mark one notification read. It leaves the phone too. Requires notifications:write.",
           {"notification_id": INT}, sample={"notification_id": 1}),
     Entry("mark_all_notifications_read", "POST", "/api/v1/notifications/read", "Mark every notification in the dashboard's list read. Requires notifications:write."),
+    Entry("health_workouts_dedupe", "POST", "/api/v1/health/workouts/dedupe",
+          "Preview or apply workout dedupe. dry_run defaults to true and writes nothing. A live apply needs dry_run false and confirm true. "
+          "since and until are YYYY-MM-DD. The answer lists kept and superseded ids for each cluster, and per day and in total: "
+          "workouts_before, workouts_after, superseded_count, minutes_recorded, minutes_unique, exercise_min_before, exercise_min_after. "
+          "The caller must be an admin. Requires health:write.",
+          {"dry_run": BOOL, "since": STR, "until": STR, "confirm": BOOL}, sample={"dry_run": True}),
+    Entry("health_workouts_restore", "POST", "/api/v1/health/workouts/restore",
+          "Clear superseded on one workout id, or on every workout marked in one dedupe run. The caller must be an admin. Requires health:write.",
+          {"id": INT, "run": STR}, sample={"id": 1}),
     Entry("health_history", "GET", "/api/v1/health/history",
           "One health metric over time, up to everything stored, with an average for each week or month, for each year, and for the same length of "
           "time before. days is 7, 30, 90, 365, or 0 for everything. metric is steps, sleep, workouts, body (weight), bp, heart_rate, resting_hr, hrv, "

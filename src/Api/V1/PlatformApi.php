@@ -53,7 +53,24 @@ final class PlatformApi
         $r->get('/api/v1/health/status', fn () => $this->run(fn (int $u) => $this->svc->health->status($u)));
         $r->get('/api/v1/health/readiness', fn () => $this->run(fn (int $u) => $this->svc->health->readiness($u, self::str('day'))));
         $r->get('/api/v1/health/sleep', fn () => $this->run(fn (int $u) => $this->svc->health->sleep($u, self::str('from') ?? '', self::str('to') ?? '')));
-        $r->get('/api/v1/health/workouts', fn () => $this->run(fn (int $u) => $this->svc->health->workouts($u, self::str('from') ?? '', self::str('to') ?? '')));
+        $r->get('/api/v1/health/workouts', fn () => $this->run(fn (int $u) => $this->svc->health->workouts(
+            $u,
+            self::str('from') ?? '',
+            self::str('to') ?? '',
+            self::str('include_superseded') === '1' || self::str('include_superseded') === 'true'
+        )));
+        $r->post('/api/v1/health/workouts/dedupe', fn () => $this->run(function (int $u): array {
+            $this->requireAdmin($u, 'Workout dedupe requires an admin.');
+
+            return (new \Dashboard\Health\WorkoutDedupe($this->svc->db, $this->svc->clock, $this->svc->health, $this->svc->audit))
+                ->run($u, $this->runner->body(), false, $this->runner->actor()->kind, $this->runner->actor()->tool);
+        }, 200, true));
+        $r->post('/api/v1/health/workouts/restore', fn () => $this->run(function (int $u): array {
+            $this->requireAdmin($u, 'Workout restore requires an admin.');
+
+            return (new \Dashboard\Health\WorkoutDedupe($this->svc->db, $this->svc->clock, $this->svc->health, $this->svc->audit))
+                ->restore($u, $this->runner->body(), $this->runner->actor()->kind, $this->runner->actor()->tool);
+        }, 200, true));
         $r->get('/api/v1/health/metrics', fn () => $this->run(fn (int $u) => $this->svc->health->metrics(
             $u,
             self::str('metric') ?? '',
@@ -111,7 +128,8 @@ final class PlatformApi
             return (new \Dashboard\Health\HealthDays($this->svc->db, $this->svc->clock))->oneDay(
                 $u,
                 (string) ($p['date'] ?? ''),
-                $asOf === '1' || $asOf === 'true'
+                $asOf === '1' || $asOf === 'true',
+                self::str('include_superseded') === '1' || self::str('include_superseded') === 'true'
             );
         }));
         $r->get('/api/v1/health/board', fn () => $this->run(function (int $u): array {
@@ -271,6 +289,14 @@ final class PlatformApi
         }
 
         return $id;
+    }
+
+    private function requireAdmin(int $userId, string $message): void
+    {
+        $flag = $this->svc->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]);
+        if ((int) $flag !== 1) {
+            throw new \Dashboard\Support\ForbiddenException($message);
+        }
     }
 
     private function drinks(): \Dashboard\Health\DrinkLog
