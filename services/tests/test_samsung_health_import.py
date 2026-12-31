@@ -43,6 +43,7 @@ def test_parser_reads_the_synthetic_export():
     assert "skeletal_muscle" not in grouped
 
     assert grouped["height"][0]["value"] == 175.26
+    assert grouped["height"][0]["unit"] == "cm"
     assert grouped["bp_sys"][0]["value"] == 122.0
     assert grouped["bp_dia"][0]["value"] == 83.0
     assert grouped["bp_sys"][0]["values"]["pulse"] == 72.0
@@ -61,11 +62,13 @@ def test_parser_reads_the_synthetic_export():
     assert heart["2026-12-30"]["values"]["max"] == 92.0
 
     assert grouped["resting_hr"][0]["value"] == 69.0
-    assert grouped["hrv"][0]["value"] == 44.0
+    assert grouped["hrv"][0]["value"] == 37.0
     assert grouped["hrv"][0]["day"] == "2025-09-09"
 
-    sleep_daily = [row for row in grouped["sleep"] if row["external_id"].startswith("sleep:")][0]
-    assert sleep_daily["value"] == 420.0
+    sleep_rows = [row for row in grouped["sleep"] if row["day"] == "2026-05-22"]
+    assert len(sleep_rows) == 1
+    assert sleep_rows[0]["external_id"] == "sleep:2026-05-22"
+    assert sleep_rows[0]["value"] == 420.0
     assert grouped["snoring_min"][0]["value"] == 3.0
     assert grouped["sleep_apnea"][0]["value"] == 1.0
 
@@ -129,6 +132,107 @@ def test_zip_export_is_read(tmp_path):
     finally:
         if tmp is not None:
             tmp.cleanup()
+
+
+def write_csv(path: Path, header: str, rows: list[str]) -> None:
+    path.write_text(header + "\n" + "\n".join(rows) + "\n", encoding="utf-8")
+
+
+def test_watch_and_phone_sleep_make_one_union_total(tmp_path):
+    importer = load_importer()
+    write_csv(
+        tmp_path / "com.samsung.shealth.sleep.1.csv",
+        "com.samsung.shealth.sleep,1,2\nstart_time,end_time,time_offset,datauuid,pkg_name,deviceuuid",
+        [
+            "2026-05-22 04:00:00.000,2026-05-22 10:00:00.000,UTC-0500,sl-watch,com.sec.android.app.shealth,watch",
+            "2026-05-22 05:00:00.000,2026-05-22 11:00:00.000,UTC-0500,sl-phone,com.sec.android.app.shealth,phone",
+        ],
+    )
+    points = importer.parse_export(tmp_path, only={"sleep"})
+    assert len(points) == 1
+    assert points[0]["day"] == "2026-05-22"
+    assert points[0]["value"] == 420.0
+
+
+def test_long_sleep_epoch_snoring_and_spo2_outlier_are_dropped(tmp_path):
+    importer = load_importer()
+    write_csv(
+        tmp_path / "com.samsung.shealth.sleep.1.csv",
+        "com.samsung.shealth.sleep,1,1\nstart_time,end_time,time_offset,datauuid,pkg_name,deviceuuid",
+        ["2021-05-20 03:46:00.000,2021-05-20 22:16:00.000,UTC+0000,sl-long,com.sec.android.app.shealth,watch"],
+    )
+    write_csv(
+        tmp_path / "com.samsung.shealth.sleep_snoring.1.csv",
+        "com.samsung.shealth.sleep_snoring,1,2\nduration,start_time,end_time,time_offset,datauuid,pkg_name,deviceuuid",
+        [
+            "0,0,0,UTC+0000,sn-epoch,com.sec.android.app.shealth,dev1",
+            "60000,2026-12-03 08:10:32.987,2026-12-03 08:11:32.987,UTC-0500,sn-1,com.sec.android.app.shealth,dev1",
+        ],
+    )
+    write_csv(
+        tmp_path / "com.samsung.shealth.tracker.oxygen_saturation.1.csv",
+        "com.samsung.shealth.tracker.oxygen_saturation,1,2\nstart_time,spo2,time_offset,datauuid,pkg_name,deviceuuid",
+        [
+            "2026-03-19 05:44:00.000,65.0,UTC-0500,ox-low,com.sec.android.app.shealth,dev1",
+            "2026-03-19 18:00:00.000,96.0,UTC-0500,ox-ok,com.sec.android.app.shealth,dev1",
+        ],
+    )
+    invalid = {}
+    points = importer.parse_export(tmp_path, invalid=invalid)
+    grouped = by_metric(points)
+    assert "sleep" not in grouped
+    assert invalid["sleep"] == 1
+    assert grouped["snoring_min"][0]["day"] == "2026-12-03"
+    assert grouped["snoring_min"][0]["value"] == 1.0
+    assert grouped["oxygen_sat"][0]["value"] == 96.0
+    assert invalid["oxygen_sat"] == 1
+
+
+def test_hrv_uses_median_and_drops_windows_above_200(tmp_path):
+    importer = load_importer()
+    write_csv(
+        tmp_path / "com.samsung.health.hrv.1.csv",
+        "com.samsung.health.hrv,1,1\nstart_time,end_time,binning_data,time_offset,datauuid,pkg_name,deviceuuid",
+        ["2026-09-09 10:00:00.000,2026-09-09 11:00:00.000,hrv-1.binning_data.json,UTC+0000,hrv-1,com.sec.android.app.shealth,dev1"],
+    )
+    folder = tmp_path / "jsons" / "hrv" / "0"
+    folder.mkdir(parents=True)
+    folder.joinpath("hrv-1.binning_data.json").write_text(
+        '[{"start_time": 1788948000000, "end_time": 1788948300000, "rmssd": 30},'
+        '{"start_time": 1788951600000, "end_time": 1788951900000, "rmssd": 44},'
+        '{"start_time": 1788955200000, "end_time": 1788955500000, "rmssd": 245}]',
+        encoding="utf-8",
+    )
+    points = importer.parse_export(tmp_path, only={"hrv"})
+    assert points[0]["value"] == 37.0
+    assert importer.HRV_RULE == "median"
+
+
+def test_exercise_minutes_union_and_overlap_keeps_samsung(tmp_path):
+    importer = load_importer()
+    write_csv(
+        tmp_path / "com.samsung.shealth.exercise.1.csv",
+        "com.samsung.shealth.exercise,1,2\nstart_time,end_time,duration,exercise_type,time_offset,datauuid,pkg_name,deviceuuid",
+        [
+            "2026-03-21 12:00:00.000,2026-03-21 13:00:00.000,3600000,1001,UTC+0000,ex-samsung,com.sec.android.app.shealth,watch",
+            "2026-03-21 12:05:00.000,2026-03-21 13:00:00.000,3300000,1001,UTC+0000,ex-withings,com.withings.wiscale2,scale",
+        ],
+    )
+    points = importer.parse_export(tmp_path)
+    grouped = by_metric(points)
+    assert [row["external_id"] for row in grouped["exercise"]] == ["ex-samsung"]
+    assert grouped["exercise_min"][0]["value"] == 60.0
+
+
+def test_summary_only_needs_no_token(tmp_path, monkeypatch, capsys):
+    importer = load_importer()
+    monkeypatch.delenv("LIFEDASH_TOKEN", raising=False)
+    code = importer.main([str(FIXTURE), "--summary-only", "--only", "height"])
+    assert code == 0
+    printed = capsys.readouterr().out
+    assert '"height"' in printed
+    assert '"count": 1' in printed
+    assert "2018-03-26" in printed
 
 
 def test_health_import_points_tool_matches_the_rest_route():

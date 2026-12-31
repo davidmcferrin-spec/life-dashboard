@@ -150,7 +150,7 @@ final class HealthImport
             $stamp = ($metric === 'sleep' && $end !== null) ? $end : $start;
             $day = HealthIngest::localDay($stamp, $offset);
         }
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) !== 1) {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) !== 1 || $day < '2010-01-01') {
             throw ValidationException::withFields(['points' => 'Point ' . $index . ' needs a local day.']);
         }
         $values = is_array($point['values'] ?? null) ? $point['values'] : [];
@@ -176,6 +176,15 @@ final class HealthImport
         }
         if (!is_numeric($value)) {
             throw ValidationException::withFields(['points' => 'Point ' . $index . ' needs a value.']);
+        }
+        if ($metric === 'oxygen_sat' && ((float) $value < 70 || (float) $value > 100)) {
+            throw ValidationException::withFields(['points' => 'Point ' . $index . ' SpO2 is out of range.']);
+        }
+        if ($metric === 'sleep' && $start !== null && $end !== null && !str_starts_with($external, 'sleep:')) {
+            $sessionMin = (strtotime($end . ' UTC') - strtotime($start . ' UTC')) / 60;
+            if ($sessionMin > 16 * 60) {
+                throw ValidationException::withFields(['points' => 'Point ' . $index . ' sleep session is longer than 16 hours.']);
+            }
         }
         $unit = trim((string) ($point['unit'] ?? ''));
         if ($unit === '') {

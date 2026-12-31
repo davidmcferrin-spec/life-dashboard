@@ -76,7 +76,7 @@ A Samsung Health export folder or zip is imported with `scripts/import_samsung_h
 LIFEDASH_TOKEN=… python3 scripts/import_samsung_health.py /path/to/export --dry-run --base-url https://dashboard.example
 ```
 
-`--token-env` names the variable that holds the token (default `LIFEDASH_TOKEN`). `--only steps,sleep` and `--since 2018-01-01` narrow the run. The same batch is `POST /api/v1/health/import` and the MCP tool `health_import_points`. Both need `health:write` and an admin.
+`--token-env` names the variable that holds the token (default `LIFEDASH_TOKEN`). `--only steps,sleep` and `--since 2018-01-01` narrow the run. `--summary-only` parses the export and prints per-metric counts and the first and last day, with no token and no network. The same batch is `POST /api/v1/health/import` and the MCP tool `health_import_points`. Both need `health:write` and an admin.
 
 ### Money, shopping, and kitchen
 

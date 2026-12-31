@@ -29,10 +29,14 @@ MG_DL_PER_MMOL = 18.0156
 BATCH = 500
 SOURCE = "samsung_health_export"
 AUTHORITY = "samsung"
+EARLIEST = datetime(2010, 1, 1)
+SLEEP_MAX_MIN = 16 * 60
+SAMSUNG_PKG = "com.sec.android.app.shealth"
 
-# Health Connect keeps the latest HRV sample of the local day, so this importer
-# does the same with rmssd rather than averaging the bins.
-HRV_RULE = "latest"
+# Health Connect keeps the latest HRV sample of the local day and does not
+# limit it to a sleep window. Daily values here are the median rmssd of that
+# local day after windows above 200 ms are dropped.
+HRV_RULE = "median"
 
 WEIGHT_PKG = ("com.renpho.health", "com.qingniu.renpho")
 
@@ -129,13 +133,16 @@ def parse_utc(raw: str | None) -> datetime | None:
     if text.isdigit():
         ms = int(text)
         if ms > 10_000_000_000:
-            return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).replace(tzinfo=None)
-        return datetime.fromtimestamp(ms, tz=timezone.utc).replace(tzinfo=None)
+            stamp = datetime.fromtimestamp(ms / 1000, tz=timezone.utc).replace(tzinfo=None)
+        else:
+            stamp = datetime.fromtimestamp(ms, tz=timezone.utc).replace(tzinfo=None)
+        return stamp if stamp >= EARLIEST else None
     for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
         try:
-            return datetime.strptime(text[:26], fmt)
+            stamp = datetime.strptime(text[:26], fmt)
         except ValueError:
             continue
+        return stamp if stamp >= EARLIEST else None
     return None
 
 
@@ -149,7 +156,9 @@ def day_time_local(raw: str | None) -> str | None:
         return None
     if text.isdigit():
         ms = int(text)
-        stamp = datetime.fromtimestamp((ms / 1000) if ms > 10_000_000_000 else ms, tz=timezone.utc)
+        stamp = datetime.fromtimestamp((ms / 1000) if ms > 10_000_000_000 else ms, tz=timezone.utc).replace(tzinfo=None)
+        if stamp < EARLIEST:
+            return None
         return stamp.strftime("%Y-%m-%d")
     parsed = parse_utc(text)
     return parsed.strftime("%Y-%m-%d") if parsed else None
@@ -300,7 +309,12 @@ def wanted(metric: str, day: str, only: set[str] | None, since: str | None) -> b
     return True
 
 
-def parse_export(root: Path, only: set[str] | None = None, since: str | None = None) -> list[dict[str, Any]]:
+def note_invalid(invalid: dict[str, int] | None, metric: str) -> None:
+    if invalid is not None:
+        invalid[metric] = invalid.get(metric, 0) + 1
+
+
+def parse_export(root: Path, only: set[str] | None = None, since: str | None = None, invalid: dict[str, int] | None = None) -> list[dict[str, Any]]:
     export = Export(root)
     files = export.csv_files()
     by_kind: dict[str, list[Path]] = defaultdict(list)
@@ -312,11 +326,11 @@ def parse_export(root: Path, only: set[str] | None = None, since: str | None = N
     points.extend(parse_height(export, by_kind.get("height", []), only, since))
     points.extend(parse_bp(export, by_kind.get("blood_pressure", []), only, since))
     points.extend(parse_glucose(export, by_kind.get("blood_glucose", []), only, since))
-    points.extend(parse_spo2(export, by_kind.get("tracker.oxygen_saturation", []) + by_kind.get("oxygen_saturation", []), by_kind.get("vitals.daily", []), only, since))
+    points.extend(parse_spo2(export, by_kind.get("tracker.oxygen_saturation", []) + by_kind.get("oxygen_saturation", []), by_kind.get("vitals.daily", []), only, since, invalid))
     points.extend(parse_heart(export, by_kind.get("tracker.heart_rate", []) + by_kind.get("heart_rate", []), only, since))
     points.extend(parse_resting(export, by_kind.get("vitals.daily", []), only, since))
     points.extend(parse_hrv(export, by_kind.get("hrv", []), only, since))
-    points.extend(parse_sleep(export, by_kind, only, since))
+    points.extend(parse_sleep(export, by_kind, only, since, invalid))
     points.extend(parse_snoring(export, by_kind.get("sleep_snoring", []), only, since))
     points.extend(parse_apnea(export, by_kind.get("sleep_apnea", []), only, since))
     points.extend(parse_steps(export, by_kind.get("step_daily_trend", []), by_kind.get("pedometer_day_summary", []), only, since))
@@ -387,6 +401,7 @@ def parse_height(export: Export, paths: list[Path], only: set[str] | None, since
         cm = number(row.get("height"))
         if cm is None:
             continue
+        # Health Connect height is stored in centimetres, which is the export unit.
         out.append(point("height", day, cm, "cm", row.get("datauuid") or f"height:{day}", start=start, offset=parse_offset(row.get("time_offset")), device=row.get("deviceuuid", ""), pkg=row.get("pkg_name", "")))
     return out
 
@@ -444,13 +459,16 @@ def parse_glucose(export: Export, paths: list[Path], only: set[str] | None, sinc
     return out
 
 
-def parse_spo2(export: Export, paths: list[Path], daily_paths: list[Path], only: set[str] | None, since: str | None) -> list[dict[str, Any]]:
+def parse_spo2(export: Export, paths: list[Path], daily_paths: list[Path], only: set[str] | None, since: str | None, invalid: dict[str, int] | None = None) -> list[dict[str, Any]]:
     latest: dict[str, tuple[datetime, float, dict[str, str]]] = {}
     for path in paths:
         for row in export.rows(path, "oxygen_saturation"):
             start = parse_utc(row.get("start_time"))
             spo2 = number(row.get("spo2"))
             if start is None or spo2 is None:
+                continue
+            if spo2 < 70 or spo2 > 100:
+                note_invalid(invalid, "oxygen_sat")
                 continue
             day = local_day(start, parse_offset(row.get("time_offset")))
             prev = latest.get(day)
@@ -461,6 +479,9 @@ def parse_spo2(export: Export, paths: list[Path], daily_paths: list[Path], only:
             day = day_time_local(row.get("day_time"))
             spo2 = number(row.get("spo2_average"))
             if day is None or spo2 is None or day in latest:
+                continue
+            if spo2 < 70 or spo2 > 100:
+                note_invalid(invalid, "oxygen_sat")
                 continue
             latest[day] = (parse_utc(row.get("day_time")) or datetime.strptime(day, "%Y-%m-%d"), spo2, row)
     out = []
@@ -514,42 +535,53 @@ def parse_resting(export: Export, paths: list[Path], only: set[str] | None, sinc
     return out
 
 
+def median(values: list[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2
+
+
 def parse_hrv(export: Export, paths: list[Path], only: set[str] | None, since: str | None) -> list[dict[str, Any]]:
-    latest: dict[str, tuple[int, float, dict[str, str]]] = {}
+    windows: dict[str, list[float]] = defaultdict(list)
+    meta: dict[str, dict[str, str]] = {}
     for path in paths:
         for row in export.rows(path, "hrv"):
             uuid = row.get("datauuid", "")
             offset = parse_offset(row.get("time_offset"))
             payload = export.json_for(uuid)
             bins = payload if isinstance(payload, list) else []
+            samples: list[tuple[datetime, float]] = []
             if bins == []:
                 start = parse_utc(row.get("start_time"))
                 rmssd = number(row.get("rmssd") or row.get("binning_data"))
-                if start is None or rmssd is None:
+                if start is not None and rmssd is not None:
+                    samples.append((start, rmssd))
+            else:
+                for item in bins:
+                    if not isinstance(item, dict):
+                        continue
+                    rmssd = number(item.get("rmssd"))
+                    start_ms = item.get("start_time")
+                    if rmssd is None or not isinstance(start_ms, (int, float)):
+                        continue
+                    start = datetime.fromtimestamp(float(start_ms) / 1000, tz=timezone.utc).replace(tzinfo=None)
+                    if start < EARLIEST:
+                        continue
+                    samples.append((start, rmssd))
+            for start, rmssd in samples:
+                if rmssd > 200:
                     continue
                 day = local_day(start, offset)
-                ms = int(start.replace(tzinfo=timezone.utc).timestamp() * 1000)
-                prev = latest.get(day)
-                if prev is None or ms >= prev[0]:
-                    latest[day] = (ms, rmssd, row)
-                continue
-            for item in bins:
-                if not isinstance(item, dict):
-                    continue
-                rmssd = number(item.get("rmssd"))
-                start_ms = item.get("start_time")
-                if rmssd is None or not isinstance(start_ms, (int, float)):
-                    continue
-                start = datetime.fromtimestamp(float(start_ms) / 1000, tz=timezone.utc).replace(tzinfo=None)
-                day = local_day(start, offset)
-                prev = latest.get(day)
-                if prev is None or int(start_ms) >= prev[0]:
-                    latest[day] = (int(start_ms), rmssd, row)
+                windows[day].append(rmssd)
+                meta[day] = row
     out = []
-    for day, (_ms, rmssd, row) in latest.items():
-        if not wanted("hrv", day, only, since):
+    for day, values in windows.items():
+        if not values or not wanted("hrv", day, only, since):
             continue
-        out.append(point("hrv", day, rmssd, "ms", f"hrv:{day}", offset=parse_offset(row.get("time_offset")), device=row.get("deviceuuid", ""), pkg=row.get("pkg_name", "")))
+        row = meta[day]
+        out.append(point("hrv", day, round(median(values), 2), "ms", f"hrv:{day}", offset=parse_offset(row.get("time_offset")), device=row.get("deviceuuid", ""), pkg=row.get("pkg_name", "")))
     return out
 
 
@@ -570,7 +602,7 @@ def union_minutes(intervals: list[tuple[datetime, datetime]]) -> float:
     return total
 
 
-def parse_sleep(export: Export, by_kind: dict[str, list[Path]], only: set[str] | None, since: str | None) -> list[dict[str, Any]]:
+def parse_sleep(export: Export, by_kind: dict[str, list[Path]], only: set[str] | None, since: str | None, invalid: dict[str, int] | None = None) -> list[dict[str, Any]]:
     sessions: list[dict[str, Any]] = []
     for kind in ("sleep", "sleep_combined"):
         for path in by_kind.get(kind, []):
@@ -578,6 +610,10 @@ def parse_sleep(export: Export, by_kind: dict[str, list[Path]], only: set[str] |
                 start = parse_utc(row.get("start_time"))
                 end = parse_utc(row.get("end_time"))
                 if start is None or end is None or end <= start:
+                    continue
+                minutes = (end - start).total_seconds() / 60
+                if minutes > SLEEP_MAX_MIN:
+                    note_invalid(invalid, "sleep")
                     continue
                 offset = parse_offset(row.get("time_offset"))
                 sessions.append({"start": start, "end": end, "offset": offset, "row": row, "id": row.get("datauuid", "")})
@@ -605,17 +641,40 @@ def parse_sleep(export: Export, by_kind: dict[str, list[Path]], only: set[str] |
         if not wanted("sleep", day, only, since):
             continue
         minutes = union_minutes([(s["start"], s["end"]) for s in group])
+        # The dashboard stores one sleep total per day. Session copies of the
+        # same night would be counted again if they were imported beside it.
+        kept = collapse_sleep(group, stages_by_sleep)
         stages = {"deep_min": 0.0, "light_min": 0.0, "rem_min": 0.0, "awake_min": 0.0}
-        for session in group:
+        for session in kept:
             for key, value in stages_by_sleep.get(session["id"], {}).items():
                 stages[key] += value
-        row = group[0]["row"]
+        row = kept[0]["row"]
         out.append(point("sleep", day, round(minutes, 2), "min", f"sleep:{day}", start=min(s["start"] for s in group), end=max(s["end"] for s in group), offset=group[0]["offset"], values=stages, device=row.get("deviceuuid", ""), pkg=row.get("pkg_name", "")))
-        for session in group:
-            sid = session["id"] or f"sleep-session:{session['start'].isoformat()}"
-            length = (session["end"] - session["start"]).total_seconds() / 60
-            out.append(point("sleep", day, round(length, 2), "min", sid, start=session["start"], end=session["end"], offset=session["offset"], values=stages_by_sleep.get(session["id"], {}), device=session["row"].get("deviceuuid", ""), pkg=session["row"].get("pkg_name", "")))
     return out
+
+
+def collapse_sleep(group: list[dict[str, Any]], stages_by_sleep: dict[str, dict[str, float]]) -> list[dict[str, Any]]:
+    ordered = sorted(group, key=lambda session: (session["start"], session["end"]))
+    kept: list[dict[str, Any]] = []
+    for session in ordered:
+        replaced = False
+        for index, other in enumerate(kept):
+            if session["start"] < other["end"] and other["start"] < session["end"]:
+                if sleep_rank(session, stages_by_sleep) > sleep_rank(other, stages_by_sleep):
+                    kept[index] = session
+                replaced = True
+                break
+        if not replaced:
+            kept.append(session)
+    return kept
+
+
+def sleep_rank(session: dict[str, Any], stages_by_sleep: dict[str, dict[str, float]]) -> tuple[int, int, float]:
+    stages = stages_by_sleep.get(session["id"], {})
+    staged = 1 if sum(stages.values()) > 0 else 0
+    native = 1 if session["row"].get("pkg_name") == SAMSUNG_PKG else 0
+    length = (session["end"] - session["start"]).total_seconds()
+    return (staged, native, length)
 
 
 def parse_snoring(export: Export, paths: list[Path], only: set[str] | None, since: str | None) -> list[dict[str, Any]]:
@@ -628,11 +687,14 @@ def parse_snoring(export: Export, paths: list[Path], only: set[str] | None, sinc
             if start is None or duration is None:
                 continue
             day = local_day(start, parse_offset(row.get("time_offset")))
-            totals[day] += duration / 60000.0
+            minutes = duration / 60000.0
+            if minutes <= 0:
+                continue
+            totals[day] += minutes
             meta[day] = row
     out = []
     for day, minutes in totals.items():
-        if not wanted("snoring_min", day, only, since):
+        if minutes <= 0 or not wanted("snoring_min", day, only, since):
             continue
         row = meta[day]
         out.append(point("snoring_min", day, round(minutes, 2), "min", f"snoring:{day}", offset=parse_offset(row.get("time_offset")), device=row.get("deviceuuid", ""), pkg=row.get("pkg_name", "")))
@@ -683,10 +745,30 @@ def parse_steps(export: Export, trend_paths: list[Path], ped_paths: list[Path], 
     return out
 
 
+def overlap_share(a_start: datetime, a_end: datetime, b_start: datetime, b_end: datetime) -> float:
+    shared = (min(a_end, b_end) - max(a_start, b_start)).total_seconds()
+    shorter = min((a_end - a_start).total_seconds(), (b_end - b_start).total_seconds())
+    if shared <= 0 or shorter <= 0:
+        return 0.0
+    return shared / shorter
+
+
+def dedupe_exercise(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    ordered = sorted(sessions, key=lambda session: (0 if session["pkg"] == SAMSUNG_PKG else 1, session["start"]))
+    kept: list[dict[str, Any]] = []
+    for session in ordered:
+        duplicate = False
+        for other in kept:
+            if session["pkg"] != other["pkg"] and overlap_share(session["start"], session["end"], other["start"], other["end"]) > 0.8:
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(session)
+    return kept
+
+
 def parse_exercise(export: Export, paths: list[Path], only: set[str] | None, since: str | None) -> list[dict[str, Any]]:
-    out = []
-    minutes_by_day: dict[str, float] = defaultdict(float)
-    meta: dict[str, dict[str, str]] = {}
+    sessions: list[dict[str, Any]] = []
     for path in paths:
         for row in export.rows(path, "exercise"):
             start = parse_utc(row.get("start_time"))
@@ -706,22 +788,37 @@ def parse_exercise(export: Export, paths: list[Path], only: set[str] | None, sin
             name = EXERCISE.get(code, f"exercise_{code}")
             minutes = (end - start).total_seconds() / 60
             uuid = row.get("datauuid") or f"exercise:{start.isoformat()}"
-            values = {
-                "activity": name,
-                "title": name.replace("_", " "),
-                "calories": number(row.get("calorie") or row.get("total_calorie")),
-                "distance": number(row.get("distance")),
-                "mean_heart_rate": number(row.get("mean_heart_rate")),
-                "max_heart_rate": number(row.get("max_heart_rate")),
-            }
-            if wanted("exercise", day, only, since):
-                out.append(point("exercise", day, minutes, "min", uuid, start=start, end=end, offset=offset, values=values, device=row.get("deviceuuid", ""), pkg=row.get("pkg_name", "")))
-            minutes_by_day[day] += minutes
-            meta[day] = row
-    for day, minutes in minutes_by_day.items():
+            sessions.append({
+                "day": day,
+                "start": start,
+                "end": end,
+                "offset": offset,
+                "minutes": minutes,
+                "uuid": uuid,
+                "pkg": row.get("pkg_name", ""),
+                "row": row,
+                "values": {
+                    "activity": name,
+                    "title": name.replace("_", " "),
+                    "calories": number(row.get("calorie") or row.get("total_calorie")),
+                    "distance": number(row.get("distance")),
+                    "mean_heart_rate": number(row.get("mean_heart_rate")),
+                    "max_heart_rate": number(row.get("max_heart_rate")),
+                },
+            })
+    kept = dedupe_exercise(sessions)
+    out = []
+    by_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for session in kept:
+        by_day[session["day"]].append(session)
+        if wanted("exercise", session["day"], only, since):
+            row = session["row"]
+            out.append(point("exercise", session["day"], session["minutes"], "min", session["uuid"], start=session["start"], end=session["end"], offset=session["offset"], values=session["values"], device=row.get("deviceuuid", ""), pkg=session["pkg"]))
+    for day, group in by_day.items():
         if not wanted("exercise_min", day, only, since):
             continue
-        row = meta[day]
+        row = group[0]["row"]
+        minutes = union_minutes([(session["start"], session["end"]) for session in group])
         out.append(point("exercise_min", day, round(minutes, 2), "min", f"exercise_min:{day}", device=row.get("deviceuuid", ""), pkg=row.get("pkg_name", "")))
     return out
 
@@ -814,28 +911,54 @@ def merge_counts(into: dict[str, dict[str, Any]], chunk: dict[str, Any]) -> None
             dest["last_day"] = last
 
 
+def local_summary(points: list[dict[str, Any]], invalid: dict[str, int]) -> dict[str, dict[str, Any]]:
+    summary: dict[str, dict[str, Any]] = {}
+    for point in points:
+        metric = str(point["metric"])
+        row = summary.setdefault(metric, {"count": 0, "invalid": 0, "first_day": None, "last_day": None})
+        row["count"] += 1
+        day = str(point["day"])
+        if row["first_day"] is None or day < row["first_day"]:
+            row["first_day"] = day
+        if row["last_day"] is None or day > row["last_day"]:
+            row["last_day"] = day
+    for metric, count in invalid.items():
+        row = summary.setdefault(metric, {"count": 0, "invalid": 0, "first_day": None, "last_day": None})
+        row["invalid"] = count
+    return summary
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Import a Samsung Health export into Life-Dashboard.")
     parser.add_argument("export", help="Export folder or the original zip")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--summary-only", action="store_true")
     parser.add_argument("--base-url", default="http://127.0.0.1")
     parser.add_argument("--token-env", default="LIFEDASH_TOKEN")
     parser.add_argument("--only", default="")
     parser.add_argument("--since", default="")
     args = parser.parse_args(argv)
-    token = os.environ.get(args.token_env, "")
-    if token == "":
-        raise SystemExit(f"Set {args.token_env} to an admin token with health:write.")
     only = {item.strip() for item in args.only.split(",") if item.strip()} or None
     since = args.since.strip() or None
     if since is not None and (len(since) != 10 or since[4] != "-" or since[7] != "-"):
         raise SystemExit("Use --since YYYY-MM-DD.")
     root, tmp = open_export(Path(args.export))
     try:
-        points = parse_export(root, only, since)
+        invalid: dict[str, int] = {}
+        points = parse_export(root, only, since, invalid)
+        if args.summary_only:
+            json.dump(local_summary(points, invalid), sys.stdout, indent=2, sort_keys=True)
+            sys.stdout.write("\n")
+            return 0
+        token = os.environ.get(args.token_env, "")
+        if token == "":
+            raise SystemExit(f"Set {args.token_env} to an admin token with health:write.")
         summary: dict[str, dict[str, Any]] = {}
         for i in range(0, len(points), BATCH):
             merge_counts(summary, post_batch(args.base_url, token, points[i : i + BATCH], args.dry_run))
+        for metric, count in invalid.items():
+            row = summary.setdefault(metric, {"inserted": 0, "updated": 0, "skipped_hc_or_manual": 0, "skipped_duplicate": 0, "invalid": 0, "first_day": None, "last_day": None})
+            row["invalid"] = int(row["invalid"]) + count
         json.dump(summary, sys.stdout, indent=2, sort_keys=True)
         sys.stdout.write("\n")
     finally:
