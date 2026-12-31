@@ -593,8 +593,17 @@ final class HealthIngestRulesTest extends TestCase
             [$strava, $later, $manual, $open],
             SameWorkout::once([$row('health_connect', '13:58:00', '15:05:00'), $strava, $row('samsung', '14:01:00', null, 55.0), $later, $manual, $open])
         );
-        // Without Strava nothing is taken out.
         self::assertCount(2, SameWorkout::once([$later, $manual]));
+
+        // Several apps wrote one walk to the phone: the same times, and rounded ones. The longest stays, in its place.
+        $walk = $row('health_connect', '16:41:12', '16:54:00');
+        $long = $row('health_connect', '16:41:00', '17:13:00');
+        $next = $row('health_connect', '17:12:00', '17:30:00');
+        self::assertSame([$later, $long, $next], SameWorkout::once([$later, $walk, $walk, $long, $next]));
+        self::assertSame([$walk], SameWorkout::once([$walk, $walk, $walk]));
+        $midnight = ['authority' => 'health_connect', 'started_at' => '2026-12-08 23:50:00', 'ended_at' => '2026-12-09 00:20:00', 'minutes' => 30.0];
+        $after = ['authority' => 'samsung', 'started_at' => '2026-12-09 00:00:00', 'ended_at' => '2026-12-09 00:19:00', 'minutes' => 19.0];
+        self::assertSame([$midnight], SameWorkout::once([$after, $midnight]));
     }
 
     public function testWebhookChallengeMatchesTheVerifyToken(): void

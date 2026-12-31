@@ -937,6 +937,55 @@ final class HealthIngest
     }
 
     /**
+     * The same for a workout that several apps wrote.
+     *
+     * @return int the days corrected
+     */
+    public function recountExercise(): int
+    {
+        $rows = $this->db->fetchAll(
+            "SELECT user_id, value, started_at, ended_at, (started_at + (zone_offset_minutes * INTERVAL '1 minute'))::date AS day
+             FROM health_samples WHERE kind = 'exercise' AND value IS NOT NULL ORDER BY started_at"
+        );
+        $days = [];
+        foreach ($rows as $row) {
+            $days[(int) $row['user_id']][(string) $row['day']][] = $row;
+        }
+        $health = $this->health ?? new HealthService($this->db, $this->clock);
+        $fixed = 0;
+        foreach ($days as $userId => $byDay) {
+            foreach ($byDay as $day => $sessions) {
+                if (count($sessions) < 2) {
+                    continue;
+                }
+                $minutes = self::exerciseMinutes($sessions);
+                $stored = $this->db->fetchScalar('SELECT value FROM health_points WHERE user_id = ? AND dedupe_key = ?', [$userId, 'hc:health_connect:exercise_min:' . $day]);
+                if (!is_numeric($stored) || abs((float) $stored - $minutes) < 0.02) {
+                    continue;
+                }
+                $health->store($userId, [$this->point('exercise_min', $day, round($minutes, 3), 'min', gmdate('Y-m-d H:i:s'))], []);
+                $this->db->execute(
+                    "UPDATE health_daily SET extras = jsonb_set(extras, '{exercise_min}', to_jsonb(?::numeric)) WHERE user_id = ? AND day = ? AND jsonb_exists(extras, 'exercise_min')",
+                    [round($minutes, 3), $userId, $day]
+                );
+                $fixed++;
+            }
+        }
+
+        return $fixed;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows the exercise samples of one day
+     */
+    private static function exerciseMinutes(array $rows): float
+    {
+        $rows = array_map(static fn (array $row): array => ['authority' => 'health_connect', 'minutes' => $row['value']] + $row, $rows);
+
+        return array_sum(array_map(static fn (array $row): float => (float) $row['value'], SameWorkout::once($rows)));
+    }
+
+    /**
      * @return array{points: list<array<string, mixed>>, detail: array<string, mixed>, present: array<string, bool>}
      */
     private function dayPoints(int $userId, string $day): array
@@ -958,6 +1007,7 @@ final class HealthIngest
         $stepsDay = null;
         $stepsBuckets = 0.0;
         $sessions = [];
+        $exercise = [];
         $resting = null;
         $weight = null;
         $latest = [];
@@ -977,6 +1027,8 @@ final class HealthIngest
                 $stepsBuckets += $value;
             } elseif ($kind === 'sleep' && $value !== null) {
                 $sessions[] = SleepSessions::fromSample($row);
+            } elseif ($kind === 'exercise' && $value !== null) {
+                $exercise[] = $row;
             } elseif ($kind === 'resting_hr' && $value !== null) {
                 $resting = $value;
             } elseif ($kind === 'weight' && $value !== null) {
@@ -1012,6 +1064,9 @@ final class HealthIngest
             }
         }
         ['total' => $sleep, 'stages' => $stages] = SleepSessions::day($sessions);
+        if ($exercise !== []) {
+            $sums['exercise_min'] = self::exerciseMinutes($exercise);
+        }
         $steps = $stepsDay ?? ($stepsBuckets > 0 ? $stepsBuckets : null);
         $points = [];
         $present = [];
