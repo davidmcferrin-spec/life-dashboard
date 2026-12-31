@@ -15,6 +15,26 @@
     <string name="open_dashboard">Open dashboard</string>
     <string name="sync_now">Sync now</string>
     <string name="syncing">Reading Health Connect and sending it…</string>
+    <string name="sync_log">Details</string>
+    <string name="expanded">Open</string>
+    <string name="collapsed">Closed</string>
+    <string name="past_load">Load older data</string>
+    <string name="past_go_on">Go on loading older data</string>
+    <string name="past_looking">Looking for the oldest data in Health Connect…</string>
+    <string name="past_running">Loading %1$s, back to %2$s. %3$d%% done.</string>
+    <string name="past_closed">You can close the app.</string>
+    <string name="past_open">Keep the app open. Health Connect does not let it read while it is closed.</string>
+    <string name="past_waiting">%1$s It tries again by itself in a few minutes.</string>
+    <string name="past_paused">Loading older data stopped. %1$s</string>
+    <string name="past_stopped">Loading older data stopped. What was loaded stays.</string>
+    <string name="past_done">Older data is loaded, back to %1$s. That is all Health Connect has.</string>
+    <string name="past_none">Health Connect has nothing older than 30 days.</string>
+    <string name="past_denied">Health Connect gives an app only 30 days unless you allow more. Turn on Access past data for this app in Health Connect, then tap the button again.</string>
+    <string name="past_missed">Could not be read: %1$s.</string>
+    <plurals name="past_refused">
+        <item quantity="one">The dashboard left out %1$d record with an impossible value.</item>
+        <item quantity="other">The dashboard left out %1$d records with impossible values.</item>
+    </plurals>
     <string name="no_browser">No browser is installed.</string>
     <string name="other_amount">Other</string>
     <string name="log_water">Log water</string>

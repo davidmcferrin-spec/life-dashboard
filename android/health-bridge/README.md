@@ -6,7 +6,7 @@ The dashboard address and the token are typed into the app. Neither is in this r
 
 ## What is where
 
-- The main screen has water with AG1 and coffee, todos and shopping, the bowel log, timers, the last health sync, and **Sync now**. **Open dashboard** opens the web app in the browser.
+- The main screen has water with AG1 and coffee, todos and shopping, the bowel log, timers, the last health sync with **Sync now** and **Load older data**. **Details** under the last sync opens how many of each kind were sent. **Open dashboard** opens the web app in the browser.
 - The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, Health Connect access, notifications, and location.
 - **Automations** opens the page with the automations picked for the phone.
 - There are five widgets. **Water** shows today's total and has two quick add buttons, AG1, and Coffee. **Bowel log** has one button for each Bristol type, 1 (hard) to 7 (watery), and says when the last one was. **Timers** shows the next timer to finish with pause and stop, or three quick starts. **Todos and shopping** shows either list to check off, with Undo for 5 minutes and a plus that opens the app. **Automations** is one 1x1 button for one automation, or for the page with all of them. Add them from the Home screen's widget list, under Life dashboard.
@@ -23,7 +23,9 @@ The dashboard address and the token are typed into the app. Neither is in this r
 
 Supported reads: steps, steps cadence, sleep, heart rate, resting heart rate, HRV, weight, body fat, lean mass, bone mass, body water, BMR, height, SpO2, respiratory rate, blood pressure, body temperature, skin temperature, basal body temperature, VO2 max, exercise, planned exercise, speed, power, cycling cadence, active and total calories, distance, floors, elevation, wheelchair pushes, hydration, nutrition, blood glucose, and mindfulness. Cycle records are not requested.
 
-Sync runs about once an hour. Sync now posts immediately. The first run reads 30 days. Later runs use the Health Connect change token and re-read the days that changed. Large batches are posted in chunks of at most 400 records. A replace window for a kind is sent only with the first chunk of that kind.
+Sync runs about once an hour. Sync now posts immediately. The first run reads 30 days. Later runs use the Health Connect change token and re-read the days that changed. A changed record from before the last 30 days has its own month read, not every day since. Large batches are posted in chunks of at most 400 records. A replace window for a kind is sent only with the first chunk of that kind.
+
+**Load older data** reads everything Health Connect has from before the last 30 days, one month at a time, the newest first. Health Connect gives an app only 30 days, so it first asks for **Access past data**. It finds the oldest record, shows how far it is, goes on with the app closed, and picks up where it stopped after a restart or a lost connection. After five failed tries it stops and says why, and **Go on loading older data** continues. It only adds: nothing on the dashboard is cleared, and loading twice counts nothing twice. Heart rate from the past is one row a day with the average, lowest, and highest, and hourly steps are not loaded. It cannot find what Samsung Health never gave to Health Connect.
 
 ## Updates
 

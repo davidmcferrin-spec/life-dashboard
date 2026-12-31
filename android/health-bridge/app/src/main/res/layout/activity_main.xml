@@ -801,8 +801,31 @@
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="@color/soft"
                     android:id="@+id/status"
-                    android:paddingVertical="8dp"
+                    android:paddingTop="8dp"
                     android:accessibilityLiveRegion="polite" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:id="@+id/sync_log_toggle"
+                    android:text="@string/sync_log"
+                    app:icon="@drawable/ic_down"
+                    app:iconGravity="textEnd"
+                    android:paddingHorizontal="0dp"
+                    android:minWidth="0dp"
+                    android:visibility="gone"
+                    style="@style/Widget.Material3.Button.TextButton" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="@color/soft"
+                    android:id="@+id/sync_log"
+                    android:paddingBottom="8dp"
+                    android:lineSpacingMultiplier="1.2"
+                    android:textIsSelectable="true"
+                    android:visibility="gone" />
 
                 <Button
                     android:layout_width="match_parent"
@@ -810,6 +833,34 @@
                     android:id="@+id/sync"
                     android:text="@string/sync_now"
                     style="@style/Widget.Material3.Button.UnelevatedButton" />
+
+                <Button
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:id="@+id/past"
+                    android:text="@string/past_load"
+                    style="@style/Widget.Material3.Button.TonalButton" />
+
+                <ProgressBar
+                    android:layout_width="match_parent"
+                    android:layout_height="6dp"
+                    android:id="@+id/past_bar"
+                    android:layout_marginTop="10dp"
+                    android:progressDrawable="@drawable/bar"
+                    android:max="100"
+                    android:importantForAccessibility="no"
+                    android:visibility="gone"
+                    style="?android:attr/progressBarStyleHorizontal" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="@color/soft"
+                    android:id="@+id/past_status"
+                    android:paddingTop="6dp"
+                    android:accessibilityLiveRegion="polite"
+                    android:visibility="gone" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
