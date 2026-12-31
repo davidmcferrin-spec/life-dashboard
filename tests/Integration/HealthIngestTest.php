@@ -91,6 +91,29 @@ final class HealthIngestTest extends PgsqlTestCase
         self::assertSame(0, $ingest->recountSleep());
     }
 
+    public function testAWalkWrittenByTwoAppsIsCountedOnce(): void
+    {
+        $clock = new Clock('America/Chicago', new \DateTimeImmutable('2026-12-08 23:00:00', new \DateTimeZone('UTC')));
+        $ingest = new HealthIngest($this->db, $clock);
+        $walk = static fn (string $id, string $start, string $end): array => ['type' => 'exercise', 'id' => $id, 'start' => '2026-12-08T' . $start . '-06:00', 'end' => '2026-12-08T' . $end . '-06:00', 'exercise_type' => 'walking'];
+        $ingest->ingest($this->user, ['source' => 'health_connect', 'records' => [
+            $walk('a', '09:00:00', '09:20:00'), $walk('b', '09:00:00', '09:20:00'), $walk('c', '08:59:00', '09:21:00'), $walk('d', '15:00:00', '15:10:00'),
+        ]]);
+        $read = fn (): array => [
+            (float) $this->db->fetchScalar("SELECT value FROM health_points WHERE user_id = ? AND metric = 'exercise_min'", [$this->user]),
+            (float) $this->db->fetchScalar("SELECT extras->>'exercise_min' FROM health_daily WHERE user_id = ? AND day = '2026-12-08'", [$this->user]),
+        ];
+        self::assertSame([32.0, 32.0], $read());
+        self::assertCount(2, (new \Dashboard\Health\HealthService($this->db, $clock))->workouts($this->user, '2026-12-08', '2026-12-08')['workouts']);
+
+        // A day stored before this rule is corrected once.
+        $this->db->execute("UPDATE health_points SET value = 72 WHERE metric = 'exercise_min'");
+        $this->db->execute("UPDATE health_daily SET extras = jsonb_set(extras, '{exercise_min}', '72')");
+        self::assertSame(1, $ingest->recountExercise());
+        self::assertSame([32.0, 32.0], $read());
+        self::assertSame(0, $ingest->recountExercise());
+    }
+
     public function testAnImportNeverCountsOnTopOfThePhoneWhicheverComesFirst(): void
     {
         $clock = new Clock('America/Chicago', new \DateTimeImmutable('2026-12-08 18:00:00', new \DateTimeZone('UTC')));

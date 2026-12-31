@@ -101,9 +101,10 @@ echo "\nMoving rules to steps...\n";
 $moved = \Dashboard\Automation\AutomationUpgrade::run($db);
 echo $moved === 0 ? "  Nothing to move.\n" : '  Moved ' . $moved . ($moved === 1 ? " rule.\n" : " rules.\n");
 
-echo "\nChecking stored sleep for nights counted twice...\n";
+echo "\nChecking stored sleep and exercise for anything counted twice...\n";
 try {
-    $nights = (new \Dashboard\Health\HealthIngest($db, \Dashboard\Support\Clock::fromConfig()))->recountSleep();
+    $health = new \Dashboard\Health\HealthIngest($db, \Dashboard\Support\Clock::fromConfig());
+    $nights = $health->recountSleep() + $health->recountExercise();
     echo $nights === 0 ? "  Nothing to correct.\n" : '  Corrected ' . $nights . ($nights === 1 ? " day.\n" : " days.\n");
 } catch (\Throwable $e) {
     // The next sync corrects a day it reads again. That is no reason to stop a deploy.

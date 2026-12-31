@@ -6,6 +6,7 @@ namespace Dashboard\Fitness;
 
 use Dashboard\DB\Database;
 use Dashboard\Health\HealthCanonical;
+use Dashboard\Health\SameWorkout;
 use Dashboard\Settings\SettingsRegistry;
 use Dashboard\Support\Clock;
 use Dashboard\Support\NotFoundException;
@@ -1180,13 +1181,13 @@ final class FitnessService
         $noon = new \DateTimeImmutable($day . ' 12:00:00', $this->clock->timezone());
         $fallback = (int) ($noon->getOffset() / 60);
 
-        return $this->db->fetchAll(
-            'SELECT id, title, minutes, sport, started_at FROM health_workouts
+        return SameWorkout::once($this->db->fetchAll(
+            'SELECT id, title, minutes, sport, started_at, ended_at, authority FROM health_workouts
              WHERE user_id = ?
                AND (started_at + (COALESCE(zone_offset_minutes, ?) * INTERVAL \'1 minute\'))::date = ?::date
              ORDER BY started_at',
             [$userId, $fallback, $day]
-        );
+        ));
     }
 
     /**
