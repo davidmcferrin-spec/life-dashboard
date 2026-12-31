@@ -27,6 +27,17 @@ class PhoneState(context: Context) {
     val waterTotal: Int get() = prefs.getInt("water_total", 0)
     val waterGoal: Int get() = prefs.getInt("water_goal", 0)
 
+    /** Loading the older health data. */
+    var past: Past
+        get() = Past.fromJson(JSONObject(prefs.getString("past", null) ?: "{}"))
+        set(value) = synchronized(LOCK) { prefs.edit().putString("past", value.toJson().toString()).apply() }
+
+    /** A step of it. One that was stopped or started over meanwhile stays as it is. */
+    fun movePast(change: (Past) -> Past) = synchronized(LOCK) {
+        val now = past
+        if (now.state == Past.RUNNING) past = change(now)
+    }
+
     var problem: String
         get() = prefs.getString("problem", "").orEmpty()
         set(value) = prefs.edit().putString("problem", value).apply()

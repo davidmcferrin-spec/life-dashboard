@@ -16,7 +16,7 @@ android {
         targetSdk = 35
         // A build in GitHub Actions counts up on its own, so the app can tell which one is newer.
         versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 4
-        versionName = "2.6.0"
+        versionName = "2.7.0"
         buildConfigField("String", "UPDATE_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: "davidmcferrin-spec/life-dashboard"}\"")
     }
 
@@ -74,6 +74,8 @@ dependencies {
     implementation("androidx.security:security-crypto:1.0.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     testImplementation("junit:junit:4.13.2")
+    // Its own client version is pinned to a beta, so it uses the one above.
+    testImplementation("androidx.health.connect:connect-testing:1.0.0-alpha03") { isTransitive = false }
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core-ktx:1.6.1")

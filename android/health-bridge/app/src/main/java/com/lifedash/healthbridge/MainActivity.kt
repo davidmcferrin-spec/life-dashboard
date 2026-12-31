@@ -23,9 +23,14 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.permission.HealthPermission
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -33,6 +38,8 @@ import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /** Water, drinks, todos and shopping, the bowel log, timers, and the health sync. Everything that is set once lives in SettingsActivity. */
 class MainActivity : AppCompatActivity() {
@@ -43,8 +50,24 @@ class MainActivity : AppCompatActivity() {
     private var drawnLines: Triple<String, List<Line>, Boolean>? = null
     private var allLines = false
     private var syncing = false
+    private var logOpen = false
+    private var readsClosed = true
+    private var pastDenied = ""
     private var updating = false
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { paintProblem() }
+
+    private val askPast = registerForActivityResult(PermissionController.createRequestPermissionResultContract()) {
+        lifecycleScope.launch {
+            // It works without the one for a closed app, as long as the app is open.
+            readsClosed = BridgeSync.readsClosed(this@MainActivity)
+            if (HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY in BridgeSync.missingForPast(this@MainActivity)) {
+                pastDenied = getString(R.string.past_denied)
+                paint()
+            } else {
+                startPast()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,6 +78,9 @@ class MainActivity : AppCompatActivity() {
         click(R.id.open_dashboard) { openDashboard() }
         click(R.id.open_automations) { startActivity(Intent(this, AutomationsActivity::class.java)) }
         click(R.id.sync) { sync() }
+        showLog(false)
+        click(R.id.sync_log_toggle) { showLog(!logOpen) }
+        click(R.id.past) { loadPast() }
         click(R.id.update_button) { update() }
         click(R.id.list_todos) { showList(Lists.TODO) }
         click(R.id.list_shopping) { showList(Lists.SHOPPING) }
@@ -113,7 +139,9 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         if (ready()) Dash.watch(this)
         Live.start(this)
+        PastWorker.resume(this)
         paint()
+        lifecycleScope.launch { readsClosed = BridgeSync.readsClosed(this@MainActivity) }
         lifecycleScope.launch {
             Updates.check(this@MainActivity)
             paintUpdate()
@@ -143,7 +171,72 @@ class MainActivity : AppCompatActivity() {
         paintBowel()
         paintTimers()
         paintProblem()
-        if (!syncing) text(R.id.status, store.statusText())
+        if (!syncing) {
+            text(R.id.status, store.statusText())
+            val log = store.logText()
+            text(R.id.sync_log, log)
+            show(R.id.sync_log_toggle, log.isNotEmpty())
+            show(R.id.sync_log, logOpen && log.isNotEmpty())
+        }
+        paintPast()
+    }
+
+    private fun showLog(open: Boolean) {
+        logOpen = open
+        val button = findViewById<MaterialButton>(R.id.sync_log_toggle)
+        button.setIconResource(if (open) R.drawable.ic_up else R.drawable.ic_down)
+        ViewCompat.setStateDescription(button, getString(if (open) R.string.expanded else R.string.collapsed))
+        show(R.id.sync_log, open)
+    }
+
+    private fun paintPast() {
+        val past = state.past
+        val running = past.state == Past.RUNNING
+        val month = past.next.minusDays(1).format(MONTH)
+        val said = when (past.state) {
+            Past.RUNNING -> when {
+                past.why.isNotEmpty() -> getString(R.string.past_waiting, past.why)
+                past.part() == null -> getString(R.string.past_looking)
+                else -> getString(R.string.past_running, month, past.from?.format(MONTH), past.percent()) + " " + getString(if (readsClosed) R.string.past_closed else R.string.past_open)
+            }
+            Past.PAUSED -> getString(R.string.past_paused, past.why)
+            Past.STOPPED -> getString(R.string.past_stopped)
+            Past.DONE -> past.reached?.let { getString(R.string.past_done, it.format(DAY)) } ?: getString(R.string.past_none)
+            else -> pastDenied
+        }
+        val missed = if (past.missed.isEmpty()) "" else getString(R.string.past_missed, past.missed.joinToString { SyncLog.name(it) })
+        val refused = if (past.refused == 0) "" else resources.getQuantityString(R.plurals.past_refused, past.refused, past.refused)
+        val all = listOf(said, if (past.state == Past.IDLE) "" else pastDenied, missed, refused).filter { it.isNotEmpty() }.joinToString("\n")
+        text(R.id.past_status, all)
+        show(R.id.past_status, all.isNotEmpty())
+        show(R.id.past_bar, running)
+        findViewById<ProgressBar>(R.id.past_bar).progress = past.percent()
+        text(R.id.past, getString(when (past.state) { Past.RUNNING -> R.string.stop; Past.PAUSED, Past.STOPPED -> R.string.past_go_on; else -> R.string.past_load }))
+    }
+
+    /** Health Connect gives an app 30 days unless the person allows more, so that is asked for first. */
+    private fun loadPast() {
+        if (state.past.state == Past.RUNNING) {
+            PastWorker.stop(this)
+            paint()
+            return
+        }
+        lifecycleScope.launch {
+            val missing = BridgeSync.missingForPast(this@MainActivity)
+            when {
+                missing.isEmpty() -> startPast()
+                // Health Connect stops asking after two refusals. Its own page is then the only way.
+                pastDenied.isNotEmpty() && HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY in missing ->
+                    open(HealthConnectClient.getHealthConnectManageDataIntent(this@MainActivity), R.id.past_status, R.string.past_denied)
+                else -> askPast.launch(missing)
+            }
+        }
+    }
+
+    private fun startPast() {
+        pastDenied = ""
+        PastWorker.start(this)
+        paint()
     }
 
     private fun paintUpdate() {
@@ -520,6 +613,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private val MONTH = DateTimeFormatter.ofPattern("MMMM yyyy")
+        private val DAY = DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
         const val ADD = "com.lifedash.healthbridge.LIST_ADD"
         private const val LINES_SHOWN = 6
         private const val READ_MS = 5_000L

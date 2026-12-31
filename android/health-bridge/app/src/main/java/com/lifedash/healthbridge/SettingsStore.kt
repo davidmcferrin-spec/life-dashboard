@@ -46,10 +46,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_CHANGES_TYPES, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_CHANGES_TYPES, value).apply()
 
-    fun remember(result: String, counts: String) {
+    fun remember(result: String, counts: String, note: String = "") {
         prefs.edit()
             .putString(KEY_RESULT, result)
             .putString(KEY_COUNTS, counts)
+            .putString(KEY_NOTE, note)
             .putLong(KEY_AT, System.currentTimeMillis())
             .apply()
     }
@@ -58,9 +59,11 @@ class SettingsStore(context: Context) {
         val at = prefs.getLong(KEY_AT, 0L)
         val whenText = if (at == 0L) "Never synced" else "Last sync ${java.text.DateFormat.getDateTimeInstance().format(at)}"
         val result = prefs.getString(KEY_RESULT, "No result yet").orEmpty()
-        val counts = prefs.getString(KEY_COUNTS, "").orEmpty()
-        return listOf(whenText, result, counts).filter { it.isNotBlank() }.joinToString("\n")
+        return listOf(whenText, result).filter { it.isNotBlank() }.joinToString("\n")
     }
+
+    /** What the last sync sent of each kind. It is shown only when asked for. */
+    fun logText(): String = (SyncLog.lines(prefs.getString(KEY_COUNTS, "").orEmpty()) + prefs.getString(KEY_NOTE, "").orEmpty()).filter { it.isNotBlank() }.joinToString("\n")
 
     companion object {
         fun normalizedHttps(raw: String): String? {
@@ -88,6 +91,7 @@ class SettingsStore(context: Context) {
         private const val KEY_CHANGES_TYPES = "changes_types"
         private const val KEY_RESULT = "last_result"
         private const val KEY_COUNTS = "last_counts"
+        private const val KEY_NOTE = "last_note"
         private const val KEY_AT = "last_at"
     }
 }

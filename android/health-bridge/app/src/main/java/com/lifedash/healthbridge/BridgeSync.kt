@@ -77,37 +77,44 @@ class BridgeSync(private val context: Context) {
     private val store = SettingsStore(context)
     private val zone = ZoneId.systemDefault()
 
-    suspend fun run() {
-        val base = SettingsStore.normalizedHttps(store.baseUrl)
+    /** Something the person has to set first. */
+    private class NotReady(message: String) : IllegalStateException(message)
+
+    private class Refused(val code: Int) : IllegalStateException("Dashboard returned $code")
+
+    private class Link(val base: String, val token: String, val client: HealthConnectClient, val granted: Set<String>, val types: Set<KClass<out Record>>)
+
+    private suspend fun link(): Link {
+        val base = address(store.baseUrl) ?: throw NotReady("The dashboard URL must be https.")
         val token = store.token
-        if (base == null) {
-            store.remember("The dashboard URL must be https.", "")
-            return
-        }
-        if (token.isBlank()) {
-            store.remember("Set an ingest token first.", "")
-            return
-        }
-        val status = HealthConnectClient.getSdkStatus(context)
-        if (status != HealthConnectClient.SDK_AVAILABLE) {
-            store.remember("Health Connect is not available on this phone.", "")
-            return
-        }
-        val client = HealthConnectClient.getOrCreate(context)
+        if (token.isBlank()) throw NotReady("Set an ingest token first.")
+        val client = open(context) ?: throw NotReady("Health Connect is not available on this phone.")
         val granted = client.permissionController.getGrantedPermissions()
-        val today = LocalDate.now(zone)
         val types = readableTypes(client, granted)
-        if (types.isEmpty()) {
-            store.remember("Grant Health Connect read permission first.", "")
+        if (types.isEmpty()) throw NotReady("Grant Health Connect read permission first.")
+        return Link(base, token, client, granted, types)
+    }
+
+    suspend fun run() {
+        val link = try {
+            link()
+        } catch (error: NotReady) {
+            store.remember(error.message.orEmpty(), "")
             return
         }
+        val base = link.base
+        val token = link.token
+        val client = link.client
+        val granted = link.granted
+        val types = link.types
+        val today = LocalDate.now(zone)
         val typeKey = types.map { it.simpleName ?: it.toString() }.sorted().joinToString(",")
         val saved = if (store.changesTypes == typeKey) store.changesToken else null
         val days: Set<LocalDate>
         val nextToken: String
         if (saved == null) {
             nextToken = changesToken(client, types)
-            days = (0L..29L).map { today.minusDays(it) }.toSet()
+            days = (0L until Past.RECENT).map { today.minusDays(it) }.toSet()
         } else {
             val changed = dirtyDays(client, saved)
             if (changed == null) {
@@ -115,7 +122,10 @@ class BridgeSync(private val context: Context) {
                 days = setOf(today, today.minusDays(1))
             } else {
                 nextToken = changed.token
-                days = changed.days + today
+                // One old record must not make this read every day since. Its month is read by itself.
+                val (old, recent) = changed.days.partition { it <= today.minusDays(Past.RECENT) }
+                if (old.isNotEmpty()) PastWorker.again(context, old.min(), old.max())
+                days = recent.toSet() + today
             }
         }
         if (days.isEmpty()) {
@@ -169,7 +179,114 @@ class BridgeSync(private val context: Context) {
         val grantedTypes = types.size
         val totalTypes = recordTypes().size
         val skipText = if (skipped.isEmpty()) "" else " Skipped: ${skipped.joinToString()}."
-        store.remember("Synced ${records.length()} records. Permissions $grantedTypes/$totalTypes.$skipText", counts)
+        store.remember("Synced ${records.length()} records.$skipText", counts, "Permissions: $grantedTypes of $totalTypes")
+    }
+
+    /**
+     * One step of loading the older data: finding where it begins, or one month of it. It only adds. The server is
+     * never told to clear a period, because Health Connect may hold less of the past than the dashboard does.
+     */
+    suspend fun older(state: PhoneState) {
+        val link = link()
+        val past = state.past
+        if (past.firsts == null) {
+            val firsts = firstDays(link, past.top)
+            state.movePast { it.copy(firsts = firsts, tries = 0, why = "") }
+            return
+        }
+        val (from, to) = past.part() ?: run {
+            state.movePast { it.copy(state = Past.DONE) }
+            return
+        }
+        val days = generateSequence(from) { it.plusDays(1) }.takeWhile { it < to }.toSet()
+        val start = from.atStartOfDay(zone).toInstant()
+        val end = to.atStartOfDay(zone).toInstant()
+        val records = JSONArray()
+        val failed = mutableListOf<String>()
+        val attempted = mutableListOf<String>()
+        val dropped = mutableSetOf<String>()
+        // One permission at a time, so it is known which kinds failed.
+        link.types.filter { nameOf(it) in past.kinds(to) }.groupBy { HealthPermission.getReadPermission(it) }.forEach { (permission, types) ->
+            val granted = setOf(permission)
+            val before = failed.size
+            // The periods to clear are left unused on purpose.
+            val windows = JSONArray()
+            suspend fun read(name: String, type: KClass<out Record>, block: suspend (JSONArray, JSONArray) -> Unit) {
+                if (canRead(granted, type)) take(name, mutableListOf(), failed, attempted, records, windows, block)
+            }
+            read("steps", StepsRecord::class) { rows, unused -> readSteps(link.client, days, rows, unused) }
+            read("sleep", SleepSessionRecord::class) { rows, unused -> readSleep(link.client, start, end, rows, unused) }
+            read("resting_hr", RestingHeartRateRecord::class) { rows, unused -> readResting(link.client, start, end, rows, unused) }
+            read("weight", WeightRecord::class) { rows, unused -> readWeight(link.client, start, end, rows, unused) }
+            read("heart_rate", HeartRateRecord::class) { rows, _ -> readHeartDays(link.client, days, rows) }
+            readExtras(link.client, granted, days, start, end, records, windows, mutableListOf(), failed, attempted)
+            if (failed.size > before) dropped += types.map { nameOf(it) }
+        }
+        // Reads can be refused for a while. A kind is given up only when it keeps failing and others do not.
+        if (failed.isNotEmpty() && (failed.size == attempted.size || !past.lastTry)) throw IllegalStateException(NO_ANSWER)
+        val rows = (0 until records.length()).map { records.getJSONObject(it) }.filterNot { it.optString("type") == "steps" && it.optLong("count") == 0L }
+        val turnedAway = postOlder(link.base, link.token, rows)
+        state.movePast { now ->
+            // Older records can have changed while this month was read. Then it goes on from those.
+            if (now.next != past.next || now.firsts == null) now else now.loaded(from, rows.size - turnedAway, turnedAway, failed.toSet(), dropped)
+        }
+    }
+
+    /** The day of the first record of each kind before a day. A kind with none is left out. */
+    private suspend fun firstDays(link: Link, before: LocalDate): Map<String, LocalDate> {
+        val filter = TimeRangeFilter.before(before.atStartOfDay(zone).toInstant())
+        val out = mutableMapOf<String, LocalDate>()
+        var answered = 0
+        link.types.forEach { type ->
+            try {
+                val first = link.client.readRecords(ReadRecordsRequest(recordType = type, timeRangeFilter = filter, ascendingOrder = true, pageSize = 1)).records.firstOrNull()
+                answered++
+                first?.let { startOf(it) }?.let { out[nameOf(type)] = it.atZone(zone).toLocalDate() }
+            } catch (_: SecurityException) {
+                // Allowed a moment ago and not now, or not allowed with the app closed.
+            } catch (_: UnsupportedOperationException) {
+                answered++
+            }
+        }
+        if (answered == 0) throw IllegalStateException(NO_ANSWER)
+        return out
+    }
+
+    /** Years of single heart readings are millions of rows, so the past gets one row a day: average, lowest, and highest. */
+    private suspend fun readHeartDays(client: HealthConnectClient, days: Set<LocalDate>, records: JSONArray) {
+        client.aggregateGroupByPeriod(
+            AggregateGroupByPeriodRequest(
+                metrics = setOf(HeartRateRecord.BPM_AVG, HeartRateRecord.BPM_MIN, HeartRateRecord.BPM_MAX, HeartRateRecord.MEASUREMENTS_COUNT),
+                timeRangeFilter = TimeRangeFilter.between(days.min().atStartOfDay(), days.max().plusDays(1).atStartOfDay()),
+                timeRangeSlicer = Period.ofDays(1),
+            )
+        ).forEach { bucket ->
+            val mean = bucket.result[HeartRateRecord.BPM_AVG] ?: return@forEach
+            val day = bucket.startTime.toLocalDate()
+            records.put(span("heart_rate", "heart-$day", day.atStartOfDay(zone).toInstant(), day.plusDays(1).atStartOfDay(zone).toInstant())
+                .put("mean", mean)
+                .put("min", bucket.result[HeartRateRecord.BPM_MIN] ?: mean)
+                .put("max", bucket.result[HeartRateRecord.BPM_MAX] ?: mean)
+                .put("samples", (bucket.result[HeartRateRecord.MEASUREMENTS_COUNT] ?: 1L).coerceIn(1L, 5000L)))
+        }
+    }
+
+    /**
+     * Sends records in parts that the dashboard takes. It refuses a whole part for one impossible record, such as a
+     * night of 40 hours, so a refused part is halved until only that record is left out. Returns how many were.
+     */
+    private suspend fun postOlder(base: String, token: String, rows: List<JSONObject>): Int {
+        if (rows.isEmpty()) return 0
+        val half = rows.size / 2
+        suspend fun halves() = postOlder(base, token, rows.take(half)) + postOlder(base, token, rows.drop(half))
+        if (rows.size > 1 && (rows.size > 400 || rows.sumOf { it.toString().toByteArray(Charsets.UTF_8).size + 1 } > 900000)) return halves()
+        return try {
+            val answer = parseJsonObject(post("$base/api/v1/health/ingest", token, JSONObject().put("source", "health_connect").put("records", JSONArray(rows)).toString()))
+            answer.optInt("rejected")
+        } catch (error: Refused) {
+            if (error.code != 422) throw error
+            if (rows.size == 1) 1 else halves()
+        }
     }
 
     private data class ChangePage(val days: Set<LocalDate>, val token: String)
@@ -741,7 +858,7 @@ class BridgeSync(private val context: Context) {
                 throw IllegalStateException(redirectMessage(code, url, connection.getHeaderField("Location")))
             }
             if (code !in 200..299) {
-                throw IllegalStateException("Dashboard returned $code")
+                throw Refused(code)
             }
             parseJsonObject(text)
             text
@@ -853,6 +970,11 @@ class BridgeSync(private val context: Context) {
         is MindfulnessSessionRecord -> record.startTime
         else -> null
     }
+
+    /** instantOf gives the day a night belongs to, which is its end. Reads go by the start. */
+    private fun startOf(record: Record): Instant? = if (record is SleepSessionRecord) record.startTime else instantOf(record)
+
+    private fun nameOf(type: KClass<out Record>): String = type.simpleName ?: type.toString()
 
     private fun stageName(stage: Int): String = when (stage) {
         SleepSessionRecord.STAGE_TYPE_DEEP -> "deep"
@@ -1015,14 +1137,48 @@ class BridgeSync(private val context: Context) {
     }
 
     companion object {
+        private const val NO_ANSWER = "Health Connect did not answer."
+
+        /** Tests put a pretend Health Connect here. */
+        internal var open: (Context) -> HealthConnectClient? = {
+            if (HealthConnectClient.getSdkStatus(it) == HealthConnectClient.SDK_AVAILABLE) HealthConnectClient.getOrCreate(it) else null
+        }
+
+        internal var address: (String) -> String? = SettingsStore::normalizedHttps
+
+        /** What loading older data needs besides the reads: more than 30 days back, and with the app closed. */
+        suspend fun missingForPast(context: Context): Set<String> {
+            val client = open(context) ?: return emptySet()
+            val wanted = mapOf(
+                HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_HISTORY to HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY,
+                HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND to HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND,
+            ).filterKeys {
+                try {
+                    client.features.getFeatureStatus(it) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+                } catch (_: Exception) {
+                    // Older Health Connect builds throw when a feature flag is unknown.
+                    false
+                }
+            }.values.toSet()
+            return wanted - grantedOrNone(client)
+        }
+
+        /** The main screen asks this, and a Health Connect that does not answer must not close it. */
+        private suspend fun grantedOrNone(client: HealthConnectClient): Set<String> = try {
+            client.permissionController.getGrantedPermissions()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptySet()
+        }
+
+        suspend fun readsClosed(context: Context): Boolean =
+            HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in open(context)?.let { grantedOrNone(it) }.orEmpty()
+
         @OptIn(ExperimentalMindfulnessSessionApi::class)
         fun permissions(context: Context): Set<String> {
             val wanted = mutableSetOf<String>()
-            val client = if (HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE) {
-                HealthConnectClient.getOrCreate(context)
-            } else {
-                null
-            }
+            val client = open(context)
             fun on(feature: Int): Boolean {
                 if (client == null) return false
                 return try {
