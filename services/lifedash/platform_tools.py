@@ -508,7 +508,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "name": "list_strava_activities",
         "description": (
             "Stored Strava rides, runs, walks, hikes, and other activities, plus this week's totals. "
-            "days is 7, 30, or 90. Uses strava:read."
+            "days is 7, 30, 90, 365, or 0 for everything. Uses strava:read."
         ),
         "inputSchema": {
             "type": "object",
@@ -815,7 +815,7 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         _only(name, args, {"days", "limit"})
         query: dict[str, Any] = {}
         if "days" in args and args["days"] is not None:
-            query["days"] = _range_days(args["days"])
+            query["days"] = args["days"] if args["days"] in (365, 0) and not isinstance(args["days"], bool) else _range_days(args["days"])
         if "limit" in args and args["limit"] is not None:
             if not isinstance(args["limit"], int) or isinstance(args["limit"], bool) or not 1 <= args["limit"] <= 50:
                 raise ValueError("limit must be from 1 to 50.")

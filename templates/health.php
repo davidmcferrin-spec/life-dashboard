@@ -22,9 +22,24 @@ $glassIcon = static function (string $name, string $class = '') : void {
             <button type="button" data-days="7">7 days</button>
             <button type="button" data-days="30">30 days</button>
             <button type="button" data-days="90">90 days</button>
+            <button type="button" data-days="365">1 year</button>
+            <button type="button" data-days="0">All</button>
         </div>
     </div>
     <section class="health-hero" id="health-hero"></section>
+    <section class="g-panel health-trend" aria-labelledby="health-trend-title">
+        <div class="g-panel-head">
+            <?php $glassIcon('chart-line'); ?><h2 class="g-panel-title" id="health-trend-title">Trend</h2>
+            <span class="sub" id="health-trend-when"></span>
+            <select id="health-trend-metric" aria-label="What to show"></select>
+        </div>
+        <div class="g-panel-body">
+            <p class="ld-error" id="health-trend-error" role="alert"></p>
+            <div class="chart-stats" id="health-trend-stats"></div>
+            <div class="trend-chart" id="health-trend-chart"></div>
+            <div id="health-trend-years"></div>
+        </div>
+    </section>
     <section class="g-panel" id="health-drinks" aria-labelledby="health-drinks-title">
         <div class="g-panel-head"><?php $glassIcon('glass-water'); ?><h2 class="g-panel-title" id="health-drinks-title">Water, AG1, and coffee</h2></div>
         <p class="ld-error hidden" id="health-drinks-error" role="alert"></p>
@@ -180,6 +195,7 @@ $glassIcon = static function (string $name, string $class = '') : void {
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
 <script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/drinks.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/health-trend.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/health.js?v=<?= e($assetVer) ?>"></script>
 </body>
 </html>

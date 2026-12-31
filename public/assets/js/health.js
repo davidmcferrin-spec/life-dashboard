@@ -350,6 +350,12 @@
         return metric ? (n / 1000).toFixed(2) + ' km' : (n / 1609.344).toFixed(2) + ' mi';
     }
 
+    /** The day it was where it was recorded. */
+    function localDay(row) {
+        const at = Date.parse(String(row.started_at).replace(' ', 'T') + 'Z') + (row.zone_offset_minutes || 0) * 60000;
+        return Number.isNaN(at) ? '' : new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    }
+
     function paintSummary(summary) {
         const empty = (summary && summary.empty) || {};
         const week = (summary && summary.week) || {};
@@ -362,13 +368,13 @@
             ? activities.map(function (row) {
                 const rowDist = row.distance_m ? formatDistance(row.distance_m, units) : '';
                 const hrText = row.avg_hr ? Math.round(row.avg_hr) + ' bpm' : '';
-                return '<div class="g-row"><span>' + esc(row.title) + '</span><span>' + esc([row.sport, rowDist, hrText].filter(Boolean).join(' · ')) + '</span></div>';
+                return '<div class="g-row"><span>' + esc(row.title) + '</span><span>' + esc([localDay(row), row.sport, rowDist, hrText].filter(Boolean).join(' · ')) + '</span></div>';
             }).join('')
-            : '<p class="mc-note">' + esc(empty.activities || 'No Strava activities in this range.') + '</p>';
+            : '<p class="mc-note">' + esc((rangeDays !== 365 && rangeDays !== 0 && empty.activities) || 'No Strava activities in this range.') + '</p>';
         const card = document.getElementById('health-strava');
         if (card) {
-            card.innerHTML = panelHead('activity', 'Strava this week') + '<div class="g-panel-body">'
-                + (counts ? '<p class="mc-note">' + esc(counts) + '</p>' : '') + list + '</div>';
+            card.innerHTML = panelHead('activity', 'Strava') + '<div class="g-panel-body">'
+                + (counts ? '<p class="mc-note">This week: ' + esc(counts) + '</p>' : '') + list + '</div>';
         }
         paintMindfulness(summary);
         paintSetup(summary);
@@ -423,13 +429,16 @@
     }
 
     function loadLogs() {
+        const long = rangeDays === 365 || rangeDays === 0;
         return Promise.all([
-            window.LD.api.get('/health/summary?days=' + (rangeDays === 1 ? 7 : rangeDays)),
+            window.LD.api.get('/health/summary?days=' + (long ? 90 : rangeDays === 1 ? 7 : rangeDays)),
             window.LD.api.get('/health/workouts'),
             window.LD.api.get('/health/meal-log'),
             window.LD.api.get('/health/medications?active=1'),
             window.LD.api.get('/health/appointments?upcoming=1'),
+            long ? window.LD.api.get('/strava/activities?limit=50&days=' + rangeDays) : null,
         ]).then(function (parts) {
+            if (parts[5]) parts[0].activities = parts[5].activities;
             paintSummary(parts[0] || {});
             paintWorkouts(parts[1] || {});
             paintMeals(parts[2] || {});
@@ -440,6 +449,7 @@
 
     function load() {
         hideErrors();
+        if (window.HealthTrend) window.HealthTrend.show(rangeDays);
         return window.LD.api.get('/health/board?days=' + rangeDays).then(function (data) {
             paint(data);
             return loadLogs();
@@ -513,7 +523,7 @@
     document.getElementById('health-range').addEventListener('click', function (event) {
         const button = event.target.closest('[data-days]');
         if (!button) return;
-        rangeDays = Number(button.getAttribute('data-days')) || 30;
+        rangeDays = Number(button.getAttribute('data-days'));
         document.querySelectorAll('#health-range button').forEach(function (btn) {
             btn.classList.toggle('on', btn === button);
         });

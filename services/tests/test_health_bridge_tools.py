@@ -59,6 +59,7 @@ def test_health_and_strava_routes():
     assert resolve("health_ingest_status", {})[:2] == ("GET", "/api/v1/health/ingest")
     assert resolve("strava_status", {})[:2] == ("GET", "/api/v1/strava/status")
     assert resolve("list_strava_activities", {"days": 90, "limit": 5})[0] == "GET"
+    assert resolve("list_strava_activities", {"days": 0})[1] == "/api/v1/strava/activities?days=0"
     assert resolve("strava_sync", {})[:2] == ("POST", "/api/v1/strava/sync")
     assert resolve("strava_import_history", {}) == ("POST", "/api/v1/strava/history", {})
     assert resolve("strava_import_history", {"before": 1577836800})[2] == {"before": 1577836800}

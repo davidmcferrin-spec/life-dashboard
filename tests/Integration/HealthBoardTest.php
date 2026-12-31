@@ -7,6 +7,7 @@ namespace Dashboard\Tests\Integration;
 use Dashboard\Health\HealthBoard;
 use Dashboard\Health\HealthCanonical;
 use Dashboard\Health\HealthDisplay;
+use Dashboard\Health\HealthHistory;
 use Dashboard\Health\HealthIngest;
 use Dashboard\Support\Clock;
 use DateTimeImmutable;
@@ -47,6 +48,51 @@ final class HealthBoardTest extends PgsqlTestCase
         self::assertFalse($saved['show_stale']);
         self::assertSame($saved, $display->get($this->user));
         self::assertSame($saved, (new HealthBoard($this->db, $this->clock))->display($this->user));
+    }
+
+    public function testHistoryAveragesRecordedDaysAndAddsUpWorkouts(): void
+    {
+        $canonical = new HealthCanonical($this->db, $this->clock);
+        foreach (['2019-03-01' => 4000, '2019-03-02' => 6000, '2025-06-10' => 9000, '2026-12-22' => 1000, '2026-12-27' => 3000] as $day => $steps) {
+            $canonical->put($this->user, 'steps', $day, $steps, 'count', 'manual');
+        }
+        foreach (['2026-12-20' => [130, 80], '2026-12-21' => [120, 90]] as $day => [$sys, $dia]) {
+            $canonical->put($this->user, 'bp_sys', $day, $sys, 'mmHg', 'manual');
+            $canonical->put($this->user, 'bp_dia', $day, $dia, 'mmHg', 'manual');
+        }
+        // One walk from Strava and the phone, late in the evening of New Year's Eve.
+        foreach (['strava' => 40, 'health_connect' => 42] as $authority => $minutes) {
+            $this->db->execute(
+                "INSERT INTO health_workouts (user_id, title, started_at, ended_at, minutes, authority, dedupe_key, zone_offset_minutes)
+                 VALUES (?, 'Walk', '2020-01-01 02:00:00', '2020-01-01 02:40:00', ?, ?, ?, -360)",
+                [$this->user, $minutes, $authority, $authority]
+            );
+        }
+        $history = new HealthHistory($this->db, $this->clock);
+
+        $all = $history->read($this->user, 'steps', 0);
+        self::assertSame(['month', '2019-03-01', '2026-12-28'], [$all['size'], $all['from'], $all['to']]);
+        self::assertSame([['2019-03-01', '2019-03-31', 5000.0, 2], ['2025-06-01', '2025-06-30', 9000.0, 1], ['2026-12-01', '2026-12-28', 2000.0, 2]], array_map(static fn (array $p): array => [$p['from'], $p['to'], $p['value'], $p['count']], $all['points']));
+        self::assertSame([[2026, '2,000'], [2025, '9,000'], [2019, '5,000']], array_map(static fn (array $y): array => [$y['year'], $y['text']], $all['years']));
+        self::assertNull($all['before']);
+        self::assertSame(['steps', 'workouts', 'bp'], array_column($all['metrics'], 'metric'));
+
+        $week = $history->read($this->user, 'steps', 7);
+        self::assertSame(['day', '2026-12-22', 2], [$week['size'], $week['from'], count($week['points'])]);
+        $year = $history->read($this->user, 'steps', 365);
+        self::assertSame(['week', '2,000', '9,000'], [$year['size'], $year['whole']['text'], $year['before']['text']]);
+
+        $bp = $history->read($this->user, 'bp', 30);
+        self::assertSame(['125/85', 125.0, 85.0], [$bp['whole']['text'], $bp['whole']['value'], $bp['whole']['second']]);
+        $walks = $history->read($this->user, 'workouts', 0);
+        self::assertSame([['2019-12-01', 40.0, 1]], array_map(static fn (array $p): array => [$p['from'], $p['value'], $p['count']], $walks['points']));
+        self::assertSame([], $history->read($this->user, 'glucose', 0)['points']);
+
+        $cards = array_column((new HealthBoard($this->db, $this->clock))->board($this->user, 0)['cards'], null, 'metric');
+        self::assertSame([5000.0, 9000.0, 2000.0], array_column($cards['steps']['series'], 'value'));
+        self::assertSame([7, 365, 0, 30, 30, 30], array_map(HealthHistory::range(...), ['7', '365', '0', '8', 'all', null]));
+        $this->expectException(\Dashboard\Support\ValidationException::class);
+        $history->read($this->user, 'mood', 30);
     }
 
     public function testDayModalRecordedVersusLastKnown(): void

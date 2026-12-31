@@ -134,7 +134,7 @@ Ollama, Hermes, and OpenCode run on the same machine and are reached through the
 
 ### MCP
 
-`lifedash-mcp` registers 713 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
+`lifedash-mcp` registers 714 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
 
 ### Other features
 
@@ -621,11 +621,13 @@ life-dashboard phases use an **L** prefix to avoid confusion with personal-dashb
 
 Samsung Health stays on the phone. The Android app in `android/health-bridge/` reads Health Connect and posts to `POST /api/v1/health/ingest`. **Load older data** in the app goes back as far as Health Connect does. Anything older comes from a Samsung Health export: on Settings → Health, pick the zip under Samsung Health history, look over what was found, and import it. The browser reads the zip, so the file is not uploaded. It brings in steps, distance, calories, floors, sleep with stages, heart rate (one row a day), HRV, blood oxygen, skin temperature, weight and body composition, blood pressure, glucose, workouts, and water. Food, stress, and snoring are not imported. Strava starts with the last 90 days, and **Import all history** beside it brings in the rest from Strava itself, so there is no file. **Open dashboard** opens the web app. Water shows in the unit picked on Settings → Health (oz, ml, or L), on every page, the phone app, and its widget. It also logs water, AG1, coffee, and bowel movements, starts and rings timers, shows dashboard notifications, todos, and the shopping list, and has widgets for water, the bowel log, timers, and the lists. A newer GitHub Release shows an in-app update. It saves text, links, and photos shared from other apps, reports its location when that is turned on, and says when the dashboard has not answered for 15 minutes. Behind Cloudflare Access it needs `/api/v1/health/ingest`, `/api/v1/health/water`, `/api/v1/health/bowel`, `/api/v1/timers`, `/api/v1/notifications`, and `/api/v1/phone` with the paths under them. Create the token on Settings → Health. Strava's client id, secret, and webhook verify token are on that same page. Sideload and signing steps are in `android/health-bridge/README.md`.
 
+**Trend** on Health draws one metric over 7, 30, or 90 days, a year, or everything stored, as weekly or monthly averages on the long ranges, with a table by year. Workouts from every source are added up there.
+
 **Bowel log** (`/health/bowel`) records a Bristol type from 1 to 7 with one tap, and the time, tags, and notes after. It shows the time since the last one, the count and average type over 7 days, and 30 days by type with gaps of 3 or more days marked. A note appears after more than 3 days, or when blood is tagged. AG1 and coffee are on Health and on Home's Quick log. AG1 is once a day, and it and the first two coffees of a day count as water. Their serving sizes are on Settings → Health, 8 oz each to start.
 
 ## MCP
 
-`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 713 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
+`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 714 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
 
 Scopes are `{area}:read` or `{area}:write`. `read`, `write`, and `*` cover the core areas. They do not grant `health:write`, `fitness:write`, `strava:read`, `strava:write`, homelab scopes, `agents:*`, `fs:*`, `repos:*`, `pages:bulk`, `system:read`, or `system:deploy`. Homelab scopes are `sonarr`, `radarr`, `prowlarr`, `qbittorrent`, `unraid`, `jellyfin`, and `plex`. Write includes read for that same service.
 

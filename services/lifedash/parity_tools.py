@@ -422,6 +422,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("mark_notification_read", "POST", "/api/v1/notifications/{notification_id}/read", "Mark one notification read. It leaves the phone too. Requires notifications:write.",
           {"notification_id": INT}, sample={"notification_id": 1}),
     Entry("mark_all_notifications_read", "POST", "/api/v1/notifications/read", "Mark every notification in the dashboard's list read. Requires notifications:write."),
+    Entry("health_history", "GET", "/api/v1/health/history",
+          "One health metric over time, up to everything stored, with an average for each week or month, for each year, and for the same length of "
+          "time before. days is 7, 30, 90, 365, or 0 for everything. metric is steps, sleep, workouts, body (weight), bp, heart_rate, resting_hr, hrv, "
+          "oxygen_sat, distance, floors, active_kcal, total_kcal, exercise_min, hydration, body_fat, lean_mass, body_water, bmr, glucose, skin_temp, "
+          "resp_rate, or vo2_max. The answer's metrics lists the ones with something stored. Requires health:read.",
+          {"metric": STR, "days": {"type": "integer", "enum": [7, 30, 90, 365, 0]}}, ("metric",), sample={"metric": "steps", "days": 365}),
     Entry("get_water", "GET", "/api/v1/health/water", "Today's water and the goal, in ml, water_unit, the unit the person sees, and today's AG1 and coffees. Requires health:read."),
     Entry("log_water", "POST", "/api/v1/health/water",
           "Add water in ml to the water_ml tracker, or take some back with a negative amount. The same client_id is counted once. date is YYYY-MM-DD within the last 7 days. Requires health:write.",
