@@ -97,6 +97,8 @@ final class PlatformApi
 
             return (new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock))->summary($u, $days);
         }));
+        $r->get('/api/v1/health/history', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthHistory($this->svc->db, $this->svc->clock))
+            ->read($u, self::str('metric') ?? 'steps', \Dashboard\Health\HealthHistory::range(self::str('days')))));
         $r->get('/api/v1/health/latest', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthDays($this->svc->db, $this->svc->clock))->latest($u)));
         $r->get('/api/v1/health/days', fn () => $this->run(function (int $u): array {
             $limit = (int) (self::str('limit') ?? '30');
@@ -192,8 +194,8 @@ final class PlatformApi
         }, 200, true));
         $r->get('/api/v1/strava/status', fn () => $this->run(fn () => (new \Dashboard\Health\StravaSettings($this->svc->db))->view()));
         $r->get('/api/v1/strava/activities', fn () => $this->run(function (int $u): array {
-            $days = \Dashboard\Health\HealthSummary::days((int) (self::str('days') ?? '30'));
-            $from = (new \DateTimeImmutable($this->svc->clock->today()))->modify('-' . ($days - 1) . ' days')->format('Y-m-d');
+            $days = \Dashboard\Health\HealthHistory::range(self::str('days'));
+            $from = $days === 0 ? '1970-01-01' : (new \DateTimeImmutable($this->svc->clock->today()))->modify('-' . ($days - 1) . ' days')->format('Y-m-d');
             $summary = new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock);
 
             return $summary->activities($u, $from, (int) (self::str('limit') ?? '12')) + ['week' => $summary->week($u)];

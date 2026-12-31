@@ -34,12 +34,13 @@ final class HealthBoard
      */
     public function board(int $userId, int $days = 30): array
     {
-        $days = in_array($days, [1, 7, 30, 90], true) ? $days : 30;
+        $days = in_array($days, [1, 7, 30, 90, 365, 0], true) ? $days : 30;
+        $long = $days === 365 || $days === 0;
         $today = $this->clock->today();
         $display = $this->display($userId);
         $units = HealthUnits::pack($display['units'], $display['water_unit']);
         $latest = $this->latestMap($userId);
-        $summaryDays = $days === 1 ? 7 : $days;
+        $summaryDays = $long ? 90 : ($days === 1 ? 7 : $days);
         $summary = (new HealthSummary($this->db, $this->clock))->summary($userId, $summaryDays);
         $sleepSummary = $summaryDays === 30
             ? $summary
@@ -50,6 +51,9 @@ final class HealthBoard
             $card = $this->card($metric, $latest, $series, $display, $units, $today, false);
             if ($card === null) {
                 continue;
+            }
+            if ($long && isset(HealthHistory::METRICS[$metric])) {
+                $card['series'] = (new HealthHistory($this->db, $this->clock))->line($userId, $metric, $days);
             }
             $allCards[] = $card;
         }
@@ -503,7 +507,7 @@ final class HealthBoard
      * @param array<string, mixed> $display
      * @return array{value: float, unit: string, display: string}
      */
-    private function convert(string $metric, float $raw, string $unit, array $display): array
+    public static function convert(string $metric, float $raw, string $unit, array $display): array
     {
         $system = $display['units'];
         if ($metric === 'steps') {
@@ -551,7 +555,7 @@ final class HealthBoard
             return ['value' => $raw, 'unit' => 'kcal', 'display' => number_format($raw, $digits)];
         }
 
-        return ['value' => $raw, 'unit' => $unit, 'display' => (string) $raw];
+        return ['value' => $raw, 'unit' => $unit, 'display' => rtrim(rtrim(number_format($raw, 1), '0'), '.')];
     }
 
     /**
@@ -1043,7 +1047,7 @@ final class HealthBoard
         return (new \DateTimeImmutable($day))->format('M j');
     }
 
-    private function label(string $metric): string
+    public static function label(string $metric): string
     {
         return match ($metric) {
             'glucose' => 'Glucose',
