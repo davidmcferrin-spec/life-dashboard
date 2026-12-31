@@ -6,6 +6,7 @@ namespace Dashboard\Tests\Unit;
 
 use Dashboard\Api\V1\Scope;
 use Dashboard\Health\HealthIngest;
+use Dashboard\Health\SameWorkout;
 use Dashboard\Health\StravaActivity;
 use Dashboard\Health\StravaClient;
 use Dashboard\Health\StravaService;
@@ -576,6 +577,24 @@ final class HealthIngestRulesTest extends TestCase
             'moving_time' => 1800,
         ]);
         self::assertSame($row['dedupe_key'], $again['dedupe_key']);
+        // An evening ride belongs to the day it was where it was ridden.
+        $evening = StravaActivity::fromApi(['id' => 5, 'start_date' => '2026-12-09T01:00:00Z', 'utc_offset' => -21600.0]);
+        self::assertSame(['2026-12-09 01:00:00', -360], [$evening['started_at'], $evening['zone_offset_minutes']]);
+    }
+
+    public function testAWorkoutFromStravaAndThePhoneShowsOnce(): void
+    {
+        $row = static fn (string $authority, string $start, ?string $end, ?float $minutes = null): array => ['authority' => $authority, 'started_at' => '2026-12-08 ' . $start, 'ended_at' => $end === null ? null : '2026-12-08 ' . $end, 'minutes' => $minutes];
+        $strava = $row('strava', '14:00:00', '15:00:00');
+        $later = $row('samsung', '15:10:00', '15:40:00');
+        $manual = $row('manual', '14:00:00', null, 60.0);
+        $open = $row('health_connect', '14:00:00', null);
+        self::assertSame(
+            [$strava, $later, $manual, $open],
+            SameWorkout::once([$row('health_connect', '13:58:00', '15:05:00'), $strava, $row('samsung', '14:01:00', null, 55.0), $later, $manual, $open])
+        );
+        // Without Strava nothing is taken out.
+        self::assertCount(2, SameWorkout::once([$later, $manual]));
     }
 
     public function testWebhookChallengeMatchesTheVerifyToken(): void

@@ -475,8 +475,8 @@ body.glass-shell #rule-delete, body.glass-shell #place-delete, body.glass-shell 
   body.glass-shell .auto-card { padding: 10px; }
 }
 
-/* The import of a Samsung Health export on Settings → Health. */
-body.glass-shell #samsung-import { margin: 20px 0; }
+/* The Samsung Health and Strava imports on Settings → Health. */
+body.glass-shell .health-import { margin: 20px 0; }
 body.glass-shell #samsung-file { height: auto; padding: 6px; }
 body.glass-shell #samsung-file::file-selector-button {
   margin-right: 10px;
@@ -488,7 +488,7 @@ body.glass-shell #samsung-file::file-selector-button {
   font: inherit;
   cursor: pointer;
 }
-body.glass-shell .samsung-bar {
+body.glass-shell .health-import-bar {
   appearance: none;
   display: block;
   width: 100%;
@@ -499,9 +499,9 @@ body.glass-shell .samsung-bar {
   overflow: hidden;
   background: var(--line);
 }
-body.glass-shell .samsung-bar::-webkit-progress-bar { background: transparent; }
-body.glass-shell .samsung-bar::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
-body.glass-shell .samsung-bar::-moz-progress-bar { background: var(--accent); }
+body.glass-shell .health-import-bar::-webkit-progress-bar { background: transparent; }
+body.glass-shell .health-import-bar::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
+body.glass-shell .health-import-bar::-moz-progress-bar { background: var(--accent); }
 body.glass-shell .samsung-found {
   columns: 2 220px;
   margin: 0 0 14px;
@@ -509,3 +509,4 @@ body.glass-shell .samsung-found {
   list-style: none;
   color: var(--text-dim);
 }
+body.glass-shell .health-import-bar:indeterminate { background: linear-gradient(90deg, var(--line), var(--accent), var(--line)); }

@@ -149,6 +149,58 @@ final class StravaService
     }
 
     /**
+     * One step back through everything on Strava, up to 200 activities. Call it again with the answer's before until
+     * done is true. An activity that is stored already is written over, so starting again counts nothing twice.
+     *
+     * @return array{activities: int, from: ?string, before: int, done: bool, held: bool}
+     */
+    public function history(int $userId, ?int $before = null): array
+    {
+        $connection = $this->requireApp();
+        if (($connection['access_token'] ?? '') === '' || (int) ($connection['owner_user_id'] ?? 0) !== $userId) {
+            throw new ValidationException('Connect Strava first.');
+        }
+        $before ??= time() + 86400;
+        if ($before < 1) {
+            throw new ValidationException('before is a time in seconds, from the last answer.');
+        }
+        try {
+            $response = $this->client()->activitiesBefore($this->access($userId, $connection), $before);
+        } catch (StravaException $e) {
+            if ($e->status !== 429) {
+                throw $e;
+            }
+
+            return ['activities' => 0, 'from' => null, 'before' => $before, 'done' => false, 'held' => true];
+        }
+        $batch = [];
+        $oldest = null;
+        foreach ($response['json'] as $row) {
+            $mapped = is_array($row) ? StravaActivity::fromApi($row) : null;
+            if ($mapped === null) {
+                continue;
+            }
+            $batch[] = $mapped;
+            $oldest = $oldest === null ? $mapped['started_at'] : min($oldest, $mapped['started_at']);
+        }
+        if ($batch !== []) {
+            $this->health()->store($userId, [], $batch);
+        }
+        // A page can be short before the end, so only one with nothing older is the last. The second is asked for
+        // again because two activities can start in it.
+        $next = $oldest === null ? $before : min($before, (int) strtotime($oldest . ' UTC') + 1);
+        $done = $next >= $before;
+
+        return [
+            'activities' => count($batch),
+            'from'       => $oldest,
+            'before'     => $next,
+            'done'       => $done,
+            'held'       => !$done && StravaClient::rateLimited($response['headers']),
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function syncOwner(): array

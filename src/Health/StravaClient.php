@@ -10,7 +10,7 @@ use Dashboard\Support\HttpClient;
  * Strava API v3. Tokens stay in the Authorization header or the form body,
  * never in an error string.
  */
-final class StravaClient
+class StravaClient
 {
     public const AUTHORIZE = 'https://www.strava.com/oauth/authorize';
     public const TOKEN = 'https://www.strava.com/oauth/token';
@@ -59,6 +59,16 @@ final class StravaClient
         $url = self::API . '/athlete/activities?per_page=30&page=' . $page . '&after=' . $after;
 
         return $this->send('GET', $url, null, ['Authorization: Bearer ' . $access]);
+    }
+
+    /**
+     * The newest ones that started before a time.
+     *
+     * @return array{status: int, json: array<mixed>, headers: array<string, string>}
+     */
+    public function activitiesBefore(string $access, int $before): array
+    {
+        return $this->send('GET', self::API . '/athlete/activities?per_page=200&before=' . $before, null, ['Authorization: Bearer ' . $access]);
     }
 
     /**
@@ -140,7 +150,7 @@ final class StravaClient
         $decoded = json_decode($response['body'], true);
         $json = is_array($decoded) ? $decoded : [];
         if ($response['status'] === 429) {
-            throw new StravaException('Strava rate limit reached. The next poll will try again.');
+            throw new StravaException('Strava rate limit reached. The next poll will try again.', 429);
         }
         if ($response['status'] >= 400) {
             $message = is_string($json['message'] ?? null) ? (string) $json['message'] : 'Strava returned ' . $response['status'] . '.';

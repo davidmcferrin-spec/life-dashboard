@@ -121,14 +121,14 @@ require __DIR__ . '/_shell-top.php';
             </form>
             <?php endif; ?>
 
-            <section id="samsung-import">
+            <section id="samsung-import" class="health-import">
                 <h2 class="settings-label">Samsung Health history</h2>
                 <p class="platform-lead">Brings in years of history from before the phone app. In Samsung Health, open Settings, tap Download personal data, and zip the folder it saves. The zip is read on this device, and only what the dashboard shows is sent. A day that the phone app already covers stays as it is, and importing twice counts nothing twice.</p>
                 <div class="settings-field">
                     <label class="settings-label" for="samsung-file">Export, as a zip</label>
                     <input class="input" id="samsung-file" type="file" accept=".zip,application/zip">
                 </div>
-                <progress id="samsung-bar" class="samsung-bar" max="1" value="0" aria-label="Import" hidden></progress>
+                <progress id="samsung-bar" class="health-import-bar" max="1" value="0" aria-label="Import" hidden></progress>
                 <p id="samsung-line" class="platform-meta" role="status"></p>
                 <p id="samsung-error" class="ld-error" role="alert"></p>
                 <ul id="samsung-found" class="samsung-found" hidden></ul>
@@ -186,6 +186,14 @@ require __DIR__ . '/_shell-top.php';
                 <input type="hidden" name="action" value="strava_sync">
                 <button class="btn" type="submit">Sync Strava</button>
             </form>
+            <section id="strava-history" class="health-import">
+                <h2 class="settings-label">Strava history</h2>
+                <p class="platform-lead">The sync brings in new activities and began with the last 90 days. This goes back through everything on Strava. Importing twice counts nothing twice.</p>
+                <progress id="strava-bar" class="health-import-bar" aria-label="Import" hidden></progress>
+                <p id="strava-line" class="platform-meta" role="status"></p>
+                <p id="strava-error" class="ld-error" role="alert"></p>
+                <button id="strava-go" class="btn-primary" type="button">Import all history</button>
+            </section>
             <form method="post" action="/settings/health">
                 <input type="hidden" name="_csrf" value="<?= e(csrfToken()) ?>">
                 <input type="hidden" name="action" value="strava_disconnect">
@@ -209,5 +217,5 @@ require __DIR__ . '/_shell-top.php';
                 <button class="btn" type="submit">Delete webhook</button>
             </form>
             <?php endif; ?>
-<?php $settingsScripts = ['/assets/js/lifedash-api.js?v=' . $assetVer, '/assets/js/samsung-import.js?v=' . $assetVer]; ?>
+<?php $settingsScripts = ['/assets/js/lifedash-api.js?v=' . $assetVer, '/assets/js/samsung-import.js?v=' . $assetVer, '/assets/js/strava-history.js?v=' . $assetVer]; ?>
 <?php require __DIR__ . '/_shell-bottom.php'; ?>
