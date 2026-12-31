@@ -121,6 +121,20 @@ require __DIR__ . '/_shell-top.php';
             </form>
             <?php endif; ?>
 
+            <section id="samsung-import">
+                <h2 class="settings-label">Samsung Health history</h2>
+                <p class="platform-lead">Brings in years of history from before the phone app. In Samsung Health, open Settings, tap Download personal data, and zip the folder it saves. The zip is read on this device, and only what the dashboard shows is sent. A day that the phone app already covers stays as it is, and importing twice counts nothing twice.</p>
+                <div class="settings-field">
+                    <label class="settings-label" for="samsung-file">Export, as a zip</label>
+                    <input class="input" id="samsung-file" type="file" accept=".zip,application/zip">
+                </div>
+                <progress id="samsung-bar" class="samsung-bar" max="1" value="0" aria-label="Import" hidden></progress>
+                <p id="samsung-line" class="platform-meta" role="status"></p>
+                <p id="samsung-error" class="ld-error" role="alert"></p>
+                <ul id="samsung-found" class="samsung-found" hidden></ul>
+                <button id="samsung-go" class="btn-primary" type="button" hidden>Import</button>
+            </section>
+
             <h2 class="settings-label">Strava</h2>
             <?php
             $callback = rtrim((string) ($callbackBase ?? ''), '/');
@@ -195,4 +209,5 @@ require __DIR__ . '/_shell-top.php';
                 <button class="btn" type="submit">Delete webhook</button>
             </form>
             <?php endif; ?>
+<?php $settingsScripts = ['/assets/js/lifedash-api.js?v=' . $assetVer, '/assets/js/samsung-import.js?v=' . $assetVer]; ?>
 <?php require __DIR__ . '/_shell-bottom.php'; ?>

@@ -162,6 +162,12 @@ final class PlatformApi
         $r->get('/api/v1/health/ingest', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock))->status($u)));
         $r->post('/api/v1/health/ingest', fn () => $this->run(function (int $u): array {
             $ingest = new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock);
+            // An import that fails is not the phone failing.
+            $remember = function (string $text) use ($ingest, $u): void {
+                if (!\Dashboard\Health\HealthIngest::isImport($this->runner->body())) {
+                    $ingest->rememberError($u, $text);
+                }
+            };
             try {
                 $length = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
                 if ($length > \Dashboard\Health\HealthIngest::MAX_BYTES) {
@@ -171,14 +177,14 @@ final class PlatformApi
                 return $ingest->ingest($u, $this->runner->body());
             } catch (\Dashboard\Support\ValidationException $e) {
                 try {
-                    $ingest->rememberError($u, $e->getMessage());
+                    $remember($e->getMessage());
                 } catch (\Throwable) {
                 }
                 throw $e;
             } catch (\Throwable $e) {
                 // last_error lets the Health page show the setup card after a failed ingest.
                 try {
-                    $ingest->rememberError($u, 'Health ingest failed.');
+                    $remember('Health ingest failed.');
                 } catch (\Throwable) {
                 }
                 throw $e;
