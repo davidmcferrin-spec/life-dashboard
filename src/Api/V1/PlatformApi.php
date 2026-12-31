@@ -199,6 +199,14 @@ final class PlatformApi
             return $summary->activities($u, $from, (int) (self::str('limit') ?? '12')) + ['week' => $summary->week($u)];
         }));
         $r->post('/api/v1/strava/sync', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\StravaService($this->svc->db, $this->svc->clock))->sync($u), 200, true));
+        $r->post('/api/v1/strava/history', fn () => $this->run(function (int $u): array {
+            $before = $this->runner->body()['before'] ?? null;
+            if ($before !== null && !is_int($before)) {
+                throw new \Dashboard\Support\ValidationException('before is a time in seconds, from the last answer.');
+            }
+
+            return (new \Dashboard\Health\StravaService($this->svc->db, $this->svc->clock))->history($u, $before);
+        }, 200, true));
         $r->post('/api/v1/strava/disconnect', fn () => $this->run(function (int $u): array {
             $confirm = ($this->runner->body()['confirm'] ?? false) === true;
 

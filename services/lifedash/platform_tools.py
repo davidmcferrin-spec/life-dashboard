@@ -525,6 +525,19 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "inputSchema": _EMPTY,
     },
     {
+        "name": "strava_import_history",
+        "description": (
+            "Import older Strava activities, up to 200 at a time, the newest first. Leave before out to start, then call "
+            "again with the before from the answer until done is true. held true means Strava's read limit is close: wait "
+            "15 minutes and go on from the same before. Importing again counts nothing twice. Uses strava:write."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"before": {"type": "integer"}},
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "strava_disconnect",
         "description": (
             "Deauthorize Strava and forget the tokens. Stored activities stay. "
@@ -812,6 +825,9 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
     if name == "strava_sync":
         _empty(name, args)
         return "POST", "/api/v1/strava/sync", {}
+    if name == "strava_import_history":
+        _only(name, args, {"before"})
+        return "POST", "/api/v1/strava/history", dict(args)
     if name == "strava_disconnect":
         return _confirmed(args, "strava_disconnect", "/api/v1/strava/disconnect", "Disconnecting Strava deauthorizes the account.")
     if name == "strava_webhook_delete":

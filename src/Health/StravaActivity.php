@@ -38,6 +38,11 @@ final class StravaActivity
         if ($start === null) {
             return null;
         }
+        // start_date is always UTC. The zone it was recorded in comes on its own, in seconds.
+        $offset = is_numeric($row['utc_offset'] ?? null) ? intdiv((int) $row['utc_offset'], 60) : $start['offset'];
+        if (abs($offset) > 840) {
+            $offset = $start['offset'];
+        }
         $moving = is_numeric($row['moving_time'] ?? null) ? (int) $row['moving_time'] : null;
         if ($moving !== null && ($moving < 0 || $moving > 86400 * 2)) {
             $moving = null;
@@ -68,7 +73,7 @@ final class StravaActivity
             'distance_m'  => $distance,
             'elevation_m' => $elevation,
             'avg_hr'      => $hr,
-            'zone_offset_minutes' => $start['offset'],
+            'zone_offset_minutes' => $offset,
             'dedupe_key'  => 'strava:' . $id,
             'provenance'  => [
                 'provider' => 'strava',

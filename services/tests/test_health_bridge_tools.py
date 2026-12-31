@@ -19,6 +19,7 @@ def test_health_and_strava_tools_are_registered_once():
         "strava_status",
         "list_strava_activities",
         "strava_sync",
+        "strava_import_history",
         "strava_disconnect",
         "strava_webhook_delete",
     )
@@ -59,6 +60,8 @@ def test_health_and_strava_routes():
     assert resolve("strava_status", {})[:2] == ("GET", "/api/v1/strava/status")
     assert resolve("list_strava_activities", {"days": 90, "limit": 5})[0] == "GET"
     assert resolve("strava_sync", {})[:2] == ("POST", "/api/v1/strava/sync")
+    assert resolve("strava_import_history", {}) == ("POST", "/api/v1/strava/history", {})
+    assert resolve("strava_import_history", {"before": 1577836800})[2] == {"before": 1577836800}
     method, path, body = resolve("strava_disconnect", {"confirm": True})
     assert (method, path, body) == ("POST", "/api/v1/strava/disconnect", {"confirm": True})
     method, path, body = resolve("strava_webhook_delete", {"confirm": True})

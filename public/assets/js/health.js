@@ -453,7 +453,7 @@
 
     function paintDay(payload) {
         const cards = (payload.cards || []).map(metricCard).join('');
-        const workouts = ((payload.workouts || []).concat(payload.exercise || [])).map(function (row) {
+        const workouts = (payload.workouts || []).map(function (row) {
             return '<div class="g-row">' + icon('timer') + '<span>' + esc(row.title || row.exercise_type || 'Workout') + '</span><span>' + esc(row.minutes || row.duration_min || '') + ' min</span></div>';
         }).join('') || '<p class="mc-note">No workouts stored.</p>';
         const mind = (payload.mindfulness || []).map(function (row) {

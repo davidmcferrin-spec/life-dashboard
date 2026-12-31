@@ -91,7 +91,7 @@ final class HealthService
             [$userId, $from, $to]
         );
 
-        return ['workouts' => array_map(fn (array $row): array => $this->workout($row), $rows)];
+        return ['workouts' => array_map(fn (array $row): array => $this->workout($row), SameWorkout::once($rows))];
     }
 
     /**
