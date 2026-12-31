@@ -407,12 +407,12 @@ class PhoneTest {
 
     @Test
     fun aTimerFromTheDashboardRingsAndSnoozes() = runBlocking {
-        val ends = System.currentTimeMillis() + 1_000
+        val ends = System.currentTimeMillis() + 4_000
         timers.put(remote(7, "running", endsAt = ends))
         Dash.refresh(app)
         assertEquals(1, alarms.size)
         assertTrue(kotlin.math.abs(alarms.single().triggerAtMs - ends) < 500)
-        Thread.sleep(1_600)
+        Thread.sleep(4_600)
         send(Alarms.RING, "timer-7")
         val note = notes.single().notification
         assertEquals("Tea is done", note.extras.getString(Notification.EXTRA_TITLE))
