@@ -68,6 +68,22 @@ require __DIR__ . '/_shell-top.php';
                 <?php endforeach; ?>
                 <p class="platform-lead">AG1 and the first <?= \Dashboard\Health\DrinkLog::COFFEES_THAT_COUNT ?> coffees of a day count as water. A change here is for drinks logged from now on.</p>
                 <label class="platform-meta"><input type="checkbox" name="show_stale" value="1"<?= !empty($display['show_stale']) ? ' checked' : '' ?>> Show stale readings</label>
+                <h2 class="settings-label">Preferred sources</h2>
+                <p class="platform-lead">When two apps write the same metric on one day, the daily value uses this origin package, such as com.renpho.health. Leave a field blank to keep every origin.</p>
+                <?php
+                $preferred = is_array($display['preferred_sources'] ?? null) ? $display['preferred_sources'] : [];
+                $preferredLabels = [
+                    'body' => 'Weight', 'body_fat' => 'Body fat', 'lean_mass' => 'Lean mass', 'body_water' => 'Body water',
+                    'glucose' => 'Glucose', 'oxygen_sat' => 'Blood oxygen', 'bp' => 'Blood pressure', 'sleep' => 'Sleep',
+                    'steps' => 'Steps', 'hrv' => 'HRV', 'resting_hr' => 'Resting heart rate',
+                ];
+                foreach ($preferredLabels as $metric => $label):
+                ?>
+                <div class="settings-field">
+                    <label class="settings-label" for="health-preferred-<?= e($metric) ?>"><?= e($label) ?></label>
+                    <input class="input" id="health-preferred-<?= e($metric) ?>" name="preferred_<?= e($metric) ?>" type="text" maxlength="120" autocomplete="off" spellcheck="false" value="<?= e((string) ($preferred[$metric] ?? '')) ?>">
+                </div>
+                <?php endforeach; ?>
                 <button class="btn-primary" type="submit">Save display</button>
             </form>
             <form id="health-connection-form" method="post" action="/settings/health" autocomplete="off">

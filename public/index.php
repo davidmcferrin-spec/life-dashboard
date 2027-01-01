@@ -2032,7 +2032,10 @@ $router->post('/settings/health', function () use ($auth, $db): void {
                 'goal_water' => (float) ($_POST['goal_water'] ?? 0),
                 'goal_water_unit' => (string) ($_POST['goal_water_unit'] ?? 'oz'),
                 'show_stale' => isset($_POST['show_stale']),
-            ] + array_intersect_key($_POST, array_flip(['ag1', 'ag1_unit', 'coffee', 'coffee_unit'])));
+            ] + array_intersect_key($_POST, array_flip(array_merge(
+                ['ag1', 'ag1_unit', 'coffee', 'coffee_unit'],
+                array_map(static fn (string $metric): string => 'preferred_' . $metric, \Dashboard\Health\HealthDisplay::PREFERRED)
+            ))));
             \Dashboard\Support\SettingsFlash::ok('Health display settings saved.');
         } elseif ($action === 'wearables') {
             (new \Dashboard\Health\HealthSettings($db))->save([

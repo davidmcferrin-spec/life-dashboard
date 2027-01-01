@@ -31,7 +31,7 @@ final class HealthDisplay
     public function get(int $userId): array
     {
         $row = $this->db->fetchOne(
-            'SELECT units, ranges_source, goal_steps, goal_sleep_hours, goal_water_ml, water_unit, show_stale, ag1_ml, coffee_ml
+            'SELECT units, ranges_source, goal_steps, goal_sleep_hours, goal_water_ml, water_unit, show_stale, ag1_ml, coffee_ml, preferred_sources
              FROM health_display WHERE user_id = ?',
             [$userId]
         );
@@ -49,6 +49,7 @@ final class HealthDisplay
             'coffee_ml' => (int) $row['coffee_ml'],
             'water_unit' => (string) $row['water_unit'],
             'show_stale' => self::truthy($row['show_stale'] ?? true),
+            'preferred_sources' => self::preferred($row['preferred_sources'] ?? []),
         ];
     }
 
@@ -78,6 +79,18 @@ final class HealthDisplay
         $ag1 = self::amount($input, $current, 'ag1');
         $coffee = self::amount($input, $current, 'coffee');
         $stale = array_key_exists('show_stale', $input) ? self::truthy($input['show_stale']) : $current['show_stale'];
+        $preferred = array_key_exists('preferred_sources', $input) ? self::preferred($input['preferred_sources']) : $current['preferred_sources'];
+        foreach (self::PREFERRED as $metric) {
+            $key = 'preferred_' . $metric;
+            if (array_key_exists($key, $input)) {
+                $pkg = trim((string) $input[$key]);
+                if ($pkg === '') {
+                    unset($preferred[$metric]);
+                } else {
+                    $preferred[$metric] = mb_substr($pkg, 0, 120);
+                }
+            }
+        }
 
         if (!in_array($units, ['imperial', 'metric'], true)) {
             throw ValidationException::withFields(['units' => 'Units must be imperial or metric.']);
@@ -106,8 +119,8 @@ final class HealthDisplay
 
         $this->db->execute(
             'INSERT INTO health_display (
-                user_id, units, ranges_source, goal_steps, goal_sleep_hours, goal_water_ml, water_unit, show_stale, ag1_ml, coffee_ml, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+                user_id, units, ranges_source, goal_steps, goal_sleep_hours, goal_water_ml, water_unit, show_stale, ag1_ml, coffee_ml, preferred_sources, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, NOW())
              ON CONFLICT (user_id) DO UPDATE SET
                 units = EXCLUDED.units,
                 ranges_source = EXCLUDED.ranges_source,
@@ -118,8 +131,9 @@ final class HealthDisplay
                 show_stale = EXCLUDED.show_stale,
                 ag1_ml = EXCLUDED.ag1_ml,
                 coffee_ml = EXCLUDED.coffee_ml,
+                preferred_sources = EXCLUDED.preferred_sources,
                 updated_at = NOW()',
-            [$userId, $units, $ranges, $steps, $sleep, $water, $waterUnit, $stale ? 't' : 'f', $ag1, $coffee]
+            [$userId, $units, $ranges, $steps, $sleep, $water, $waterUnit, $stale ? 't' : 'f', $ag1, $coffee, json_encode($preferred === [] ? new \stdClass() : $preferred, JSON_THROW_ON_ERROR)]
         );
 
         // The Steps and Water trackers show the same goals.
@@ -162,7 +176,34 @@ final class HealthDisplay
             'coffee_ml' => 237,
             'water_unit' => WaterUnit::DEFAULT,
             'show_stale' => true,
+            'preferred_sources' => [],
         ];
+    }
+
+    /** @var list<string> */
+    public const PREFERRED = ['body', 'body_fat', 'lean_mass', 'body_water', 'glucose', 'oxygen_sat', 'bp', 'sleep', 'steps', 'hrv', 'resting_hr'];
+
+    /**
+     * @return array<string, string>
+     */
+    public static function preferred(mixed $raw): array
+    {
+        $decoded = is_string($raw) ? json_decode($raw, true) : $raw;
+        if (!is_array($decoded)) {
+            return [];
+        }
+        $out = [];
+        foreach ($decoded as $metric => $pkg) {
+            if (!is_string($metric) || !in_array($metric, self::PREFERRED, true) || !is_string($pkg)) {
+                continue;
+            }
+            $pkg = trim($pkg);
+            if ($pkg !== '' && mb_strlen($pkg) <= 120) {
+                $out[$metric] = $pkg;
+            }
+        }
+
+        return $out;
     }
 
     /**

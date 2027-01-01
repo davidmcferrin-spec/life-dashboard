@@ -385,6 +385,18 @@ final class HealthIngestRulesTest extends TestCase
         self::assertSame(0.04, $byKind['nutrition']['detail']['vitamin_c_g']);
         self::assertSame('health_connect:body_fat:bf-1', $byKind['body_fat']['dedupe_key']);
         self::assertSame('health_connect:exercise:ex-1', $byKind['exercise']['dedupe_key']);
+        $origin = HealthIngest::parse([
+            'source' => 'health_connect',
+            'records' => [[
+                'type' => 'exercise',
+                'id' => 'ex-origin',
+                'start' => '2026-12-08T17:00:00Z',
+                'end' => '2026-12-08T17:40:00Z',
+                'exercise_type' => 'walking',
+                'origin_pkg' => 'com.withings.wiscale2',
+            ]],
+        ]);
+        self::assertSame('com.withings.wiscale2', $origin[0]['detail']['origin_pkg']);
         $windows = HealthIngest::windows([
             'source' => 'health_connect',
             'replace' => [

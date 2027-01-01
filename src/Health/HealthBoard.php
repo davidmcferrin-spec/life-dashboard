@@ -22,6 +22,7 @@ final class HealthBoard
     private const DAY_ORDER = [
         'steps', 'exercise_min', 'distance', 'active_kcal', 'total_kcal', 'speed',
         'body', 'bmr', 'sleep', 'resting_hr', 'hydration', 'bp', 'glucose', 'body_fat',
+        'snore_min', 'apnea_ahi',
     ];
 
     public function __construct(
@@ -219,7 +220,16 @@ final class HealthBoard
             ]];
         }
         $activity = $workouts[0]['title'] ?? ($payload['exercise'][0]['exercise_type'] ?? ($payload['exercise'][0]['title'] ?? null));
+        $glucoseContext = null;
+        foreach ($payload['readings'] ?? [] as $reading) {
+            if (($reading['kind'] ?? '') === 'glucose' && empty($reading['hidden']) && !empty($reading['context'])) {
+                $glucoseContext = (string) $reading['context'];
+            }
+        }
         foreach ($cards as &$card) {
+            if (($card['metric'] ?? '') === 'glucose' && is_string($glucoseContext) && $glucoseContext !== '') {
+                $card['note'] = trim(($card['note'] ?? '') . ' · ' . str_replace('_', ' ', $glucoseContext));
+            }
             if (($card['metric'] ?? '') !== 'exercise_min' || ($card['note'] ?? '') !== 'Recorded this day') {
                 continue;
             }
@@ -242,6 +252,7 @@ final class HealthBoard
             'workouts' => $workouts,
             'exercise' => $exercise,
             'mindfulness' => $payload['mindfulness'],
+            'readings' => $payload['readings'] ?? [],
             'recorded_metrics' => array_keys($recorded),
             'last_known_metrics' => array_values(array_map(
                 static fn (array $row): string => (string) $row['metric'],
@@ -292,7 +303,7 @@ final class HealthBoard
         $bound = $onDay ?? (string) (($sys['day'] ?? '') > ($dia['day'] ?? '') ? $sys['day'] : ($dia['day'] ?? $sys['day']));
         $row = $this->db->fetchOne(
             "SELECT day FROM health_points
-             WHERE user_id = ? AND day <= ? AND value IS NOT NULL AND metric IN ('bp_sys', 'bp_dia')
+             WHERE user_id = ? AND day <= ? AND value IS NOT NULL AND hidden_at IS NULL AND metric IN ('bp_sys', 'bp_dia')
              GROUP BY day
              HAVING COUNT(DISTINCT metric) = 2
              ORDER BY day DESC
@@ -860,7 +871,7 @@ final class HealthBoard
         $count = (int) $this->db->fetchScalar(
             "SELECT COUNT(*) FROM (
                 SELECT day FROM health_points
-                WHERE user_id = ? AND value IS NOT NULL AND metric IN ('bp_sys', 'bp_dia')
+                WHERE user_id = ? AND value IS NOT NULL AND hidden_at IS NULL AND metric IN ('bp_sys', 'bp_dia')
                 GROUP BY day
                 HAVING COUNT(DISTINCT metric) = 2
              ) paired",
@@ -881,6 +892,8 @@ final class HealthBoard
             'as_of_label' => $this->asOfLabel((string) $latest['bp_sys']['day'], $today),
             'note' => $note,
             'count' => $count,
+            'source' => (string) ($latest['bp_sys']['authority'] ?? ''),
+            'origin_pkg' => isset($latest['bp_sys']['origin_pkg']) && $latest['bp_sys']['origin_pkg'] !== null ? (string) $latest['bp_sys']['origin_pkg'] : null,
             'sys_bar' => ['min' => 80, 'max' => 180, 'value' => $sys],
             'dia_bar' => ['min' => 50, 'max' => 120, 'value' => $dia],
         ];
@@ -1063,6 +1076,8 @@ final class HealthBoard
             'total_kcal' => 'Total calories',
             'speed' => 'Speed',
             'hydration' => 'Hydration',
+            'snore_min' => 'Snoring',
+            'apnea_ahi' => 'Apnea',
             default => $metric,
         };
     }
@@ -1083,6 +1098,8 @@ final class HealthBoard
             'total_kcal' => 'flame',
             'speed' => 'gauge',
             'hydration' => 'glass-water',
+            'snore_min' => 'moon',
+            'apnea_ahi' => 'wind',
             default => 'activity',
         };
     }

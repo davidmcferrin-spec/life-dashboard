@@ -39,6 +39,16 @@ final class HealthIngest
         $batch = self::parseBatch($body);
         $parsed = $batch['records'];
         $rejected = $batch['rejected'];
+        if (!empty($body['import'])) {
+            $source = strtolower(trim((string) ($body['source'] ?? '')));
+            if ($source === 'manual') {
+                throw ValidationException::withFields(['source' => 'Bulk import is for device data. Log a manual reading on its own write.']);
+            }
+            foreach ($parsed as &$record) {
+                $record['dedupe_key'] = self::importKey((string) $record['dedupe_key']);
+            }
+            unset($record);
+        }
         $windows = self::windows($body);
         $counts = ['deleted' => 0];
         foreach (HealthKinds::KINDS as $kind) {
@@ -56,21 +66,32 @@ final class HealthIngest
         $this->db->transaction(function () use ($userId, $parsed, $windows, $warning, $imported, &$counts, &$days, &$covered): void {
             foreach ($windows as $window) {
                 $rows = $this->db->fetchAll(
-                    'SELECT started_at, ended_at, zone_offset_minutes, kind FROM health_samples
+                    'SELECT started_at, ended_at, zone_offset_minutes, kind, dedupe_key FROM health_samples
                      WHERE user_id = ? AND source = ? AND kind = ? AND started_at >= ? AND started_at < ?',
                     [$userId, $window['source'], $window['kind'], $window['start'], $window['end']]
                 );
+                $keep = [];
+                foreach ($parsed as $record) {
+                    if (($record['kind'] ?? '') === $window['kind'] && ($record['source'] ?? '') === $window['source']
+                        && ($record['started_at'] ?? '') >= $window['start'] && ($record['started_at'] ?? '') < $window['end']) {
+                        $keep[(string) $record['dedupe_key']] = true;
+                    }
+                }
                 foreach ($rows as $row) {
                     $stamp = (string) $row['kind'] === 'sleep' && $row['ended_at'] !== null
                         ? (string) $row['ended_at']
                         : (string) $row['started_at'];
                     $days[self::localDay($stamp, (int) $row['zone_offset_minutes'])] = true;
+                    if (isset($keep[(string) $row['dedupe_key']])) {
+                        continue;
+                    }
+                    // Hidden readings stay so a replace cannot erase an exclusion.
+                    $this->db->execute(
+                        'DELETE FROM health_samples
+                         WHERE user_id = ? AND dedupe_key = ? AND hidden_at IS NULL',
+                        [$userId, $row['dedupe_key']]
+                    );
                 }
-                $this->db->execute(
-                    'DELETE FROM health_samples
-                     WHERE user_id = ? AND source = ? AND kind = ? AND started_at >= ? AND started_at < ?',
-                    [$userId, $window['source'], $window['kind'], $window['start'], $window['end']]
-                );
             }
             foreach ($parsed as $record) {
                 $days[$record['local_day']] = true;
@@ -86,7 +107,7 @@ final class HealthIngest
                         $days[self::localDay($stamp, (int) $existing['zone_offset_minutes'])] = true;
                     }
                     $this->db->execute(
-                        'DELETE FROM health_samples WHERE user_id = ? AND dedupe_key = ?',
+                        'DELETE FROM health_samples WHERE user_id = ? AND dedupe_key = ? AND hidden_at IS NULL',
                         [$userId, $record['dedupe_key']]
                     );
                     $counts['deleted']++;
@@ -95,8 +116,8 @@ final class HealthIngest
                 $this->db->execute(
                     'INSERT INTO health_samples (
                         user_id, kind, source, external_id, started_at, ended_at, zone_offset_minutes,
-                        value, value_min, value_max, detail, dedupe_key
-                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)
+                        value, value_min, value_max, detail, dedupe_key, origin_pkg
+                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
                      ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
                         kind = EXCLUDED.kind,
                         source = EXCLUDED.source,
@@ -104,11 +125,20 @@ final class HealthIngest
                         started_at = EXCLUDED.started_at,
                         ended_at = EXCLUDED.ended_at,
                         zone_offset_minutes = EXCLUDED.zone_offset_minutes,
+                        previous_value = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value THEN health_samples.value ELSE health_samples.previous_value END,
+                        previous_value_min = CASE WHEN health_samples.value_min IS DISTINCT FROM EXCLUDED.value_min THEN health_samples.value_min ELSE health_samples.previous_value_min END,
+                        previous_value_max = CASE WHEN health_samples.value_max IS DISTINCT FROM EXCLUDED.value_max THEN health_samples.value_max ELSE health_samples.previous_value_max END,
+                        revised_at = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value
+                            OR health_samples.value_min IS DISTINCT FROM EXCLUDED.value_min
+                            OR health_samples.value_max IS DISTINCT FROM EXCLUDED.value_max
+                            THEN (now() AT TIME ZONE \'UTC\') ELSE health_samples.revised_at END,
                         value = EXCLUDED.value,
                         value_min = EXCLUDED.value_min,
                         value_max = EXCLUDED.value_max,
                         detail = EXCLUDED.detail,
-                        updated_at = (now() AT TIME ZONE \'UTC\')',
+                        origin_pkg = COALESCE(EXCLUDED.origin_pkg, health_samples.origin_pkg),
+                        updated_at = (now() AT TIME ZONE \'UTC\')
+                     WHERE health_samples.source <> \'manual\' OR EXCLUDED.source = \'manual\'',
                     [
                         $userId,
                         $record['kind'],
@@ -122,6 +152,7 @@ final class HealthIngest
                         $record['value_max'],
                         json_encode($record['detail'], JSON_THROW_ON_ERROR),
                         $record['dedupe_key'],
+                        $record['origin_pkg'] ?? null,
                     ]
                 );
                 $counts[$record['kind']]++;
@@ -129,6 +160,10 @@ final class HealthIngest
             $covered = $this->dropCovered($userId, array_keys($days));
             $this->rollDays($userId, array_keys($days));
             $this->syncSessions($userId, $windows, $parsed);
+            if ($this->exerciseTouched($windows, $parsed)) {
+                (new WorkoutDedupe($this->db, $this->clock, $this->health, new \Dashboard\Audit\AuditLog($this->db)))
+                    ->afterIngest($userId, array_keys($days));
+            }
             if (!$imported) {
                 $this->remember($userId, $counts, $warning);
             }
@@ -144,7 +179,9 @@ final class HealthIngest
      */
     public static function isImport(array $body): bool
     {
-        return ($body['source'] ?? null) === self::IMPORTED;
+        $source = strtolower(trim((string) ($body['source'] ?? 'health_connect')));
+
+        return $source === self::IMPORTED || !empty($body['import']) || ($source !== '' && $source !== 'health_connect');
     }
 
     /**
@@ -272,7 +309,9 @@ final class HealthIngest
             }
             $type = strtolower(str_replace([' ', '-'], '_', trim((string) ($record['type'] ?? ''))));
             try {
+                $origin = self::originPkg($record);
                 foreach (self::expand($record, $source, $defaultOffset, (int) $index) as $item) {
+                    $item['origin_pkg'] = $origin;
                     $out[] = $item;
                 }
             } catch (ValidationException $e) {
@@ -362,9 +401,15 @@ final class HealthIngest
         if ($id !== null) {
             return $source . ':' . $kind . ':' . $id;
         }
+        // No id: collapse records of one kind and source that share the same UTC second.
         $stamp = preg_replace('/[^0-9]/', '', $startedAt) ?? '';
 
         return $source . ':' . $kind . ':' . substr($stamp, 0, 14);
+    }
+
+    public static function importKey(string $dedupeKey): string
+    {
+        return str_starts_with($dedupeKey, 'import:') ? $dedupeKey : 'import:' . $dedupeKey;
     }
 
     /**
@@ -607,6 +652,15 @@ final class HealthIngest
                 $detail[$key] = mb_substr($record[$key], 0, 40, 'UTF-8');
             }
         }
+        if ($spec['kind'] === 'glucose') {
+            $detail['context'] = HealthReadings::contextOrRandom($record['context'] ?? $record['relation'] ?? $record['meal_context'] ?? 'random');
+        }
+        if ($spec['kind'] === 'apnea' && isset($record['events_per_hour']) && is_numeric($record['events_per_hour'])) {
+            $detail['events_per_hour'] = (float) $record['events_per_hour'];
+        }
+        if ($spec['kind'] === 'snore' && isset($record['snore_min']) && is_numeric($record['snore_min'])) {
+            $detail['snore_min'] = (float) $record['snore_min'];
+        }
 
         return self::row($source, $spec['kind'], $externalId, $when, $endAt, $offset, round($value, 3), $min, $max, $detail, 'upsert');
     }
@@ -693,6 +747,10 @@ final class HealthIngest
         ];
         if (isset($record['notes']) && is_string($record['notes']) && $record['notes'] !== '') {
             $detail['notes'] = mb_substr($record['notes'], 0, 200, 'UTF-8');
+        }
+        $origin = self::originPkg($record);
+        if ($origin !== null) {
+            $detail['origin_pkg'] = $origin;
         }
 
         return self::row($source, $kind, $externalId, $when, $endAt, $offset, round($minutes, 2), null, null, $detail, 'upsert');
@@ -841,8 +899,23 @@ final class HealthIngest
             'value_max'            => $max,
             'detail'               => $detail,
             'dedupe_key'           => self::dedupeKey($source, $kind, $when['utc'], $externalId),
-            'local_day'            => $localDay ?? self::localDay($kind === 'sleep' && $endAt !== null ? $endAt : $when['utc'], $offset),
+            'local_day'            => $localDay ?? self::localDay(in_array($kind, ['sleep', 'snore', 'apnea'], true) && $endAt !== null ? $endAt : $when['utc'], $offset),
         ];
+    }
+
+    /** @param array<string, mixed> $record */
+    private static function originPkg(array $record): ?string
+    {
+        $raw = $record['origin_pkg'] ?? $record['data_origin'] ?? $record['origin'] ?? $record['package_name'] ?? null;
+        if (!is_string($raw)) {
+            return null;
+        }
+        $pkg = trim($raw);
+        if ($pkg === '' || mb_strlen($pkg) > 120) {
+            return null;
+        }
+
+        return $pkg;
     }
 
     private static function kindFor(string $type, string $start, ?string $end): string
@@ -857,6 +930,25 @@ final class HealthIngest
             'weight' => 'weight',
             default => HealthKinds::kindForType($type) ?? throw ValidationException::withFields(['records' => 'Unknown record type.']),
         };
+    }
+
+    /**
+     * Rebuild daily points for these days from the samples that are still visible.
+     *
+     * @param list<string> $days
+     */
+    public function reroll(int $userId, array $days): void
+    {
+        $this->rollDays($userId, $days);
+    }
+
+    public function syncExerciseSessions(int $userId, string $startedAt): void
+    {
+        $this->writeSessions($userId, [], [[
+            'kind' => 'exercise',
+            'op' => 'upsert',
+            'started_at' => $startedAt,
+        ]]);
     }
 
     /**
@@ -907,7 +999,7 @@ final class HealthIngest
                 SELECT user_id, value, detail, started_at, ended_at,
                        (COALESCE(ended_at, started_at) + (zone_offset_minutes * INTERVAL '1 minute'))::date AS day,
                        COUNT(*) OVER (PARTITION BY user_id, (COALESCE(ended_at, started_at) + (zone_offset_minutes * INTERVAL '1 minute'))::date) AS sessions
-                FROM health_samples WHERE kind = 'sleep' AND value IS NOT NULL
+                FROM health_samples WHERE kind = 'sleep' AND value IS NOT NULL AND hidden_at IS NULL
              ) s WHERE sessions > 1"
         );
         $days = [];
@@ -945,16 +1037,26 @@ final class HealthIngest
     {
         $rows = $this->db->fetchAll(
             "SELECT user_id, value, started_at, ended_at, (started_at + (zone_offset_minutes * INTERVAL '1 minute'))::date AS day
-             FROM health_samples WHERE kind = 'exercise' AND value IS NOT NULL ORDER BY started_at"
+             FROM health_samples WHERE kind = 'exercise' AND value IS NOT NULL AND hidden_at IS NULL ORDER BY started_at"
         );
         $days = [];
         foreach ($rows as $row) {
             $days[(int) $row['user_id']][(string) $row['day']][] = $row;
         }
+        $dedupe = new WorkoutDedupe($this->db, $this->clock, $this->health, new \Dashboard\Audit\AuditLog($this->db));
         $health = $this->health ?? new HealthService($this->db, $this->clock);
         $fixed = 0;
         foreach ($days as $userId => $byDay) {
             foreach ($byDay as $day => $sessions) {
+                if ($dedupe->exerciseKept($userId, $day)) {
+                    continue;
+                }
+                if ($dedupe->autoEnabled($userId)) {
+                    if ($dedupe->recountUnion($userId, $day)) {
+                        $fixed++;
+                    }
+                    continue;
+                }
                 if (count($sessions) < 2) {
                     continue;
                 }
@@ -991,19 +1093,21 @@ final class HealthIngest
     private function dayPoints(int $userId, string $day): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT kind, source, value, value_min, value_max, detail, started_at, ended_at, zone_offset_minutes
+            'SELECT kind, source, origin_pkg, value, value_min, value_max, detail, started_at, ended_at, zone_offset_minutes
              FROM health_samples
-             WHERE user_id = ?
+             WHERE user_id = ? AND hidden_at IS NULL
                -- A record is at most 36 hours long and an offset at most 14, so no other can belong to this day.
                AND started_at >= ?::date - INTERVAL \'3 days\' AND started_at < ?::date + INTERVAL \'3 days\'
                AND (
-                    (kind = \'sleep\' AND (COALESCE(ended_at, started_at) + (zone_offset_minutes * INTERVAL \'1 minute\'))::date = ?::date)
-                    OR (kind <> \'sleep\' AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date = ?::date)
+                    (kind IN (\'sleep\', \'snore\', \'apnea\') AND (COALESCE(ended_at, started_at) + (zone_offset_minutes * INTERVAL \'1 minute\'))::date = ?::date)
+                    OR (kind NOT IN (\'sleep\', \'snore\', \'apnea\') AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date = ?::date)
                )
              ORDER BY started_at',
             [$userId, $day, $day, $day, $day]
         );
+        $rows = $this->preferOrigins($userId, $rows);
         $allImported = $rows !== [] && array_unique(array_column($rows, 'source')) === [self::IMPORTED];
+        $origins = [];
         $stepsDay = null;
         $stepsBuckets = 0.0;
         $sessions = [];
@@ -1021,21 +1125,29 @@ final class HealthIngest
         foreach ($rows as $row) {
             $kind = (string) $row['kind'];
             $value = $row['value'] !== null ? (float) $row['value'] : null;
+            $origin = isset($row['origin_pkg']) && is_string($row['origin_pkg']) && $row['origin_pkg'] !== '' ? $row['origin_pkg'] : null;
             if ($kind === 'steps_day' && $value !== null) {
                 $stepsDay = $value;
+                $origins['steps'] = $origin;
             } elseif ($kind === 'steps_bucket' && $value !== null) {
                 $stepsBuckets += $value;
+                $origins['steps'] = $origin ?? ($origins['steps'] ?? null);
             } elseif ($kind === 'sleep' && $value !== null) {
                 $sessions[] = SleepSessions::fromSample($row);
+                $origins['sleep'] = $origin;
             } elseif ($kind === 'exercise' && $value !== null) {
                 $exercise[] = $row;
             } elseif ($kind === 'resting_hr' && $value !== null) {
                 $resting = $value;
+                $origins['resting_hr'] = $origin;
             } elseif ($kind === 'weight' && $value !== null) {
                 $weight = $value;
+                $origins['body'] = $origin;
             } elseif ($kind === 'blood_pressure' && $value !== null) {
                 $bpSys = $value;
                 $bpDia = $row['value_min'] !== null ? (float) $row['value_min'] : $bpDia;
+                $origins['bp_sys'] = $origin;
+                $origins['bp_dia'] = $origin;
             } elseif ($kind === 'nutrition') {
                 $nutritionSeen = true;
                 $nutrition['nutrition_kcal'] += $value ?? 0.0;
@@ -1055,16 +1167,29 @@ final class HealthIngest
                 }
                 if ($roll === 'latest') {
                     $latest[$metric] = $value;
+                    $origins[$metric] = $origin;
                 } elseif ($roll === 'sum') {
                     $sums[$metric] = ($sums[$metric] ?? 0.0) + $value;
+                    $origins[$metric] = $origin ?? ($origins[$metric] ?? null);
                 } elseif ($roll === 'avg') {
                     $avgs[$metric] = ($avgs[$metric] ?? 0.0) + $value;
                     $avgN[$metric] = ($avgN[$metric] ?? 0) + 1;
+                    $origins[$metric] = $origin ?? ($origins[$metric] ?? null);
                 }
             }
         }
         ['total' => $sleep, 'stages' => $stages] = SleepSessions::day($sessions);
-        if ($exercise !== []) {
+        $dedupe = new WorkoutDedupe($this->db, $this->clock, $this->health);
+        if ($dedupe->exerciseKept($userId, $day)) {
+            $kept = $this->db->fetchScalar(
+                'SELECT value FROM health_points WHERE user_id = ? AND metric = \'exercise_min\' AND day = ? AND value IS NOT NULL
+                 ORDER BY CASE authority WHEN \'manual\' THEN 0 ELSE 1 END, id DESC LIMIT 1',
+                [$userId, $day]
+            );
+            if (is_numeric($kept)) {
+                $sums['exercise_min'] = (float) $kept;
+            }
+        } elseif ($exercise !== []) {
             $sums['exercise_min'] = self::exerciseMinutes($exercise);
         }
         $steps = $stepsDay ?? ($stepsBuckets > 0 ? $stepsBuckets : null);
@@ -1072,44 +1197,44 @@ final class HealthIngest
         $present = [];
         $now = gmdate('Y-m-d H:i:s');
         if ($steps !== null) {
-            $points[] = $this->point('steps', $day, $steps, 'count', $now);
+            $points[] = $this->point('steps', $day, $steps, 'count', $now, $origins['steps'] ?? null);
             $present['steps'] = true;
         }
         if ($sleep > 0) {
-            $points[] = $this->point('sleep', $day, round($sleep, 2), 'min', $now);
+            $points[] = $this->point('sleep', $day, round($sleep, 2), 'min', $now, $origins['sleep'] ?? null);
             $present['sleep'] = true;
         }
         if ($resting !== null) {
-            $points[] = $this->point('resting_hr', $day, $resting, 'bpm', $now);
+            $points[] = $this->point('resting_hr', $day, $resting, 'bpm', $now, $origins['resting_hr'] ?? null);
             $present['resting_hr'] = true;
         }
         if ($weight !== null) {
-            $points[] = $this->point('body', $day, round($weight * 2.2046226218, 2), 'lb', $now);
+            $points[] = $this->point('body', $day, round($weight * 2.2046226218, 2), 'lb', $now, $origins['body'] ?? null);
             $present['weight'] = true;
         }
         $extras = [];
         foreach ($latest as $metric => $value) {
-            $points[] = $this->point($metric, $day, round($value, 3), HealthKinds::unitForMetric($metric), $now);
+            $points[] = $this->point($metric, $day, round($value, 3), HealthKinds::unitForMetric($metric), $now, $origins[$metric] ?? null);
             $present[$metric] = true;
             $extras[$metric] = round($value, 3);
         }
         foreach ($sums as $metric => $value) {
-            $points[] = $this->point($metric, $day, round($value, 3), HealthKinds::unitForMetric($metric), $now);
+            $points[] = $this->point($metric, $day, round($value, 3), HealthKinds::unitForMetric($metric), $now, $origins[$metric] ?? null);
             $present[$metric] = true;
             $extras[$metric] = round($value, 3);
         }
         foreach ($avgs as $metric => $value) {
             $mean = $value / max(1, $avgN[$metric] ?? 1);
-            $points[] = $this->point($metric, $day, round($mean, 3), HealthKinds::unitForMetric($metric), $now);
+            $points[] = $this->point($metric, $day, round($mean, 3), HealthKinds::unitForMetric($metric), $now, $origins[$metric] ?? null);
             $present[$metric] = true;
             $extras[$metric] = round($mean, 3);
         }
         if ($bpSys !== null) {
-            $points[] = $this->point('bp_sys', $day, round($bpSys, 1), 'mmHg', $now);
+            $points[] = $this->point('bp_sys', $day, round($bpSys, 1), 'mmHg', $now, $origins['bp_sys'] ?? null);
             $present['bp_sys'] = true;
             $extras['bp_sys'] = round($bpSys, 1);
             if ($bpDia !== null) {
-                $points[] = $this->point('bp_dia', $day, round($bpDia, 1), 'mmHg', $now);
+                $points[] = $this->point('bp_dia', $day, round($bpDia, 1), 'mmHg', $now, $origins['bp_dia'] ?? null);
                 $present['bp_dia'] = true;
                 $extras['bp_dia'] = round($bpDia, 1);
             }
@@ -1148,8 +1273,17 @@ final class HealthIngest
     /**
      * @return array<string, mixed>
      */
-    private function point(string $metric, string $day, float $value, string $unit, string $ingestedAt): array
+    private function point(string $metric, string $day, float $value, string $unit, string $ingestedAt, ?string $origin = null): array
     {
+        $provenance = [
+            'provider'    => 'Health Connect',
+            'source'      => 'health_connect',
+            'ingested_at' => $ingestedAt,
+        ];
+        if ($origin !== null) {
+            $provenance['origin_pkg'] = $origin;
+        }
+
         return [
             'metric'     => $metric,
             'day'        => $day,
@@ -1157,13 +1291,68 @@ final class HealthIngest
             'unit'       => $unit,
             'authority'  => 'health_connect',
             'note'       => null,
+            'origin_pkg' => $origin,
             'dedupe_key' => 'hc:health_connect:' . $metric . ':' . $day,
-            'provenance' => [
-                'provider'    => 'Health Connect',
-                'source'      => 'health_connect',
-                'ingested_at' => $ingestedAt,
-            ],
+            'provenance' => $provenance,
         ];
+    }
+
+    /**
+     * Manual samples always stay and win the day. Device samples keep a preferred origin when that origin wrote.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private function preferOrigins(int $userId, array $rows): array
+    {
+        $preferred = (new HealthDisplay($this->db))->get($userId)['preferred_sources'] ?? [];
+        $manual = [];
+        foreach ($rows as $row) {
+            if (($row['source'] ?? '') === 'manual') {
+                $manual[self::metricOfKind((string) $row['kind'])] = true;
+            }
+        }
+        $have = [];
+        if ($preferred !== []) {
+            foreach ($rows as $row) {
+                if (($row['source'] ?? '') === 'manual') {
+                    continue;
+                }
+                $metric = self::metricOfKind((string) $row['kind']);
+                $want = $preferred[$metric] ?? ($metric === 'bp_sys' || $metric === 'bp_dia' ? ($preferred['bp'] ?? null) : null);
+                if ($want !== null && ($row['origin_pkg'] ?? null) === $want) {
+                    $have[$metric] = true;
+                }
+            }
+        }
+        $out = [];
+        foreach ($rows as $row) {
+            $metric = self::metricOfKind((string) $row['kind']);
+            if (($row['source'] ?? '') === 'manual') {
+                $out[] = $row;
+                continue;
+            }
+            if (isset($manual[$metric])) {
+                continue;
+            }
+            $want = $preferred[$metric] ?? (in_array($metric, ['bp_sys', 'bp_dia'], true) ? ($preferred['bp'] ?? null) : null);
+            if ($want !== null && isset($have[$metric]) && ($row['origin_pkg'] ?? null) !== $want) {
+                continue;
+            }
+            $out[] = $row;
+        }
+
+        return $out;
+    }
+
+    private static function metricOfKind(string $kind): string
+    {
+        return match ($kind) {
+            'weight' => 'body',
+            'blood_pressure' => 'bp_sys',
+            'steps_day', 'steps_bucket' => 'steps',
+            default => HealthKinds::metricForKind($kind) ?? $kind,
+        };
     }
 
     /**
@@ -1273,6 +1462,35 @@ final class HealthIngest
         if (!$exerciseTouched) {
             return;
         }
+        $this->writeSessions($userId, $windows, $parsed);
+    }
+
+    /**
+     * @param list<array{source: string, kind: string, start: string, end: string}> $windows
+     * @param list<array<string, mixed>> $parsed
+     */
+    private function exerciseTouched(array $windows, array $parsed): bool
+    {
+        foreach ($windows as $window) {
+            if ($window['kind'] === 'exercise') {
+                return true;
+            }
+        }
+        foreach ($parsed as $record) {
+            if (($record['kind'] ?? '') === 'exercise') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<array{source: string, kind: string, start: string, end: string}> $windows
+     * @param list<array<string, mixed>> $parsed
+     */
+    private function writeSessions(int $userId, array $windows, array $parsed): void
+    {
         // Only the time around what changed. Years of older workouts are not written again at each sync.
         $from = '0001-01-01 00:00:00';
         $to = '9999-01-01 00:00:00';
@@ -1293,11 +1511,11 @@ final class HealthIngest
             $to = gmdate('Y-m-d H:i:s', strtotime(max($starts) . ' UTC') + 2 * 86400);
         }
         $rows = $this->db->fetchAll(
-            'SELECT source, external_id, started_at, ended_at, value, detail, zone_offset_minutes, dedupe_key
+            'SELECT source, external_id, started_at, ended_at, value, detail, zone_offset_minutes, dedupe_key, origin_pkg
              FROM health_samples
-             WHERE user_id = ? AND kind = \'exercise\' AND source IN (\'health_connect\', ?) AND started_at >= ? AND started_at < ?
+             WHERE user_id = ? AND kind = \'exercise\' AND hidden_at IS NULL AND started_at >= ? AND started_at < ?
              ORDER BY started_at',
-            [$userId, self::IMPORTED, $from, $to]
+            [$userId, $from, $to]
         );
         $keep = [];
         foreach ($rows as $row) {
@@ -1307,29 +1525,54 @@ final class HealthIngest
             $sport = isset($detail['exercise_type']) ? mb_substr((string) $detail['exercise_type'], 0, 32, 'UTF-8') : null;
             $minutes = $row['value'] !== null ? (float) $row['value'] : ($detail['duration_min'] ?? null);
             $imported = $row['source'] === self::IMPORTED;
+            $origin = isset($row['origin_pkg']) && is_string($row['origin_pkg']) && $row['origin_pkg'] !== ''
+                ? $row['origin_pkg']
+                : (isset($detail['origin_pkg']) && is_string($detail['origin_pkg']) ? $detail['origin_pkg'] : null);
+            $manual = $row['source'] === 'manual';
+            $other = !$imported && !$manual && $row['source'] !== 'health_connect';
+            $provenance = $imported
+                ? ['provider' => 'Samsung Health export', 'source' => self::IMPORTED]
+                : ($manual ? ['provider' => 'manual', 'source' => 'life-dashboard']
+                    : ($other ? ['provider' => (string) $row['source'], 'source' => (string) $row['source']]
+                        : ['provider' => 'Health Connect', 'source' => 'health_connect']));
+            if ($origin !== null) {
+                $provenance['origin_pkg'] = $origin;
+            }
             $dedupe = substr('hc:' . $row['source'] . ':exercise:' . ($row['external_id'] ?: $row['dedupe_key']), 0, 160);
             $keep[$dedupe] = true;
+            $before = $this->db->fetchOne(
+                'SELECT id, started_at, ended_at FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+                [$userId, $dedupe]
+            );
             $this->db->execute(
                 'INSERT INTO health_workouts (
                     user_id, title, started_at, ended_at, minutes, authority, provenance, dedupe_key,
-                    sport, zone_offset_minutes
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
+                    sport, zone_offset_minutes, origin_pkg
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?)
                  ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
                     title = EXCLUDED.title, started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at,
-                    minutes = EXCLUDED.minutes, sport = EXCLUDED.sport, zone_offset_minutes = EXCLUDED.zone_offset_minutes',
+                    minutes = EXCLUDED.minutes, sport = EXCLUDED.sport, zone_offset_minutes = EXCLUDED.zone_offset_minutes,
+                    provenance = EXCLUDED.provenance, origin_pkg = EXCLUDED.origin_pkg',
                 [
                     $userId,
                     $title === '' ? 'Exercise' : $title,
                     (string) $row['started_at'],
                     $row['ended_at'],
                     $minutes,
-                    $imported ? 'samsung' : 'health_connect',
-                    json_encode($imported ? ['provider' => 'Samsung Health export', 'source' => self::IMPORTED] : ['provider' => 'Health Connect', 'source' => 'health_connect'], JSON_THROW_ON_ERROR),
+                    $imported ? 'samsung' : ($manual ? 'manual' : ($other ? Authority::fromProvider((string) $row['source']) : 'health_connect')),
+                    json_encode($provenance, JSON_THROW_ON_ERROR),
                     $dedupe,
                     $sport,
                     (int) $row['zone_offset_minutes'],
+                    $origin,
                 ]
             );
+            if ($before !== null && self::timesMoved($before, (string) $row['started_at'], $row['ended_at'] !== null ? (string) $row['ended_at'] : null)) {
+                $tool = new WorkoutDedupe($this->db, $this->clock, $this->health);
+                if ($tool->autoEnabled($userId)) {
+                    $tool->clearLinksFor($userId, (int) $before['id']);
+                }
+            }
         }
         $existing = $this->db->fetchAll(
             'SELECT dedupe_key FROM health_workouts
@@ -1345,6 +1588,19 @@ final class HealthIngest
                 );
             }
         }
+    }
+
+    /**
+     * @param array<string, mixed> $before
+     */
+    private static function timesMoved(array $before, string $start, ?string $end): bool
+    {
+        $oldStart = strtotime((string) $before['started_at'] . ' UTC');
+        $newStart = strtotime($start . ' UTC');
+        $oldEnd = $before['ended_at'] !== null && $before['ended_at'] !== '' ? strtotime((string) $before['ended_at'] . ' UTC') : null;
+        $newEnd = $end !== null && $end !== '' ? strtotime($end . ' UTC') : null;
+
+        return $oldStart !== $newStart || $oldEnd !== $newEnd;
     }
 
     /**

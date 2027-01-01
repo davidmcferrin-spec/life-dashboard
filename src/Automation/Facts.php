@@ -28,6 +28,8 @@ final class Facts
     public const HEALTH = [
         'steps' => ['Steps today', 'steps', 'steps'], 'sleep_hours' => ['Sleep last night', 'h', 'sleep_minutes / 60'], 'resting_hr' => ['Resting heart rate', 'bpm', 'resting_hr'],
         'readiness' => ['Readiness', '%', 'readiness_score'], 'water_ml' => ['Water today', 'ml', ''],
+        'glucose' => ['Glucose today', 'mg/dL', ''], 'bp_sys' => ['Systolic today', 'mmHg', ''],
+        'snore_min' => ['Snoring last night', 'min', ''], 'apnea_ahi' => ['Apnea events per hour', 'events/h', ''],
     ];
 
     /** @var list<array<string, mixed>>|null */
@@ -252,8 +254,10 @@ final class Facts
         if ($field === 'water_ml') {
             $services = new \Dashboard\Tracking\Services($this->db, $this->clock);
             $value = (new \Dashboard\Health\WaterLog($services))->today($userId)['total_ml'];
-        } elseif (isset(self::HEALTH[$field])) {
+        } elseif (isset(self::HEALTH[$field]) && self::HEALTH[$field][2] !== '') {
             $value = $this->db->fetchScalar('SELECT ' . self::HEALTH[$field][2] . ' FROM health_daily WHERE user_id = ? AND day = ?', [$userId, $today]);
+        } elseif (isset(self::HEALTH[$field])) {
+            $value = $this->db->fetchScalar('SELECT extras->>? FROM health_daily WHERE user_id = ? AND day = ?', [$field, $userId, $today]);
         } else {
             return null;
         }

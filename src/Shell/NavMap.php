@@ -425,7 +425,7 @@ final class NavMap
         return match ($tool) {
             'todos' => '/settings/todos',
             'money' => '/money?view=setup',
-            'vault' => '/settings/life',
+            'vault' => '/brain',
             'health', 'fitness' => '/settings/health',
             'stocks', 'investing' => '/settings/stock-sheet',
             'pantry', 'meals' => '/settings/pantry',

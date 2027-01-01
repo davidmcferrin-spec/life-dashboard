@@ -93,19 +93,19 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "health_sleep",
-        "description": "Stored sleep points between from and to (YYYY-MM-DD), with authority and provenance.",
+        "description": "Stored sleep points between from and to (YYYY-MM-DD), with authority and provenance. limit, offset, and cursor page the list; next_cursor is the next page.",
         "inputSchema": {
             "type": "object",
-            "properties": {"from": _DAY, "to": _DAY},
+            "properties": {"from": _DAY, "to": _DAY, "limit": {"type": "integer"}, "offset": {"type": "integer"}, "cursor": {"type": "string"}},
             "additionalProperties": False,
         },
     },
     {
         "name": "health_workouts",
-        "description": "Stored workouts between from and to, including manual logs.",
+        "description": "Stored workouts between from and to, including manual logs. Superseded copies are left out unless include_superseded is true. limit, offset, and cursor page the list; next_cursor is the next page.",
         "inputSchema": {
             "type": "object",
-            "properties": {"from": _DAY, "to": _DAY},
+            "properties": {"from": _DAY, "to": _DAY, "include_superseded": {"type": "boolean"}, "limit": {"type": "integer"}, "offset": {"type": "integer"}, "cursor": {"type": "string"}},
             "additionalProperties": False,
         },
     },
@@ -114,11 +114,17 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Stored points for sleep, hrv, resting_hr, steps, body, meal, and Health Connect "
             "metrics such as body_fat, glucose, bp_sys, bp_dia, oxygen_sat, hydration, "
-            "nutrition_kcal, distance, and exercise_min. Each point has authority and provenance."
+            "nutrition_kcal, distance, exercise_min, snore_min, and apnea_ahi. Each point has authority, provenance, origin_pkg, "
+            "and a previous value when a source revised it. Hidden points stay out unless include_hidden is true. "
+            "limit, offset, and cursor page the list; next_cursor is the next page."
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"metric": {"type": "string"}, "from": _DAY, "to": _DAY},
+            "properties": {
+                "metric": {"type": "string"}, "from": _DAY, "to": _DAY,
+                "limit": {"type": "integer"}, "offset": {"type": "integer"}, "cursor": {"type": "string"},
+                "include_hidden": {"type": "boolean"},
+            },
             "additionalProperties": False,
         },
     },
@@ -133,7 +139,12 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "health_log_workout",
-        "description": "Store a manual workout. title and minutes are required. day is optional. Does not call Samsung.",
+        "description": (
+            "Store a workout. title and minutes are required. day, start, end, type, distance_m, calories, notes, "
+            "source, origin_pkg, and external_id are optional. source defaults to manual. A re-import with the same "
+            "source and external_id or start updates the same row. The minutes feed exercise_min the same way a synced workout does. "
+            "Does not call Samsung."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -141,6 +152,15 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
                 "minutes": {"type": "number"},
                 "day": _DAY,
                 "note": {"type": "string"},
+                "notes": {"type": "string"},
+                "start": {"type": "string"},
+                "end": {"type": "string"},
+                "type": {"type": "string"},
+                "distance_m": {"type": "number"},
+                "calories": {"type": "number"},
+                "source": {"type": "string"},
+                "origin_pkg": {"type": "string"},
+                "external_id": {"type": "string"},
             },
             "required": ["title", "minutes"],
             "additionalProperties": False,
@@ -148,13 +168,14 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "health_log_meal",
-        "description": "Store a manual meal note. calories is optional. Does not call Samsung.",
+        "description": "Store a meal note. calories is optional. source defaults to manual. Does not call Samsung.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "note": {"type": "string"},
                 "calories": {"type": "number"},
                 "day": _DAY,
+                "source": {"type": "string"},
             },
             "required": ["note"],
             "additionalProperties": False,
@@ -162,13 +183,15 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "health_log_body",
-        "description": "Store a manual body weight in pounds. Does not call Samsung.",
+        "description": "Store a body weight in pounds. source defaults to manual. origin_pkg is the app or device. Does not call Samsung.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "weight_lb": {"type": "number"},
                 "day": _DAY,
                 "note": {"type": "string"},
+                "source": {"type": "string"},
+                "origin_pkg": {"type": "string"},
             },
             "required": ["weight_lb"],
             "additionalProperties": False,
@@ -208,10 +231,10 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "list_meals",
-        "description": "Meals logged between from and to (YYYY-MM-DD). Omit both for the last 14 days. Uses health:read.",
+        "description": "Meals logged between from and to (YYYY-MM-DD). Omit both for the last 14 days. limit, offset, and cursor page the list. Uses health:read.",
         "inputSchema": {
             "type": "object",
-            "properties": {"from": _DAY, "to": _DAY},
+            "properties": {"from": _DAY, "to": _DAY, "limit": {"type": "integer"}, "offset": {"type": "integer"}, "cursor": {"type": "string"}},
             "additionalProperties": False,
         },
     },
@@ -219,8 +242,8 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "name": "log_blood_pressure",
         "description": (
             "Store a blood pressure reading. systolic and diastolic are required whole numbers, systolic higher. "
-            "pulse, taken_at, arm (left or right), position (sitting, standing, or lying), and notes are optional. "
-            "taken_at defaults to now. Uses health:write."
+            "pulse, taken_at, arm (left or right), position (sitting, standing, or lying), notes, source, origin_pkg, and external_id are optional. "
+            "source defaults to manual. taken_at defaults to now. Uses health:write."
         ),
         "inputSchema": {
             "type": "object",
@@ -232,6 +255,9 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
                 "arm": {"type": "string"},
                 "position": {"type": "string"},
                 "notes": {"type": "string"},
+                "source": {"type": "string"},
+                "origin_pkg": {"type": "string"},
+                "external_id": {"type": "string"},
             },
             "required": ["systolic", "diastolic"],
             "additionalProperties": False,
@@ -240,12 +266,17 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     {
         "name": "list_blood_pressure",
         "description": (
-            "Blood pressure readings between from and to, plus average systolic, diastolic, and pulse. "
-            "Omit both dates for the last 30 days. Uses health:read."
+            "Blood pressure readings from the health store between from and to, including Health Connect and manual logs, "
+            "plus average systolic, diastolic, and pulse. Manual entries still win the daily value. "
+            "Hidden readings stay out unless include_hidden is true. Omit both dates for the last 30 days. "
+            "limit, offset, and cursor page the list. Uses health:read."
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"from": _DAY, "to": _DAY},
+            "properties": {
+                "from": _DAY, "to": _DAY, "limit": {"type": "integer"}, "offset": {"type": "integer"},
+                "cursor": {"type": "string"}, "include_hidden": {"type": "boolean"},
+            },
             "additionalProperties": False,
         },
     },
@@ -291,10 +322,10 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "list_medications",
-        "description": "Medications for this user. active true returns only current ones. Omit active for all. Uses health:read.",
+        "description": "Medications for this user. active true returns only current ones. Omit active for all. limit, offset, and cursor page the list. Uses health:read.",
         "inputSchema": {
             "type": "object",
-            "properties": {"active": {"type": "boolean"}},
+            "properties": {"active": {"type": "boolean"}, "limit": {"type": "integer"}, "offset": {"type": "integer"}, "cursor": {"type": "string"}},
             "additionalProperties": False,
         },
     },
@@ -359,7 +390,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "name": "list_appointments",
         "description": (
             "Appointments. upcoming true returns scheduled visits from now on. "
-            "Otherwise from and to limit the day range. Uses health:read."
+            "Otherwise from and to limit the day range. limit, offset, and cursor page the list. Uses health:read."
         ),
         "inputSchema": {
             "type": "object",
@@ -367,6 +398,9 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
                 "upcoming": {"type": "boolean"},
                 "from": _DAY,
                 "to": _DAY,
+                "limit": {"type": "integer"},
+                "offset": {"type": "integer"},
+                "cursor": {"type": "string"},
             },
             "additionalProperties": False,
         },
@@ -376,14 +410,20 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Steps, sleep with stages, resting heart rate, weight, Health Connect metrics, "
             "exercise and mindfulness sessions, recent Strava activities, "
-            "and weekly totals. days is 7, 30, or 90. Uses health:read. "
+            "and weekly totals. days is 7, 30, or 90. limit, offset, and cursor page the exercise, mindfulness, and activity lists; "
+            "exercise_next_cursor, mindfulness_next_cursor, and activities_next_cursor are the next pages. Uses health:read. "
             "When a series is empty, empty_reason says why: no bridge token, no bridge data received yet, "
             "the last sync time, or a missing Health Connect permission. checklist is the same setup steps. "
             "health:read is included in read, write, and *. health:write is not, and neither are the Strava scopes."
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"days": {"type": "integer"}},
+            "properties": {
+                "days": {"type": "integer"},
+                "limit": {"type": "integer"},
+                "offset": {"type": "integer"},
+                "cursor": {"type": "string"},
+            },
             "additionalProperties": False,
         },
     },
@@ -402,7 +442,12 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"days": {"type": "integer"}},
+            "properties": {
+                "days": {"type": "integer"},
+                "limit": {"type": "integer"},
+                "offset": {"type": "integer"},
+                "cursor": {"type": "string"},
+            },
             "required": ["days"],
             "additionalProperties": False,
         },
@@ -435,6 +480,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Every metric recorded on one day, plus workouts and mindfulness. "
             "as_of true also returns last-known values for metrics not recorded that day. "
+            "Superseded workout copies are left out unless include_superseded is true. "
             "Uses health:read."
         ),
         "inputSchema": {
@@ -442,6 +488,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "date": _DAY,
                 "as_of": {"type": "boolean"},
+                "include_superseded": {"type": "boolean"},
             },
             "required": ["date"],
             "additionalProperties": False,
@@ -458,7 +505,8 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     {
         "name": "health_display_get",
         "description": (
-            "Health page units, the unit water shows in everywhere (water_unit), ranges source, step/sleep/water goals, and whether stale readings stay visible. "
+            "Health page units, the unit water shows in everywhere (water_unit), ranges source, step/sleep/water goals, whether stale readings stay visible, "
+            "and preferred_sources, the origin package each daily metric uses when that origin wrote that day. "
             "Uses health:read."
         ),
         "inputSchema": _EMPTY,
@@ -466,7 +514,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     {
         "name": "health_display_set",
         "description": (
-            "Save Health page units, water_unit, ranges source, goals, and show_stale. "
+            "Save Health page units, water_unit, ranges source, goals, show_stale, and preferred_sources. "
             "water_unit (oz, ml, or l) is how water shows on the dashboard, its widgets, and the phone app; "
             "water is always stored in ml. ag1_ml and coffee_ml are the serving sizes used for drinks logged from now on. Uses health:write. "
             "health:write is not granted by read, write, or *."
@@ -484,6 +532,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
                 "ag1_ml": {"type": "integer"},
                 "coffee_ml": {"type": "integer"},
                 "show_stale": {"type": "boolean"},
+                "preferred_sources": {"type": "object"},
             },
             "additionalProperties": False,
         },
@@ -508,11 +557,16 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "name": "list_strava_activities",
         "description": (
             "Stored Strava rides, runs, walks, hikes, and other activities, plus this week's totals. "
-            "days is 7, 30, 90, 365, or 0 for everything. Uses strava:read."
+            "days is 7, 30, 90, 365, or 0 for everything. limit, offset, and cursor page the list; next_cursor is the next page. Uses strava:read."
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"days": {"type": "integer"}, "limit": {"type": "integer"}},
+            "properties": {
+                "days": {"type": "integer"},
+                "limit": {"type": "integer"},
+                "offset": {"type": "integer"},
+                "cursor": {"type": "string"},
+            },
             "additionalProperties": False,
         },
     },
@@ -633,13 +687,29 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         _only(name, args, {"day"})
         return "GET", "/api/v1/health/readiness" + _days(args, ("day",)), None
     if name == "health_sleep":
-        _only(name, args, {"from", "to"})
-        return "GET", "/api/v1/health/sleep" + _days(args, ("from", "to")), None
+        _only(name, args, {"from", "to", "limit", "offset", "cursor"})
+        query = {}
+        for key in ("from", "to"):
+            if args.get(key) not in (None, ""):
+                query[key] = _day(args[key], key)
+        _page(args, query)
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", "/api/v1/health/sleep" + suffix, None
     if name == "health_workouts":
-        _only(name, args, {"from", "to"})
-        return "GET", "/api/v1/health/workouts" + _days(args, ("from", "to")), None
+        _only(name, args, {"from", "to", "include_superseded", "limit", "offset", "cursor"})
+        query = {}
+        for key in ("from", "to"):
+            if args.get(key) not in (None, ""):
+                query[key] = _day(args[key], key)
+        if args.get("include_superseded") is True:
+            query["include_superseded"] = "1"
+        elif args.get("include_superseded") not in (None, False):
+            raise ValueError("include_superseded must be true or false.")
+        _page(args, query)
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", "/api/v1/health/workouts" + suffix, None
     if name == "health_metrics":
-        _only(name, args, {"metric", "from", "to"})
+        _only(name, args, {"metric", "from", "to", "limit", "offset", "cursor", "include_hidden"})
         metric = args.get("metric") or ""
         allowed = (
             "", "sleep", "hrv", "resting_hr", "steps", "body", "meal",
@@ -648,7 +718,7 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
             "basal_temp", "vo2_max", "active_kcal", "total_kcal", "distance", "floors",
             "hydration", "glucose", "nutrition_kcal", "protein_g", "carb_g", "fat_g",
             "fiber_g", "sugar_g", "sodium_g", "elevation", "speed", "power", "cycle_rpm",
-            "steps_cadence", "wheelchair", "mindful_min", "exercise_min",
+            "steps_cadence", "wheelchair", "mindful_min", "exercise_min", "snore_min", "apnea_ahi",
         )
         if metric not in allowed:
             names = ", ".join(name for name in allowed if name)
@@ -659,13 +729,18 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         for key in ("from", "to"):
             if args.get(key) not in (None, ""):
                 query[key] = _day(args[key], key)
+        if args.get("include_hidden") is True:
+            query["include_hidden"] = "1"
+        elif args.get("include_hidden") not in (None, False):
+            raise ValueError("include_hidden must be true or false.")
+        _page(args, query)
         suffix = ("?" + urlencode(query)) if query else ""
         return "GET", "/api/v1/health/metrics" + suffix, None
     if name == "health_sync":
         _empty(name, args)
         return "POST", "/api/v1/health/sync", {}
     if name == "health_log_workout":
-        _only(name, args, {"title", "minutes", "day", "note"})
+        _only(name, args, {"title", "minutes", "day", "note", "notes", "start", "end", "type", "distance_m", "calories", "source", "origin_pkg", "external_id"})
         title = args.get("title")
         if not isinstance(title, str) or title.strip() == "":
             raise ValueError("title is required.")
@@ -675,13 +750,19 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         body: dict[str, Any] = {"title": title, "minutes": minutes}
         if args.get("day") not in (None, ""):
             body["day"] = _day(args["day"], "day")
-        if args.get("note") not in (None, ""):
-            if not isinstance(args["note"], str):
-                raise ValueError("note must be text.")
-            body["note"] = args["note"]
+        for key in ("note", "notes", "start", "end", "type", "source", "origin_pkg", "external_id"):
+            if args.get(key) not in (None, ""):
+                if not isinstance(args[key], str):
+                    raise ValueError(f"{key} must be text.")
+                body[key] = args[key]
+        for key in ("distance_m", "calories"):
+            if args.get(key) not in (None, ""):
+                if isinstance(args[key], bool) or not isinstance(args[key], (int, float)):
+                    raise ValueError(f"{key} must be a number.")
+                body[key] = args[key]
         return "POST", "/api/v1/health/workouts", body
     if name == "health_log_meal":
-        _only(name, args, {"note", "calories", "day"})
+        _only(name, args, {"note", "calories", "day", "source"})
         note = args.get("note")
         if not isinstance(note, str) or note.strip() == "":
             raise ValueError("note is required.")
@@ -693,9 +774,13 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
             body["calories"] = calories
         if args.get("day") not in (None, ""):
             body["day"] = _day(args["day"], "day")
+        if args.get("source") not in (None, ""):
+            if not isinstance(args["source"], str):
+                raise ValueError("source must be text.")
+            body["source"] = args["source"]
         return "POST", "/api/v1/health/meals", body
     if name == "health_log_body":
-        _only(name, args, {"weight_lb", "day", "note"})
+        _only(name, args, {"weight_lb", "day", "note", "source", "origin_pkg"})
         weight = args.get("weight_lb")
         if isinstance(weight, bool) or not isinstance(weight, (int, float)) or weight <= 0 or weight > 1500:
             raise ValueError("weight_lb must be a number of pounds.")
@@ -706,29 +791,53 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
             if not isinstance(args["note"], str):
                 raise ValueError("note must be text.")
             body["note"] = args["note"]
+        for key in ("source", "origin_pkg"):
+            if args.get(key) not in (None, ""):
+                if not isinstance(args[key], str):
+                    raise ValueError(f"{key} must be text.")
+                body[key] = args[key]
         return "POST", "/api/v1/health/body", body
     if name == "log_meal":
         return "POST", "/api/v1/health/meal-log", _meal_log_body(args)
     if name == "list_meals":
-        _only(name, args, {"from", "to"})
-        return "GET", "/api/v1/health/meal-log" + _days(args, ("from", "to")), None
+        _only(name, args, {"from", "to", "limit", "offset", "cursor"})
+        query = {}
+        for key in ("from", "to"):
+            if args.get(key) not in (None, ""):
+                query[key] = _day(args[key], key)
+        _page(args, query)
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", "/api/v1/health/meal-log" + suffix, None
     if name == "log_blood_pressure":
         return "POST", "/api/v1/health/blood-pressure", _pressure_body(args)
     if name == "list_blood_pressure":
-        _only(name, args, {"from", "to"})
-        return "GET", "/api/v1/health/blood-pressure" + _days(args, ("from", "to")), None
+        _only(name, args, {"from", "to", "limit", "offset", "cursor", "include_hidden"})
+        query = {}
+        for key in ("from", "to"):
+            if args.get(key) not in (None, ""):
+                query[key] = _day(args[key], key)
+        if args.get("include_hidden") is True:
+            query["include_hidden"] = "1"
+        elif args.get("include_hidden") not in (None, False):
+            raise ValueError("include_hidden must be true or false.")
+        _page(args, query)
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", "/api/v1/health/blood-pressure" + suffix, None
     if name == "add_medication":
         return "POST", "/api/v1/health/medications", _medication_body(args, False)
     if name == "update_medication":
         med_id = _positive(args.get("medication_id"), "medication_id")
         return "POST", f"/api/v1/health/medications/{med_id}/update", _medication_body(args, True)
     if name == "list_medications":
-        _only(name, args, {"active"})
-        if "active" not in args or args["active"] is None:
-            return "GET", "/api/v1/health/medications", None
-        if not isinstance(args["active"], bool):
-            raise ValueError("active must be true or false.")
-        return "GET", "/api/v1/health/medications?" + urlencode({"active": "1" if args["active"] else "0"}), None
+        _only(name, args, {"active", "limit", "offset", "cursor"})
+        query: dict[str, Any] = {}
+        if "active" in args and args["active"] is not None:
+            if not isinstance(args["active"], bool):
+                raise ValueError("active must be true or false.")
+            query["active"] = "1" if args["active"] else "0"
+        _page(args, query)
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", "/api/v1/health/medications" + suffix, None
     if name == "log_medication_dose":
         _only(name, args, {"medication_id", "taken_at", "notes"})
         med_id = _positive(args.get("medication_id"), "medication_id")
@@ -748,7 +857,7 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         appt_id = _positive(args.get("appointment_id"), "appointment_id")
         return "POST", f"/api/v1/health/appointments/{appt_id}/update", _appointment_body(args, True)
     if name == "list_appointments":
-        _only(name, args, {"upcoming", "from", "to"})
+        _only(name, args, {"upcoming", "from", "to", "limit", "offset", "cursor"})
         query: dict[str, Any] = {}
         if "upcoming" in args and args["upcoming"] is not None:
             if not isinstance(args["upcoming"], bool):
@@ -758,6 +867,7 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         for key in ("from", "to"):
             if args.get(key) not in (None, ""):
                 query[key] = _day(args[key], key)
+        _page(args, query)
         suffix = ("?" + urlencode(query)) if query else ""
         return "GET", "/api/v1/health/appointments" + suffix, None
     if name == "health_summary":
@@ -786,14 +896,14 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         _empty(name, args)
         return "GET", "/api/v1/health/display", None
     if name == "health_display_set":
-        _only(name, args, {"units", "ranges_source", "goal_steps", "goal_sleep_hours", "goal_water_ml", "goal_water_l", "water_unit", "ag1_ml", "coffee_ml", "show_stale"})
+        _only(name, args, {"units", "ranges_source", "goal_steps", "goal_sleep_hours", "goal_water_ml", "goal_water_l", "water_unit", "ag1_ml", "coffee_ml", "show_stale", "preferred_sources"})
         body = {}
-        for key in ("units", "ranges_source", "goal_steps", "goal_sleep_hours", "goal_water_ml", "goal_water_l", "water_unit", "ag1_ml", "coffee_ml", "show_stale"):
+        for key in ("units", "ranges_source", "goal_steps", "goal_sleep_hours", "goal_water_ml", "goal_water_l", "water_unit", "ag1_ml", "coffee_ml", "show_stale", "preferred_sources"):
             if key in args and args[key] is not None:
                 body[key] = args[key]
         return "POST", "/api/v1/health/display", body
     if name == "health_day":
-        _only(name, args, {"date", "as_of"})
+        _only(name, args, {"date", "as_of", "include_superseded"})
         if "date" not in args:
             raise ValueError("health_day requires date.")
         day = _day(args["date"], "date")
@@ -803,6 +913,10 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
                 raise ValueError("as_of must be true or false.")
             if args["as_of"]:
                 query["as_of"] = "1"
+        if args.get("include_superseded") is True:
+            query["include_superseded"] = "1"
+        elif args.get("include_superseded") not in (None, False):
+            raise ValueError("include_superseded must be true or false.")
         suffix = ("?" + urlencode(query)) if query else ""
         return "GET", f"/api/v1/health/day/{day}" + suffix, None
     if name == "health_ingest_status":
@@ -812,7 +926,7 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         _empty(name, args)
         return "GET", "/api/v1/strava/status", None
     if name == "list_strava_activities":
-        _only(name, args, {"days", "limit"})
+        _only(name, args, {"days", "limit", "offset", "cursor"})
         query: dict[str, Any] = {}
         if "days" in args and args["days"] is not None:
             query["days"] = args["days"] if args["days"] in (365, 0) and not isinstance(args["days"], bool) else _range_days(args["days"])
@@ -820,6 +934,7 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
             if not isinstance(args["limit"], int) or isinstance(args["limit"], bool) or not 1 <= args["limit"] <= 50:
                 raise ValueError("limit must be from 1 to 50.")
             query["limit"] = args["limit"]
+        _page(args, query)
         suffix = ("?" + urlencode(query)) if query else ""
         return "GET", "/api/v1/strava/activities" + suffix, None
     if name == "strava_sync":
@@ -888,7 +1003,7 @@ def _meal_log_body(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _pressure_body(args: dict[str, Any]) -> dict[str, Any]:
-    _only("log_blood_pressure", args, {"systolic", "diastolic", "pulse", "taken_at", "arm", "position", "notes"})
+    _only("log_blood_pressure", args, {"systolic", "diastolic", "pulse", "taken_at", "arm", "position", "notes", "source", "origin_pkg", "external_id"})
     systolic = _whole(args.get("systolic"), "systolic", 50, 300)
     diastolic = _whole(args.get("diastolic"), "diastolic", 30, 200)
     if systolic <= diastolic:
@@ -912,6 +1027,11 @@ def _pressure_body(args: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(args["notes"], str):
             raise ValueError("notes must be text.")
         body["notes"] = args["notes"]
+    for key in ("source", "origin_pkg", "external_id"):
+        if args.get(key) not in (None, ""):
+            if not isinstance(args[key], str):
+                raise ValueError(f"{key} must be text.")
+            body[key] = args[key]
     return body
 
 
@@ -1014,6 +1134,18 @@ def _days(args: dict[str, Any], keys: tuple[str, ...]) -> str:
     return ("?" + urlencode(query)) if query else ""
 
 
+def _page(args: dict[str, Any], query: dict[str, Any]) -> None:
+    for key in ("limit", "offset"):
+        if args.get(key) not in (None, ""):
+            if isinstance(args[key], bool) or not isinstance(args[key], int):
+                raise ValueError(f"{key} must be a whole number.")
+            query[key] = args[key]
+    if args.get("cursor") not in (None, ""):
+        if not isinstance(args["cursor"], str):
+            raise ValueError("cursor must be text.")
+        query["cursor"] = args["cursor"]
+
+
 def _range_days(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value not in (7, 30, 90):
         raise ValueError("days must be 7, 30, or 90.")
@@ -1021,12 +1153,15 @@ def _range_days(value: Any) -> int:
 
 
 def _health_range(args: dict[str, Any], path: str) -> tuple[str, str, None]:
-    _only("health_" + path, args, {"days"})
+    _only("health_" + path, args, {"days", "limit", "offset", "cursor"})
     if path == "trends" and "days" not in args:
         raise ValueError("health_trends requires days.")
+    query: dict[str, Any] = {}
     if "days" in args and args["days"] is not None:
-        return "GET", f"/api/v1/health/{path}?days={_range_days(args['days'])}", None
-    return "GET", f"/api/v1/health/{path}", None
+        query["days"] = _range_days(args["days"])
+    _page(args, query)
+    suffix = ("?" + urlencode(query)) if query else ""
+    return "GET", f"/api/v1/health/{path}{suffix}", None
 
 
 def _confirmed(args: dict[str, Any], name: str, path: str, why: str) -> tuple[str, str, dict[str, Any]]:

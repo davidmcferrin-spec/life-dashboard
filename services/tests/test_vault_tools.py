@@ -62,7 +62,7 @@ def test_vault_tools_are_advertised_and_resolve():
     assert body is None
 
     assert resolve("read_page", {"page_id": 4}) == resolve("get_page", {"page_id": 4})
-    assert resolve("read_page", {"page_id": 4}) == ("GET", "/api/v1/pages/4", None)
+    assert resolve("read_page", {"page_id": 4}) == ("GET", "/api/v1/pages/4?truncate=true", None)
     method, path, body = resolve("get_page", {"title": "Home IPTV"})
     assert method == "GET"
     assert path.startswith("/api/v1/pages/lookup?")

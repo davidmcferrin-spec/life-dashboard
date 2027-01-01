@@ -23,12 +23,14 @@ final class HealthHistory
         'hrv' => 'line', 'oxygen_sat' => 'line', 'distance' => 'bar', 'floors' => 'bar', 'active_kcal' => 'bar', 'total_kcal' => 'bar',
         'exercise_min' => 'bar', 'hydration' => 'bar', 'body_fat' => 'line', 'lean_mass' => 'line', 'body_water' => 'line', 'bmr' => 'line',
         'glucose' => 'line', 'skin_temp' => 'line', 'resp_rate' => 'line', 'vo2_max' => 'line',
+        'snore_min' => 'bar', 'apnea_ahi' => 'line',
     ];
 
     private const LABELS = [
         'workouts' => 'Workouts', 'bp' => 'Blood pressure', 'heart_rate' => 'Heart rate', 'hrv' => 'HRV', 'oxygen_sat' => 'Blood oxygen',
         'floors' => 'Floors', 'lean_mass' => 'Lean mass', 'body_water' => 'Body water', 'skin_temp' => 'Skin temperature, change',
         'resp_rate' => 'Breathing rate', 'vo2_max' => 'VO2 max', 'exercise_min' => 'Exercise from the phone', 'hydration' => 'Water',
+        'snore_min' => 'Snoring', 'apnea_ahi' => 'Sleep apnea',
     ];
 
     public function __construct(private readonly Database $db, private readonly Clock $clock) {}
@@ -110,10 +112,10 @@ final class HealthHistory
      */
     private function stored(int $userId): array
     {
-        $have = array_fill_keys(array_column($this->db->fetchAll('SELECT DISTINCT metric FROM health_points WHERE user_id = ? AND value IS NOT NULL', [$userId]), 'metric'), true);
+        $have = array_fill_keys(array_column($this->db->fetchAll('SELECT DISTINCT metric FROM health_points WHERE user_id = ? AND value IS NOT NULL AND hidden_at IS NULL', [$userId]), 'metric'), true);
         $row = $this->db->fetchOne(
             "SELECT count(steps) AS steps, count(sleep_minutes) AS sleep, count(hrv_ms) AS hrv, count(resting_hr) AS resting_hr, count(weight_kg) AS body,
-                    (SELECT count(*) FROM health_workouts w WHERE w.user_id = ?) AS workouts,
+                    (SELECT count(*) FROM health_workouts w WHERE w.user_id = ? AND w.superseded_by IS NULL) AS workouts,
                     (SELECT count(*) FROM (SELECT 1 FROM health_samples s WHERE s.user_id = ? AND s.kind = 'heart_rate' LIMIT 1) one) AS heart_rate
              FROM health_daily WHERE user_id = ?",
             [$userId, $userId, $userId]
@@ -143,14 +145,22 @@ final class HealthHistory
     {
         if ($metric === 'workouts') {
             $rows = $this->db->fetchAll(
-                'SELECT started_at, ended_at, minutes, authority, zone_offset_minutes FROM health_workouts WHERE user_id = ? ORDER BY started_at',
+                'SELECT started_at, ended_at, minutes, authority, zone_offset_minutes FROM health_workouts
+                 WHERE user_id = ? AND superseded_by IS NULL ORDER BY started_at',
                 [$userId]
             );
-            $out = [];
+            $spans = [];
             foreach (SameWorkout::once($rows) as $row) {
                 $at = new \DateTimeImmutable((string) $row['started_at'], new \DateTimeZone('UTC'));
                 $at = $row['zone_offset_minutes'] === null ? $at->setTimezone($this->clock->timezone()) : $at->modify((int) $row['zone_offset_minutes'] . ' minutes');
-                $out[$at->format('Y-m-d')][] = (float) $row['minutes'];
+                $span = WorkoutOverlap::span($row);
+                if ($span !== null) {
+                    $spans[$at->format('Y-m-d')][] = $span;
+                }
+            }
+            $out = [];
+            foreach ($spans as $day => $daySpans) {
+                $out[$day] = [WorkoutOverlap::unionMinutes($daySpans)];
             }
             ksort($out);
 
@@ -159,7 +169,7 @@ final class HealthHistory
         if ($metric === 'heart_rate') {
             $rows = $this->db->fetchAll(
                 "SELECT (started_at + zone_offset_minutes * INTERVAL '1 minute')::date AS day, avg(value) AS value
-                 FROM health_samples WHERE user_id = ? AND kind = 'heart_rate' AND value IS NOT NULL GROUP BY 1 ORDER BY 1",
+                 FROM health_samples WHERE user_id = ? AND kind = 'heart_rate' AND value IS NOT NULL AND hidden_at IS NULL GROUP BY 1 ORDER BY 1",
                 [$userId]
             );
 
@@ -173,7 +183,7 @@ final class HealthHistory
             }
         }
         $rows = $this->db->fetchAll(
-            'SELECT day, value, authority FROM health_points WHERE user_id = ? AND metric = ? AND value IS NOT NULL ORDER BY day, id',
+            'SELECT day, value, authority FROM health_points WHERE user_id = ? AND metric = ? AND value IS NOT NULL AND hidden_at IS NULL ORDER BY day, id',
             [$userId, $metric === 'bp' ? 'bp_sys' : $metric]
         );
         foreach ($rows as $row) {

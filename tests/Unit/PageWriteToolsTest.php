@@ -131,33 +131,64 @@ final class PageWriteToolsTest extends TestCase
         PageService::guardFullReplace(91, 'patch_page', []);
         PageService::guardFullReplace(91, 'append_page', []);
         PageService::guardFullReplace(4, 'write_page', []);
-        PageService::guardFullReplace(91, 'write_page', ['expected_version' => 3]);
         PageService::guardFullReplace(91, null, [], 'user');
-        PageService::guardFullReplace(91, null, ['expected_version' => 2], 'ai');
+        try {
+            PageService::guardFullReplace(91, 'write_page', ['expected_version' => 3]);
+            self::fail('page 91 write_page is refused even with expected_version');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('append-only', $e->getMessage());
+        }
         try {
             PageService::guardFullReplace(91, 'write_page', []);
-            self::fail('page 91 write_page needs expected_version');
+            self::fail('page 91 write_page is refused');
         } catch (ValidationException $e) {
-            self::assertStringContainsString('expected_version', $e->getMessage());
+            self::assertStringContainsString('append-only', $e->getMessage());
         }
         try {
             PageService::guardFullReplace(91, 'dashboard', ['body' => 'whole']);
-            self::fail('the generic dashboard write needs expected_version on page 91');
+            self::fail('the generic dashboard write is refused on page 91');
         } catch (ValidationException $e) {
             self::assertStringContainsString('append-only', $e->getMessage());
         }
         try {
             PageService::guardFullReplace(91, null, ['body' => 'whole'], 'ai');
-            self::fail('a bearer update with no tool header still needs expected_version');
+            self::fail('a bearer update with no tool header is refused');
         } catch (ValidationException $e) {
-            self::assertStringContainsString('expected_version', $e->getMessage());
+            self::assertStringContainsString('append-only', $e->getMessage());
         }
         try {
             PageService::guardFullReplace(91, 'patch_page', ['body' => 'whole'], 'ai');
             self::fail('a bearer update is refused whatever the tool header');
         } catch (ValidationException $e) {
-            self::assertStringContainsString('expected_version', $e->getMessage());
+            self::assertStringContainsString('append-only', $e->getMessage());
         }
+    }
+
+    public function testMissingDateHeadingIsCreatedNewestFirstAndDedupeSkips(): void
+    {
+        $body = "# Vault Changelog\n\nIntro.\n\n## 2026-12-20 · Friday\n\n- new\n\n## 2026-12-10\n\n- old\n";
+        $added = PagePatch::appendUnder($body, '- mid', '2026-12-15', null, 'end', false, true);
+        self::assertTrue($added['created_heading']);
+        self::assertStringContainsString("## 2026-12-20 · Friday\n\n- new\n\n## 2026-12-15\n\n- mid\n\n## 2026-12-10", $added['body']);
+        $again = PagePatch::appendUnder($added['body'], '- mid', '2026-12-15', null, 'end', false, true);
+        self::assertTrue($again['skipped']);
+        $named = PagePatch::appendUnder($body, '- same day', '2026-12-20', null, 'end', false, false);
+        self::assertFalse($named['created_heading']);
+        self::assertStringContainsString('- same day', $named['body']);
+        self::assertSame(1, substr_count($named['body'], '## 2026-12-20'));
+    }
+
+    public function testMoveAndReverseSections(): void
+    {
+        $body = "# Page\n\nIntro.\n\n## Alpha\n\na\n\n## Beta\n\nb\n\n## Gamma\n\nc\n";
+        $moved = PagePatch::moveSection($body, 'Gamma', 'Alpha');
+        self::assertLessThan(strpos($moved, '## Alpha'), strpos($moved, '## Gamma'));
+        $reversed = PagePatch::reorderSections($body, null, true);
+        self::assertLessThan(strpos($reversed, '## Beta'), strpos($reversed, '## Gamma'));
+        self::assertLessThan(strpos($reversed, '## Alpha'), strpos($reversed, '## Beta'));
+        $replaced = PagePatch::apply($body, 'replace_section', 'fresh', 'Beta');
+        self::assertStringContainsString("## Beta\n\nfresh\n", $replaced);
+        self::assertStringContainsString("## Alpha\n\na\n", $replaced);
     }
 
     public function testArchiveMovesOnlyOlderDateSections(): void
@@ -200,5 +231,43 @@ final class PageWriteToolsTest extends TestCase
         self::assertSame([], PageLint::flags('Clean 2026-11-30 and [[Home]]', [['title' => 'Home', 'id' => 1]]));
         $fenced = PageLint::flags("```\n202 ind6-11-30\n```\n", []);
         self::assertSame([], $fenced);
+    }
+
+    public function testSliceBytesKeepsUtf8CharactersWhole(): void
+    {
+        $body = "aa\u{1F600}bb";
+        $cut = PagePatch::sliceBytes($body, 0, 3);
+        self::assertSame('aa', $cut['body']);
+        self::assertTrue(mb_check_encoding($cut['body'], 'UTF-8'));
+        self::assertSame(2, $cut['next_offset']);
+        $mid = PagePatch::sliceBytes($body, 3, 4);
+        self::assertSame("\u{1F600}", $mid['body']);
+        self::assertSame(2, $mid['offset']);
+        self::assertTrue(mb_check_encoding($mid['body'], 'UTF-8'));
+        $tiny = PagePatch::sliceBytes($body, 2, 1);
+        self::assertSame("\u{1F600}", $tiny['body']);
+        self::assertSame(6, $tiny['next_offset']);
+    }
+
+    public function testReorderKeepsDuplicateHeadingsAndLevelOneText(): void
+    {
+        $body = "# Page\n\nIntro.\n\n## Alpha\n\na\n\n# Between\n\nkeep\n\n## Beta\n\nb\n\n## Alpha\n\nagain\n";
+        $reversed = PagePatch::reorderSections($body, null, true);
+        self::assertSame(strlen($body), strlen($reversed));
+        self::assertSame(2, substr_count($reversed, '## Alpha'));
+        self::assertStringContainsString("# Between\n\nkeep\n", $reversed);
+        self::assertStringContainsString("again\n", $reversed);
+        self::assertLessThan(strpos($reversed, '## Beta'), strpos($reversed, "## Alpha\n\nagain"));
+        try {
+            PagePatch::reorderSections($body, ['Beta', 'Alpha']);
+            self::fail('an explicit order with duplicate headings is refused');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('more than once', $e->getMessage());
+        }
+        $unique = "# Page\n\n## Alpha\n\na\n\n# Between\n\nkeep\n\n## Beta\n\nb\n";
+        $ordered = PagePatch::reorderSections($unique, ['Beta', 'Alpha']);
+        self::assertSame(strlen($unique), strlen($ordered));
+        self::assertStringContainsString("# Between\n\nkeep\n", $ordered);
+        self::assertLessThan(strpos($ordered, '## Alpha'), strpos($ordered, '## Beta'));
     }
 }
