@@ -274,6 +274,19 @@ final class SearchIndex
             $add('reddit', 'post-' . $row['id'], 'r/' . $row['subreddit'] . ': ' . $row['title'], $body, (string) $row['permalink']);
         }
 
+        foreach ($this->db->fetchAll(
+            'SELECT id, name, description, spotify_id FROM spotify_playlists WHERE user_id = ? ORDER BY id DESC LIMIT 400',
+            [$userId]
+        ) as $row) {
+            $add('playlists', (string) $row['id'], (string) $row['name'], trim((string) $row['description'] . ' ' . (string) ($row['spotify_id'] ?? '')), '/spotify?playlist=' . $row['id']);
+        }
+        foreach ($this->db->fetchAll(
+            'SELECT id, name, prompt, theme, notes FROM spotify_prompts WHERE user_id = ? ORDER BY id DESC LIMIT 400',
+            [$userId]
+        ) as $row) {
+            $add('prompts', (string) $row['id'], (string) $row['name'], trim((string) $row['prompt'] . ' ' . (string) ($row['theme'] ?? '') . ' ' . (string) ($row['notes'] ?? '')), '/spotify?tab=builder');
+        }
+
         return array_values($chunks);
     }
 

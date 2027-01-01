@@ -115,6 +115,8 @@ CSV);
         self::assertSame(['apple', 'pie'], SearchQuery::words("  Apple   pie "));
         self::assertSame(['pages'], SearchQuery::datasets(['pages'], ['bookmarks']));
         self::assertNotContains('money', SearchQuery::datasets(null, ['money']));
+        self::assertContains('playlists', SearchQuery::datasets(null, null));
+        self::assertContains('prompts', SearchQuery::datasets(null, null));
         self::assertStringContainsStringIgnoringCase('apple', SearchQuery::snippet('Fruit', 'A red Apple on the desk', ['apple']));
     }
 

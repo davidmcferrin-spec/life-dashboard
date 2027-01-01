@@ -433,6 +433,8 @@ def test_money_tools_resolve_onto_the_money_api():
         "delete_spotify_playlist", "set_player_enabled", "set_spotify_playlist_privacy",
         "set_track_metadata", "get_track_metadata", "list_active_seasons", "plan_mixtape",
         "set_taste_dislikes",
+        "list_mixtape_drafts", "get_mixtape_draft", "save_mixtape_draft",
+        "clear_failed_playlist_changes", "get_stored_spotify_track",
     ):
         assert name in names
 
@@ -1339,8 +1341,10 @@ def test_spotify_tools_map_onto_the_spotify_api_and_name_the_missing_endpoints()
         "delete_spotify_playlist", "set_player_enabled", "set_spotify_playlist_privacy",
         "set_track_metadata", "get_track_metadata", "list_active_seasons", "plan_mixtape",
         "set_taste_dislikes",
+        "list_mixtape_drafts", "get_mixtape_draft", "save_mixtape_draft",
+        "clear_failed_playlist_changes", "get_stored_spotify_track",
     ]
-    assert len(spotify) == 53
+    assert len(spotify) == 58
     assert len(names) == len(set(names))
     for name in spotify:
         assert names.count(name) == 1

@@ -16,6 +16,7 @@ use Dashboard\Home\HomeAssistant;
 use Dashboard\Homelab\HomelabService;
 use Dashboard\Homelab\Unraid;
 use Dashboard\Notification\NotificationService;
+use Dashboard\Spotify\SpotifyException;
 use Dashboard\Spotify\SpotifyService;
 use Dashboard\Support\Clock;
 use Dashboard\Support\HttpClient;
@@ -59,6 +60,10 @@ final class Actions
         'tv_tune' => ['label' => 'Tune a channel', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['channel', 'Channel', 'text', true], ['app', 'App, if the channel is in one', 'text', false]]],
         'tv_volume' => ['label' => 'TV volume', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['action', 'Do', ['set' => 'Set', 'up' => 'Up', 'down' => 'Down', 'mute' => 'Mute', 'unmute' => 'Unmute'], true], ['volume', 'Volume, 0 to 100', 'number', false]]],
         'music' => ['label' => 'Spotify', 'scope' => 'spotify:write', 'fields' => [['command', 'Do', ['play' => 'Play', 'pause' => 'Pause', 'next' => 'Next song', 'previous' => 'Previous song', 'volume' => 'Set the volume'], true], ['uri', 'Playlist, album, or artist link', 'text', false], ['volume', 'Volume, 0 to 100', 'number', false], ['device', 'On the device named', 'text', false]]],
+        'mixtape_draft' => ['label' => 'Save a mixtape draft', 'scope' => 'spotify:write', 'fields' => [['theme', 'Theme', 'text', false], ['uris', 'Track URIs in order', 'long', true], ['prompt_id', 'Prompt id', 'number', false]]],
+        'playlist_privacy' => ['label' => 'Set playlist privacy', 'scope' => 'spotify:write', 'fields' => [['playlist', 'Playlist id', 'text', true], ['public', 'Public', ['false' => 'Private', 'true' => 'Public'], true]]],
+        'playlist_clear_failed' => ['label' => 'Clear failed playlist edits', 'scope' => 'spotify:write', 'fields' => [['playlist', 'Playlist id, or blank for every playlist', 'text', false]]],
+        'spotify_playlist' => ['label' => 'Create a playlist', 'scope' => 'spotify:write', 'fields' => [['name', 'Name', 'text', true], ['prompt', 'Prompt', 'long', false], ['skip_prompt', 'Skip the automatic prompt', 'off', false]]],
         'timer' => ['label' => 'Start a timer', 'scope' => 'timers:write', 'fields' => [['name', 'Name', 'text', true], ['minutes', 'Minutes', 'number', true]]],
         'todo' => ['label' => 'Add a todo', 'scope' => 'todos:write', 'fields' => [['title', 'What to do', 'text', true]]],
         'shopping' => ['label' => 'Add to shopping', 'scope' => 'shopping:write', 'fields' => [['title', 'What to buy', 'text', true]]],
@@ -347,6 +352,10 @@ final class Actions
             'tv_tune' => 'tune ' . $target . ' to ' . $step['channel'],
             'tv_volume' => $labels('action') . ' the volume on ' . $target . (isset($step['volume']) ? ' to ' . $step['volume'] : ''),
             'music' => 'Spotify: ' . $labels('command') . (isset($step['volume']) ? ' to ' . $step['volume'] : '') . (isset($step['device']) ? ' on ' . $step['device'] : ''),
+            'mixtape_draft' => 'save a mixtape draft' . (isset($step['theme']) ? ' for ' . $step['theme'] : ''),
+            'playlist_privacy' => 'make playlist ' . $step['playlist'] . ' ' . ($step['public'] === 'true' ? 'public' : 'private'),
+            'playlist_clear_failed' => 'clear failed edits' . (isset($step['playlist']) ? ' on playlist ' . $step['playlist'] : ''),
+            'spotify_playlist' => 'create the playlist "' . $step['name'] . '"',
             'timer' => 'start the timer "' . $step['name'] . '" for ' . (is_numeric($step['minutes']) ? Known::span((int) round($step['minutes'] * 60)) : $step['minutes'] . ' minutes'),
             'todo' => 'add the todo "' . $step['title'] . '"',
             'shopping' => 'add "' . $step['title'] . '" to shopping',
@@ -467,6 +476,45 @@ final class Actions
                 return null;
             case 'music':
                 $this->music($userId, $step);
+
+                return null;
+            case 'mixtape_draft':
+                $uris = preg_split('/[\s,]+/', (string) $step['uris']) ?: [];
+                SpotifyService::fromDatabase($this->db, $this->clock)->library()->mixtape()->saveDraft($userId, [
+                    'theme' => (string) ($step['theme'] ?? ''),
+                    'name' => (string) ($step['theme'] ?? ''),
+                    'prompt_id' => $step['prompt_id'] ?? null,
+                    'uris' => array_values(array_filter($uris)),
+                ]);
+
+                return null;
+            case 'playlist_privacy':
+                $spotify = SpotifyService::fromDatabase($this->db, $this->clock);
+                $library = $spotify->library();
+                $id = $library->resolvePlaylistId($userId, $step['playlist']);
+                $library->setPrivacy($userId, $id, $step['public'] === 'true', 'ai');
+                try {
+                    $pushed = $spotify->sync()->pushInline($userId, $id);
+                } catch (SpotifyException $e) {
+                    throw new \RuntimeException($e->getMessage(), 0, $e);
+                }
+                if (!empty($pushed['queued']) || empty($pushed['verified'])) {
+                    throw new \RuntimeException((string) ($pushed['error'] ?? 'Spotify has not confirmed this privacy change.'));
+                }
+
+                return null;
+            case 'playlist_clear_failed':
+                $library = SpotifyService::fromDatabase($this->db, $this->clock)->library();
+                $playlist = isset($step['playlist']) && $step['playlist'] !== '' ? $library->resolvePlaylistId($userId, $step['playlist']) : null;
+                $library->clearFailed($userId, $playlist);
+
+                return null;
+            case 'spotify_playlist':
+                SpotifyService::fromDatabase($this->db, $this->clock)->library()->createPlaylist($userId, [
+                    'name' => $step['name'],
+                    'prompt' => (string) ($step['prompt'] ?? ''),
+                    'skip_prompt' => !empty($step['skip_prompt']),
+                ], 'ai');
 
                 return null;
             case 'timer':

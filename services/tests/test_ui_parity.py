@@ -21,6 +21,7 @@ VARIANTS = [
     ("refresh_accounts", {"account_id": 1}),
     ("clear_bought", {"list_id": 1}),
     ("discard_playlist_changes", {"playlist_id": 1}),
+    ("clear_failed_playlist_changes", {}),
 ]
 
 BROWSER = "needs this browser: a sign-in, a camera or microphone, a player, or a live connection"

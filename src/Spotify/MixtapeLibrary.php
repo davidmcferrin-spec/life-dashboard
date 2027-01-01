@@ -51,7 +51,7 @@ final class MixtapeLibrary
         }
         $placeholders = implode(', ', array_fill(0, count($ids), '?'));
         $rows = $this->db->fetchAll(
-            "SELECT spotify_track_id, bpm, musical_key, camelot, energy, mood_tags, season_tags, source, updated_at
+            "SELECT spotify_track_id, bpm, musical_key, camelot, energy, mood_tags, season_tags, genre_tags, source, updated_at
              FROM spotify_track_meta WHERE user_id = ? AND spotify_track_id IN ({$placeholders})",
             array_merge([$userId], $ids)
         );
@@ -70,6 +70,7 @@ final class MixtapeLibrary
                 'energy' => null,
                 'mood_tags' => [],
                 'season_tags' => [],
+                'genre_tags' => [],
                 'source' => null,
                 'updated_at' => null,
             ];
@@ -300,6 +301,14 @@ final class MixtapeLibrary
             if ($artists !== null) {
                 $row['artists'] = $artists;
             }
+            foreach (['genre_tags', 'genres', 'year', 'release_year', 'release_date', 'album', 'mood_tags'] as $field) {
+                if (!isset($row[$field]) && isset($extra[$field])) {
+                    $row[$field] = $extra[$field];
+                }
+                if (!isset($row[$field]) && isset($stored[$field])) {
+                    $row[$field] = $stored[$field];
+                }
+            }
             $tracks[] = $row;
         }
         $durations = is_array($options['durations'] ?? null) ? $options['durations'] : [];
@@ -318,7 +327,119 @@ final class MixtapeLibrary
             'dislikes' => $this->dislikes($userId),
         ]);
         $plan['prompt_id'] = $promptId;
+        if (!empty($options['save_draft'])) {
+            $draft = $this->saveDraft($userId, [
+                'prompt_id' => $promptId,
+                'name' => (string) ($options['name'] ?? ''),
+                'theme' => (string) ($options['theme'] ?? ''),
+                'uris' => $uris,
+                'plan' => $plan,
+            ]);
+            $plan['draft_id'] = $draft['id'];
+            $plan['draft'] = $draft;
+        }
         return $plan;
+    }
+
+    /**
+     * @return array{drafts: list<array<string, mixed>>}
+     */
+    public function drafts(int $userId): array
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT id, prompt_id, name, theme, plan, uris, order_signal, created_at, updated_at
+             FROM spotify_mixtape_drafts WHERE user_id = ? ORDER BY updated_at DESC, id DESC',
+            [$userId]
+        );
+        return ['drafts' => array_map($this->draftRow(...), $rows)];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function draft(int $userId, int $id): array
+    {
+        $row = $this->db->fetchOne(
+            'SELECT id, prompt_id, name, theme, plan, uris, order_signal, created_at, updated_at
+             FROM spotify_mixtape_drafts WHERE user_id = ? AND id = ?',
+            [$userId, $id]
+        );
+        if ($row === null) {
+            throw new \Dashboard\Support\NotFoundException('Mixtape draft not found.');
+        }
+        return $this->draftRow($row);
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    public function saveDraft(int $userId, array $body): array
+    {
+        $promptId = isset($body['prompt_id']) && is_numeric($body['prompt_id']) ? (int) $body['prompt_id'] : null;
+        if ($promptId !== null) {
+            $found = $this->db->fetchScalar('SELECT id FROM spotify_prompts WHERE user_id = ? AND id = ?', [$userId, $promptId]);
+            if ($found === null) {
+                throw ValidationException::withFields(['prompt_id' => 'Prompt not found.']);
+            }
+        }
+        $plan = is_array($body['plan'] ?? null) ? $body['plan'] : [];
+        $uris = [];
+        foreach (is_array($body['uris'] ?? null) ? $body['uris'] : [] as $uri) {
+            $uris[] = 'spotify:track:' . Mixtape::trackId((string) $uri);
+        }
+        if ($uris === [] && isset($plan['order']) && is_array($plan['order'])) {
+            foreach ($plan['order'] as $row) {
+                if (is_array($row) && isset($row['uri'])) {
+                    $uris[] = 'spotify:track:' . Mixtape::trackId((string) $row['uri']);
+                }
+            }
+        }
+        $name = trim((string) ($body['name'] ?? $body['theme'] ?? ''));
+        if (mb_strlen($name) > 120) {
+            $name = mb_substr($name, 0, 120);
+        }
+        $theme = trim((string) ($body['theme'] ?? ''));
+        $signal = (string) ($plan['order_signal'] ?? $body['order_signal'] ?? 'energy');
+        $id = isset($body['id']) && is_numeric($body['id']) ? (int) $body['id'] : null;
+        if ($id !== null) {
+            $this->draft($userId, $id);
+            $this->db->execute(
+                'UPDATE spotify_mixtape_drafts
+                 SET prompt_id = ?, name = ?, theme = ?, plan = ?::jsonb, uris = ?::jsonb, order_signal = ?,
+                     updated_at = (now() AT TIME ZONE \'UTC\')
+                 WHERE user_id = ? AND id = ?',
+                [$promptId, $name, $theme !== '' ? $theme : null, json_encode($plan), json_encode($uris), $signal, $userId, $id]
+            );
+            return $this->draft($userId, $id);
+        }
+        $id = (int) $this->db->fetchScalar(
+            'INSERT INTO spotify_mixtape_drafts (user_id, prompt_id, name, theme, plan, uris, order_signal)
+             VALUES (?, ?, ?, ?, ?::jsonb, ?::jsonb, ?) RETURNING id',
+            [$userId, $promptId, $name, $theme !== '' ? $theme : null, json_encode($plan), json_encode($uris), $signal]
+        );
+        return $this->draft($userId, $id);
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private function draftRow(array $row): array
+    {
+        $plan = json_decode((string) $row['plan'], true);
+        $uris = json_decode((string) $row['uris'], true);
+        return [
+            'id' => (int) $row['id'],
+            'prompt_id' => $row['prompt_id'] !== null ? (int) $row['prompt_id'] : null,
+            'name' => (string) $row['name'],
+            'theme' => $row['theme'] !== null ? (string) $row['theme'] : null,
+            'plan' => is_array($plan) ? $plan : [],
+            'uris' => is_array($uris) ? array_values(array_map('strval', $uris)) : [],
+            'order_signal' => (string) $row['order_signal'],
+            'created_at' => (string) $row['created_at'],
+            'updated_at' => (string) $row['updated_at'],
+        ];
     }
 
     /**
@@ -326,10 +447,18 @@ final class MixtapeLibrary
      */
     public function locks(int $userId): array
     {
-        $rows = $this->db->fetchAll(
-            'SELECT spotify_track_id, position FROM spotify_mixtape_locks WHERE user_id = ? ORDER BY position, id',
-            [$userId]
-        );
+        try {
+            $rows = $this->db->fetchAll(
+                'SELECT spotify_track_id, position FROM spotify_mixtape_locks WHERE user_id = ? ORDER BY position, id',
+                [$userId]
+            );
+        } catch (\Throwable) {
+            // A lock write can abort a concurrent read. The second read sees the committed pins.
+            $rows = $this->db->fetchAll(
+                'SELECT spotify_track_id, position FROM spotify_mixtape_locks WHERE user_id = ? ORDER BY position, id',
+                [$userId]
+            );
+        }
         $locks = [];
         foreach ($rows as $row) {
             $id = (string) $row['spotify_track_id'];
@@ -511,6 +640,7 @@ final class MixtapeLibrary
             'energy' => $row['energy'] !== null ? (int) $row['energy'] : null,
             'mood_tags' => self::jsonList($row['mood_tags'] ?? '[]'),
             'season_tags' => self::jsonList($row['season_tags'] ?? '[]'),
+            'genre_tags' => self::jsonList($row['genre_tags'] ?? '[]'),
             'source' => (string) $row['source'],
             'updated_at' => (string) $row['updated_at'],
         ];
@@ -580,7 +710,7 @@ final class MixtapeLibrary
 
     /**
      * @param list<string> $ids
-     * @return array<string, array{name: string, artists: mixed}>
+     * @return array<string, array{name: string, artists: mixed, album: ?string}>
      */
     private function trackNames(int $userId, array $ids): array
     {
@@ -590,7 +720,7 @@ final class MixtapeLibrary
         }
         $placeholders = implode(', ', array_fill(0, count($ids), '?'));
         $rows = $this->db->fetchAll(
-            "SELECT spotify_id, name, artists FROM spotify_tracks
+            "SELECT spotify_id, name, artists, album FROM spotify_tracks
              WHERE user_id = ? AND spotify_id IN ({$placeholders})",
             array_merge([$userId], $ids)
         );
@@ -600,6 +730,7 @@ final class MixtapeLibrary
             $out[(string) $row['spotify_id']] = [
                 'name' => (string) $row['name'],
                 'artists' => is_array($artists) ? $artists : [],
+                'album' => $row['album'] !== null ? (string) $row['album'] : null,
             ];
         }
         return $out;

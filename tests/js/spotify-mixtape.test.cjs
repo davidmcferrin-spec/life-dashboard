@@ -28,10 +28,17 @@ async function builder(answers = {}) {
     let nextId = 7;
     const errors = [];
     const api = {
-        get: async (path) => (path === '/spotify/prompts' ? { prompts: answers.prompts || [] } : {}),
+        get: async (path) => {
+            if (answers.get) {
+                const got = answers.get(path);
+                if (got) return got;
+            }
+            return path === '/spotify/prompts' ? { prompts: answers.prompts || [] } : {};
+        },
         post: async (path, body) => {
             calls.push([path, body]);
             if (answers.post) answers.post(path);
+            if (answers.reply) return answers.reply(path, body);
             return { prompt: { id: path.endsWith('/update') ? Number(path.split('/')[3]) : nextId++ } };
         },
     };
@@ -111,4 +118,46 @@ test('an unfinished prompt can be picked up without saying its moods twice', asy
     await settle();
     assert.equal(page.calls[0][0], '/spotify/prompts/3/update');
     assert.equal(page.calls[0][1].prompt, 'Open road at night.\nMoods: warm, focused');
+});
+
+test('a later plan updates the same draft', async () => {
+    const page = await builder({
+        get: (path) => {
+            if (path.startsWith('/spotify/search')) {
+                return { tracks: [{ uri: 'spotify:track:abc', name: 'Song', artists: ['A'] }] };
+            }
+            if (path.startsWith('/spotify/tracks/meta')) return { tracks: [] };
+            return null;
+        },
+        reply: (path, body) => {
+            if (path === '/spotify/mixtape/plan') return { order: [{ uri: 'spotify:track:abc' }], order_signal: 'neutral' };
+            if (path === '/spotify/mixtape/drafts') return { draft: { id: body.id || 11 } };
+            if (path === '/spotify/mixtape/locks') return { locks: [] };
+            return { prompt: { id: path.endsWith('/update') ? Number(path.split('/')[3]) : 7 } };
+        },
+    });
+    page.elements.theme = { value: 'Road' };
+    page.elements.prompt = { value: 'Open road.' };
+    page.on.change();
+    page.on.submit({ preventDefault() {} });
+    await settle();
+    page.on.submit({ preventDefault() {} });
+    await settle();
+    page.elements.seed_q = { value: 'song' };
+    page.click({ seedSearch: '' });
+    await settle();
+    page.click({ seedAdd: 'spotify:track:abc' });
+    await settle();
+    page.on.submit({ preventDefault() {} });
+    await settle();
+    page.on.submit({ preventDefault() {} });
+    await settle();
+    const drafts = page.calls.filter((call) => call[0] === '/spotify/mixtape/drafts');
+    assert.equal(drafts.length, 1);
+    assert.equal(drafts[0][1].id, undefined);
+    page.click({ regenerate: '' });
+    await settle();
+    const again = page.calls.filter((call) => call[0] === '/spotify/mixtape/drafts');
+    assert.equal(again.length, 2);
+    assert.equal(again[1][1].id, 11);
 });
