@@ -40,7 +40,7 @@ final class BrainActivity
             }
             $detail = is_array($event['detail'] ?? null) ? $event['detail'] : [];
             $tokenId = isset($detail['token_id']) ? (int) $detail['token_id'] : 0;
-            $verb = self::verb($detail, (string) ($event['action'] ?? ''));
+            $verb = self::verb($detail, (string) ($event['action'] ?? ''), (string) ($event['resource'] ?? ''));
             $pageId = self::pageOf($event, $detail);
             $item = [
                 'id'       => (int) ($event['id'] ?? 0),
@@ -101,7 +101,7 @@ final class BrainActivity
             $detail = is_array($event['detail'] ?? null) ? $event['detail'] : [];
             $pageId = self::pageOf($event, $detail);
             $tokenId = isset($detail['token_id']) ? (int) $detail['token_id'] : 0;
-            $verb = self::verb($detail, (string) ($event['action'] ?? ''));
+            $verb = self::verb($detail, (string) ($event['action'] ?? ''), (string) ($event['resource'] ?? ''));
             $at = (string) ($event['created_at'] ?? '');
             if ($pageId !== null) {
                 $out[] = [
@@ -146,8 +146,12 @@ final class BrainActivity
     /**
      * @param array<string, mixed> $detail
      */
-    private static function verb(array $detail, string $action): string
+    private static function verb(array $detail, string $action, string $resource): string
     {
+        // Opening a page in the Vault is a POST, since it moves the page up in Recent. It is still a read.
+        if (preg_match('#/pages/\d+/open$#', $resource) === 1) {
+            return 'read';
+        }
         $verb = (string) ($detail['verb'] ?? '');
         if ($verb === 'read' || $verb === 'write') {
             return $verb;

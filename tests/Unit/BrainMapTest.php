@@ -168,6 +168,17 @@ final class BrainMapTest extends TestCase
         self::assertArrayNotHasKey('resource', $signals[0]);
     }
 
+    public function testOpeningAPageInTheVaultIsARead(): void
+    {
+        $row = static fn (int $id, string $end): array => [
+            'id' => $id, 'actor' => 'user', 'action' => 'POST', 'resource' => '/api/v1/pages/5/' . $end,
+            'created_at' => '2026-10-15 03:10:02', 'detail' => ['verb' => 'write'],
+        ];
+        $signals = BrainActivity::signals([$row(2, 'update'), $row(1, 'open')]);
+        self::assertSame(['write', 'read'], array_column($signals, 'verb'));
+        self::assertSame([5, 5], array_column($signals, 'page_id'));
+    }
+
     public function testDashboardWritesKeepAnAreaWithoutAPage(): void
     {
         $signals = BrainActivity::signals([
