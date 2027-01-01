@@ -18,6 +18,7 @@ $glassIcon = static function (string $name, string $class = '') : void {
 <?php require __DIR__ . '/partials/glass-shell-close.php'; ?>
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
 <script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/lifedash-realtime.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/review.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/health-review.js?v=<?= e($assetVer) ?>"></script>
 </body>

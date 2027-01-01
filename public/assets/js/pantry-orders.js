@@ -18,6 +18,13 @@
         Review.fail(errorEl, err);
     }
 
+    function clearError() {
+        errorEl.textContent = '';
+        errorEl.classList.add('hidden');
+    }
+
+    const openOrders = {};
+
     function storeName(store) {
         const text = String(store || '');
         if (text.toLowerCase() === 'h-e-b') return 'H-E-B';
@@ -266,6 +273,7 @@
         const all = api.get('/pantry/orders' + (filters.days !== 'all' ? '?days=' + encodeURIComponent(filters.days) : ''));
         const shown = api.get('/pantry/orders' + (q.length ? '?' + q.join('&') : ''));
         Promise.all([all, shown]).then(function (pair) {
+            clearError();
             knownStores = [];
             (pair[0].orders || []).forEach(function (order) {
                 const name = storeName(order.store);
@@ -309,7 +317,7 @@
         const subs = lines.filter((line) => line.substituted).length;
         const salt = lines.some((line) => line.salt_differs);
         const total = lines.reduce((sum, line) => sum + (Number(line.unit_price) || 0) * (Number(line.quantity) || 0), 0);
-        const open = index === 0 ? ' open' : '';
+        const open = openOrders[order.order_ref] || (index === 0 && openOrders[order.order_ref] !== false) ? ' open' : '';
         return '<div class="rv-order' + open + '" data-order="' + index + '"><button type="button" class="rv-order-head" data-toggle="' + index + '">'
             + icon('chevron-right').replace('g-ic', 'g-ic chev')
             + '<span class="rv-order-id"><span class="rv-store"><i></i>' + esc(storeName(order.store)) + '</span>'
@@ -401,9 +409,24 @@
         document.getElementById('orders-list').onclick = function (event) {
             const toggle = event.target.closest('[data-toggle]');
             if (!toggle) return;
-            toggle.closest('.rv-order').classList.toggle('open');
+            const block = toggle.closest('.rv-order');
+            block.classList.toggle('open');
+            const ref = block.querySelector('.rv-item');
+            if (ref) openOrders[ref.textContent] = block.classList.contains('open');
         };
     }
+
+    function refreshPantry() {
+        if (view !== 'orders') return;
+        if (document.getElementById('trip-remove-modal') && !document.getElementById('trip-remove-modal').hidden) return;
+        loadOrders();
+    }
+    window.addEventListener('lifedash:poll', refreshPantry);
+    window.addEventListener('lifedash:resync', refreshPantry);
+    window.addEventListener('lifedash:event', function (event) {
+        const table = event.detail && event.detail.table;
+        if (table === 'pantry_orders' || table === 'pantry_order_lines' || table === 'pantry_lots') refreshPantry();
+    });
 
     if (view === 'import') importScreen();
     else if (view === 'orders') ordersScreen();

@@ -568,7 +568,7 @@ final class Actions
                 } elseif (isset($step['skip']) && is_array($step['skip'])) {
                     $skip = $step['skip'];
                 }
-                $this->services()->trips->dedupe($userId, $dry, !$dry, true, $skip);
+                $this->services()->trips->dedupe($userId, $dry, !$dry, false, $skip);
 
                 return null;
             case 'trip_hide':

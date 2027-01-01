@@ -181,6 +181,10 @@ final class TripService
             throw ValidationException::withFields(['confirm' => 'Deleting this needs confirm set to true.']);
         }
         if ($purge) {
+            $name = (string) ($this->raw($userId, $id, true)['name'] ?? '');
+            if (!array_key_exists('confirm_name', $input) || (string) $input['confirm_name'] !== $name) {
+                throw ValidationException::withFields(['confirm_name' => 'Type the trip name exactly to purge it.']);
+            }
             $this->db->execute('UPDATE travel_stays SET trip_id = NULL WHERE trip_id = ? AND user_id = ?', [$id, $userId]);
             $this->db->execute('UPDATE pages SET trip_id = NULL WHERE trip_id = ? AND user_id = ?', [$id, $userId]);
             $this->db->execute('UPDATE shopping_items SET trip_id = NULL WHERE trip_id = ? AND user_id = ?', [$id, $userId]);
@@ -248,13 +252,15 @@ final class TripService
                 if (!$confirm) {
                     throw ValidationException::withFields(['confirm' => 'Applying this needs confirm set to true.']);
                 }
-                foreach ($drop as $row) {
-                    $this->mergeInto($userId, (int) $keep['id'], (int) $row['id']);
-                    $this->db->execute(
-                        'UPDATE trips SET hidden_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND hidden_at IS NULL',
-                        [$this->stamp(), $this->stamp(), (int) $row['id'], $userId]
-                    );
-                }
+                $this->db->transaction(function () use ($userId, $keep, $drop): void {
+                    foreach ($drop as $row) {
+                        $this->mergeInto($userId, (int) $keep['id'], (int) $row['id']);
+                        $this->db->execute(
+                            'UPDATE trips SET hidden_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND hidden_at IS NULL',
+                            [$this->stamp(), $this->stamp(), (int) $row['id'], $userId]
+                        );
+                    }
+                });
             }
         }
         $flightGroups = [];

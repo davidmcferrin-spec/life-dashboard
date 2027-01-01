@@ -130,7 +130,21 @@ final class TravelPantryBatchTest extends PgsqlTestCase
         } catch (NotFoundException) {
         }
         self::assertNotNull($this->db->fetchOne('SELECT id FROM trips WHERE id = ?', [(int) $first['id']]));
-        $purged = $this->svc->trips->delete($this->user, (int) $first['id'], ['confirm' => true, 'purge' => true]);
+        try {
+            $this->svc->trips->delete($this->user, (int) $first['id'], ['confirm' => true, 'purge' => true]);
+            self::fail('purge needs the trip name');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('confirm_name', $e->fields());
+        }
+        try {
+            $this->svc->trips->delete($this->user, (int) $first['id'], ['confirm' => true, 'purge' => true, 'confirm_name' => 'Wrong name']);
+            self::fail('purge needs the exact trip name');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('confirm_name', $e->fields());
+        }
+        self::assertNotNull($this->db->fetchOne('SELECT id FROM trips WHERE id = ?', [(int) $first['id']]));
+        $tripName = (string) $this->db->fetchScalar('SELECT name FROM trips WHERE id = ?', [(int) $first['id']]);
+        $purged = $this->svc->trips->delete($this->user, (int) $first['id'], ['confirm' => true, 'purge' => true, 'confirm_name' => $tripName]);
         self::assertTrue($purged['purged']);
         self::assertNull($this->db->fetchOne('SELECT id FROM trips WHERE id = ?', [(int) $first['id']]));
     }
@@ -271,6 +285,29 @@ final class TravelPantryBatchTest extends PgsqlTestCase
         self::assertSame((int) $keep['id'], (int) $this->db->fetchScalar('SELECT trip_id FROM travel_stays WHERE user_id = ? AND name = ?', [$this->user, 'Lodge']));
         $actions = new \Dashboard\Automation\Actions($this->db, new Clock('America/Chicago'));
         $actions->run($this->user, ['do' => 'trip_dedupe', 'dry_run' => true], 'test');
+    }
+
+    public function testAutomationTripDedupeDoesNotHideFlightsWithoutFlightsWrite(): void
+    {
+        $flights = FlightWatchService::fromDatabase($this->db);
+        $one = $flights->create($this->user, 'UA8', '', null, 'SFO', 'ORD', '2035-03-04 15:10', '2035-03-04 21:05', 'AUTO1');
+        $this->db->execute('DROP INDEX uq_flight_watches_confirmation');
+        $row = $this->db->fetchOne('SELECT departure_at FROM user_flight_watches WHERE id = ?', [(int) $one['id']]);
+        $this->db->execute(
+            "INSERT INTO user_flight_watches (user_id, ident, departure_at, origin_icao, dest_icao, is_active, confirmation)
+             VALUES (?, 'UA8', ?, 'SFO', 'ORD', 1, 'AUTO1')",
+            [$this->user, $row['departure_at']]
+        );
+        $actions = new \Dashboard\Automation\Actions($this->db, new Clock('America/Chicago'));
+        try {
+            $actions->run($this->user, ['do' => 'trip_dedupe', 'dry_run' => false], 'test');
+            self::fail('hiding extra flight watches needs flights:write');
+        } catch (\Dashboard\Support\ForbiddenException) {
+        }
+        self::assertSame(2, (int) $this->db->fetchScalar(
+            "SELECT COUNT(*) FROM user_flight_watches WHERE user_id = ? AND confirmation = 'AUTO1' AND is_active = 1",
+            [$this->user]
+        ));
     }
 
     public function testHiddenTripStaysHiddenAndDedupeKeepsTheVisibleRow(): void

@@ -14,6 +14,12 @@
 
     function showError(err) { Review.fail(errorEl, err); }
 
+    function clearError() {
+        if (!errorEl) return;
+        errorEl.textContent = '';
+        errorEl.classList.add('hidden');
+    }
+
     function miles(meters) {
         if (meters === null || meters === undefined || meters === '') return 'No distance';
         return (Number(meters) / 1609.344).toFixed(1) + ' mi';
@@ -53,7 +59,10 @@
     let filter = 'all';
 
     function loadDupes() {
-        api.post('/health/workouts/dedupe', { dry_run: true }).then(paintDupes).catch(showError);
+        api.post('/health/workouts/dedupe', { dry_run: true }).then(function (data) {
+            clearError();
+            paintDupes(data);
+        }).catch(showError);
         api.get('/health/workouts/dedupe-settings').then(function (row) {
             const box = document.getElementById('health-set-dedupe');
             if (box) box.checked = !!row.auto;
@@ -159,6 +168,9 @@
         document.getElementById('apply-list').innerHTML = '<li>' + icon('check') + '<span>' + Review.count(selected.length, 'cluster') + ' applied, ' + Review.count(Object.keys(skip).length, 'ignored cluster') + ' left as is</span></li>'
             + '<li>' + icon('shield-check') + '<span>' + Review.count(plan.manual_kept || 0, 'manual workout') + ' always kept</span></li>';
         document.getElementById('apply-go').textContent = 'Hide ' + hideCount + ' duplicates';
+        const applyError = document.getElementById('apply-error');
+        applyError.textContent = '';
+        applyError.classList.add('hidden');
         document.getElementById('dedupe-apply-modal').hidden = false;
     }
 
@@ -184,7 +196,10 @@
         const q = [];
         if (hiddenState.source) q.push('source=' + encodeURIComponent(hiddenState.source));
         if (hiddenState.run) q.push('run=' + encodeURIComponent(hiddenState.run));
-        api.get('/health/workouts/hidden' + (q.length ? '?' + q.join('&') : '')).then(paintHidden).catch(showError);
+        api.get('/health/workouts/hidden' + (q.length ? '?' + q.join('&') : '')).then(function (data) {
+            clearError();
+            paintHidden(data);
+        }).catch(showError);
     }
 
     function paintHidden(data) {
@@ -291,7 +306,7 @@
         }
         if (runBox) {
             runBox.innerHTML = '<button type="button" data-run="" class="' + (hiddenState.run === '' ? 'on' : '') + '">All runs</button>'
-                + runs.map((run) => '<button type="button" data-run="' + esc(run.run) + '">' + esc(stampLabel(run.started_at) || 'Run') + '</button>').join('');
+                + runs.map((run) => '<button type="button" data-run="' + esc(run.run) + '" class="' + (hiddenState.run === run.run ? 'on' : '') + '">' + esc(stampLabel(run.started_at) || 'Run') + '</button>').join('');
         }
     }
 
@@ -378,6 +393,17 @@
     if (applyCancel) applyCancel.onclick = function () { document.getElementById('dedupe-apply-modal').hidden = true; };
     const applyGo = document.getElementById('apply-go');
     if (applyGo) applyGo.onclick = applyDupes;
+
+    function refreshHealth() {
+        if (dupRoot) loadDupes();
+        if (hidRoot) loadHidden();
+    }
+    window.addEventListener('lifedash:poll', refreshHealth);
+    window.addEventListener('lifedash:resync', refreshHealth);
+    window.addEventListener('lifedash:event', function (event) {
+        const table = event.detail && event.detail.table;
+        if (table === 'health_workouts' || table === 'health_points') refreshHealth();
+    });
 
     if (dupRoot) loadDupes();
     if (hidRoot) loadHidden();

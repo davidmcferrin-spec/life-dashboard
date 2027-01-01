@@ -67,8 +67,8 @@ class Entry:
 ENTRIES: tuple[Entry, ...] = (
     # Travel
     Entry("delete_trip", "POST", "/api/v1/trips/{trip_id}/delete",
-          "Hide a trip. The row stays. purge true and confirm true delete it for good. confirm must be true. Requires trips:write.",
-          {"trip_id": INT, "purge": BOOL}, ("trip_id",), confirm=True, sample={"trip_id": 1}),
+          "Hide a trip. The row stays. purge true and confirm true delete it for good, and confirm_name must match the trip name exactly. confirm must be true. Requires trips:write.",
+          {"trip_id": INT, "purge": BOOL, "confirm_name": STR}, ("trip_id",), confirm=True, sample={"trip_id": 1}),
     Entry("dedupe_trips", "POST", "/api/v1/trips/dedupe",
           "Find trips and flight legs that share a confirmation number. A shared confirmation is a duplicate even when destination or dates differ. dry_run true (the default) lists them, including fields that differ, and changes nothing. dry_run false copies empty lodging, stays, and tags onto the kept trip, hides the extra trips, hides extra flight watches, and needs confirm true. skip is confirmation numbers to leave unchanged. Applying flight changes also needs flights:write. Requires trips:write.",
           {"dry_run": BOOL, "confirm": BOOL, "skip": STRS}, sample={"dry_run": True}),

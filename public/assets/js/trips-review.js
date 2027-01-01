@@ -18,6 +18,16 @@
 
     function showError(err) { Review.fail(errorEl, err); }
 
+    function clearError() {
+        errorEl.textContent = '';
+        errorEl.classList.add('hidden');
+    }
+
+    function refresh() {
+        if (tab === 'duplicates') load();
+        else paintLists();
+    }
+
     function dayLabel(value) {
         if (!value) return '';
         const day = new Date(String(value).slice(0, 10) + 'T12:00:00');
@@ -44,6 +54,7 @@
     function load() {
         api.post('/trips/dedupe', { dry_run: true }).then(function (data) {
             plan = data;
+            clearError();
             paint();
         }).catch(showError);
     }
@@ -142,6 +153,7 @@
                             : '<button type="button" class="g-btn" data-remove="' + trip.id + '" data-name="' + esc(trip.name) + '">Remove</button>')
                         + '</span></div>';
                 }).join('') + '</section>' : '<p class="rv-empty">No trips in this list.</p>');
+            clearError();
             bind();
         }).catch(showError);
     }
@@ -231,12 +243,21 @@
     document.getElementById('trip-remove-go').onclick = function () {
         if (!removing) return;
         if (purge && !Review.purgeReady(document.getElementById('trip-purge-typed').value, removing.name)) return;
-        api.post('/trips/' + removing.id + '/delete', { confirm: true, purge: purge }).then(function () {
+        const body = { confirm: true, purge: purge };
+        if (purge) body.confirm_name = document.getElementById('trip-purge-typed').value;
+        api.post('/trips/' + removing.id + '/delete', body).then(function () {
             document.getElementById('trip-remove-modal').hidden = true;
             if (tab === 'duplicates') load();
             else paintLists();
         }).catch(function (err) { Review.fail(document.getElementById('trip-remove-error'), err); });
     };
+
+    window.addEventListener('lifedash:poll', refresh);
+    window.addEventListener('lifedash:resync', refresh);
+    window.addEventListener('lifedash:event', function (event) {
+        const table = event.detail && event.detail.table;
+        if (table === 'trips' || table === 'travel_stays' || table === 'user_flight_watches') refresh();
+    });
 
     load();
 })();
