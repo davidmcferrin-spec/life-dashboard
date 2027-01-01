@@ -39,11 +39,11 @@ final class HealthIngest
         $batch = self::parseBatch($body);
         $parsed = $batch['records'];
         $rejected = $batch['rejected'];
+        $source = self::normalizeSource($body['source'] ?? 'health_connect');
+        if ($source === 'manual') {
+            throw ValidationException::withFields(['source' => 'Bulk writes are for device data. Log a manual reading on its own write.']);
+        }
         if (!empty($body['import'])) {
-            $source = strtolower(trim((string) ($body['source'] ?? '')));
-            if ($source === 'manual') {
-                throw ValidationException::withFields(['source' => 'Bulk import is for device data. Log a manual reading on its own write.']);
-            }
             foreach ($parsed as &$record) {
                 $record['dedupe_key'] = self::importKey((string) $record['dedupe_key']);
             }
@@ -280,10 +280,9 @@ final class HealthIngest
      */
     public static function parseBatch(array $body): array
     {
-        $source = strtolower(trim((string) ($body['source'] ?? 'health_connect')));
-        $source = preg_replace('/[^a-z0-9_]/', '', $source) ?? '';
-        if ($source === '' || strlen($source) > 32) {
-            throw ValidationException::withFields(['source' => 'Source must be a short name.']);
+        $source = self::normalizeSource($body['source'] ?? 'health_connect');
+        if ($source === 'manual') {
+            throw ValidationException::withFields(['source' => 'Bulk writes are for device data. Log a manual reading on its own write.']);
         }
         $records = $body['records'] ?? null;
         $hasReplace = is_array($body['replace'] ?? null) && $body['replace'] !== [];
@@ -372,8 +371,7 @@ final class HealthIngest
         if (!is_array($raw) || count($raw) > 64) {
             throw ValidationException::withFields(['replace' => 'Replace windows must be a short list.']);
         }
-        $source = strtolower(trim((string) ($body['source'] ?? 'health_connect')));
-        $source = preg_replace('/[^a-z0-9_]/', '', $source) ?? '';
+        $source = self::normalizeSource($body['source'] ?? 'health_connect');
         $allowed = HealthKinds::KINDS;
         $out = [];
         foreach ($raw as $window) {
@@ -410,6 +408,38 @@ final class HealthIngest
     public static function importKey(string $dedupeKey): string
     {
         return str_starts_with($dedupeKey, 'import:') ? $dedupeKey : 'import:' . $dedupeKey;
+    }
+
+    public static function normalizeSource(mixed $raw): string
+    {
+        $source = strtolower(trim((string) $raw));
+        $source = preg_replace('/[^a-z0-9_]/', '', $source) ?? '';
+        if ($source === '' || strlen($source) > 32) {
+            throw ValidationException::withFields(['source' => 'Source must be a short name.']);
+        }
+
+        return $source;
+    }
+
+    public static function workoutKey(string $source, ?string $externalId, string $sampleDedupe, string $day, string $title, mixed $minutes): string
+    {
+        $external = trim((string) $externalId);
+        if ($source === 'manual' && $external === '') {
+            return 'manual:workout:' . hash('sha256', $day . '|' . mb_strtolower($title) . '|' . self::keyMinutes($minutes));
+        }
+        $id = $external !== '' ? $external : $sampleDedupe;
+
+        return substr('hc:' . $source . ':exercise:' . $id, 0, 160);
+    }
+
+    private static function keyMinutes(mixed $minutes): mixed
+    {
+        if (!is_numeric($minutes)) {
+            return $minutes;
+        }
+        $n = (float) $minutes;
+
+        return abs($n - round($n)) < 0.0000001 ? (string) (int) round($n) : (string) $n;
     }
 
     /**
@@ -989,6 +1019,7 @@ final class HealthIngest
     /**
      * Correct stored days where overlapping sleep sessions were added together. Only sleep is written.
      * A day that is already right is left alone, so this can run on every deploy.
+     * This keeps the same union as before manual-wins. New rolls apply that rule.
      *
      * @return int the days corrected
      */
@@ -1029,7 +1060,7 @@ final class HealthIngest
     }
 
     /**
-     * The same for a workout that several apps wrote.
+     * The same for a workout that several apps wrote. Deploy keeps the earlier sum and does not apply manual-wins.
      *
      * @return int the days corrected
      */
@@ -1538,7 +1569,9 @@ final class HealthIngest
             if ($origin !== null) {
                 $provenance['origin_pkg'] = $origin;
             }
-            $dedupe = substr('hc:' . $row['source'] . ':exercise:' . ($row['external_id'] ?: $row['dedupe_key']), 0, 160);
+            $day = self::localDay((string) $row['started_at'], (int) $row['zone_offset_minutes']);
+            $keyMinutes = $detail['key_minutes'] ?? $minutes;
+            $dedupe = self::workoutKey((string) $row['source'], isset($row['external_id']) ? (string) $row['external_id'] : null, (string) $row['dedupe_key'], $day, $title, $keyMinutes);
             $keep[$dedupe] = true;
             $before = $this->db->fetchOne(
                 'SELECT id, started_at, ended_at FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
@@ -1574,19 +1607,41 @@ final class HealthIngest
                 }
             }
         }
+        $sampled = [];
+        foreach ($this->db->fetchAll(
+            'SELECT source, external_id, started_at, value, detail, zone_offset_minutes, dedupe_key
+             FROM health_samples
+             WHERE user_id = ? AND kind = \'exercise\' AND started_at >= ? AND started_at < ?',
+            [$userId, $from, $to]
+        ) as $row) {
+            $detail = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
+            $detail = is_array($detail) ? $detail : [];
+            $title = mb_substr((string) ($detail['title'] ?? 'Exercise'), 0, 80, 'UTF-8');
+            $minutes = $row['value'] !== null ? (float) $row['value'] : ($detail['duration_min'] ?? null);
+            $day = self::localDay((string) $row['started_at'], (int) $row['zone_offset_minutes']);
+            $keyMinutes = $detail['key_minutes'] ?? $minutes;
+            $sampled[self::workoutKey((string) $row['source'], isset($row['external_id']) ? (string) $row['external_id'] : null, (string) $row['dedupe_key'], $day, $title, $keyMinutes)] = true;
+        }
         $existing = $this->db->fetchAll(
             'SELECT dedupe_key FROM health_workouts
-             WHERE user_id = ? AND (dedupe_key LIKE \'hc:health_connect:exercise:%\' OR dedupe_key LIKE \'hc:samsung_health:exercise:%\')
+             WHERE user_id = ? AND (dedupe_key LIKE \'hc:health_connect:exercise:%\' OR dedupe_key LIKE \'hc:samsung_health:exercise:%\'
+                OR dedupe_key LIKE \'hc:manual:exercise:%\' OR dedupe_key LIKE \'manual:workout:%\')
                AND started_at >= ? AND started_at < ?',
             [$userId, $from, $to]
         );
         foreach ($existing as $row) {
-            if (!isset($keep[(string) $row['dedupe_key']])) {
-                $this->db->execute(
-                    'DELETE FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
-                    [$userId, $row['dedupe_key']]
-                );
+            $key = (string) $row['dedupe_key'];
+            if (isset($keep[$key])) {
+                continue;
             }
+            // A pre-batch manual workout has no sample. Leave it unless a sample for that key is hidden.
+            if (str_starts_with($key, 'manual:workout:') && !isset($sampled[$key])) {
+                continue;
+            }
+            $this->db->execute(
+                'DELETE FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+                [$userId, $key]
+            );
         }
     }
 

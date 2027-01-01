@@ -259,9 +259,7 @@ final class HealthService
         $sampleKey = substr($source . ':exercise:' . ($external !== '' ? $external : hash('sha256', $started . '|' . mb_strtolower($title) . '|' . $minutes)), 0, 160);
         // Manual logs without an id keep the pre-batch key so a re-log updates the stored row.
         $legacyManual = $source === 'manual' && $external === '';
-        $dedupe = $legacyManual
-            ? 'manual:workout:' . hash('sha256', $day . '|' . mb_strtolower($title) . '|' . $minutes)
-            : substr('hc:' . $source . ':exercise:' . ($external !== '' ? $external : $sampleKey), 0, 160);
+        $dedupe = HealthIngest::workoutKey($source, $external !== '' ? $external : null, $sampleKey, $day, $title, $minutes);
         $existing = $this->db->fetchOne(
             'SELECT id FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
             [$userId, $dedupe]
@@ -306,6 +304,8 @@ final class HealthService
         if ($origin !== null) {
             $detail['origin_pkg'] = $origin;
         }
+        $detail['key_minutes'] = $minutes;
+        $detail['workout_dedupe'] = $dedupe;
         if (!$skipSample) {
             $this->db->execute(
                 'INSERT INTO health_samples (user_id, kind, source, external_id, started_at, ended_at, zone_offset_minutes, value, detail, dedupe_key, origin_pkg)

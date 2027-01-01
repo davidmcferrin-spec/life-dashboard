@@ -122,7 +122,7 @@ final class HealthDays
     /**
      * @return array<string, mixed>
      */
-    public function oneDay(int $userId, string $day, bool $asOf = false, bool $includeSuperseded = false): array
+    public function oneDay(int $userId, string $day, bool $asOf = false, bool $includeSuperseded = false, bool $includeHidden = false): array
     {
         $day = $this->parseDay($day, 'date');
         $recorded = $this->recordedForDays($userId, [$day])[$day] ?? [];
@@ -164,23 +164,24 @@ final class HealthDays
             'recorded' => $recorded,
             'as_of' => $asOfRows,
             'workouts' => $this->workouts($userId, $day, $includeSuperseded),
-            'mindfulness' => $this->sessions($userId, $day, 'mindfulness'),
-            'exercise' => $this->sessions($userId, $day, 'exercise'),
-            'readings' => $this->dayReadings($userId, $day),
+            'mindfulness' => $this->sessions($userId, $day, 'mindfulness', $includeHidden),
+            'exercise' => $this->sessions($userId, $day, 'exercise', $includeHidden),
+            'readings' => $this->dayReadings($userId, $day, $includeHidden),
         ];
     }
 
     /**
      * @return list<array<string, mixed>>
      */
-    private function dayReadings(int $userId, string $day): array
+    private function dayReadings(int $userId, string $day, bool $includeHidden = false): array
     {
         $daySql = $this->localDaySql('started_at', 'zone_offset_minutes');
         $wakeSql = $this->localDaySql('COALESCE(ended_at, started_at)', 'zone_offset_minutes');
+        $hidden = $includeHidden ? '' : ' AND hidden_at IS NULL';
         $rows = $this->db->fetchAll(
             'SELECT id, kind, source, origin_pkg, started_at, ended_at, value, detail, hidden_at, hidden_reason
              FROM health_samples
-             WHERE user_id = ?
+             WHERE user_id = ?' . $hidden . '
                AND (
                     (kind IN (\'sleep\', \'snore\', \'apnea\') AND ' . $wakeSql . ' = ?::date)
                     OR (kind NOT IN (\'sleep\', \'snore\', \'apnea\') AND ' . $daySql . ' = ?::date)
@@ -265,31 +266,37 @@ final class HealthDays
     /**
      * @return list<array<string, mixed>>
      */
-    private function sessions(int $userId, string $day, string $kind): array
+    private function sessions(int $userId, string $day, string $kind, bool $includeHidden = false): array
     {
         $daySql = $this->localDaySql('started_at', 'zone_offset_minutes');
+        $hidden = $includeHidden ? '' : ' AND hidden_at IS NULL';
         $rows = $this->db->fetchAll(
-            'SELECT id, started_at, ended_at, value, detail, source, external_id, dedupe_key, origin_pkg, hidden_at
+            'SELECT id, started_at, ended_at, value, detail, source, external_id, dedupe_key, origin_pkg, hidden_at, zone_offset_minutes
              FROM health_samples
-             WHERE user_id = ? AND kind = ? AND hidden_at IS NULL
+             WHERE user_id = ? AND kind = ?' . $hidden . '
                AND ' . $daySql . ' = ?::date
              ORDER BY started_at, id',
             [$userId, $kind, $day]
         );
-        $hidden = [];
+        $gone = [];
         if ($kind === 'exercise') {
             foreach ($this->db->fetchAll(
                 'SELECT dedupe_key FROM health_workouts WHERE user_id = ? AND superseded_by IS NOT NULL',
                 [$userId]
-            ) as $gone) {
-                $hidden[(string) $gone['dedupe_key']] = true;
+            ) as $rowGone) {
+                $gone[(string) $rowGone['dedupe_key']] = true;
             }
         }
         $out = [];
         foreach ($rows as $row) {
             if ($kind === 'exercise') {
-                $key = 'hc:' . $row['source'] . ':exercise:' . ($row['external_id'] ?: $row['dedupe_key']);
-                if (isset($hidden[$key])) {
+                $detailPeek = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
+                $detailPeek = is_array($detailPeek) ? $detailPeek : [];
+                $titlePeek = (string) ($detailPeek['title'] ?? 'Exercise');
+                $minutesPeek = $detailPeek['key_minutes'] ?? $row['value'];
+                $dayPeek = HealthIngest::localDay((string) $row['started_at'], (int) ($row['zone_offset_minutes'] ?? 0));
+                $key = HealthIngest::workoutKey((string) $row['source'], isset($row['external_id']) ? (string) $row['external_id'] : null, (string) $row['dedupe_key'], $dayPeek, $titlePeek, $minutesPeek);
+                if (isset($gone[$key])) {
                     continue;
                 }
             }
@@ -305,7 +312,7 @@ final class HealthDays
                 'duration_min' => $row['value'] !== null ? (float) $row['value'] : null,
                 'source' => (string) ($row['source'] ?? ''),
                 'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
-                'hidden' => false,
+                'hidden' => $row['hidden_at'] !== null,
             ];
         }
 

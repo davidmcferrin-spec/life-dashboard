@@ -10,6 +10,7 @@
     let dayRows = [];
     let openDay = null;
     let dayAsOf = false;
+    let dayShowHidden = false;
     let dayLoadSeq = 0;
     let lastFocus = null;
 
@@ -501,9 +502,13 @@
         const workouts = (payload.workouts || []).map(function (row) {
             const sample = exerciseByStart[row.started_at] || {};
             return '<div class="g-row">' + icon('timer') + '<span>' + esc(row.title || row.exercise_type || 'Workout') + '</span><span>' + esc(row.minutes || row.duration_min || '') + ' min</span>' + hideButton(sample) + '</div>';
-        }).join('') || '<p class="mc-note">No workouts stored.</p>';
+        }).join('');
+        const hiddenExercise = (payload.exercise || []).filter(function (row) { return row.hidden; }).map(function (row) {
+            return '<div class="g-row">' + icon('timer') + '<span>' + esc(row.title || row.exercise_type || 'Workout') + ' · hidden</span><span>' + esc(row.duration_min || '') + ' min</span>' + hideButton(row) + '</div>';
+        }).join('');
+        const workoutRows = (workouts + hiddenExercise) || '<p class="mc-note">No workouts stored.</p>';
         const mind = (payload.mindfulness || []).map(function (row) {
-            return '<div class="g-row">' + icon('moon') + '<span>' + esc(row.title || 'Mindfulness') + '</span><span>' + esc(row.duration_min || '') + '</span>' + hideButton(row) + '</div>';
+            return '<div class="g-row">' + icon('moon') + '<span>' + esc(row.title || 'Mindfulness') + (row.hidden ? ' · hidden' : '') + '</span><span>' + esc(row.duration_min || '') + '</span>' + hideButton(row) + '</div>';
         }).join('') || '<p class="mc-note">No mindfulness sessions</p>';
         const extras = (payload.readings || []).filter(function (row) {
             return row.kind === 'glucose' || row.kind === 'snore' || row.kind === 'apnea';
@@ -514,7 +519,7 @@
         document.getElementById('health-day-body').innerHTML =
             '<div class="health-metrics">' + cards + '</div>'
             + extras
-            + '<div class="modal-split"><div class="g-panel">' + panelHead('timer', 'Workouts') + '<div class="g-panel-body">' + workouts + '</div></div>'
+            + '<div class="modal-split"><div class="g-panel">' + panelHead('timer', 'Workouts') + '<div class="g-panel-body">' + workoutRows + '</div></div>'
             + '<div class="g-panel">' + panelHead('brain', 'Mindfulness') + '<div class="g-panel-body">' + mind + '</div></div></div>';
     }
 
@@ -531,6 +536,7 @@
     function openDayModal(day, opener) {
         openDay = day;
         dayAsOf = false;
+        dayShowHidden = false;
         lastFocus = opener || document.activeElement;
         const modal = document.getElementById('health-day-modal');
         modal.hidden = false;
@@ -538,6 +544,8 @@
         document.querySelectorAll('#health-day-mode button').forEach(function (btn) {
             btn.classList.toggle('on', btn.getAttribute('data-asof') === '0');
         });
+        const hiddenToggle = document.getElementById('health-day-hidden');
+        if (hiddenToggle) hiddenToggle.checked = false;
         const dialog = modal.querySelector('[role="dialog"]');
         if (dialog && dialog.focus) dialog.focus();
         return refreshDay();
@@ -548,7 +556,7 @@
         if (!day) return Promise.resolve();
         const seq = ++dayLoadSeq;
         const asOf = dayAsOf;
-        return window.LD.api.get('/health/board/day/' + encodeURIComponent(day) + (asOf ? '?as_of=1' : '')).then(function (payload) {
+        return window.LD.api.get('/health/board/day/' + encodeURIComponent(day) + '?as_of=' + (asOf ? '1' : '0') + (dayShowHidden ? '&include_hidden=1' : '')).then(function (payload) {
             if (seq !== dayLoadSeq || openDay !== day) return;
             document.getElementById('health-day-when').textContent = payload.weekday || '';
             document.getElementById('health-day-title').textContent = payload.date_label || day;
@@ -605,6 +613,17 @@
             });
             refreshDay();
         }
+    });
+
+    const hiddenToggle = document.getElementById('health-day-hidden');
+    if (hiddenToggle) {
+        hiddenToggle.addEventListener('change', function () {
+            dayShowHidden = hiddenToggle.checked;
+            refreshDay();
+        });
+    }
+
+    document.getElementById('health-day-modal').addEventListener('click', function (event) {
         const hide = event.target.closest('[data-hide]');
         if (hide) {
             window.LD.api.post('/health/readings/hide', { id: Number(hide.getAttribute('data-hide')) }).then(function () {
@@ -685,6 +704,8 @@
             if (data.get('type')) body.type = data.get('type');
             if (data.get('distance_m')) body.distance_m = Number(data.get('distance_m'));
             if (data.get('calories')) body.calories = Number(data.get('calories'));
+            if (data.get('source')) body.source = data.get('source');
+            if (data.get('origin_pkg')) body.origin_pkg = data.get('origin_pkg');
             return body;
         },
     });

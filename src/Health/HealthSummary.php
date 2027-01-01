@@ -171,7 +171,12 @@ final class HealthSummary
         $out = [];
         foreach ($rows as $row) {
             if ($kind === 'exercise') {
-                $key = 'hc:' . $row['source'] . ':exercise:' . ($row['external_id'] ?: $row['dedupe_key']);
+                $detailPeek = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
+                $detailPeek = is_array($detailPeek) ? $detailPeek : [];
+                $titlePeek = (string) ($detailPeek['title'] ?? 'Exercise');
+                $minutesPeek = $detailPeek['key_minutes'] ?? $row['value'];
+                $dayPeek = HealthIngest::localDay((string) $row['started_at'], (int) $row['zone_offset_minutes']);
+                $key = HealthIngest::workoutKey((string) $row['source'], isset($row['external_id']) ? (string) $row['external_id'] : null, (string) $row['dedupe_key'], $dayPeek, $titlePeek, $minutesPeek);
                 if (isset($hidden[$key])) {
                     continue;
                 }

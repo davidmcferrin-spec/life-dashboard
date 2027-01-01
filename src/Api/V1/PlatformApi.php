@@ -125,7 +125,7 @@ final class PlatformApi
             if (!isset($body['source']) || trim((string) $body['source']) === '') {
                 throw \Dashboard\Support\ValidationException::withFields(['source' => 'Source is required.']);
             }
-            if (strtolower(trim((string) $body['source'])) === 'manual') {
+            if (\Dashboard\Health\HealthIngest::normalizeSource($body['source']) === 'manual') {
                 throw \Dashboard\Support\ValidationException::withFields(['source' => 'Bulk import is for device data. Log a manual reading on its own write.']);
             }
 
@@ -191,11 +191,14 @@ final class PlatformApi
         $r->get('/api/v1/health/day/{date}', fn (array $p) => $this->run(function (int $u) use ($p): array {
             $asOf = self::str('as_of');
 
+            $hidden = self::str('include_hidden');
+
             return (new \Dashboard\Health\HealthDays($this->svc->db, $this->svc->clock))->oneDay(
                 $u,
                 (string) ($p['date'] ?? ''),
                 $asOf === '1' || $asOf === 'true',
-                self::str('include_superseded') === '1' || self::str('include_superseded') === 'true'
+                self::str('include_superseded') === '1' || self::str('include_superseded') === 'true',
+                $hidden === '1' || $hidden === 'true'
             );
         }));
         $r->get('/api/v1/health/board', fn () => $this->run(function (int $u): array {
@@ -211,10 +214,13 @@ final class PlatformApi
         $r->get('/api/v1/health/board/day/{date}', fn (array $p) => $this->run(function (int $u) use ($p): array {
             $asOf = self::str('as_of');
 
+            $hidden = self::str('include_hidden');
+
             return (new \Dashboard\Health\HealthBoard($this->svc->db, $this->svc->clock))->day(
                 $u,
                 (string) ($p['date'] ?? ''),
-                $asOf === '1' || $asOf === 'true'
+                $asOf === '1' || $asOf === 'true',
+                $hidden === '1' || $hidden === 'true'
             );
         }));
         $r->get('/api/v1/health/status-summary', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthBoard($this->svc->db, $this->svc->clock))->statusSummary($u)));
@@ -266,7 +272,12 @@ final class PlatformApi
                     throw \Dashboard\Support\ValidationException::withFields(['body' => 'The batch is larger than 1 MB.']);
                 }
 
-                return $ingest->ingest($u, $this->runner->body());
+                $body = $this->runner->body();
+                if (isset($body['source']) && \Dashboard\Health\HealthIngest::normalizeSource($body['source']) === 'manual') {
+                    throw \Dashboard\Support\ValidationException::withFields(['source' => 'Bulk writes are for device data. Log a manual reading on its own write.']);
+                }
+
+                return $ingest->ingest($u, $body);
             } catch (\Dashboard\Support\ValidationException $e) {
                 try {
                     $remember($e->getMessage());

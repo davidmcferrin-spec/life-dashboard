@@ -77,6 +77,8 @@ $glassIcon = static function (string $name, string $class = '') : void {
                     <input name="type" placeholder="Type" maxlength="32">
                     <input name="distance_m" type="number" min="0" max="500000" step="1" placeholder="Distance, meters">
                     <input name="calories" type="number" min="0" max="20000" step="1" placeholder="Calories">
+                    <input name="source" placeholder="Source" maxlength="32">
+                    <input name="origin_pkg" placeholder="Origin" maxlength="120">
                     <input name="note" placeholder="Note" maxlength="500">
                     <button class="g-btn primary" type="submit">Save workout</button>
                 </form>
@@ -202,6 +204,7 @@ $glassIcon = static function (string $name, string $class = '') : void {
                 <button type="button" data-asof="1">Last known as of this day</button>
             </div>
             <p class="hint">Last known adds the newest value on or before this day, with the date it was recorded.</p>
+            <label class="g-check"><input type="checkbox" id="health-day-hidden"> Show hidden</label>
         </div>
         <div class="g-modal-body" id="health-day-body"></div>
     </div>

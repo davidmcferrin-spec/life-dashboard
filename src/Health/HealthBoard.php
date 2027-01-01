@@ -164,12 +164,12 @@ final class HealthBoard
     /**
      * @return array<string, mixed>
      */
-    public function day(int $userId, string $day, bool $asOf): array
+    public function day(int $userId, string $day, bool $asOf, bool $includeHidden = false): array
     {
         $today = $this->clock->today();
         $display = $this->display($userId);
         $units = HealthUnits::pack($display['units'], $display['water_unit']);
-        $payload = (new HealthDays($this->db, $this->clock))->oneDay($userId, $day, true);
+        $payload = (new HealthDays($this->db, $this->clock))->oneDay($userId, $day, true, false, $includeHidden);
         $recorded = $this->index($payload['recorded']);
         $asOfMap = $recorded;
         foreach ($payload['as_of'] as $row) {
