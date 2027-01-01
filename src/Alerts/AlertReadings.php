@@ -101,6 +101,20 @@ final class AlertReadings
         }
         $rows[] = self::row('trip|next|days_until', 'Travel', 'Next trip', 'Days until', 'days');
         $rows[] = self::row('stay|next|check_in', 'Travel', 'Next hotel', 'Check-in', '');
+        $rows[] = self::row('spotify|drafts|count', 'Spotify', 'Mixtape drafts', 'Count', '');
+        $rows[] = self::row('spotify|playlists|count', 'Spotify', 'Playlists', 'Count', '');
+        $rows[] = self::row('spotify|prompts|count', 'Spotify', 'Prompts', 'Count', '');
+        try {
+            foreach ($this->db->fetchAll('SELECT id, name FROM spotify_playlists WHERE user_id = ? ORDER BY name, id LIMIT 80', [$this->userId]) as $playlist) {
+                $label = (string) $playlist['name'];
+                $id = (string) $playlist['id'];
+                $rows[] = self::row('spotify|' . $id . '|public', 'Spotify', $label, 'Public', '', ['Yes', 'No']);
+                $rows[] = self::row('spotify|' . $id . '|track_count', 'Spotify', $label, 'Tracks', '');
+                $rows[] = self::row('spotify|' . $id . '|failed', 'Spotify', $label, 'Failed edits', '');
+            }
+        } catch (\Throwable) {
+            // A database without the Spotify tables still lists the other readings.
+        }
         if ($this->host) {
             foreach ((new HostStore($this->db))->catalog() as $metric) {
                 foreach ($metric['subjects'] as $subject) {
@@ -134,6 +148,7 @@ final class AlertReadings
             'host' => $this->host ? $this->hostNow($subject, $field) : null,
             'trip' => $this->tripNow($subject, $field),
             'stay' => $this->stayNow($subject, $field),
+            'spotify' => $this->spotifyNow($subject, $field),
             default => null,
         };
     }
@@ -416,6 +431,56 @@ final class AlertReadings
         }
 
         return ['value' => null, 'text' => (string) $row['check_in'], 'unit' => ''];
+    }
+
+    /** @return array{value: ?float, text: ?string, unit: string}|null */
+    private function spotifyNow(string $subject, string $field): ?array
+    {
+        if ($subject === 'drafts' && $field === 'count') {
+            $n = (int) $this->db->fetchScalar('SELECT COUNT(*) FROM spotify_mixtape_drafts WHERE user_id = ?', [$this->userId]);
+
+            return ['value' => (float) $n, 'text' => null, 'unit' => ''];
+        }
+        if ($subject === 'playlists' && $field === 'count') {
+            $n = (int) $this->db->fetchScalar('SELECT COUNT(*) FROM spotify_playlists WHERE user_id = ?', [$this->userId]);
+
+            return ['value' => (float) $n, 'text' => null, 'unit' => ''];
+        }
+        if ($subject === 'prompts' && $field === 'count') {
+            $n = (int) $this->db->fetchScalar('SELECT COUNT(*) FROM spotify_prompts WHERE user_id = ?', [$this->userId]);
+
+            return ['value' => (float) $n, 'text' => null, 'unit' => ''];
+        }
+        if (!ctype_digit($subject)) {
+            return null;
+        }
+        $library = new \Dashboard\Spotify\SpotifyLibrary($this->db);
+        try {
+            $id = $library->resolvePlaylistId($this->userId, $subject);
+            $row = $library->playlist($this->userId, $id)['playlist'];
+        } catch (\Throwable) {
+            return null;
+        }
+        if ($field === 'public') {
+            $yes = !empty($row['public']);
+
+            return ['value' => $yes ? 1.0 : 0.0, 'text' => $yes ? 'Yes' : 'No', 'unit' => ''];
+        }
+        if ($field === 'track_count') {
+            $n = (int) ($row['track_count'] ?? 0);
+
+            return ['value' => (float) $n, 'text' => null, 'unit' => ''];
+        }
+        if ($field === 'failed') {
+            $n = (int) $this->db->fetchScalar(
+                "SELECT COUNT(*) FROM spotify_playlist_changes WHERE user_id = ? AND playlist_id = ? AND status = 'failed'",
+                [$this->userId, $id]
+            );
+
+            return ['value' => (float) $n, 'text' => null, 'unit' => ''];
+        }
+
+        return null;
     }
 
     private static function age(mixed $stamp): int

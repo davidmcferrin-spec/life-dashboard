@@ -330,14 +330,18 @@ final class ApiRunner
     private function auditRead(int $userId, array $payload = []): void
     {
         $actor = $this->actor();
-        $this->audit->record(
-            $userId,
-            $actor->kind,
-            $actor->tool,
-            'GET',
-            self::safePath(),
-            $this->auditDetail('read', $payload)
-        );
+        try {
+            $this->audit->record(
+                $userId,
+                $actor->kind,
+                $actor->tool,
+                'GET',
+                self::safePath(),
+                $this->auditDetail('read', $payload)
+            );
+        } catch (\Throwable) {
+            // A read still answers when the audit row cannot be written.
+        }
     }
 
     /**

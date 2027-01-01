@@ -682,6 +682,21 @@
             }
         }
 
+        async function persistDraft() {
+            try {
+                await savePrompt();
+                await ctx.api.post('/spotify/mixtape/drafts', {
+                    prompt_id: promptId,
+                    name: draft.theme.trim().slice(0, 120),
+                    theme: draft.theme.trim(),
+                    uris: ((plan && plan.order) || []).map((row) => row.uri),
+                    plan: plan || {},
+                });
+            } catch (err) {
+                ctx.fail(err);
+            }
+        }
+
         async function loadLocks() {
             try {
                 const res = await ctx.api.get('/spotify/mixtape/locks');
@@ -791,6 +806,7 @@
             plan = res;
             rememberLockPositions();
             await persistLocks();
+            await persistDraft();
             step = 4;
         }
 
@@ -818,6 +834,7 @@
             if (!next || next.uri === uri) ctx.say('No other seed fits this slot.');
             rememberLockPositions();
             await persistLocks();
+            await persistDraft();
             step = 4;
         }
 

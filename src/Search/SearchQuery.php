@@ -15,7 +15,7 @@ final class SearchQuery
     public const DATASETS = [
         'pages', 'feeds', 'metrics', 'todos', 'bookmarks', 'clipboards',
         'money', 'invest', 'widgets', 'files', 'stocks', 'cloudpad',
-        'youtube', 'reddit', 'x',
+        'youtube', 'reddit', 'x', 'playlists', 'prompts',
     ];
 
     public const MAX_WORDS = 8;

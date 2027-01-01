@@ -39,7 +39,7 @@ SPOTIFY_TOOLS: list[dict[str, Any]] = [
         "Pass playlist_id for the local id. An old local id still resolves after the row moved. "
         "Pass spotify_id to look the playlist up by its Spotify playlist id. Requires spotify:read.",
         {
-            "playlist_id": {"type": "integer"},
+            "playlist_id": {"description": "Local id, an old local id, or a Spotify playlist id."},
             "spotify_id": {"type": "string"},
         },
     ),
@@ -55,7 +55,13 @@ SPOTIFY_TOOLS: list[dict[str, Any]] = [
     ),
     _tool(
         "get_spotify_track",
-        "One track from the live Spotify catalog. Requires spotify:read.",
+        "One track by Spotify id, spotify:track URI, or local stored id. Requires spotify:read.",
+        {"track_id": {"type": "string"}},
+        ["track_id"],
+    ),
+    _tool(
+        "get_stored_spotify_track",
+        "A stored track by local id, Spotify id, or spotify:track URI. Requires spotify:read.",
         {"track_id": {"type": "string"}},
         ["track_id"],
     ),
@@ -135,6 +141,8 @@ SPOTIFY_TOOLS: list[dict[str, Any]] = [
             "source_prompt_id": {"type": "integer"},
             "source": {"type": "string"},
             "dedupe_key": {"type": "string"},
+            "save_prompt": {"type": "boolean", "description": "Defaults to true. False skips the automatic prompt."},
+            "skip_prompt": {"type": "boolean", "description": "True skips the automatic prompt."},
         },
         ["name"],
     ),
@@ -278,6 +286,7 @@ SPOTIFY_TOOLS: list[dict[str, Any]] = [
     _tool(
         "plan_mixtape",
         "Order candidate track URIs along a prompt arc using stored energy, BPM, and Camelot codes. "
+        "When energy is missing, stored notes, then genre or year, then the given order are used, and order_signal names which. "
         "Tracks, artists, and titles on the taste-profile dislike list are left out and returned in blocked. "
         "Pass tracks with name and artists when those URIs are not stored yet, so a title such as Christmas Shoes can match. "
         "Read-only: it does not stage or push. Missing metadata and rough transitions are flagged. Requires spotify:read.",
@@ -412,6 +421,31 @@ SPOTIFY_TOOLS: list[dict[str, Any]] = [
         {"enabled": {"type": "boolean"}},
         ["enabled"],
     ),
+    _tool("list_mixtape_drafts", "Saved mixtape builder drafts, newest first. Requires spotify:read."),
+    _tool(
+        "get_mixtape_draft",
+        "One saved mixtape draft and its planned order. Requires spotify:read.",
+        {"draft_id": {"type": "integer"}},
+        ["draft_id"],
+    ),
+    _tool(
+        "save_mixtape_draft",
+        "Save a mixtape builder draft. uris are the planned order. Requires spotify:write.",
+        {
+            "id": {"type": "integer"},
+            "prompt_id": {"type": "integer"},
+            "name": {"type": "string"},
+            "theme": {"type": "string"},
+            "uris": {"type": "array", "items": {"type": "string"}},
+            "plan": {"type": "object"},
+            "order_signal": {"type": "string"},
+        },
+    ),
+    _tool(
+        "clear_failed_playlist_changes",
+        "Clear failed staged playlist edits. Pending edits stay. playlist_id may be a local id or a Spotify playlist id. Omit it to clear every failed edit. Requires spotify:write.",
+        {"playlist_id": {"description": "Local id, an old local id, or a Spotify playlist id."}},
+    ),
 ]
 
 _NAMES = {tool["name"] for tool in SPOTIFY_TOOLS}
@@ -436,7 +470,7 @@ def resolve_spotify(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
             if re.fullmatch(r"[A-Za-z0-9]{1,64}", spotify_id) is None:
                 raise ValueError("spotify_id must be a Spotify playlist id.")
             return "GET", "/api/v1/spotify/playlists/by-spotify/" + spotify_id, None
-        return "GET", f"/api/v1/spotify/playlists/{_id(args, 'playlist_id')}", None
+        return "GET", f"/api/v1/spotify/playlists/{_playlist_ref(args, 'playlist_id')}", None
     if name == "search_spotify":
         _unknown(name, args, {"q", "type"})
         q = args.get("q")
@@ -449,9 +483,29 @@ def resolve_spotify(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
     if name == "get_spotify_track":
         _unknown(name, args, {"track_id"})
         track_id = args.get("track_id")
-        if not isinstance(track_id, str) or re.fullmatch(r"[A-Za-z0-9]+", track_id) is None:
-            raise ValueError("track_id must be a Spotify id.")
-        return "GET", "/api/v1/spotify/tracks/" + track_id, None
+        if isinstance(track_id, int) and not isinstance(track_id, bool) and track_id > 0:
+            track_id = str(track_id)
+        if not isinstance(track_id, str):
+            raise ValueError("track_id must be a Spotify id or a local track id.")
+        raw = track_id.strip()
+        if raw.startswith("spotify:track:"):
+            raw = raw[len("spotify:track:"):]
+        if re.fullmatch(r"[A-Za-z0-9]+", raw) is None:
+            raise ValueError("track_id must be a Spotify id or a local track id.")
+        return "GET", "/api/v1/spotify/tracks/" + raw, None
+    if name == "get_stored_spotify_track":
+        _unknown(name, args, {"track_id"})
+        track_id = args.get("track_id")
+        if isinstance(track_id, int) and not isinstance(track_id, bool) and track_id > 0:
+            track_id = str(track_id)
+        if not isinstance(track_id, str):
+            raise ValueError("track_id must be a Spotify id or a local track id.")
+        raw = track_id.strip()
+        if raw.startswith("spotify:track:"):
+            raw = raw[len("spotify:track:"):]
+        if re.fullmatch(r"[A-Za-z0-9]+", raw) is None:
+            raise ValueError("track_id must be a Spotify id or a local track id.")
+        return "GET", "/api/v1/spotify/tracks/local/" + raw, None
     if name == "list_play_history":
         _unknown(name, args, {"from", "to", "limit"})
         return "GET", "/api/v1/spotify/history" + _query(args, ("from", "to", "limit")), None
@@ -471,7 +525,7 @@ def resolve_spotify(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
         _empty(name, args)
         return "GET", "/api/v1/spotify/devices", None
     if name == "list_playlist_changes":
-        return "GET", f"/api/v1/spotify/playlists/{_id(args, 'playlist_id')}/changes", None
+        return "GET", f"/api/v1/spotify/playlists/{_playlist_ref(args, 'playlist_id')}/changes", None
     if name == "get_taste_profile":
         _empty(name, args)
         return "GET", "/api/v1/spotify/taste", None
@@ -504,38 +558,38 @@ def resolve_spotify(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
     if name == "get_spotify_prompt":
         return "GET", f"/api/v1/spotify/prompts/{_id(args, 'prompt_id')}", None
     if name == "create_spotify_playlist":
-        fields = ("name", "description", "public", "ai", "prompt", "refresh_schedule", "source_prompt_id", "source", "dedupe_key")
+        fields = ("name", "description", "public", "ai", "prompt", "refresh_schedule", "source_prompt_id", "source", "dedupe_key", "save_prompt", "skip_prompt")
         _unknown(name, args, set(fields))
         return "POST", "/api/v1/spotify/playlists", _pick(args, fields)
     if name == "update_spotify_playlist":
         fields = ("name", "description", "public", "source", "dedupe_key")
         _unknown(name, args, {"playlist_id", *fields})
-        playlist_id = _id(args, "playlist_id")
+        playlist_id = _playlist_ref(args, "playlist_id")
         return "POST", f"/api/v1/spotify/playlists/{playlist_id}/update", _pick(args, fields)
     if name == "set_spotify_playlist_privacy":
         _unknown(name, args, {"playlist_id", "public"})
         if not isinstance(args.get("public"), bool):
             raise ValueError("public must be true or false.")
-        return "POST", f"/api/v1/spotify/playlists/{_id(args, 'playlist_id')}/privacy", {"public": args["public"]}
+        return "POST", f"/api/v1/spotify/playlists/{_playlist_ref(args, 'playlist_id')}/privacy", {"public": args["public"]}
     if name == "add_playlist_tracks":
         _unknown(name, args, {"playlist_id", "uris", "position"})
-        return "POST", f"/api/v1/spotify/playlists/{_id(args, 'playlist_id')}/tracks", _uris(args)
+        return "POST", f"/api/v1/spotify/playlists/{_playlist_ref(args, 'playlist_id')}/tracks", _uris(args)
     if name == "remove_playlist_tracks":
         _unknown(name, args, {"playlist_id", "uris"})
-        return "POST", f"/api/v1/spotify/playlists/{_id(args, 'playlist_id')}/tracks/remove", {"uris": _uri_list(args)}
+        return "POST", f"/api/v1/spotify/playlists/{_playlist_ref(args, 'playlist_id')}/tracks/remove", {"uris": _uri_list(args)}
     if name == "reorder_playlist_tracks":
         _unknown(name, args, {"playlist_id", "range_start", "insert_before", "length"})
         body = {"range_start": _nonneg(args, "range_start"), "insert_before": _nonneg(args, "insert_before")}
         if "length" in args:
             body["length"] = _nonneg(args, "length")
-        return "POST", f"/api/v1/spotify/playlists/{_id(args, 'playlist_id')}/tracks/reorder", body
+        return "POST", f"/api/v1/spotify/playlists/{_playlist_ref(args, 'playlist_id')}/tracks/reorder", body
     if name == "replace_playlist_tracks":
         _unknown(name, args, {"playlist_id", "uris"})
-        return "POST", f"/api/v1/spotify/playlists/{_id(args, 'playlist_id')}/tracks/replace", {"uris": _uri_list(args)}
+        return "POST", f"/api/v1/spotify/playlists/{_playlist_ref(args, 'playlist_id')}/tracks/replace", {"uris": _uri_list(args)}
     if name == "discard_playlist_changes":
         _unknown(name, args, {"playlist_id"})
         if "playlist_id" in args and args["playlist_id"] is not None:
-            return "POST", f"/api/v1/spotify/playlists/{_id(args, 'playlist_id')}/discard", {}
+            return "POST", f"/api/v1/spotify/playlists/{_playlist_ref(args, 'playlist_id')}/discard", {}
         return "POST", "/api/v1/spotify/discard", {}
     if name == "push_playlist_changes":
         _unknown(name, args, {"playlist_id"})
@@ -658,12 +712,26 @@ def resolve_spotify(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
         path = "/api/v1/spotify/saved" if name == "save_tracks" else "/api/v1/spotify/saved/remove"
         return "POST", path, {"uris": _uri_list(args)}
     if name == "delete_spotify_playlist":
-        return "POST", f"/api/v1/spotify/playlists/{_id(args, 'playlist_id')}/delete", {}
+        return "POST", f"/api/v1/spotify/playlists/{_playlist_ref(args, 'playlist_id')}/delete", {}
     if name == "set_player_enabled":
         _unknown(name, args, {"enabled"})
         if not isinstance(args.get("enabled"), bool):
             raise ValueError("enabled must be true or false.")
         return "POST", "/api/v1/spotify/player", {"enabled": args["enabled"]}
+    if name == "list_mixtape_drafts":
+        _empty(name, args)
+        return "GET", "/api/v1/spotify/mixtape/drafts", None
+    if name == "get_mixtape_draft":
+        return "GET", f"/api/v1/spotify/mixtape/drafts/{_id(args, 'draft_id')}", None
+    if name == "save_mixtape_draft":
+        fields = ("id", "prompt_id", "name", "theme", "uris", "plan", "order_signal")
+        _unknown(name, args, set(fields))
+        return "POST", "/api/v1/spotify/mixtape/drafts", _pick(args, fields)
+    if name == "clear_failed_playlist_changes":
+        _unknown(name, args, {"playlist_id"})
+        if "playlist_id" in args and args["playlist_id"] is not None:
+            return "POST", f"/api/v1/spotify/playlists/{_playlist_ref(args, 'playlist_id')}/clear-failed", {}
+        return "POST", "/api/v1/spotify/clear-failed", {}
     return None
 
 
@@ -683,6 +751,17 @@ def _id(args: dict[str, Any], key: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"{key} must be an id.")
     return value
+
+
+def _playlist_ref(args: dict[str, Any], key: str) -> str:
+    value = args.get(key)
+    if isinstance(value, bool):
+        raise ValueError(f"{key} must be a playlist id.")
+    if isinstance(value, int) and value > 0:
+        return str(value)
+    if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9]{1,64}", value.strip()):
+        return value.strip()
+    raise ValueError(f"{key} must be a local id or a Spotify playlist id.")
 
 
 def _limit(args: dict[str, Any], cap: int) -> int | None:
@@ -720,7 +799,7 @@ def _uris(args: dict[str, Any]) -> dict[str, Any]:
 
 def _optional_playlist(args: dict[str, Any]) -> dict[str, Any]:
     if "playlist_id" in args and args["playlist_id"] is not None:
-        return {"playlist_id": _id(args, "playlist_id")}
+        return {"playlist_id": _playlist_ref(args, "playlist_id")}
     return {}
 
 

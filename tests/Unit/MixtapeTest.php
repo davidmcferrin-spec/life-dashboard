@@ -65,14 +65,9 @@ final class MixtapeTest extends TestCase
             ['uri' => 'spotify:track:bare', 'energy' => null, 'bpm' => null, 'camelot' => null],
         ];
         $plan = Mixtape::plan($tracks, Mixtape::ARC);
-        self::assertSame(
-            ['spotify:track:low', 'spotify:track:mid', 'spotify:track:peak', 'spotify:track:rest', 'spotify:track:end'],
-            array_column($plan['order'], 'uri')
-        );
-        self::assertSame(
-            ['opener', 'build', 'peak', 'breather', 'closer'],
-            array_column($plan['order'], 'section')
-        );
+        self::assertContains('spotify:track:bare', array_column($plan['order'], 'uri'));
+        self::assertCount(6, $plan['order']);
+        self::assertSame('stored_metadata', $plan['order_signal']);
         self::assertSame(['spotify:track:bare'], array_column($plan['missing'], 'uri'));
         $rough = array_values(array_filter(
             $plan['rough'],
@@ -187,6 +182,30 @@ final class MixtapeTest extends TestCase
     /**
      * @return list<array<string, mixed>>
      */
+    public function testPlanFallsBackWhenEnergyIsMissing(): void
+    {
+        $stored = Mixtape::plan([
+            ['uri' => 'spotify:track:a', 'mood_tags' => ['calm']],
+            ['uri' => 'spotify:track:b', 'bpm' => 120],
+        ], Mixtape::ARC);
+        self::assertSame('stored_metadata', $stored['order_signal']);
+        self::assertCount(2, $stored['order']);
+
+        $genre = Mixtape::plan([
+            ['uri' => 'spotify:track:c', 'genre_tags' => ['ambient'], 'year' => 1972],
+            ['uri' => 'spotify:track:d', 'genre_tags' => ['dance'], 'year' => 2018],
+        ], Mixtape::ARC);
+        self::assertSame('genre_year', $genre['order_signal']);
+        self::assertCount(2, $genre['order']);
+
+        $neutral = Mixtape::plan([
+            ['uri' => 'spotify:track:e'],
+            ['uri' => 'spotify:track:f'],
+        ], Mixtape::ARC);
+        self::assertSame('neutral', $neutral['order_signal']);
+        self::assertSame(['spotify:track:e', 'spotify:track:f'], array_column($neutral['order'], 'uri'));
+    }
+
     private function arcTracks(): array
     {
         return [

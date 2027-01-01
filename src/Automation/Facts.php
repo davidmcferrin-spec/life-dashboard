@@ -22,7 +22,7 @@ use Dashboard\WakeHub\WakeHubService;
  */
 final class Facts
 {
-    public const SOURCES = ['wake', 'ping', 'host', 'ha', 'health', 'trip', 'stay'];
+    public const SOURCES = ['wake', 'ping', 'host', 'ha', 'health', 'trip', 'stay', 'spotify'];
 
     /** health field => [label, unit, column] */
     public const HEALTH = [
@@ -105,7 +105,7 @@ final class Facts
         if ($source === 'health') {
             return $this->health($userId, $subject);
         }
-        if ($source === 'trip' || $source === 'stay') {
+        if ($source === 'trip' || $source === 'stay' || $source === 'spotify') {
             $this->readings[$userId] ??= new AlertReadings($this->db, WakeHubService::fromDatabase($this->db), $userId, $this->admin($userId));
             $now = $this->readings[$userId]->now($key);
 

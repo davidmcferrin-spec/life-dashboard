@@ -206,10 +206,13 @@ def plan_push(spotify_id: str | None, remote_uris: list[str], ops: list[dict]) -
             continue
         if kind == "rename":
             body = details_body(payload)
-            if not body:
-                actions.append({"change_id": change_id, "kind": "skip"})
-            else:
+            if body:
                 actions.append(_request(change_id, "PUT", f"/playlists/{spotify_id}", body))
+            if "public" in payload:
+                # Spotify can ignore public when it shares a body with the name.
+                actions.append(_request(change_id, "PUT", f"/playlists/{spotify_id}", {"public": bool(payload["public"])}))
+            if not body and "public" not in payload:
+                actions.append({"change_id": change_id, "kind": "skip"})
             continue
         if kind == "describe":
             actions.append(
@@ -238,12 +241,25 @@ def _request(change_id: object, method: str, path: str, body: dict | None) -> di
 
 
 def playlist_total(remote: dict) -> int | None:
-    """Spotify renamed tracks.total to items.total. Either shape is accepted."""
+    """Spotify renamed tracks.total to items.total. Either shape is accepted.
+
+    A leftover tracks.total of 0 must not hide a real items.total.
+    """
+    found: list[int] = []
     for key in ("items", "tracks"):
         block = remote.get(key)
-        if isinstance(block, dict) and isinstance(block.get("total"), int):
-            return int(block["total"])
-    return None
+        if not isinstance(block, dict) or "total" not in block:
+            continue
+        total = block.get("total")
+        if isinstance(total, bool):
+            continue
+        if isinstance(total, int):
+            found.append(total)
+        elif isinstance(total, str) and total.isdigit():
+            found.append(int(total))
+    if not found:
+        return None
+    return max(found)
 
 
 def playlist_needs_pull(local_snapshot: str, remote: dict, local_count: int | None = None) -> bool:
@@ -303,16 +319,10 @@ def create_body(payload: dict) -> dict:
 
 
 def details_body(payload: dict) -> dict:
-    """Change-details body. public is its own field.
-
-    Spotify's update call drops public false when collaborative is in the same
-    body, so a private edit sends public on its own.
-    """
+    """Name for a change-details PUT. public is sent in its own request."""
     body: dict = {}
     if "name" in payload:
         body["name"] = payload["name"]
-    if "public" in payload:
-        body["public"] = bool(payload["public"])
     return body
 
 
@@ -439,7 +449,10 @@ def item_sync_result(total: int | None, parsed: int | None, status: int | None) 
         return {"replace": False, "track_count": total, "sync_error": message}
     if isinstance(total, int) and total > 0 and parsed == 0:
         return {"replace": False, "track_count": total, "sync_error": ITEM_UNREADABLE}
-    count = total if isinstance(total, int) else parsed
+    if parsed > 0:
+        count = parsed if not isinstance(total, int) else max(total, parsed)
+    else:
+        count = total if isinstance(total, int) else parsed
     return {"replace": True, "track_count": count, "sync_error": None}
 
 

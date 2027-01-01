@@ -178,6 +178,9 @@ def test_private_rename_sends_public_false_on_the_playlist_endpoint():
     named = plan_push("pl", [], [{"id": 1, "op": "rename", "payload": {"name": "Later"}}])
     assert named[0]["body"] == {"name": "Later"}
     assert "public" not in named[0]["body"]
+    both = plan_push("pl", [], [{"id": 3, "op": "rename", "payload": {"name": "Later", "public": False}}])
+    assert both[0]["body"] == {"name": "Later"}
+    assert both[1]["body"] == {"public": False}
 
 
 def test_add_skips_tracks_already_present_and_batches_the_rest():
@@ -251,6 +254,10 @@ def test_playlist_total_reads_items_or_tracks():
     assert playlist_total({"items": {"total": 12}}) == 12
     assert playlist_total({"tracks": {"total": 4}}) == 4
     assert playlist_total({"name": "Night"}) is None
+    assert playlist_total({"items": {"total": 30}, "tracks": {"total": 0}}) == 30
+    counted = item_sync_result(0, 30, None)
+    assert counted["track_count"] == 30
+    assert counted["replace"] is True
     assert playlist_item_object({"item": {"id": "abc"}})["id"] == "abc"
     assert playlist_item_object({"track": {"id": "def"}})["id"] == "def"
 
@@ -384,6 +391,8 @@ class _Conn:
 
     def execute(self, sql, params=None):
         text = " ".join(sql.split())
+        if text.startswith("SELECT id FROM spotify_playlists WHERE user_id"):
+            return _Result([{"id": self.playlist["id"]}])
         if text.startswith("SELECT id, spotify_id, snapshot_id"):
             return _Result([self.playlist])
         if "SELECT id, op, payload" in text:
@@ -415,7 +424,10 @@ def test_a_retired_playlist_id_is_claimed_when_the_same_spotify_id_returns():
                 return _Result([{"n": 0}])
             return _Result([])
 
-    worker = _worker(Conn(), lambda *args, **kwargs: None)
+    def gone(*args, **kwargs):
+        raise SpotifyHttpError("missing", 404)
+
+    worker = _worker(Conn(), gone)
     worker._drop_remote(1, "abc")
     assert any(sql.startswith("INSERT INTO spotify_playlist_id_gaps") for sql, _params in seen)
     assert any(params == (1, 1325, "abc") for sql, params in seen if sql.startswith("INSERT INTO spotify_playlist_id_gaps"))
