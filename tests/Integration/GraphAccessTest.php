@@ -94,5 +94,41 @@ final class GraphAccessTest extends PgsqlTestCase
         self::assertSame(0, $music['page_id']);
         self::assertSame('write', $music['verb']);
         self::assertSame('Music Director', $music['source']);
+
+        // A page found by its title has no id in the address, so the event carries it.
+        $audit->record($user, 'ai', 'read_page', 'GET', '/api/v1/pages/lookup', ['verb' => 'read', 'page_id' => $homeId]);
+        self::assertSame($homeId, $pages->graphAccess($user, 1)[0]['page_id']);
+
+        $audit->record($user, 'user', null, 'GET', 'page:' . $homeId, ['verb' => 'read']);
+        $this->db->execute(
+            "UPDATE audit_events SET created_at = '2026-01-01 00:00:00' WHERE id = (SELECT MAX(id) FROM audit_events)"
+        );
+        $today = $pages->graphAccess($user, 500, '2026-01-02 00:00:00');
+        self::assertCount(3, $today);
+        self::assertNotContains(0, array_column($today, 'page_id'));
+    }
+
+    public function testTheWholeVaultIsListedAndAVersionKnowsItsWriter(): void
+    {
+        $this->migrate();
+        $this->db->execute(
+            'INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)',
+            ['ada', 'ada@x', 'h']
+        );
+        $user = (int) $this->db->lastInsertId();
+        $pages = new PageService($this->db, new AuditLog($this->db));
+        $this->db->execute(
+            "INSERT INTO pages (user_id, title, slug, kind, body)
+             SELECT ?, 'Page ' || n, 'page-' || n, 'note', '' FROM generate_series(1, 230) AS n",
+            [$user]
+        );
+        self::assertCount(200, $pages->list($user, limit: 999));
+        self::assertCount(230, $pages->list($user, all: true));
+
+        $page = $pages->create($user, ['title' => 'Plan', 'body' => 'one'], 'user', editor: 'ada');
+        $pages->update($user, (int) $page['id'], ['body' => 'two'], 'ai', editor: 'Claude');
+        self::assertSame(['Claude', 'ada'], array_column($pages->get($user, (int) $page['id'])['revisions'], 'edited_by'));
+        $this->db->execute('UPDATE page_revisions SET edited_by = NULL WHERE version = 1 AND page_id = ?', [$page['id']]);
+        self::assertNull($pages->get($user, (int) $page['id'])['revisions'][1]['edited_by']);
     }
 }

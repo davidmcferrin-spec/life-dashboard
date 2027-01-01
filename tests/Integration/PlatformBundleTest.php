@@ -107,6 +107,17 @@ final class PlatformBundleTest extends PgsqlTestCase
         }
     }
 
+    public function testAPageReadByItsTitleIsAuditedWithItsId(): void
+    {
+        $page = $this->svc->pages->create($this->user, ['title' => 'Rent plan', 'body' => ''], 'user', null);
+        $token = $this->svc->tokens->create($this->user, 'Claude', ['pages:read']);
+        self::assertSame(200, $this->call((string) $token['token'], 'GET', '/api/v1/pages/lookup', false)->status);
+        $seen = $this->svc->pages->graphAccess($this->user, 1);
+        self::assertSame((int) $page['id'], $seen[0]['page_id']);
+        self::assertSame('read', $seen[0]['verb']);
+        self::assertSame('Claude', $seen[0]['source']);
+    }
+
     private function call(string $token, string $method, string $path, bool $mutating): CapturedResponse
     {
         $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $token;
@@ -119,6 +130,10 @@ final class PlatformBundleTest extends PgsqlTestCase
             $runner->run(function (int $userId) use ($path): array {
                 if (str_contains($path, 'readiness')) {
                     return $this->svc->health->readiness($userId, null);
+                }
+
+                if (str_contains($path, 'pages/lookup')) {
+                    return ['page' => $this->svc->pages->find($userId, null, 'Rent plan', null)];
                 }
 
                 return $this->svc->health->status($userId);

@@ -96,9 +96,7 @@ $glassSettingsButton = static function (string $class) use ($glassHasDrawer, $gl
             <div class="g-crumbs">
                 <a class="g-mobile-brand" href="/"><?php $glassIcon('command'); ?><span>lifedash</span></a>
                 <span class="g-crumb-label"><?php if ($glassSpaceName !== '' && $glassSpaceName !== $glassCrumb): ?><span class="g-crumb-space"><?= e($glassSpaceName) ?></span><?php $glassIcon('chevron-right', 's14'); ?><?php endif; ?><?= e($glassCrumb) ?></span>
-                <?php if ($glassPath === '/brain'): ?>
-                <button type="button" id="brain-show-map" class="g-btn">Map</button>
-                <?php elseif ($glassPath === '/clock'): ?>
+                <?php if ($glassPath === '/clock'): ?>
                 <a href="/settings/clock" id="focus-clock-alarm-indicator" class="g-btn<?= empty($alarmOn) ? ' hidden' : '' ?>">Alarm</a>
                 <?php elseif (str_starts_with($glassPath, '/cloudpad/canvas')): ?>
                 <?php require __DIR__ . '/shell-tools-cloudpad.php'; ?>
