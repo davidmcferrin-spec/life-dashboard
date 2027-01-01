@@ -72,7 +72,7 @@ final class HealthDays
                     UNION
                     SELECT day FROM health_points WHERE user_id = ? AND value IS NOT NULL AND hidden_at IS NULL
                     UNION
-                    SELECT ' . $workoutDay . ' AS day FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL
+                    SELECT ' . $workoutDay . ' AS day FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL AND hidden_at IS NULL
                     UNION
                     SELECT ' . $sampleDay . ' AS day
                     FROM health_samples WHERE user_id = ? AND kind IN (\'exercise\', \'mindfulness\') AND hidden_at IS NULL
@@ -237,7 +237,7 @@ final class HealthDays
             'SELECT id, title, started_at, ended_at, minutes, authority, sport, distance_m, elevation_m, avg_hr,
                     superseded_by, superseded_reason, origin_pkg
              FROM health_workouts
-             WHERE user_id = ?
+             WHERE user_id = ? AND hidden_at IS NULL
                AND ' . $localDay . ' = ?::date' . $live . '
              ORDER BY started_at',
             [$userId, $day]
@@ -402,7 +402,7 @@ final class HealthDays
         $sampleDay = $this->localDaySql('started_at', 'zone_offset_minutes');
         $rows = $this->db->fetchAll(
             'SELECT DISTINCT day FROM (
-                SELECT ' . $workoutDay . ' AS day FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL
+                SELECT ' . $workoutDay . ' AS day FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL AND hidden_at IS NULL
                 UNION
                 SELECT ' . $sampleDay . ' AS day FROM health_samples WHERE user_id = ? AND kind = \'exercise\' AND hidden_at IS NULL
              ) activity

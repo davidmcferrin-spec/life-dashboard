@@ -90,7 +90,7 @@ final class HealthService
                     sport, distance_m, elevation_m, avg_hr, zone_offset_minutes, origin_pkg,
                     superseded_by, superseded_reason
              FROM health_workouts
-             WHERE user_id = ? AND CAST(started_at AS date) >= ? AND CAST(started_at AS date) <= ?' . $live . '
+             WHERE user_id = ? AND hidden_at IS NULL AND CAST(started_at AS date) >= ? AND CAST(started_at AS date) <= ?' . $live . '
              ORDER BY started_at DESC, id DESC
              LIMIT ? OFFSET ?',
             [$userId, $from, $to, $page['limit'] + 1, $page['offset']]
