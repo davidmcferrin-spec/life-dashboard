@@ -87,6 +87,10 @@ final class WorkoutDedupe
                 return $report;
             }
             $run = $this->commit($userId, $plan, $days, $actor, $tool, $since, $until, $report['totals']['superseded_count']);
+            foreach ($days as $day) {
+                $this->db->execute('DELETE FROM health_workout_exercise_keep WHERE user_id = ? AND day = ?', [$userId, $day]);
+            }
+            $this->rewriteMinutes($userId, $days);
             $report['dry_run'] = false;
             $report['run'] = $run;
 
@@ -109,8 +113,6 @@ final class WorkoutDedupe
             $this->lockDays($userId, $days);
             if ($this->autoOn($userId)) {
                 $this->replan($userId, $days, 'system', 'ingest');
-            } else {
-                $this->rewriteMinutes($userId, $days);
             }
         });
     }
@@ -130,7 +132,6 @@ final class WorkoutDedupe
 
                 return;
             }
-            $this->rewriteMinutes($userId, [$day]);
             if ($this->audit !== null) {
                 $this->audit->record($userId, 'system', 'strava', 'health.workouts.revive', 'health_workout', [
                     'day' => $day,
@@ -209,6 +210,12 @@ final class WorkoutDedupe
                 $priorRun = $run;
             }
             $this->putBackMinutes($userId, $priorRun, $days);
+            foreach ($days as $day) {
+                $this->db->execute(
+                    'INSERT INTO health_workout_exercise_keep (user_id, day) VALUES (?, ?) ON CONFLICT DO NOTHING',
+                    [$userId, $day]
+                );
+            }
             if ($this->audit !== null) {
                 $this->audit->record($userId, $actor, $tool, 'health.workouts.restore', 'health_workout', [
                     'ids' => $cleared,
@@ -233,6 +240,9 @@ final class WorkoutDedupe
         }
         $offset = (int) ($this->clock->now()->getOffset() / 60);
         foreach ($days as $day) {
+            if ($this->exerciseKept($userId, $day)) {
+                continue;
+            }
             $manual = $this->db->fetchOne(
                 'SELECT id FROM health_points WHERE user_id = ? AND metric = \'exercise_min\' AND day = ? AND authority = \'manual\' AND value IS NOT NULL',
                 [$userId, $day]
@@ -426,6 +436,52 @@ final class WorkoutDedupe
             $key = (int) str_replace('-', '', $day);
             $this->db->execute('SELECT pg_advisory_xact_lock(?, ?)', [$userId, $key]);
         }
+    }
+
+    public function autoEnabled(int $userId): bool
+    {
+        return $this->autoOn($userId);
+    }
+
+    public function exerciseKept(int $userId, string $day): bool
+    {
+        return $this->db->fetchOne(
+            'SELECT day FROM health_workout_exercise_keep WHERE user_id = ? AND day = ?',
+            [$userId, $day]
+        ) !== null;
+    }
+
+    /**
+     * Recount one day with the union, saving the prior value and auditing the change.
+     */
+    public function recountUnion(int $userId, string $day): bool
+    {
+        return (bool) $this->db->transaction(function () use ($userId, $day): bool {
+            $this->lockDays($userId, [$day]);
+            if ($this->exerciseKept($userId, $day) || $this->manualExercise($userId, $day)) {
+                return false;
+            }
+            $minutes = $this->unionOn($userId, $day);
+            $stored = $this->storedExercise($userId, $day);
+            if (abs($stored - $minutes) < 0.02) {
+                return false;
+            }
+            $run = bin2hex(random_bytes(16));
+            $this->db->execute(
+                'INSERT INTO health_workout_dedupe_prior (user_id, run, day, exercise_min) VALUES (?, ?, ?, ?)',
+                [$userId, $run, $day, $stored]
+            );
+            $this->rewriteMinutes($userId, [$day]);
+            if ($this->audit !== null) {
+                $this->audit->record($userId, 'system', 'recount', 'health.workouts.dedupe', 'health_workout', [
+                    'run' => $run,
+                    'day' => $day,
+                    'prior_exercise' => [$day => $stored],
+                ]);
+            }
+
+            return true;
+        });
     }
 
     private function autoOn(int $userId): bool

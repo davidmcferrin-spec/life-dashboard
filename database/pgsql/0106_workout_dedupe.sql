@@ -22,6 +22,13 @@ CREATE TABLE health_workout_dedupe_prior (
     PRIMARY KEY (user_id, run, day)
 );
 
+-- A restored day keeps the exercise_min restore put back, until the next explicit apply on that day.
+CREATE TABLE health_workout_exercise_keep (
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day DATE NOT NULL,
+    PRIMARY KEY (user_id, day)
+);
+
 CREATE INDEX idx_health_workouts_live ON health_workouts (user_id, started_at DESC)
     WHERE superseded_by IS NULL;
 CREATE INDEX idx_health_workouts_run ON health_workouts (user_id, superseded_run)
