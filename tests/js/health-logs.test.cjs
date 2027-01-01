@@ -47,7 +47,7 @@ function boot(options) {
     const ids = [
         'health-app', 'health-hero', 'health-metrics', 'health-mid', 'health-bottom',
         'health-sources', 'health-range', 'health-day-modal', 'health-day-title',
-        'health-day-when', 'health-day-body', 'health-day-mode', 'health-error-modal',
+        'health-day-when', 'health-day-body', 'health-day-mode', 'health-day-hidden', 'health-error-modal',
         'health-error-copy', 'health-error-dismiss', 'health-error-retry', 'health-settings',
         'health-settings-form', 'health-set-units', 'health-set-ranges', 'health-set-steps',
         'health-set-sleep', 'health-set-water', 'health-set-water-unit', 'health-set-water-name', 'health-set-stale', 'health-bridge-status',
@@ -150,7 +150,7 @@ test('restored log forms and Open Wearables sync post to the health API', async 
     await new Promise((resolve) => setTimeout(resolve, 0));
     nodes['health-workout-form'].listeners.submit({
         preventDefault() {},
-        target: { values: { title: 'Row', minutes: '30', note: '', start: '', end: '', type: 'rowing', distance_m: '2000', calories: '180' }, reset() {} },
+        target: { values: { title: 'Row', minutes: '30', note: '', start: '', end: '', type: 'rowing', distance_m: '2000', calories: '180', source: 'manual', origin_pkg: 'com.example.watch' }, reset() {} },
     });
     nodes['health-glucose-form'].listeners.submit({
         preventDefault() {},
@@ -185,6 +185,8 @@ test('restored log forms and Open Wearables sync post to the health API', async 
     ]);
     assert.equal(posts[0].body.type, 'rowing');
     assert.equal(posts[0].body.distance_m, 2000);
+    assert.equal(posts[0].body.source, 'manual');
+    assert.equal(posts[0].body.origin_pkg, 'com.example.watch');
     assert.equal(posts[1].body.context, 'fasting');
     assert.equal(posts[2].body.snore_min, 18);
 });

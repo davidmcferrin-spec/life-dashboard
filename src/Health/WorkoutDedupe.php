@@ -293,7 +293,7 @@ final class WorkoutDedupe
         $rows = $this->db->fetchAll(
             'SELECT started_at, ended_at, minutes, zone_offset_minutes
              FROM health_workouts
-             WHERE user_id = ? AND superseded_by IS NULL',
+             WHERE user_id = ? AND superseded_by IS NULL AND hidden_at IS NULL',
             [$userId]
         );
         $spans = [];
@@ -500,7 +500,7 @@ final class WorkoutDedupe
             'SELECT id, title, started_at, ended_at, minutes, authority, provenance, sport,
                     distance_m, elevation_m, avg_hr, zone_offset_minutes, origin_pkg, dedupe_keep,
                     superseded_by, superseded_reason, superseded_at, superseded_run
-             FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL ORDER BY started_at, id',
+             FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL AND hidden_at IS NULL ORDER BY started_at, id',
             [$userId]
         );
         $offset = (int) ($this->clock->now()->getOffset() / 60);

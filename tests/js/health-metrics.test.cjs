@@ -90,6 +90,10 @@ test('health page template has the glass frames and lucide close', () => {
     assert.match(page, /id="health-sync"/);
     assert.match(page, /id="health-workout-form"/);
     assert.match(page, /name="distance_m"/);
+    assert.match(page, /name="source"/);
+    assert.match(page, /name="origin_pkg"/);
+    assert.match(page, /id="health-day-hidden"/);
+    assert.match(page, /Show hidden/);
     assert.match(page, /id="health-glucose-form"/);
     assert.match(page, /id="health-sleep-night-form"/);
     assert.match(page, /id="health-log-error"/);

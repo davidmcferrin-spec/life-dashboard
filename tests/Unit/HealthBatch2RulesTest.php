@@ -44,6 +44,24 @@ final class HealthBatch2RulesTest extends TestCase
             HealthIngest::dedupeKey('withings', 'weight', '2026-12-18 08:00:00', '')
         );
         self::assertSame('import:withings:weight:w-1', HealthIngest::importKey('withings:weight:w-1'));
+        self::assertSame('manual', HealthIngest::normalizeSource(' Manual '));
+        self::assertSame('manual', HealthIngest::normalizeSource('man-ual'));
+        self::assertSame(
+            'manual:workout:' . hash('sha256', '2026-12-15|old walk|25'),
+            HealthIngest::workoutKey('manual', null, 'manual:exercise:x', '2026-12-15', 'Old walk', 25)
+        );
+        self::assertSame(
+            HealthIngest::workoutKey('manual', null, 'manual:exercise:x', '2026-12-15', 'Old walk', 25),
+            HealthIngest::workoutKey('manual', null, 'manual:exercise:x', '2026-12-15', 'Old walk', 25.0)
+        );
+        try {
+            HealthIngest::parse(['source' => ' Manual ', 'records' => [[
+                'type' => 'blood_glucose', 'start' => '2026-12-30T07:10:00-06:00', 'mg_dl' => 180,
+            ]]]);
+            self::fail('Parse accepted source=Manual.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('source', $e->fields());
+        }
     }
 
     public function testGlucoseContextAcceptsTheMealFlags(): void

@@ -171,7 +171,12 @@ final class HealthSummary
         $out = [];
         foreach ($rows as $row) {
             if ($kind === 'exercise') {
-                $key = 'hc:' . $row['source'] . ':exercise:' . ($row['external_id'] ?: $row['dedupe_key']);
+                $detailPeek = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
+                $detailPeek = is_array($detailPeek) ? $detailPeek : [];
+                $titlePeek = (string) ($detailPeek['title'] ?? 'Exercise');
+                $minutesPeek = $detailPeek['key_minutes'] ?? $row['value'];
+                $dayPeek = HealthIngest::localDay((string) $row['started_at'], (int) $row['zone_offset_minutes']);
+                $key = HealthIngest::workoutKey((string) $row['source'], isset($row['external_id']) ? (string) $row['external_id'] : null, (string) $row['dedupe_key'], $dayPeek, $titlePeek, $minutesPeek);
                 if (isset($hidden[$key])) {
                     continue;
                 }
@@ -297,7 +302,7 @@ final class HealthSummary
         $rows = $this->db->fetchAll(
             'SELECT id, title, sport, started_at, minutes, distance_m, elevation_m, avg_hr, zone_offset_minutes
              FROM health_workouts
-             WHERE user_id = ? AND authority = \'strava\' AND superseded_by IS NULL AND CAST(started_at AS date) >= ?
+             WHERE user_id = ? AND authority = \'strava\' AND superseded_by IS NULL AND hidden_at IS NULL AND CAST(started_at AS date) >= ?
              ORDER BY started_at DESC, id DESC
              LIMIT ? OFFSET ?',
             [$userId, $from, $page['limit'] + 1, $page['offset']]
@@ -326,7 +331,7 @@ final class HealthSummary
         $rows = $this->db->fetchAll(
             'SELECT sport, distance_m, minutes
              FROM health_workouts
-             WHERE user_id = ? AND authority = \'strava\' AND superseded_by IS NULL
+             WHERE user_id = ? AND authority = \'strava\' AND superseded_by IS NULL AND hidden_at IS NULL
                AND CAST(started_at AS date) >= ? AND CAST(started_at AS date) <= ?',
             [$userId, $start, $today]
         );

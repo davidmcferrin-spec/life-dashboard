@@ -318,31 +318,27 @@ final class HealthBatch2Test extends PgsqlTestCase
             }, 'want' => 92.0],
             ['metric' => 'oxygen_sat', 'prefer' => 'preferred_oxygen_sat', 'device' => [
                 'type' => 'oxygen_saturation', 'id' => 'o-dev', 'start' => '2026-12-18T08:00:00-06:00', 'percent' => 91, 'origin_pkg' => 'com.other.meter',
-            ], 'manual' => function () use ($ingest): void {
-                $ingest->ingest($this->user, ['source' => 'manual', 'records' => [[
-                    'type' => 'oxygen_saturation', 'id' => 'o-man', 'start' => '2026-12-18T07:10:00-06:00', 'percent' => 98,
-                ]]]);
+            ], 'manual' => function (): void {
+                $this->storeManual('oxygen_sat', '2026-12-18 13:10:00', 98);
             }, 'want' => 98.0],
             ['metric' => 'body_fat', 'prefer' => 'preferred_body_fat', 'device' => [
                 'type' => 'body_fat', 'id' => 'f-dev', 'start' => '2026-12-18T08:00:00-06:00', 'percent' => 30, 'origin_pkg' => 'com.other.scale',
-            ], 'manual' => function () use ($ingest): void {
-                $ingest->ingest($this->user, ['source' => 'manual', 'records' => [[
-                    'type' => 'body_fat', 'id' => 'f-man', 'start' => '2026-12-18T07:10:00-06:00', 'percent' => 18,
-                ]]]);
+            ], 'manual' => function (): void {
+                $this->storeManual('body_fat', '2026-12-18 13:10:00', 18);
             }, 'want' => 18.0],
             ['metric' => 'body', 'prefer' => 'preferred_body', 'device' => [
                 'type' => 'weight', 'id' => 'w-dev', 'start' => '2026-12-18T08:00:00-06:00', 'kg' => 90, 'origin_pkg' => 'com.other.scale',
-            ], 'manual' => function () use ($ingest): void {
-                $ingest->ingest($this->user, ['source' => 'manual', 'records' => [[
-                    'type' => 'weight', 'id' => 'w-man', 'start' => '2026-12-18T07:10:00-06:00', 'kg' => 80,
-                ]]]);
+            ], 'manual' => function (): void {
+                $this->storeManual('weight', '2026-12-18 13:10:00', 80);
             }, 'want' => 80 * 2.2046226218],
             ['metric' => 'bp_sys', 'prefer' => 'preferred_bp', 'device' => [
                 'type' => 'blood_pressure', 'id' => 'b-dev', 'start' => '2026-12-18T08:00:00-06:00', 'systolic' => 150, 'diastolic' => 95, 'origin_pkg' => 'com.other.cuff',
-            ], 'manual' => function () use ($ingest): void {
-                $ingest->ingest($this->user, ['source' => 'manual', 'records' => [[
-                    'type' => 'blood_pressure', 'id' => 'b-man', 'start' => '2026-12-18T07:10:00-06:00', 'systolic' => 118, 'diastolic' => 76,
-                ]]]);
+            ], 'manual' => function (): void {
+                (new Services($this->db, $this->clock))->healthLog->logBloodPressure($this->user, [
+                    'systolic' => 118,
+                    'diastolic' => 76,
+                    'taken_at' => '2026-12-18T07:10:00-06:00',
+                ]);
             }, 'want' => 118.0],
             ['metric' => 'snore_min', 'prefer' => null, 'device' => [
                 'type' => 'snore', 'id' => 's-dev', 'start' => '2026-12-17T22:00:00-06:00', 'end' => '2026-12-18T06:00:00-06:00', 'snore_min' => 40, 'origin_pkg' => 'com.other.sleep',
@@ -444,15 +440,15 @@ final class HealthBatch2Test extends PgsqlTestCase
         self::assertSame(92.0, (float) $saved['reading']['value']);
         $ingest = new HealthIngest($this->db, $this->clock);
         try {
-            $ingest->ingest($this->user, [
-                'source' => 'manual',
-                'import' => true,
-                'records' => [[
-                    'type' => 'blood_glucose',
-                    'start' => '2026-12-30T07:10:00-06:00',
-                    'mg_dl' => 180,
-                ]],
-            ]);
+        $ingest->ingest($this->user, [
+            'source' => ' Manual ',
+            'import' => true,
+            'records' => [[
+                'type' => 'blood_glucose',
+                'start' => '2026-12-30T07:10:00-06:00',
+                'mg_dl' => 180,
+            ]],
+        ]);
             self::fail('Import accepted source=manual.');
         } catch (ValidationException $e) {
             self::assertArrayHasKey('source', $e->fields());
@@ -511,5 +507,290 @@ final class HealthBatch2Test extends PgsqlTestCase
         $summary = (new HealthSummary($this->db, $this->clock))->summary($this->user, 30, 10);
         self::assertSame('Second', $summary['exercise'][0]['title']);
         self::assertSame('First', $summary['exercise'][1]['title']);
+    }
+
+    public function testAManualWorkoutStaysOneRowThroughSyncHideAndRestore(): void
+    {
+        $health = new HealthService($this->db, $this->clock);
+        $ingest = new HealthIngest($this->db, $this->clock);
+        $logged = $health->logWorkout($this->user, [
+            'title' => 'Evening walk',
+            'minutes' => 25,
+            'day' => '2026-12-20',
+            'distance_m' => 1800,
+            'calories' => 140,
+            'notes' => 'easy pace',
+        ]);
+        $key = 'manual:workout:' . hash('sha256', '2026-12-20|evening walk|25');
+        $workoutId = (int) $logged['workout']['id'];
+        self::assertSame($key, $this->db->fetchScalar('SELECT dedupe_key FROM health_workouts WHERE user_id = ?', [$this->user]));
+        $before = $this->db->fetchOne(
+            'SELECT id, authority, distance_m, provenance FROM health_workouts WHERE id = ?',
+            [$workoutId]
+        );
+        $ingest->ingest($this->user, [
+            'source' => 'health_connect',
+            'records' => [[
+                'type' => 'exercise',
+                'id' => 'ex-near',
+                'start' => '2026-12-20T16:00:00-06:00',
+                'end' => '2026-12-20T16:20:00-06:00',
+                'exercise_type' => 'walking',
+                'title' => 'Phone walk',
+            ]],
+        ]);
+        $afterSync = $this->db->fetchOne(
+            'SELECT id, authority, distance_m, provenance FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+            [$this->user, $key]
+        );
+        self::assertSame($workoutId, (int) $afterSync['id']);
+        self::assertSame('manual', $afterSync['authority']);
+        self::assertEqualsWithDelta(1800.0, (float) $afterSync['distance_m'], 0.01);
+        $provenance = is_string($afterSync['provenance']) ? json_decode($afterSync['provenance'], true) : $afterSync['provenance'];
+        self::assertSame('life-dashboard', $provenance['source']);
+        self::assertSame('manual', $provenance['provider']);
+        self::assertEqualsWithDelta(140.0, (float) $provenance['calories'], 0.01);
+        self::assertSame('easy pace', $provenance['note']);
+        self::assertSame(1, (int) $this->db->fetchScalar(
+            'SELECT COUNT(*) FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+            [$this->user, $key]
+        ));
+        self::assertSame(0, (int) $this->db->fetchScalar(
+            'SELECT COUNT(*) FROM health_workouts WHERE user_id = ? AND dedupe_key LIKE ?',
+            [$this->user, 'hc:manual:exercise:%']
+        ));
+        $sampleId = (int) $this->db->fetchScalar(
+            'SELECT id FROM health_samples WHERE user_id = ? AND kind = ? AND source = ?',
+            [$this->user, 'exercise', 'manual']
+        );
+        $hide = new HealthHide($this->db, $this->clock, $ingest);
+        $hide->hide($this->user, ['id' => $sampleId]);
+        $hidden = $this->db->fetchOne(
+            'SELECT id, hidden_at, distance_m, provenance FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+            [$this->user, $key]
+        );
+        self::assertSame($workoutId, (int) $hidden['id']);
+        self::assertNotNull($hidden['hidden_at']);
+        self::assertEqualsWithDelta(1800.0, (float) $hidden['distance_m'], 0.01);
+        $hiddenProv = is_string($hidden['provenance']) ? json_decode($hidden['provenance'], true) : $hidden['provenance'];
+        self::assertEqualsWithDelta(140.0, (float) $hiddenProv['calories'], 0.01);
+        self::assertSame('easy pace', $hiddenProv['note']);
+        $visibleWorkouts = (new HealthDays($this->db, $this->clock))->oneDay($this->user, '2026-12-20')['workouts'];
+        self::assertSame(['health_connect'], array_column($visibleWorkouts, 'authority'));
+        $hiddenDay = (new HealthDays($this->db, $this->clock))->oneDay($this->user, '2026-12-20', false, false, true);
+        $hiddenSessions = array_values(array_filter($hiddenDay['exercise'], static fn (array $row): bool => !empty($row['hidden'])));
+        self::assertCount(1, $hiddenSessions);
+        self::assertSame($sampleId, $hiddenSessions[0]['id']);
+        $hide->restore($this->user, ['id' => $sampleId]);
+        $restored = $this->db->fetchOne(
+            'SELECT id, hidden_at, authority, distance_m, provenance, dedupe_key FROM health_workouts WHERE user_id = ? AND authority = ?',
+            [$this->user, 'manual']
+        );
+        self::assertSame($workoutId, (int) $restored['id']);
+        self::assertNull($restored['hidden_at']);
+        self::assertSame($key, $restored['dedupe_key']);
+        self::assertEqualsWithDelta(1800.0, (float) $restored['distance_m'], 0.01);
+        $restoredProv = is_string($restored['provenance']) ? json_decode($restored['provenance'], true) : $restored['provenance'];
+        self::assertSame('life-dashboard', $restoredProv['source']);
+        self::assertEqualsWithDelta(140.0, (float) $restoredProv['calories'], 0.01);
+        self::assertSame('easy pace', $restoredProv['note']);
+        self::assertSame(2, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM health_workouts WHERE user_id = ?', [$this->user]));
+        self::assertSame('manual', $logged['workout']['authority']);
+        self::assertSame((int) $before['id'], $workoutId);
+    }
+
+    public function testALegacyManualWorkoutSurvivesAnExerciseSync(): void
+    {
+        $day = '2026-12-15';
+        $title = 'Old walk';
+        $minutes = 25;
+        $dedupe = 'manual:workout:' . hash('sha256', $day . '|' . mb_strtolower($title) . '|' . $minutes);
+        $this->db->execute(
+            'INSERT INTO health_workouts (user_id, title, started_at, ended_at, minutes, authority, provenance, dedupe_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?)',
+            [$this->user, $title, $day . ' 12:00:00', $day . ' 12:25:00', $minutes, 'manual', '{}', $dedupe]
+        );
+        (new HealthIngest($this->db, $this->clock))->ingest($this->user, [
+            'source' => 'health_connect',
+            'records' => [[
+                'type' => 'exercise',
+                'id' => 'ex-legacy-near',
+                'start' => '2026-12-15T16:00:00-06:00',
+                'end' => '2026-12-15T16:20:00-06:00',
+                'exercise_type' => 'walking',
+                'title' => 'Phone walk',
+            ]],
+        ]);
+        self::assertSame($dedupe, $this->db->fetchScalar(
+            'SELECT dedupe_key FROM health_workouts WHERE user_id = ? AND authority = ?',
+            [$this->user, 'manual']
+        ));
+        self::assertSame(1, (int) $this->db->fetchScalar(
+            'SELECT COUNT(*) FROM health_workouts WHERE user_id = ? AND authority = ?',
+            [$this->user, 'manual']
+        ));
+    }
+
+    public function testBulkWritesRefuseManualAfterNormalizing(): void
+    {
+        $ingest = new HealthIngest($this->db, $this->clock);
+        foreach (['Manual', ' manual', 'man-ual', 'manual!'] as $source) {
+            try {
+                $ingest->ingest($this->user, [
+                    'source' => $source,
+                    'records' => [[
+                        'type' => 'blood_glucose',
+                        'start' => '2026-12-30T07:10:00-06:00',
+                        'mg_dl' => 180,
+                    ]],
+                ]);
+                self::fail('Ingest accepted source=' . $source);
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey('source', $e->fields());
+            }
+        }
+        self::assertSame(0, (int) $this->db->fetchScalar('SELECT COUNT(*) FROM health_samples WHERE user_id = ?', [$this->user]));
+    }
+
+    public function testHiddenSessionsComeBackWhenTheDayAsksForThem(): void
+    {
+        $ingest = new HealthIngest($this->db, $this->clock);
+        $ingest->ingest($this->user, [
+            'source' => 'health_connect',
+            'records' => [[
+                'type' => 'exercise',
+                'id' => 'ex-show',
+                'start' => '2026-12-11T15:00:00-06:00',
+                'end' => '2026-12-11T15:30:00-06:00',
+                'exercise_type' => 'walking',
+                'title' => 'Walk',
+            ], [
+                'type' => 'mindfulness',
+                'id' => 'mind-show',
+                'start' => '2026-12-12T07:00:00-06:00',
+                'end' => '2026-12-12T07:10:00-06:00',
+                'minutes' => 10,
+            ]],
+        ]);
+        $hide = new HealthHide($this->db, $this->clock, $ingest);
+        $exerciseId = (int) $this->db->fetchScalar('SELECT id FROM health_samples WHERE user_id = ? AND external_id = ?', [$this->user, 'ex-show']);
+        $mindId = (int) $this->db->fetchScalar('SELECT id FROM health_samples WHERE user_id = ? AND external_id = ?', [$this->user, 'mind-show']);
+        $hide->hide($this->user, ['id' => $exerciseId]);
+        $hide->hide($this->user, ['id' => $mindId]);
+        $days = new HealthDays($this->db, $this->clock);
+        self::assertSame([], $days->oneDay($this->user, '2026-12-11')['exercise']);
+        self::assertSame([], $days->oneDay($this->user, '2026-12-12')['mindfulness']);
+        $shownExercise = $days->oneDay($this->user, '2026-12-11', false, false, true)['exercise'];
+        $shownMind = $days->oneDay($this->user, '2026-12-12', false, false, true)['mindfulness'];
+        self::assertCount(1, $shownExercise);
+        self::assertTrue($shownExercise[0]['hidden']);
+        self::assertSame($exerciseId, $shownExercise[0]['id']);
+        self::assertCount(1, $shownMind);
+        self::assertTrue($shownMind[0]['hidden']);
+        self::assertSame($mindId, $shownMind[0]['id']);
+    }
+
+    public function testDeployRecountLeavesManualDaysAndCorrectsDeviceOnlyDays(): void
+    {
+        $ingest = new HealthIngest($this->db, $this->clock);
+        $health = new HealthService($this->db, $this->clock);
+        $sleep = static fn (string $id, string $start, string $end, array $stages = []): array => [
+            'type' => 'sleep', 'id' => $id, 'start' => $start, 'end' => $end, 'stages' => $stages,
+        ];
+        $point = fn (string $metric, string $day): float => (float) $this->db->fetchScalar(
+            'SELECT value FROM health_points WHERE user_id = ? AND metric = ? AND day = ?',
+            [$this->user, $metric, $day]
+        );
+
+        $ingest->ingest($this->user, ['source' => 'health_connect', 'records' => [
+            $sleep('watch', '2026-12-07T23:00:00-06:00', '2026-12-08T06:00:00-06:00', [['stage' => 'light', 'start' => '2026-12-07T23:00:00-06:00', 'end' => '2026-12-08T05:00:00-06:00']]),
+            $sleep('phone', '2026-12-07T22:00:00-06:00', '2026-12-08T07:00:00-06:00'),
+        ]]);
+        self::assertEqualsWithDelta(420.0, $point('sleep', '2026-12-08'), 0.02);
+        $this->db->execute('UPDATE health_points SET value = 1 WHERE user_id = ? AND metric = ? AND day = ?', [$this->user, 'sleep', '2026-12-08']);
+        self::assertSame(1, $ingest->recountSleep());
+        self::assertEqualsWithDelta(420.0, $point('sleep', '2026-12-08'), 0.02);
+
+        $this->storeManual('sleep', '2026-12-08 04:00:00', 480, '2026-12-08 12:00:00');
+        $ingest->reroll($this->user, ['2026-12-08']);
+        self::assertEqualsWithDelta(480.0, $point('sleep', '2026-12-08'), 0.02);
+        $this->db->execute('UPDATE health_points SET value = 333 WHERE user_id = ? AND metric = ? AND day = ?', [$this->user, 'sleep', '2026-12-08']);
+        self::assertSame(0, $ingest->recountSleep());
+        self::assertEqualsWithDelta(333.0, $point('sleep', '2026-12-08'), 0.02);
+
+        $this->storeManual('sleep', '2026-12-14 05:00:00', 390, '2026-12-14 11:30:00');
+        $this->storeManual('sleep', '2026-12-14 06:00:00', 240, '2026-12-14 10:00:00');
+        $ingest->reroll($this->user, ['2026-12-14']);
+        self::assertEqualsWithDelta(390.0, $point('sleep', '2026-12-14'), 0.02);
+        $this->db->execute('UPDATE health_points SET value = 222 WHERE user_id = ? AND metric = ? AND day = ?', [$this->user, 'sleep', '2026-12-14']);
+        self::assertSame(0, $ingest->recountSleep());
+        self::assertEqualsWithDelta(222.0, $point('sleep', '2026-12-14'), 0.02);
+
+        $walk = static fn (string $id, string $day, string $start, string $end): array => [
+            'type' => 'exercise', 'id' => $id, 'start' => $day . 'T' . $start . '-06:00', 'end' => $day . 'T' . $end . '-06:00', 'exercise_type' => 'walking',
+        ];
+        $ingest->ingest($this->user, ['source' => 'health_connect', 'records' => [
+            $walk('a', '2026-12-09', '09:00:00', '09:20:00'),
+            $walk('b', '2026-12-09', '09:00:00', '09:20:00'),
+            $walk('c', '2026-12-09', '08:59:00', '09:21:00'),
+            $walk('d', '2026-12-09', '15:00:00', '15:10:00'),
+        ]]);
+        self::assertEqualsWithDelta(32.0, $point('exercise_min', '2026-12-09'), 0.02);
+        $this->db->execute('UPDATE health_points SET value = 1 WHERE user_id = ? AND metric = ? AND day = ?', [$this->user, 'exercise_min', '2026-12-09']);
+        self::assertSame(1, $ingest->recountExercise());
+        self::assertEqualsWithDelta(32.0, $point('exercise_min', '2026-12-09'), 0.02);
+
+        $ingest->ingest($this->user, ['source' => 'health_connect', 'records' => [
+            $walk('mixed-a', '2026-12-10', '09:00:00', '09:20:00'),
+            $walk('mixed-b', '2026-12-10', '09:00:00', '09:20:00'),
+            $walk('mixed-c', '2026-12-10', '08:59:00', '09:21:00'),
+            $walk('mixed-d', '2026-12-10', '15:00:00', '15:10:00'),
+        ]]);
+        $health->logWorkout($this->user, [
+            'title' => 'Logged walk',
+            'minutes' => 12,
+            'day' => '2026-12-10',
+            'start' => '2026-12-10T18:00:00-06:00',
+        ]);
+        self::assertEqualsWithDelta(12.0, $point('exercise_min', '2026-12-10'), 0.02);
+        $this->db->execute('UPDATE health_points SET value = 77 WHERE user_id = ? AND metric = ? AND day = ?', [$this->user, 'exercise_min', '2026-12-10']);
+        self::assertSame(0, $ingest->recountExercise());
+        self::assertEqualsWithDelta(77.0, $point('exercise_min', '2026-12-10'), 0.02);
+
+        $health->logWorkout($this->user, [
+            'title' => 'Only manual',
+            'minutes' => 18,
+            'day' => '2026-12-13',
+            'start' => '2026-12-13T18:00:00-06:00',
+        ]);
+        $health->logWorkout($this->user, [
+            'title' => 'Second manual',
+            'minutes' => 10,
+            'day' => '2026-12-13',
+            'start' => '2026-12-13T19:00:00-06:00',
+        ]);
+        self::assertEqualsWithDelta(28.0, $point('exercise_min', '2026-12-13'), 0.02);
+        $this->db->execute('UPDATE health_points SET value = 55 WHERE user_id = ? AND metric = ? AND day = ?', [$this->user, 'exercise_min', '2026-12-13']);
+        self::assertSame(0, $ingest->recountExercise());
+        self::assertEqualsWithDelta(55.0, $point('exercise_min', '2026-12-13'), 0.02);
+    }
+
+    private function storeManual(string $kind, string $startedAt, float $value, ?string $endedAt = null): void
+    {
+        $this->db->execute(
+            'INSERT INTO health_samples (user_id, kind, source, started_at, ended_at, zone_offset_minutes, value, detail, dedupe_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)',
+            [
+                $this->user,
+                $kind,
+                'manual',
+                $startedAt,
+                $endedAt,
+                -360,
+                $value,
+                '{}',
+                'manual:' . $kind . ':' . $startedAt,
+            ]
+        );
     }
 }
