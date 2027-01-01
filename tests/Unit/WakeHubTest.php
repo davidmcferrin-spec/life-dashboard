@@ -1111,6 +1111,90 @@ PHP;
         self::assertFalse($open['mute']);
     }
 
+    public function testSetVolumeSendsMoreThanSixteenStepsInBatches(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+        $volume = 10;
+        $batches = [];
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, function (string $method, string $url, ?string $body) use (&$volume, &$batches): array {
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            if ($path === '/api/v1/rokus/6/status') {
+                return ['status' => 200, 'body' => json_encode(['roku_id' => 6, 'on' => true, 'volume' => $volume, 'mute' => false], JSON_THROW_ON_ERROR)];
+            }
+            if ($path === '/api/v1/rokus/6/key') {
+                $sent = json_decode((string) $body, true);
+                $keys = $sent['keys'] ?? [$sent['key'] ?? ''];
+                $batches[] = $keys;
+                foreach ($keys as $one) {
+                    if ($one === 'VolumeUp') {
+                        $volume++;
+                    }
+                }
+
+                return ['status' => 200, 'body' => '{"roku_id":6,"ok":true}'];
+            }
+
+            return ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"missing"}}'];
+        });
+        $set = $hub->setVolume(1, 'roku:6', ['action' => 'set', 'volume' => 40], 'ai', 'wake_hub_tv_set_volume', []);
+        self::assertSame(40, $set['volume']);
+        self::assertFalse($set['unchanged']);
+        self::assertCount(2, $batches);
+        self::assertCount(16, $batches[0]);
+        self::assertCount(14, $batches[1]);
+    }
+
+    public function testMuteIsRefusedWhenTheTvDoesNotReportMute(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+        $keys = 0;
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, function (string $method, string $url) use (&$keys): array {
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            if ($path === '/api/v1/rokus/6/status') {
+                return ['status' => 200, 'body' => '{"roku_id":6,"on":true,"volume":10}'];
+            }
+            if ($path === '/api/v1/rokus/6/key') {
+                $keys++;
+
+                return ['status' => 200, 'body' => '{"roku_id":6,"ok":true}'];
+            }
+
+            return ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"missing"}}'];
+        });
+        try {
+            $hub->setVolume(1, 'roku:6', ['action' => 'mute'], 'ai', 'wake_hub_tv_set_volume', []);
+            self::fail('mute was sent without a mute reading');
+        } catch (WakeHubException $e) {
+            self::assertSame('wakehub_invalid', $e->codeName);
+        }
+        self::assertSame(0, $keys);
+    }
+
+    public function testRetryStopsWhenTheBudgetIsAlreadySpent(): void
+    {
+        $tries = 0;
+        $client = new WakeHubClient('http://hub.lan:9000', 'wake-token', static function () use (&$tries): never {
+            $tries++;
+            usleep(40000);
+            throw new \RuntimeException('No route to host');
+        }, ['attempts' => 5, 'backoff_ms' => 0, 'budget_ms' => 30]);
+        $started = microtime(true);
+        try {
+            $client->wake(WakeHubTarget::parse(4));
+            self::fail('expected the budget to stop the retries');
+        } catch (WakeHubException $e) {
+            self::assertSame(1, $tries);
+            self::assertSame(1, $e->extra['attempts']);
+            self::assertLessThan(0.5, microtime(true) - $started);
+        }
+    }
+
     public function testMembershipListsSalvosAndTagsBothWays(): void
     {
         Config::overlay('APP_SECRET', 'unit-test-app-secret-value');

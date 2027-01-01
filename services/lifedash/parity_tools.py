@@ -419,7 +419,7 @@ ENTRIES: tuple[Entry, ...] = (
           {"automation_id": INT, **AUTOMATION}, sample={"automation_id": 1, "enabled": False}),
     Entry("delete_automation", "POST", "/api/v1/automations/{automation_id}/delete", "Delete an automation and its history. confirm must be true. Requires automations:write.", {"automation_id": INT}, confirm=True, sample={"automation_id": 1}),
     Entry("test_automation", "POST", "/api/v1/automations/test",
-          "A dry run: whether each trigger and only_if is so now, which way each if goes, and what would be done, with nothing done. Give id for a saved one, or the fields of create_automation for one that is not saved. fire true with confirm true runs a saved one once, and only when would_run is true. Requires automations:write.",
+          "A dry run: whether each trigger and only_if is so now, which way each if goes, and what would be done, with nothing done. Give id for a saved one, or the fields of create_automation for one that is not saved. fire true with confirm true runs a saved one once, and only when that saved automation would run. Fire refuses triggers, only_if, or steps in the body. Requires automations:write.",
           {"id": INT, "triggers": OBJS, "only_if": OBJ, "steps": OBJS, "fire": BOOL, "confirm": BOOL}, sample={"id": 1}),
     Entry("today_bundle", "GET", "/api/v1/habits/today-bundle",
           "One read for today: life, habits and metrics due today, the today context, upcoming and overdue todos, and the current place. Todos and place are included only when the key also has those scopes. Requires metrics:read."),

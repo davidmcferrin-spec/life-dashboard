@@ -287,10 +287,55 @@ final class AutomationRunner
     }
 
     /**
+     * A dry run of a saved or unsaved automation. Fire runs the saved one only.
+     *
+     * @param array<string, mixed> $body
+     * @param callable(string): bool $can
+     * @return array<string, mixed>
+     */
+    public function test(int $userId, array $body, callable $can, bool $userRun): array
+    {
+        $rules = new AutomationRules($this->db, $this->facts);
+        $id = filter_var($body['id'] ?? null, FILTER_VALIDATE_INT);
+        $fire = ($body['fire'] ?? false) === true;
+        if ($fire && ($body['confirm'] ?? false) !== true) {
+            throw ValidationException::withFields(['confirm' => 'Firing the actions needs confirm set to true.']);
+        }
+        if ($fire && $id === false) {
+            throw ValidationException::withFields(['id' => 'Firing needs a saved automation.']);
+        }
+        if ($fire) {
+            foreach (['triggers', 'only_if', 'steps'] as $key) {
+                if (array_key_exists($key, $body)) {
+                    throw ValidationException::withFields([$key => 'Firing uses the saved automation. Leave that field out.']);
+                }
+            }
+        }
+        $old = $id === false ? null : $rules->find($userId, $id);
+        $parts = $fire
+            ? ['triggers' => $old['triggers'], 'only_if' => $old['only_if'], 'steps' => $old['steps']]
+            : $rules->clean($userId, $body, $old, $can);
+        $dry = $this->rehearse($userId, $parts);
+        if (!$fire) {
+            return $dry;
+        }
+        $rules->allowed($userId, $id, $can);
+        if ($dry['would_run'] !== true) {
+            $dry['fired'] = false;
+
+            return $dry;
+        }
+        $dry['fired'] = true;
+        $dry['run'] = $this->runNow($userId, $id, $userRun);
+
+        return $dry;
+    }
+
+    /**
      * What the steps would do now. Nothing is done, no time is waited, and each test is really looked at.
      *
      * @param array{triggers: list<array<string, mixed>>, only_if: array<string, mixed>|null, steps: list<array<string, mixed>>} $parts
-     * @return array{only_if: array<string, mixed>|null, path: list<array<string, mixed>>}
+     * @return array<string, mixed>
      */
     public function rehearse(int $userId, array $parts): array
     {

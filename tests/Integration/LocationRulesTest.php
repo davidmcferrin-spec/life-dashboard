@@ -949,4 +949,54 @@ final class LocationRulesTest extends PgsqlTestCase
         $this->runner('2027-01-04 08:01')->runNow($this->user, $rule['id'], true);
         self::assertSame(['Home now'], $this->told());
     }
+
+    public function testFireIsRefusedWithoutConfirm(): void
+    {
+        [$home] = $this->places();
+        $rule = $this->rule([
+            'enabled' => false,
+            'triggers' => [['kind' => 'arrive', 'who' => 'me', 'place_id' => $home]],
+            'steps' => [['do' => 'notify', 'title' => 'Home now']],
+        ]);
+        $this->phone('2027-01-04 08:00', 40.0);
+        try {
+            $this->runner('2027-01-04 08:01')->test($this->user, ['id' => $rule['id'], 'fire' => true], static fn (): bool => true, true);
+            self::fail('fire ran without confirm');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('confirm', $e->fields());
+        }
+        self::assertSame([], $this->told());
+    }
+
+    public function testFireRejectsBodyOverridesAndUsesTheSavedAutomation(): void
+    {
+        [$home] = $this->places();
+        $rule = $this->rule([
+            'enabled' => false,
+            'triggers' => [['kind' => 'arrive', 'who' => 'me', 'place_id' => $home]],
+            'steps' => [['do' => 'notify', 'title' => 'Saved home']],
+        ]);
+        $this->phone('2027-01-04 07:00', 40.1);
+        try {
+            $this->runner('2027-01-04 07:01')->test($this->user, [
+                'id' => $rule['id'],
+                'fire' => true,
+                'confirm' => true,
+                'triggers' => [['kind' => 'leave', 'who' => 'me', 'place_id' => $home]],
+                'steps' => [['do' => 'notify', 'title' => 'Override']],
+            ], static fn (): bool => true, true);
+            self::fail('fire accepted body overrides');
+        } catch (ValidationException $e) {
+            self::assertTrue(isset($e->fields()['triggers']) || isset($e->fields()['steps']));
+        }
+        self::assertSame([], $this->told());
+        $saved = $this->runner('2027-01-04 07:01')->test($this->user, [
+            'id' => $rule['id'],
+            'fire' => true,
+            'confirm' => true,
+        ], static fn (): bool => true, true);
+        self::assertFalse($saved['would_run']);
+        self::assertFalse($saved['fired']);
+        self::assertSame([], $this->told());
+    }
 }

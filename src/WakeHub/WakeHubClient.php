@@ -294,6 +294,17 @@ final class WakeHubClient
         $started = (int) (microtime(true) * 1000);
         $last = null;
         for ($n = 1; $n <= $attempts; $n++) {
+            $spent = (int) (microtime(true) * 1000) - $started;
+            if ($budget > 0 && $spent >= $budget) {
+                $done = max(1, $n - 1);
+                $why = $last ?? $this->unreachable();
+                throw new WakeHubException(
+                    $why->getMessage() . ' Tried ' . $done . ' time' . ($done === 1 ? '' : 's') . '.',
+                    $why->codeName,
+                    $why->status,
+                    $why->extra + ['attempts' => $done, 'final_error' => $why->getMessage()]
+                );
+            }
             try {
                 $payload = $this->call($method, $path, $body, $timeout);
                 if (is_array($payload) && !array_is_list($payload)) {
@@ -305,7 +316,7 @@ final class WakeHubClient
                 $last = $e;
                 $spent = (int) (microtime(true) * 1000) - $started;
                 $wait = $backoff * (2 ** ($n - 1));
-                if ($e->codeName !== 'wakehub_unreachable' || $n === $attempts || ($budget > 0 && $spent + $wait >= $budget)) {
+                if ($e->codeName !== 'wakehub_unreachable' || $n === $attempts || ($budget > 0 && ($spent >= $budget || $spent + $wait >= $budget))) {
                     throw new WakeHubException(
                         $e->getMessage() . ' Tried ' . $n . ' time' . ($n === 1 ? '' : 's') . '.',
                         $e->codeName,

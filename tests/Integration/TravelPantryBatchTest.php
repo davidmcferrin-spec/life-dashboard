@@ -604,5 +604,51 @@ final class TravelPantryBatchTest extends PgsqlTestCase
         self::assertTrue($again['updated']);
         $lot = $this->db->fetchOne('SELECT quantity, status FROM pantry_lots WHERE id = ?', [$lotId]);
         self::assertNotNull($lot);
+        self::assertSame('used', $lot['status']);
+        self::assertEquals(0.0, (float) $lot['quantity']);
+    }
+
+    public function testMigrationBackfillKeepsArrivalAndPackSizeApart(): void
+    {
+        $sql = (string) file_get_contents(dirname(__DIR__, 2) . '/database/pgsql/0112_bot_batch_home.sql');
+        $this->db->execute(
+            "INSERT INTO places (user_id, name, kind, latitude, longitude, radius_m) VALUES (?, 'Home', 'home', 40, -100, 200)",
+            [$this->user]
+        );
+        $place = (int) $this->db->lastInsertId();
+        $this->db->execute(
+            "INSERT INTO location_points (user_id, who, latitude, longitude, accuracy_m, source, at) VALUES (?, 'me', 40, -100, 10, 'phone', '2027-01-04 13:00:00')",
+            [$this->user]
+        );
+        $this->db->execute(
+            "INSERT INTO location_now (user_id, who, place_id, since, seen_at, tracking_started_at, arrived_at) VALUES (?, 'me', ?, '2027-01-04 13:00:00', '2027-01-04 13:00:00', NULL, NULL)",
+            [$this->user, $place]
+        );
+        $cola = $this->svc->pantry->upsertProduct($this->user, [
+            'name' => 'Cola',
+            'category' => 'Beverages',
+            'units_per_package' => 12,
+            'piece_unit' => 'bottles',
+        ]);
+        $order = $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK5',
+            'items' => [['name' => 'Cola', 'quantity' => 2]],
+        ], 'ada');
+        $this->db->execute(
+            'UPDATE pantry_order_lines SET units_per_package = NULL, scaled_quantity = NULL WHERE order_id = (SELECT id FROM pantry_orders WHERE order_ref = ?)',
+            ['PACK5']
+        );
+        $this->db->pdo()->exec($sql);
+        $now = $this->db->fetchOne("SELECT tracking_started_at, arrived_at FROM location_now WHERE user_id = ? AND who = 'me'", [$this->user]);
+        self::assertSame('2027-01-04 13:00:00', $now['tracking_started_at']);
+        self::assertNull($now['arrived_at']);
+        $line = $this->db->fetchOne(
+            'SELECT units_per_package, scaled_quantity FROM pantry_order_lines WHERE product_id = ?',
+            [(int) $cola['id']]
+        );
+        self::assertEquals(12.0, (float) $line['units_per_package']);
+        self::assertEquals(24.0, (float) $line['scaled_quantity']);
+        self::assertNotEmpty($order['lots']);
     }
 }

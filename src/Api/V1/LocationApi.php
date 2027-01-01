@@ -132,32 +132,12 @@ final class LocationApi
         $r->get('/api/v1/automations/asks', $read(static fn (int $u): array => ['asks' => $rules()->asks($u)]));
         $r->get('/api/v1/automations/blocks', $read(static fn (int $u): array => ['blocks' => $rules()->blocks($u)]));
         $r->post('/api/v1/automations', $write(fn (int $u): array => $rules()->save($u, null, $run->body(), $this->can(...)), 201));
-        $r->post('/api/v1/automations/test', $write(function (int $u) use ($run, $rules): array {
-            $body = $run->body();
-            $id = filter_var($body['id'] ?? null, FILTER_VALIDATE_INT);
-            $old = $id === false ? null : $rules()->find($u, $id);
-
-            $parts = $rules()->clean($u, $body, $old, $this->can(...));
-            $dry = $this->runner()->rehearse($u, $parts);
-            if (($body['fire'] ?? false) === true) {
-                if (($body['confirm'] ?? false) !== true) {
-                    throw ValidationException::withFields(['confirm' => 'Firing the actions needs confirm set to true.']);
-                }
-                if ($id === false) {
-                    throw ValidationException::withFields(['id' => 'Firing needs a saved automation.']);
-                }
-                $rules()->allowed($u, $id, $this->can(...));
-                if ($dry['would_run'] !== true) {
-                    $dry['fired'] = false;
-
-                    return $dry;
-                }
-                $dry['fired'] = true;
-                $dry['run'] = $this->runner()->runNow($u, $id, $run->actor()->kind === 'user');
-            }
-
-            return $dry;
-        }));
+        $r->post('/api/v1/automations/test', $write(fn (int $u): array => $this->runner()->test(
+            $u,
+            $run->body(),
+            $this->can(...),
+            $run->actor()->kind === 'user'
+        )));
         $r->post('/api/v1/automations/blocks', $write(fn (int $u): array => $rules()->saveBlock($u, null, $run->body(), $this->can(...)), 201));
         $r->post('/api/v1/automations/blocks/{id}', $write(fn (int $u, array $p): array => $rules()->saveBlock($u, (int) $p['id'], $run->body(), $this->can(...))));
         $r->post('/api/v1/automations/blocks/{id}/delete', $write(static fn (int $u, array $p): array => $rules()->deleteBlock($u, (int) $p['id'], $confirm())));

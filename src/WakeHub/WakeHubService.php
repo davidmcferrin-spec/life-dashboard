@@ -1004,30 +1004,64 @@ final class WakeHubService
         if ($action === 'unmute' && $now['mute'] === false) {
             return $now + ['action' => $action, 'unchanged' => true];
         }
-        if ($action === 'unmute' && $now['mute'] === null) {
-            throw new WakeHubException('This TV does not report mute, so unmute cannot be sure the sound is on.', 'wakehub_invalid', 422);
+        if (($action === 'mute' || $action === 'unmute') && $now['mute'] === null) {
+            throw new WakeHubException('This TV does not report mute, so a mute key could turn the sound the wrong way.', 'wakehub_invalid', 422);
         }
-        $keys = [];
         if ($action === 'set') {
-            $want = filter_var($input['volume'] ?? null, FILTER_VALIDATE_INT);
-            if ($want === false || $want < 0 || $want > 100) {
-                throw ValidationException::withFields(['volume' => 'volume must be 0 to 100.']);
-            }
-            if ($now['volume'] === null) {
-                throw new WakeHubException('This TV does not report its volume. Use up, down, mute, or unmute.', 'wakehub_invalid', 422);
-            }
-            if ($now['volume'] === $want) {
-                return $now + ['action' => $action, 'unchanged' => true];
-            }
-            $step = $want > $now['volume'] ? 'up' : 'down';
-            $keys = array_fill(0, min(WakeHubRemote::KEY_SEQUENCE_MAX, abs($want - $now['volume'])), WakeHubVolume::key($parsed->kind, $step));
-        } else {
-            $keys = [WakeHubVolume::key($parsed->kind, $action)];
+            return $this->stepVolume($userId, $parsed, $now, $input, $actor, $tool, $stamp);
         }
-        $this->key($userId, $parsed->ref, ['keys' => $keys, 'confirm' => true], $actor, $tool, $stamp);
+        $this->key($userId, $parsed->ref, ['keys' => [WakeHubVolume::key($parsed->kind, $action)], 'confirm' => true], $actor, $tool, $stamp);
         $after = $this->volume($userId, $parsed->ref);
 
         return $after + ['action' => $action, 'unchanged' => false];
+    }
+
+    /**
+     * A remote accepts at most 16 keys at once, so a longer move is sent in batches.
+     *
+     * @param array<string, mixed> $now
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    private function stepVolume(int $userId, WakeHubTarget $parsed, array $now, array $input, string $actor, ?string $tool, array $stamp): array
+    {
+        $want = filter_var($input['volume'] ?? null, FILTER_VALIDATE_INT);
+        if ($want === false || $want < 0 || $want > 100) {
+            throw ValidationException::withFields(['volume' => 'volume must be 0 to 100.']);
+        }
+        if ($now['volume'] === null) {
+            throw new WakeHubException('This TV does not report its volume. Use up, down, mute, or unmute.', 'wakehub_invalid', 422);
+        }
+        if ($now['volume'] === $want) {
+            return $now + ['action' => 'set', 'unchanged' => true];
+        }
+        $after = $now;
+        for ($batch = 0; $batch < 8 && $after['volume'] !== $want; $batch++) {
+            $step = $want > $after['volume'] ? 'up' : 'down';
+            $keys = array_fill(0, min(WakeHubRemote::KEY_SEQUENCE_MAX, abs($want - $after['volume'])), WakeHubVolume::key($parsed->kind, $step));
+            $this->key($userId, $parsed->ref, ['keys' => $keys, 'confirm' => true], $actor, $tool, $stamp);
+            $seen = $this->volume($userId, $parsed->ref);
+            if ($seen['volume'] === null || $seen['volume'] === $after['volume']) {
+                throw new WakeHubException(
+                    'The volume reached ' . ($seen['volume'] ?? $after['volume']) . ', not ' . $want . '.',
+                    'wakehub_invalid',
+                    422,
+                    ['volume' => $seen['volume'] ?? $after['volume'], 'wanted' => $want]
+                );
+            }
+            $after = $seen;
+        }
+        if ($after['volume'] !== $want) {
+            throw new WakeHubException(
+                'The volume reached ' . $after['volume'] . ', not ' . $want . '.',
+                'wakehub_invalid',
+                422,
+                ['volume' => $after['volume'], 'wanted' => $want]
+            );
+        }
+
+        return $after + ['action' => 'set', 'unchanged' => false];
     }
 
     /**
