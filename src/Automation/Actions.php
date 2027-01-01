@@ -49,7 +49,7 @@ final class Actions
         'ha_command' => ['label' => 'Send a Home Assistant command', 'scope' => 'homeassistant:write', 'admin' => true, 'fields' => [['type', 'Command', 'text', true], ['data', 'Data', 'data', false]]],
         'salvo' => ['label' => 'Wake Hub salvo', 'scope' => 'wakehub:write', 'fields' => [['slug', 'Salvo', 'salvo', true]]],
         'wake' => ['label' => 'Wake Hub device', 'scope' => 'wakehub:write', 'fields' => [['target', 'Device', 'target', true], ['action', 'Do', ['wake' => 'Wake', 'on' => 'Turn on', 'off' => 'Turn off', 'cycle' => 'Power cycle', 'reboot' => 'Reboot', 'shutdown' => 'Shut down', 'set' => 'Set the light'], true], ['method', 'How', ['auto' => 'Auto', 'wol' => 'Wake-on-LAN', 'pdu' => 'PDU', 'amt' => 'AMT', 'jetkvm' => 'JetKVM', 'plug' => 'Plug', 'ups' => 'UPS', 'roku' => 'Roku', 'samsung' => 'Samsung', 'android_tv' => 'Android TV'], false], ['light', 'Light settings', 'data', false]]],
-        'wake_read' => ['label' => 'Read Wake Hub', 'scope' => 'wakehub:read', 'fields' => [['what', 'Read', ['settings' => 'Settings', 'test' => 'Test the connection', 'devices' => 'Devices', 'salvos' => 'Salvos', 'status' => 'Status', 'power_log' => 'Power log', 'metrics' => 'Metrics', 'apps' => 'Apps', 'active_app' => 'Active app', 'icon' => 'App icon', 'media' => 'Now playing', 'channels' => 'Channels', 'device_info' => 'Device info'], true], ['target', 'Device', 'target', false], ['app_id', 'App id', 'text', false], ['save_as', 'Name for the answer', 'name', false]]],
+        'wake_read' => ['label' => 'Read Wake Hub', 'scope' => 'wakehub:read', 'fields' => [['what', 'Read', ['settings' => 'Settings', 'test' => 'Test the connection', 'devices' => 'Devices', 'salvos' => 'Salvos', 'membership' => 'Salvo and tag membership', 'status' => 'Status', 'volume' => 'Volume', 'power_log' => 'Power log', 'metrics' => 'Metrics', 'apps' => 'Apps', 'active_app' => 'Active app', 'icon' => 'App icon', 'media' => 'Now playing', 'channels' => 'Channels', 'device_info' => 'Device info'], true], ['target', 'Device', 'target', false], ['salvo', 'Salvo', 'text', false], ['tag', 'Tag', 'text', false], ['app_id', 'App id', 'text', false], ['save_as', 'Name for the answer', 'name', false]]],
         'tv_key' => ['label' => 'TV remote key', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['key', 'Key', 'text', false], ['keys', 'Key sequence', 'text', false]]],
         'tv_text' => ['label' => 'TV text', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['text', 'Text', 'text', true]]],
         'tv_launch' => ['label' => 'Open a TV app', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['app', 'App id, package, or name', 'text', true]]],
@@ -57,6 +57,7 @@ final class Actions
         'tv_input' => ['label' => 'Roku input', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['params', 'Parameters', 'data', true]]],
         'tv_search' => ['label' => 'Roku search', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['keyword', 'Keyword', 'text', true], ['type', 'Type', 'text', false], ['title', 'Title', 'text', false], ['season', 'Season', 'text', false]]],
         'tv_tune' => ['label' => 'Tune a channel', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['channel', 'Channel', 'text', true], ['app', 'App, if the channel is in one', 'text', false]]],
+        'tv_volume' => ['label' => 'TV volume', 'scope' => 'wakehub:write', 'fields' => [['target', 'TV', 'target', true], ['action', 'Do', ['set' => 'Set', 'up' => 'Up', 'down' => 'Down', 'mute' => 'Mute', 'unmute' => 'Unmute'], true], ['volume', 'Volume, 0 to 100', 'number', false]]],
         'music' => ['label' => 'Spotify', 'scope' => 'spotify:write', 'fields' => [['command', 'Do', ['play' => 'Play', 'pause' => 'Pause', 'next' => 'Next song', 'previous' => 'Previous song', 'volume' => 'Set the volume'], true], ['uri', 'Playlist, album, or artist link', 'text', false], ['volume', 'Volume, 0 to 100', 'number', false], ['device', 'On the device named', 'text', false]]],
         'timer' => ['label' => 'Start a timer', 'scope' => 'timers:write', 'fields' => [['name', 'Name', 'text', true], ['minutes', 'Minutes', 'number', true]]],
         'todo' => ['label' => 'Add a todo', 'scope' => 'todos:write', 'fields' => [['title', 'What to do', 'text', true]]],
@@ -219,7 +220,7 @@ final class Actions
                 $out += $name === '' ? [] : ['name' => $name];
                 break;
             case 'wake_read':
-                $needTarget = !in_array($out['what'], ['settings', 'test', 'devices', 'salvos'], true);
+                $needTarget = !in_array($out['what'], ['settings', 'test', 'devices', 'salvos', 'membership'], true);
                 if ($needTarget && !isset($out['target'])) {
                     throw $bad('Read Wake Hub: Device is needed.');
                 }
@@ -242,6 +243,7 @@ final class Actions
             case 'tv_input':
             case 'tv_search':
             case 'tv_tune':
+            case 'tv_volume':
                 try {
                     $parsed = WakeHubTarget::parse($out['target']);
                 } catch (\InvalidArgumentException | \RuntimeException $e) {
@@ -343,6 +345,7 @@ final class Actions
             'tv_input' => 'send input to ' . $target,
             'tv_search' => 'search ' . $target . ' for ' . $step['keyword'],
             'tv_tune' => 'tune ' . $target . ' to ' . $step['channel'],
+            'tv_volume' => $labels('action') . ' the volume on ' . $target . (isset($step['volume']) ? ' to ' . $step['volume'] : ''),
             'music' => 'Spotify: ' . $labels('command') . (isset($step['volume']) ? ' to ' . $step['volume'] : '') . (isset($step['device']) ? ' on ' . $step['device'] : ''),
             'timer' => 'start the timer "' . $step['name'] . '" for ' . (is_numeric($step['minutes']) ? Known::span((int) round($step['minutes'] * 60)) : $step['minutes'] . ' minutes'),
             'todo' => 'add the todo "' . $step['title'] . '"',
@@ -452,6 +455,8 @@ final class Actions
                 return $this->hub()->search($userId, $step['target'], $step, 'system', null, []);
             case 'tv_tune':
                 return $this->hub()->tune($userId, $step['target'], $step, 'system', null, []);
+            case 'tv_volume':
+                return $this->hub()->setVolume($userId, $step['target'], $step, 'system', null, []);
             case 'docker':
                 HomelabService::fromDatabase($this->db)->unraidDockerAct($userId, $step['action'], Unraid::target($step['id']), true, 'system', null, []);
 
@@ -643,6 +648,14 @@ final class Actions
                 }
                 \Dashboard\WakeHub\WakeHubRemote::channel($out['channel']);
                 break;
+            case 'tv_volume':
+                if (!in_array($kind, ['roku', 'samsung', 'android_tv'], true)) {
+                    throw $bad('Volume is for a Roku, Samsung, or Android TV.');
+                }
+                if (($out['action'] ?? '') === 'set' && !isset($out['volume'])) {
+                    throw $bad('Enter a volume from 0 to 100.');
+                }
+                break;
         }
     }
 
@@ -664,7 +677,13 @@ final class Actions
             'test' => $hub->test($userId),
             'devices' => $hub->devices($userId),
             'salvos' => $hub->salvos($userId),
+            'membership' => $hub->membership($userId, array_filter([
+                'device_id' => $target !== '' ? $target : null,
+                'salvo' => $step['salvo'] ?? null,
+                'tag' => $step['tag'] ?? null,
+            ], static fn (mixed $one): bool => $one !== null && $one !== '')),
             'status' => $hub->status($userId, $target),
+            'volume' => $hub->volume($userId, $target),
             'power_log' => $hub->powerLog($userId, $target, []),
             'metrics' => $hub->metrics($userId, (int) (WakeHubTarget::parse($target)->id)),
             'apps' => $hub->apps($userId, $target),

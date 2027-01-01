@@ -84,6 +84,7 @@ test('a TV step offers only the TVs that can do it', () => {
     const all = [{ id: 'amt:1', type: 'amt' }, { id: 'roku:1', type: 'roku' }, { id: 'samsung:1', type: 'samsung' }, { id: 'android_tv:1', type: 'android_tv' }];
     const can = (step) => Draft.targets(all, step).map((one) => one.id);
     assert.deepEqual(can('tv_tune'), ['roku:1', 'samsung:1', 'android_tv:1']);
+    assert.deepEqual(can('tv_volume'), ['roku:1', 'samsung:1', 'android_tv:1']);
     assert.deepEqual(can('tv_text'), ['roku:1', 'android_tv:1']);
     assert.deepEqual(can('tv_search'), ['roku:1']);
     assert.equal(can('wake').length, 4);

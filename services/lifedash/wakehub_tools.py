@@ -22,6 +22,7 @@ _TV_READ = (
     "wake_hub_tv_media",
     "wake_hub_tv_channels",
     "wake_hub_tv_device_info",
+    "wake_hub_tv_volume",
 )
 _TV_WRITE = (
     "wake_hub_tv_key",
@@ -31,6 +32,7 @@ _TV_WRITE = (
     "wake_hub_tv_input",
     "wake_hub_tv_search",
     "wake_hub_tv_tune_channel",
+    "wake_hub_tv_set_volume",
     "wake_hub_tv_pair",
     "wake_hub_tv_remote_pair",
 )
@@ -144,6 +146,54 @@ WAKEHUB_TOOLS: list[dict[str, Any]] = [
             "Requires wakehub:read. Creating and editing salvos stays in Wake Hub. The token is not returned."
         ),
         "inputSchema": _EMPTY,
+    },
+    {
+        "name": "wake_hub_membership",
+        "description": (
+            "Which devices belong to a salvo or a tag, and which salvos and tags a device is in. "
+            "Pass device_id, salvo, or tag to narrow it. With none of those, every tag and salvo is listed. "
+            "Requires wakehub:read."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "salvo": {"type": "string"},
+                "tag": {"type": "string"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_volume",
+        "description": (
+            "Read volume and mute for a Roku, Samsung, or Android TV when the device reports them. "
+            "device_id is roku:5, samsung:2, or android_tv:3. Requires wakehub:read."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"device_id": {"type": "string"}},
+            "required": ["device_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "wake_hub_tv_set_volume",
+        "description": (
+            "Set volume, step it up or down, or mute or unmute a Roku, Samsung, or Android TV. "
+            "action is set, up, down, mute, or unmute. set needs volume 0 to 100 and a TV that reports its current volume. "
+            "Requires wakehub:write."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device_id": {"type": "string"},
+                "action": {"type": "string", "enum": ["set", "up", "down", "mute", "unmute"]},
+                "volume": {"type": "integer"},
+            },
+            "required": ["device_id", "action"],
+            "additionalProperties": False,
+        },
     },
     {
         "name": "wake_hub_run_salvo",
@@ -447,6 +497,16 @@ def resolve_wakehub(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str
     if name == "wake_hub_list_salvos":
         _empty(name, args)
         return "GET", "/api/v1/wakehub/salvos", None
+    if name == "wake_hub_membership":
+        _only(name, args, {"device_id", "salvo", "tag"})
+        query = {}
+        for key in ("device_id", "salvo", "tag"):
+            if key in args and args[key] not in (None, ""):
+                if not isinstance(args[key], str) or args[key].strip() != args[key] or "/" in args[key]:
+                    raise ValueError(f"{key} must be text.")
+                query[key] = args[key]
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", "/api/v1/wakehub/membership" + suffix, None
     if name == "wake_hub_run_salvo":
         return _run_salvo(args)
     if name in _TV_READ or name in _TV_WRITE:
@@ -540,6 +600,23 @@ def _tv(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, Any] | Non
     if name == "wake_hub_tv_device_info":
         _only(name, args, {"device_id"})
         return "GET", path + "/device-info", None
+    if name == "wake_hub_tv_volume":
+        _only(name, args, {"device_id"})
+        return "GET", path + "/volume", None
+    if name == "wake_hub_tv_set_volume":
+        _only(name, args, {"device_id", "action", "volume"})
+        action = args.get("action")
+        if action not in ("set", "up", "down", "mute", "unmute"):
+            raise ValueError("action must be set, up, down, mute, or unmute.")
+        body: dict[str, Any] = {"action": action}
+        if action == "set":
+            volume = args.get("volume")
+            if isinstance(volume, bool) or not isinstance(volume, int) or volume < 0 or volume > 100:
+                raise ValueError("volume must be 0 to 100.")
+            body["volume"] = volume
+        elif "volume" in args:
+            raise ValueError("volume is only for action set.")
+        return "POST", path + "/volume", body
     if name == "wake_hub_tv_key":
         _only(name, args, {"device_id", "key", "keys", "event", "delay_ms", "confirm"})
         body: dict[str, Any] = {}

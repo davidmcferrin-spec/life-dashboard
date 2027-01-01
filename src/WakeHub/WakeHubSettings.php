@@ -19,9 +19,15 @@ final class WakeHubSettings
 
     public function __construct(private readonly Database $db) {}
 
+    public const RETRY_ATTEMPTS = 3;
+
+    public const RETRY_BACKOFF_MS = 400;
+
+    public const RETRY_BUDGET_S = 20;
+
     /**
      * @param array<string, mixed> $input
-     * @return array{base_url: string, token_hint: string, configured: bool}
+     * @return array{base_url: string, token_hint: string, configured: bool, retry_attempts: int, retry_backoff_ms: int, retry_budget_s: int}
      */
     public function save(int $userId, array $input): array
     {
@@ -41,16 +47,27 @@ final class WakeHubSettings
         if ($token === '') {
             throw ValidationException::withFields(['token' => 'Enter the Wake Hub bearer token.']);
         }
+        $retry = $this->retryOf($current);
+        foreach (['retry_attempts' => [1, 8], 'retry_backoff_ms' => [0, 10000], 'retry_budget_s' => [1, 120]] as $key => [$min, $max]) {
+            if (!array_key_exists($key, $input) || $input[$key] === '' || $input[$key] === null) {
+                continue;
+            }
+            $value = filter_var($input[$key], FILTER_VALIDATE_INT);
+            if ($value === false || $value < $min || $value > $max) {
+                throw ValidationException::withFields([$key => $key . ' must be ' . $min . ' to ' . $max . '.']);
+            }
+            $retry[$key] = $value;
+        }
         $this->write($userId, [
             'base_url' => $url,
             'token'    => $token,
-        ]);
+        ] + $retry);
 
         return $this->view($userId);
     }
 
     /**
-     * @return array{base_url: string, token_hint: string, configured: bool}
+     * @return array{base_url: string, token_hint: string, configured: bool, retry_attempts: int, retry_backoff_ms: int, retry_budget_s: int}
      */
     public function view(int $userId): array
     {
@@ -62,11 +79,11 @@ final class WakeHubSettings
             'base_url'   => $url,
             'token_hint' => $token !== '' ? SecretMask::hint($token) : '',
             'configured' => $this->configured($stored),
-        ];
+        ] + $this->retryOf($stored);
     }
 
     /**
-     * @return array{base_url: string, token: string}|null
+     * @return array{base_url: string, token: string, retry_attempts: int, retry_backoff_ms: int, retry_budget_s: int}|null
      */
     public function credentials(int $userId): ?array
     {
@@ -78,6 +95,23 @@ final class WakeHubSettings
         return [
             'base_url' => (string) $stored['base_url'],
             'token'    => (string) $stored['token'],
+        ] + $this->retryOf($stored);
+    }
+
+    /**
+     * @param array<string, mixed> $stored
+     * @return array{retry_attempts: int, retry_backoff_ms: int, retry_budget_s: int}
+     */
+    public function retryOf(array $stored): array
+    {
+        $attempts = filter_var($stored['retry_attempts'] ?? self::RETRY_ATTEMPTS, FILTER_VALIDATE_INT);
+        $backoff = filter_var($stored['retry_backoff_ms'] ?? self::RETRY_BACKOFF_MS, FILTER_VALIDATE_INT);
+        $budget = filter_var($stored['retry_budget_s'] ?? self::RETRY_BUDGET_S, FILTER_VALIDATE_INT);
+
+        return [
+            'retry_attempts' => $attempts === false ? self::RETRY_ATTEMPTS : max(1, min(8, $attempts)),
+            'retry_backoff_ms' => $backoff === false ? self::RETRY_BACKOFF_MS : max(0, min(10000, $backoff)),
+            'retry_budget_s' => $budget === false ? self::RETRY_BUDGET_S : max(1, min(120, $budget)),
         ];
     }
 
@@ -162,7 +196,7 @@ final class WakeHubSettings
     }
 
     /**
-     * @param array<string, string> $value
+     * @param array<string, mixed> $value
      */
     private function write(int $userId, array $value): void
     {

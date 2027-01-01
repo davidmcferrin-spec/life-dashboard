@@ -980,6 +980,7 @@ final class ExtendedApi
                     'project'    => self::strParam('project'),
                     'tag'        => self::strParam('tag'),
                     'overdue'    => $overdue,
+                    'completed_within_days' => $_GET['completed_within_days'] ?? null,
                     'today'      => $this->svc->clock->today(),
                     'limit'      => (int) ($_GET['limit'] ?? 50),
                 ])),
@@ -1188,6 +1189,7 @@ final class ExtendedApi
             'wakehub:read'
         ));
         $r->get('/api/v1/wakehub/devices', fn () => $this->run(fn (int $u) => $hub()->devices($u)));
+        $r->get('/api/v1/wakehub/membership', fn () => $this->run(fn (int $u) => $hub()->membership($u, self::query())));
         $r->get('/api/v1/wakehub/salvos', fn () => $this->run(fn (int $u) => $hub()->salvos($u)));
         $r->post('/api/v1/wakehub/salvos/{slug}/run', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
             $body = $this->runner->body();
@@ -1243,6 +1245,14 @@ final class ExtendedApi
         $r->get('/api/v1/wakehub/devices/{id}/device-info', fn (array $p) => $this->run(
             fn (int $u) => $hub()->deviceInfo($u, self::wakeTarget($p))
         ));
+        $r->get('/api/v1/wakehub/devices/{id}/volume', fn (array $p) => $this->run(
+            fn (int $u) => $hub()->volume($u, self::wakeTarget($p))
+        ));
+        $r->post('/api/v1/wakehub/devices/{id}/volume', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
+            $actor = $this->runner->actor();
+
+            return $hub()->setVolume($u, self::wakeTarget($p), $this->runner->body(), $actor->kind, $actor->tool, $stamp());
+        }, 200, true));
         $r->post('/api/v1/wakehub/devices/{id}/key', fn (array $p) => $this->run(function (int $u) use ($p, $hub, $stamp): array {
             $body = $this->runner->body();
             $confirm = $body['confirm'] ?? false;

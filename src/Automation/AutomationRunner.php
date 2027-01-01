@@ -343,7 +343,79 @@ final class AutomationRunner
             $pc = $next;
         }
 
-        return ['only_if' => $parts['only_if'] === null ? null : $test($parts['only_if']), 'path' => $path];
+        $triggers = [];
+        $any = false;
+        $unknown = false;
+        foreach ($parts['triggers'] as $trigger) {
+            $now = $this->triggerNow($userId, $trigger);
+            $triggers[] = ['says' => Triggers::say($trigger, $known), 'is' => $now];
+            $any = $any || $now === true;
+            $unknown = $unknown || $now === null;
+        }
+        $only = $parts['only_if'] === null ? null : $test($parts['only_if']);
+        $would = ($parts['triggers'] === [] || $any) && ($only === null || $only['is'] === true);
+
+        return [
+            'triggers' => $triggers,
+            'only_if' => $only,
+            'path' => $path,
+            'would_run' => $would,
+            'unknown' => $unknown || ($only !== null && $only['is'] === null),
+        ];
+    }
+
+    /**
+     * Whether a trigger is so now. Event triggers that are not a current state answer null.
+     *
+     * @param array<string, mixed> $trigger
+     */
+    public function triggerNow(int $userId, array $trigger): ?bool
+    {
+        $kind = $trigger['kind'] ?? '';
+        if (in_array($kind, ['arrive', 'leave', 'both_home', 'both_away'], true)) {
+            $is = $this->placeNow($userId, $trigger);
+            if ($is === null) {
+                return null;
+            }
+            $want = in_array($kind, ['arrive', 'both_home'], true);
+            if ($is !== $want) {
+                return false;
+            }
+            $need = (int) ($trigger['for_minutes'] ?? 0);
+            if ($need < 1) {
+                return true;
+            }
+            $held = $kind === 'both_home' || $kind === 'both_away'
+                ? $this->facts->bothHeldFor($userId, $kind === 'both_home')
+                : $this->facts->heldFor($userId, $trigger['who'], $trigger['place_id'], $kind === 'arrive');
+
+            return $held === null ? null : $held >= $need * 60;
+        }
+        if ($kind === 'reading') {
+            $reading = $this->facts->reading($userId, $trigger['key']);
+            if ($reading === null || ($trigger['op'] ?? '') === 'changes') {
+                return $reading === null ? null : false;
+            }
+
+            return Conditions::test($reading, $trigger['op'], (string) $trigger['value']);
+        }
+        if ($kind === 'alert') {
+            $is = $this->facts->alert($userId, $trigger['alert_id']);
+
+            return $is === null ? null : $is === $trigger['on'];
+        }
+
+        return false;
+    }
+
+    /** @param array<string, mixed> $trigger */
+    private function placeNow(int $userId, array $trigger): ?bool
+    {
+        if (($trigger['kind'] ?? '') === 'both_home' || ($trigger['kind'] ?? '') === 'both_away') {
+            return $this->facts->bothAtHome($userId, $trigger['kind'] === 'both_home');
+        }
+
+        return $this->facts->isAt($userId, $trigger['who'], $trigger['place_id']);
     }
 
     /** @return list<int> the runs to go on with. One whose question was not answered in time, or that was cut off, ends here. */
@@ -480,7 +552,9 @@ final class AutomationRunner
         foreach ($events as $event) {
             foreach ($this->rules($userId) as $rule) {
                 foreach ($rule['triggers'] as $idx => $trigger) {
-                    if ($trigger['kind'] === $event['kind'] && $trigger['who'] === $event['who'] && $trigger['place_id'] === $event['place_id']) {
+                    $placeHit = in_array($trigger['kind'], ['arrive', 'leave'], true) && $trigger['kind'] === $event['kind'] && ($trigger['who'] ?? '') === $event['who'] && ($trigger['place_id'] ?? 0) === $event['place_id'];
+                    $bothHit = in_array($trigger['kind'], ['both_home', 'both_away'], true) && in_array($event['who'], ['me', 'them'], true);
+                    if ($placeHit || $bothHit) {
                         $this->db->execute(
                             'INSERT INTO automation_seen (automation_id, idx, pending_at) VALUES (?, ?, ?) ON CONFLICT (automation_id, idx) DO UPDATE SET pending_at = COALESCE(automation_seen.pending_at, excluded.pending_at)',
                             [$rule['id'], $idx, $this->stamp($this->now())]
@@ -545,15 +619,18 @@ final class AutomationRunner
         switch ($trigger['kind']) {
             case 'arrive':
             case 'leave':
+            case 'both_home':
+            case 'both_away':
                 if ($pending === null) {
                     return [];
                 }
-                $is = $this->facts->isAt($userId, $trigger['who'], $trigger['place_id']);
-                if ($is === null || ($is === ($trigger['kind'] === 'arrive') && $now - $pending < $trigger['for_minutes'] * 60)) {
+                $is = $this->placeNow($userId, $trigger);
+                $want = in_array($trigger['kind'], ['arrive', 'both_home'], true);
+                if ($is === null || ($is === $want && $now - $pending < $trigger['for_minutes'] * 60)) {
                     return [];
                 }
 
-                return $this->mark($rule['id'], $idx, $was, null, null) && $is === ($trigger['kind'] === 'arrive') ? [[]] : [];
+                return $this->mark($rule['id'], $idx, $was, null, null) && $is === $want ? [[]] : [];
             case 'reading':
                 $reading = $this->facts->reading($userId, $trigger['key']);
                 // One that does not answer has not changed.

@@ -17,6 +17,7 @@ use Dashboard\Settings\PreferenceService;
 use Dashboard\Speech\SpeechTranscriber;
 use Dashboard\Speech\SpeechUnavailableException;
 use Dashboard\Support\RealtimeToken;
+use Dashboard\Support\Clock;
 use Dashboard\Support\ValidationException;
 use Dashboard\Tracking\Services;
 use Dashboard\Widgets\WidgetService;
@@ -118,6 +119,36 @@ final class ApiV1
         )));
         $r->get('/api/v1/habits/today', fn () => $this->run(fn (int $u) => $this->svc->habits->todayStatus($u)));
         $r->get('/api/v1/habits/today-context', fn () => $this->run(fn (int $u) => $this->svc->habits->todayContext($u)));
+        $r->get('/api/v1/habits/today-bundle', fn () => $this->run(function (int $u): array {
+            $granted = $this->runner->grantedScopes();
+            $can = static fn (string $scope): bool => $granted === null || Scope::allows($granted, $scope);
+            $out = [
+                'today' => $this->svc->clock->today(),
+                'life' => $can('life:read') ? $this->svc->life->today($u) : null,
+                'habits' => $this->svc->habits->todayStatus($u),
+                'context' => $this->svc->habits->todayContext($u),
+            ];
+            if ($can('todos:read')) {
+                $out['todos'] = $this->svc->todos->agentList($u, [
+                    'status' => 'open',
+                    'due_after' => $this->svc->clock->today(),
+                    'due_before' => Clock::shiftDate($this->svc->clock->today(), -7),
+                    'today' => $this->svc->clock->today(),
+                    'limit' => 50,
+                ]);
+                $out['overdue'] = $this->svc->todos->agentList($u, [
+                    'status' => 'open',
+                    'overdue' => true,
+                    'today' => $this->svc->clock->today(),
+                    'limit' => 50,
+                ]);
+            }
+            if ($can('location:read')) {
+                $out['place'] = (new \Dashboard\Location\LocationService($this->svc->db, $this->svc->clock))->now($u);
+            }
+
+            return $out;
+        }));
         $r->post('/api/v1/datapoints/increment', fn () => $this->run(function (int $u): array {
             $b = $this->body();
             $metricId = isset($b['metric_id']) && $b['metric_id'] !== '' && $b['metric_id'] !== null
@@ -162,7 +193,7 @@ final class ApiV1
             isset($this->body()['date']) ? (string) $this->body()['date'] : null,
             $this->runner->actor()->source()
         ), 200, true));
-        $r->post('/api/v1/habits/{id}/state', fn (array $p) => $this->run(function (int $u) use ($p): array {
+        $setHabit = fn (array $p) => $this->run(function (int $u) use ($p): array {
             $b = $this->body();
             if (!array_key_exists('done', $b) || !is_bool($b['done'])) {
                 throw ValidationException::withFields(['done' => 'done must be true or false.']);
@@ -175,7 +206,9 @@ final class ApiV1
                 isset($b['date']) ? (string) $b['date'] : null,
                 $this->runner->actor()->source()
             );
-        }, 200, true));
+        }, 200, true);
+        $r->post('/api/v1/habits/{id}/state', $setHabit);
+        $r->post('/api/v1/habits/{id}/set', $setHabit);
 
         // ---- widgets -------------------------------------------------
         $r->get('/api/v1/widget-types', fn () => $this->run(fn (int $u) => [

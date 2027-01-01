@@ -12,6 +12,9 @@ def test_wakehub_tools_are_registered():
         "wake_hub_plug_power_log",
         "wake_hub_list_salvos",
         "wake_hub_run_salvo",
+        "wake_hub_membership",
+        "wake_hub_tv_volume",
+        "wake_hub_tv_set_volume",
     ]
     for name in expected:
         assert name in names
@@ -27,6 +30,10 @@ def test_wakehub_tools_are_registered():
     assert "wakehub:read" in described["wake_hub_list_salvos"]
     assert "confirm is true" in described["wake_hub_run_salvo"]
     assert "wakehub:write" in described["wake_hub_run_salvo"]
+    described = {tool["name"]: tool["description"] for tool in TOOLS}
+    assert "wakehub:read" in described["wake_hub_membership"]
+    assert "wakehub:read" in described["wake_hub_tv_volume"]
+    assert "wakehub:write" in described["wake_hub_tv_set_volume"]
     assert "wakehub:read" in oauth_scopes()
     assert "wakehub:write" in oauth_scopes()
 
@@ -200,6 +207,31 @@ def test_wake_hub_device_metrics_uses_wakehub_read():
     assert tool_scope("wake_hub_device_metrics", resolve) == ["metrics:read", "wakehub:read"]
     assert scope_for_path("/api/v1/metrics/1", False) == "metrics:read"
     assert scope_for_path("/api/v1/wakehub/salvos/metrics/run", True) == "wakehub:write"
+
+
+def test_membership_and_volume_resolve_to_rest():
+    assert resolve("wake_hub_membership", {}) == ("GET", "/api/v1/wakehub/membership", None)
+    method, path, body = resolve("wake_hub_membership", {"tag": "office"})
+    assert (method, path, body) == ("GET", "/api/v1/wakehub/membership?tag=office", None)
+    method, path, body = resolve("wake_hub_membership", {"device_id": "roku:6", "salvo": "office-on"})
+    assert path.startswith("/api/v1/wakehub/membership?")
+    assert "device_id=roku%3A6" in path
+    assert "salvo=office-on" in path
+    assert resolve("wake_hub_tv_volume", {"device_id": "roku:6"}) == (
+        "GET",
+        "/api/v1/wakehub/devices/roku%3A6/volume",
+        None,
+    )
+    method, path, body = resolve("wake_hub_tv_set_volume", {"device_id": "roku:6", "action": "set", "volume": 12})
+    assert (method, path, body) == ("POST", "/api/v1/wakehub/devices/roku%3A6/volume", {"action": "set", "volume": 12})
+    method, path, body = resolve("wake_hub_tv_set_volume", {"device_id": "samsung:2", "action": "mute"})
+    assert body == {"action": "mute"}
+    try:
+        resolve("wake_hub_tv_set_volume", {"device_id": "roku:6", "action": "set"})
+    except ValueError as exc:
+        assert "volume" in str(exc)
+    else:
+        raise AssertionError("set without volume was sent")
 
 
 def test_light_settings_are_passed_on():

@@ -6,6 +6,7 @@ namespace Dashboard\Tests\Integration;
 
 use Dashboard\Automation\Actions;
 use Dashboard\Automation\AutomationRules;
+use Dashboard\Automation\Conditions;
 use Dashboard\Automation\AutomationRunner;
 use Dashboard\Automation\AutomationUpgrade;
 use Dashboard\Automation\Facts;
@@ -230,7 +231,7 @@ final class LocationRulesTest extends PgsqlTestCase
         // A person seen only by Wi-Fi has no position, and Home Assistant still says home.
         $this->states = [$car('2027-01-04T14:00:00+00:00', 40.1), ['entity_id' => 'person.ada', 'state' => 'home', 'last_updated' => '2027-01-04T14:00:00+00:00', 'attributes' => []]];
         self::assertSame(0, $this->runner('2027-01-04 08:01')->tick()['ran']);
-        self::assertSame(['Home', 'Away'], array_column($this->location('2027-01-04 08:01')->now($this->user)['people'], 'place'));
+        self::assertSame(['Home', 'Away', null], array_column($this->location('2027-01-04 08:01')->now($this->user)['people'], 'place'));
         $this->states = [$car('2027-01-04T14:03:00+00:00', 40.0, 'home')];
         self::assertSame(1, $this->runner('2027-01-04 08:04')->tick()['ran']);
         self::assertSame([['do' => 'salvo', 'slug' => 'garage-on', 'just_do' => true]], $this->done);
@@ -842,5 +843,110 @@ final class LocationRulesTest extends PgsqlTestCase
         self::assertSame('it is between sunrise and sunset', $this->rule($input + ['only_if' => ['kind' => 'sun', 'is' => 'up']])['only']);
         $this->expectException(ValidationException::class);
         $this->rule($input + ['only_if' => ['sunset_offset' => 241] + $night]);
+    }
+
+    public function testArrivalIsKeptApartFromWhenTrackingStarted(): void
+    {
+        [$home] = $this->places();
+        $this->phone('2027-01-04 07:00', 40.0);
+        $first = $this->location('2027-01-04 07:01')->now($this->user)['people'][0];
+        self::assertSame('Home', $first['place']);
+        self::assertNull($first['arrived_at']);
+        self::assertNotNull($first['tracking_started_at']);
+        self::assertSame($first['since'], $first['tracking_started_at']);
+        $started = $first['tracking_started_at'];
+        $this->phone('2027-01-04 08:00', 40.1);
+        $away = $this->location('2027-01-04 08:01')->now($this->user)['people'][0];
+        self::assertSame('Away', $away['place']);
+        self::assertNotNull($away['arrived_at']);
+        self::assertSame($started, $away['tracking_started_at']);
+        self::assertNotSame($away['arrived_at'], $away['tracking_started_at']);
+        $this->phone('2027-01-04 09:00', 40.0);
+        $back = $this->location('2027-01-04 09:01')->now($this->user)['people'][0];
+        self::assertSame('Home', $back['place']);
+        self::assertNotNull($back['arrived_at']);
+        self::assertSame($started, $back['tracking_started_at']);
+        self::assertNotSame($away['arrived_at'], $back['arrived_at']);
+        $held = $this->location('2027-01-04 09:20')->heldFor($this->user, 'me', $home, true);
+        self::assertNotNull($held);
+        self::assertGreaterThanOrEqual(19 * 60, $held);
+    }
+
+    public function testTheFirstReadingDoesNotCountAsAnArrival(): void
+    {
+        [$home] = $this->places();
+        $this->phone('2027-01-04 07:00', 40.0);
+        self::assertNull($this->location('2027-01-04 07:20')->heldFor($this->user, 'me', $home, true));
+        self::assertNull($this->location('2027-01-04 07:20')->now($this->user)['people'][0]['arrived_at']);
+    }
+
+    public function testPlaceDurationAndBothHomeAreTriggersAndConditions(): void
+    {
+        [$home] = $this->places();
+        ToolPrefs::save($this->db, $this->user, 'location', ['partner_entity' => 'person.sam']);
+        $stay = $this->rule([
+            'triggers' => [['kind' => 'arrive', 'who' => 'me', 'place_id' => $home, 'for_minutes' => 10]],
+            'only_if' => ['kind' => 'place', 'who' => 'me', 'place_id' => $home, 'there' => true, 'for_minutes' => 10],
+            'steps' => [['do' => 'notify', 'title' => 'Home a while']],
+        ]);
+        $both = $this->rule([
+            'triggers' => [['kind' => 'both_home', 'for_minutes' => 5]],
+            'only_if' => ['kind' => 'both_away', 'for_minutes' => 0],
+            'steps' => [['do' => 'notify', 'title' => 'Both in']],
+        ]);
+        self::assertStringContainsString('10 minutes', $stay['when'][0]);
+        self::assertSame(['we are both home for 5 minutes'], $both['when']);
+        self::assertStringContainsString('10 minutes', $stay['only']);
+
+        $this->phone('2027-01-04 07:00', 40.0);
+        $this->states = [['entity_id' => 'person.sam', 'state' => 'home', 'last_updated' => '2027-01-04T13:00:00+00:00', 'attributes' => []]];
+        $this->location('2027-01-04 07:01')->poll($this->user);
+        self::assertSame(['Home', null, 'Home'], array_column($this->location('2027-01-04 07:01')->now($this->user)['people'], 'place'));
+        self::assertTrue($this->location('2027-01-04 07:01')->bothAtHome($this->user, true));
+
+        $this->phone('2027-01-04 08:00', 40.1);
+        $this->phone('2027-01-04 08:20', 40.0);
+        self::assertFalse($this->heldAtHome($home, '2027-01-04 08:21'));
+        self::assertTrue($this->heldAtHome($home, '2027-01-04 08:31'));
+        $try = $this->runner('2027-01-04 08:21')->rehearse($this->user, $this->rules('2027-01-04 08:21')->find($this->user, $stay['id']));
+        self::assertFalse($try['would_run']);
+        $later = $this->runner('2027-01-04 08:31')->rehearse($this->user, $this->rules('2027-01-04 08:31')->find($this->user, $stay['id']));
+        self::assertTrue($later['would_run']);
+        self::assertSame([], $this->told());
+    }
+
+    private function heldAtHome(int $home, string $local): bool
+    {
+        $facts = Facts::fromDatabase($this->db, $this->clock($local), $this->home());
+        $is = Conditions::holds(
+            ['kind' => 'place', 'who' => 'me', 'place_id' => $home, 'there' => true, 'for_minutes' => 10],
+            $facts,
+            $this->user,
+            static fn (): mixed => null
+        );
+
+        return $is === true;
+    }
+
+    public function testADryRunReportsWhatWouldRunAndDoesNothing(): void
+    {
+        [$home] = $this->places();
+        $rule = $this->rule([
+            'enabled' => false,
+            'triggers' => [['kind' => 'arrive', 'who' => 'me', 'place_id' => $home]],
+            'steps' => [['do' => 'notify', 'title' => 'Home now']],
+        ]);
+        $this->phone('2027-01-04 07:00', 40.1);
+        $away = $this->runner('2027-01-04 07:01')->rehearse($this->user, $this->rules()->find($this->user, $rule['id']));
+        self::assertFalse($away['triggers'][0]['is']);
+        self::assertFalse($away['would_run']);
+        $this->phone('2027-01-04 08:00', 40.0);
+        $homeNow = $this->runner('2027-01-04 08:01')->rehearse($this->user, $this->rules()->find($this->user, $rule['id']));
+        self::assertTrue($homeNow['triggers'][0]['is']);
+        self::assertTrue($homeNow['would_run']);
+        self::assertSame('tell me "Home now"', $homeNow['path'][0]['says']);
+        self::assertSame([], $this->told());
+        $this->runner('2027-01-04 08:01')->runNow($this->user, $rule['id'], true);
+        self::assertSame(['Home now'], $this->told());
     }
 }

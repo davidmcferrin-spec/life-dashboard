@@ -11,6 +11,8 @@ def test_habit_status_tools_are_registered_once():
         "increment_datapoint",
         "get_today_status",
         "set_habit_state",
+        "set_habit",
+        "today_bundle",
         "toggle_habit",
         "log_meal",
         "list_meals",
@@ -36,6 +38,11 @@ def test_habit_status_tools_are_registered_once():
 def test_habit_tools_resolve_onto_the_habits_api():
     assert resolve("get_today_status", {}) == ("GET", "/api/v1/habits/today", None)
     assert resolve("today_context", {}) == ("GET", "/api/v1/habits/today-context", None)
+    assert resolve("today_bundle", {}) == ("GET", "/api/v1/habits/today-bundle", None)
+    method, path, body = resolve("set_habit", {"habit_id": 4, "done": True, "date": "2026-11-22"})
+    assert (method, path, body) == ("POST", "/api/v1/habits/4/set", {"done": True, "date": "2026-11-22"})
+    method, path, body = resolve("set_habit", {"habit_id": 4, "done": False})
+    assert (method, path, body) == ("POST", "/api/v1/habits/4/set", {"done": False})
     method, path, body = resolve("log_metric", {"metric_id": 4, "value": 3, "dedupe_key": "fitbit:abc"})
     assert (method, path, body) == (
         "POST",

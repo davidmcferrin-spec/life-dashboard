@@ -540,4 +540,69 @@ final class TravelPantryBatchTest extends PgsqlTestCase
         self::assertSame('used', $gone['status']);
         self::assertEquals(0.0, (float) $gone['quantity']);
     }
+
+    public function testReimportKeepsThePackSizeStoredOnTheLine(): void
+    {
+        $cola = $this->svc->pantry->upsertProduct($this->user, [
+            'name' => 'Cola',
+            'category' => 'Beverages',
+            'units_per_package' => 12,
+            'piece_unit' => 'bottles',
+        ]);
+        $first = $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK3',
+            'items' => [['name' => 'Cola', 'quantity' => 2]],
+        ], 'ada');
+        $lotId = (int) $first['lots'][0]['id'];
+        self::assertEquals(24.0, (float) $first['lots'][0]['quantity']);
+        $line = $this->db->fetchOne('SELECT product_id, units_per_package, scaled_quantity FROM pantry_order_lines WHERE lot_id = ?', [$lotId]);
+        self::assertSame((int) $cola['id'], (int) $line['product_id']);
+        self::assertEquals(12.0, (float) $line['units_per_package']);
+        self::assertEquals(24.0, (float) $line['scaled_quantity']);
+
+        $this->svc->pantry->upsertProduct($this->user, [
+            'product_id' => $cola['id'],
+            'name' => 'Cola',
+            'units_per_package' => 6,
+            'piece_unit' => 'bottles',
+        ]);
+        $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK3',
+            'items' => [['name' => 'Chips', 'quantity' => 1]],
+        ], 'ada');
+        $dropped = $this->db->fetchOne('SELECT quantity, status FROM pantry_lots WHERE id = ?', [$lotId]);
+        self::assertSame('used', $dropped['status']);
+        self::assertEquals(0.0, (float) $dropped['quantity']);
+    }
+
+    public function testADroppedLineSkipsALotWhoseProductIsGone(): void
+    {
+        $cola = $this->svc->pantry->upsertProduct($this->user, ['name' => 'Cola', 'category' => 'Beverages']);
+        $this->svc->pantry->upsertProduct($this->user, ['name' => 'Chips', 'category' => 'Snacks']);
+        $first = $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK4',
+            'items' => [
+                ['name' => 'Cola', 'quantity' => 1],
+                ['name' => 'Chips', 'quantity' => 1],
+            ],
+        ], 'ada');
+        $lotId = (int) $first['lots'][0]['id'];
+        $fk = (string) $this->db->fetchScalar(
+            "SELECT conname FROM pg_constraint WHERE conrelid = 'pantry_lots'::regclass AND contype = 'f' AND pg_get_constraintdef(oid) LIKE '%product_id%'"
+        );
+        self::assertNotSame('', $fk);
+        $this->db->execute('ALTER TABLE pantry_lots DROP CONSTRAINT "' . str_replace('"', '', $fk) . '"');
+        $this->db->execute('DELETE FROM pantry_products WHERE id = ?', [(int) $cola['id']]);
+        $again = $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK4',
+            'items' => [['name' => 'Chips', 'quantity' => 1]],
+        ], 'ada');
+        self::assertTrue($again['updated']);
+        $lot = $this->db->fetchOne('SELECT quantity, status FROM pantry_lots WHERE id = ?', [$lotId]);
+        self::assertNotNull($lot);
+    }
 }

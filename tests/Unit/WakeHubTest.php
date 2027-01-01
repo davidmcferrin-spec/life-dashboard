@@ -20,6 +20,7 @@ use Dashboard\WakeHub\WakeHubException;
 use Dashboard\WakeHub\WakeHubService;
 use Dashboard\WakeHub\WakeHubSettings;
 use Dashboard\WakeHub\WakeHubTarget;
+use Dashboard\WakeHub\WakeHubVolume;
 use PHPUnit\Framework\TestCase;
 
 final class WakeHubTest extends TestCase
@@ -112,7 +113,7 @@ final class WakeHubTest extends TestCase
 
         $down = new WakeHubClient('http://hub.lan:9000', $token,  static function (): never {
             throw new \RuntimeException('HTTP request failed: GET http://hub.lan:9000/api/v1/devices');
-        });
+        }, ['attempts' => 1, 'backoff_ms' => 0, 'budget_ms' => 1000]);
         try {
             $down->wake(\Dashboard\WakeHub\WakeHubTarget::parse(4));
             self::fail('expected an unreachable hub');
@@ -983,6 +984,172 @@ PHP;
         $hub->tune(1, 'samsung:2', ['channel' => '5.1'], 'ai', 'wake_hub_tv_tune_channel', []);
         $samsung = array_values(array_filter($calls, static fn (array $call): bool => $call[1] === '/api/v1/samsung/2/key'));
         self::assertNotSame([], $samsung);
+    }
+
+    public function testPowerOnRetriesUnreachableThenSucceeds(): void
+    {
+        $tries = 0;
+        $client = new WakeHubClient('http://hub.lan:9000', 'wake-token', static function () use (&$tries): array {
+            $tries++;
+            if ($tries < 3) {
+                throw new \RuntimeException('No route to host');
+            }
+
+            return ['status' => 200, 'body' => '{"name":"Desk","sent":true,"reachable":true}'];
+        }, ['attempts' => 3, 'backoff_ms' => 0, 'budget_ms' => 5000]);
+        $out = $client->wake(WakeHubTarget::parse(4));
+        self::assertSame(3, $tries);
+        self::assertSame(3, $out['attempts']);
+        self::assertSame('Desk', $out['name']);
+    }
+
+    public function testPowerOnStopsAfterTheAttemptLimitAndNamesTheLastError(): void
+    {
+        $tries = 0;
+        $client = new WakeHubClient('http://hub.lan:9000', 'wake-token', static function () use (&$tries): never {
+            $tries++;
+            throw new \RuntimeException('No route to host');
+        }, ['attempts' => 3, 'backoff_ms' => 0, 'budget_ms' => 5000]);
+        try {
+            $client->power(WakeHubTarget::parse(4), 'on', false);
+            self::fail('expected the retries to run out');
+        } catch (WakeHubException $e) {
+            self::assertSame(3, $tries);
+            self::assertSame('wakehub_unreachable', $e->codeName);
+            self::assertSame(3, $e->extra['attempts']);
+            self::assertStringContainsString('No route to host', (string) $e->extra['final_error']);
+            self::assertStringContainsString('Tried 3 times', $e->getMessage());
+            self::assertStringContainsString('No route to host', $e->getMessage());
+        }
+    }
+
+    public function testPowerOffDoesNotRetry(): void
+    {
+        $tries = 0;
+        $client = new WakeHubClient('http://hub.lan:9000', 'wake-token', static function () use (&$tries): never {
+            $tries++;
+            throw new \RuntimeException('No route to host');
+        }, ['attempts' => 4, 'backoff_ms' => 0, 'budget_ms' => 5000]);
+        try {
+            $client->power(WakeHubTarget::parse(4), 'off', true);
+            self::fail('expected an unreachable hub');
+        } catch (WakeHubException $e) {
+            self::assertSame(1, $tries);
+            self::assertSame('wakehub_unreachable', $e->codeName);
+        }
+    }
+
+    public function testRetrySettingsStayInTheSavedWakeHubView(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $view = $settings->save(1, [
+            'base_url' => 'http://hub.lan:9000',
+            'token' => 'wake-token-not-in-the-clear-99',
+            'retry_attempts' => 5,
+            'retry_backoff_ms' => 200,
+            'retry_budget_s' => 12,
+        ]);
+        self::assertSame(5, $view['retry_attempts']);
+        self::assertSame(200, $view['retry_backoff_ms']);
+        self::assertSame(12, $view['retry_budget_s']);
+        self::assertSame(5, $settings->credentials(1)['retry_attempts']);
+        try {
+            $settings->save(1, ['retry_attempts' => 9]);
+            self::fail('9 tries was accepted');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('retry_attempts', $e->fields());
+        }
+    }
+
+    public function testVolumeReadsWhatTheTvReportsAndStepsWithKeys(): void
+    {
+        self::assertSame(['volume' => 12, 'mute' => false, 'supports' => true], WakeHubVolume::of('roku', ['volume' => 12, 'muted' => false]));
+        self::assertNull(WakeHubVolume::of('roku', ['supports_audio_volume_control' => true])['volume']);
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+        $volume = 10;
+        $mute = false;
+        $keys = [];
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, function (string $method, string $url, ?string $body) use (&$volume, &$mute, &$keys): array {
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            if ($path === '/api/v1/rokus/6/status') {
+                return ['status' => 200, 'body' => json_encode(['roku_id' => 6, 'on' => true, 'volume' => $volume, 'mute' => $mute], JSON_THROW_ON_ERROR)];
+            }
+            if ($path === '/api/v1/rokus/6/key') {
+                $sent = json_decode((string) $body, true);
+                $keys[] = $sent['keys'] ?? [$sent['key'] ?? ''];
+                foreach ($sent['keys'] ?? [$sent['key'] ?? ''] as $one) {
+                    if ($one === 'VolumeUp') {
+                        $volume++;
+                    } elseif ($one === 'VolumeDown') {
+                        $volume--;
+                    } elseif ($one === 'VolumeMute') {
+                        $mute = !$mute;
+                    }
+                }
+
+                return ['status' => 200, 'body' => '{"roku_id":6,"ok":true}'];
+            }
+
+            return ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"missing"}}'];
+        });
+        $now = $hub->volume(1, 'roku:6');
+        self::assertSame(10, $now['volume']);
+        self::assertFalse($now['mute']);
+        $set = $hub->setVolume(1, 'roku:6', ['action' => 'set', 'volume' => 12], 'ai', 'wake_hub_tv_set_volume', []);
+        self::assertSame(12, $set['volume']);
+        self::assertSame(['VolumeUp', 'VolumeUp'], $keys[0]);
+        $muted = $hub->setVolume(1, 'roku:6', ['action' => 'mute'], 'ai', 'wake_hub_tv_set_volume', []);
+        self::assertTrue($muted['mute']);
+        $again = $hub->setVolume(1, 'roku:6', ['action' => 'mute'], 'ai', 'wake_hub_tv_set_volume', []);
+        self::assertTrue($again['unchanged']);
+        $open = $hub->setVolume(1, 'roku:6', ['action' => 'unmute'], 'ai', 'wake_hub_tv_set_volume', []);
+        self::assertFalse($open['mute']);
+    }
+
+    public function testMembershipListsSalvosAndTagsBothWays(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, static function (string $method, string $url): array {
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            $lists = [
+                '/api/v1/devices' => [
+                    ['id' => 2, 'name' => 'Desk', 'host' => '10.0.0.4', 'enabled' => true, 'tags' => ['office']],
+                    ['id' => 3, 'name' => 'NAS', 'host' => '10.0.0.8', 'enabled' => true, 'tags' => ['rack']],
+                ],
+                '/api/v1/rokus' => [['id' => 6, 'name' => 'Bedroom TV', 'host' => '192.168.0.50', 'tags' => ['office']]],
+                '/api/v1/salvos' => [[
+                    'id' => 1, 'name' => 'Office on', 'slug' => 'office-on',
+                    'steps' => [
+                        ['target_kind' => 'device', 'target_id' => 2],
+                        ['target_kind' => 'tag', 'tags' => ['office']],
+                    ],
+                ]],
+                '/api/v1/tags' => ['office', 'rack'],
+            ];
+            if (isset($lists[$path])) {
+                return ['status' => 200, 'body' => json_encode($lists[$path], JSON_THROW_ON_ERROR)];
+            }
+
+            return ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"missing"}}'];
+        });
+        $all = $hub->membership(1, []);
+        self::assertContains('office', array_column($all['tags'], 'tag'));
+        $office = $hub->membership(1, ['tag' => 'office']);
+        self::assertSame(['device:2', 'roku:6'], array_column($office['devices'], 'id'));
+        $salvo = $hub->membership(1, ['salvo' => 'office-on']);
+        self::assertContains('device:2', array_column($salvo['devices'], 'id'));
+        self::assertContains('roku:6', array_column($salvo['devices'], 'id'));
+        $device = $hub->membership(1, ['device_id' => '2']);
+        self::assertSame(['office'], $device['tags']);
+        self::assertSame('office-on', $device['salvos'][0]['slug']);
     }
 }
 

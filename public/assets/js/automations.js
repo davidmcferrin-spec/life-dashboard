@@ -134,9 +134,10 @@ const AutomationView = (function () {
         }), state.places.length ? 'Pick New automation. For example: when the car leaves Home, turn the lights off.' : 'Add Home under Places first. Then an automation can act when you or the car come and go.');
         fill($('blocks-list'), state.blocks.map((one) => row(one.name, one.about || one.does.join(', then ') + '.', [button('Edit', 'Edit ' + one.name, () => openRule(one, true))])), 'A block is steps under one name that any automation can use.');
         fill($('who-list'), state.people.map(function (one) {
+            const arrived = one.arrived_at ? 'Arrived ' + when(one.arrived_at) : 'Tracking started ' + when(one.tracking_started_at || one.since);
             const detail = !one.known ? 'Not known. Pick Settings to connect it.'
-                : (one.place === 'Away' && one.near ? 'Near ' + one.near + '. ' : '') + (one.also.length ? 'Also in ' + one.also.join(', ') + '. ' : '') + 'Since ' + when(one.since) + ', last seen ' + when(one.seen_at);
-            return row(one.who === 'me' ? 'Me' : 'The car', detail, one.known ? [el('span', 'g-chip ' + (one.place === 'Away' ? 'neutral' : 'ok'), one.place)] : []);
+                : (one.place === 'Away' && one.near ? 'Near ' + one.near + '. ' : '') + (one.also.length ? 'Also in ' + one.also.join(', ') + '. ' : '') + arrived + ', last seen ' + when(one.seen_at);
+            return row(one.who === 'me' ? 'Me' : (one.who === 'them' ? 'The other person' : 'The car'), detail, one.known ? [el('span', 'g-chip ' + (one.place === 'Away' ? 'neutral' : 'ok'), one.place)] : []);
         }), '');
         fill($('places-list'), state.places.map((one) => row(one.name, 'Within ' + V.distance(one.radius_m), [button('Edit', 'Edit ' + one.name, () => openPlace(one))])), 'No places yet.');
         const opened = new Set(Array.from($('runs-list').querySelectorAll('details[open]'), (node) => node.dataset.id));
@@ -270,7 +271,7 @@ const AutomationView = (function () {
         GlassShell.openModal('place-modal');
     }
 
-    const sources = { person_entity: '', car_entity: '' };
+    const sources = { person_entity: '', car_entity: '', partner_entity: '' };
 
     function openSource() {
         const f = sourceForm.elements;
@@ -286,7 +287,7 @@ const AutomationView = (function () {
         sourceForm.querySelectorAll('[data-admin]').forEach((node) => { node.hidden = !state.can_control; });
         function entities(list, note) {
             const items = [{ id: '', text: note }].concat(AutomationDraft.things(list));
-            [['person_entity', 'Me, in Home Assistant'], ['car_entity', 'The car, in Home Assistant']].forEach(function ([key, label]) {
+            [['person_entity', 'Me, in Home Assistant'], ['car_entity', 'The car, in Home Assistant'], ['partner_entity', 'The other person, in Home Assistant']].forEach(function ([key, label]) {
                 sources[key] = s[key];
                 $('source-' + key).replaceChildren(PickList.create({ label: label, items: items, value: s[key], none: true, onPick: function (one) { sources[key] = one.id; } }));
             });

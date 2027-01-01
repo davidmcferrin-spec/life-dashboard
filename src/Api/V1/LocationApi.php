@@ -75,7 +75,7 @@ final class LocationApi
         $r->get('/api/v1/location/now', $read(fn (int $u): array => $this->location()->now($u) + ['can_control' => $this->admin($u)]));
         $r->post('/api/v1/location/settings', $write(function (int $u) use ($run): array {
             $body = $run->body();
-            foreach (['person_entity', 'car_entity'] as $key) {
+            foreach (['person_entity', 'car_entity', 'partner_entity'] as $key) {
                 if (($body[$key] ?? '') === '') {
                     continue;
                 }
@@ -137,7 +137,26 @@ final class LocationApi
             $id = filter_var($body['id'] ?? null, FILTER_VALIDATE_INT);
             $old = $id === false ? null : $rules()->find($u, $id);
 
-            return $this->runner()->rehearse($u, $rules()->clean($u, $body, $old, $this->can(...)));
+            $parts = $rules()->clean($u, $body, $old, $this->can(...));
+            $dry = $this->runner()->rehearse($u, $parts);
+            if (($body['fire'] ?? false) === true) {
+                if (($body['confirm'] ?? false) !== true) {
+                    throw ValidationException::withFields(['confirm' => 'Firing the actions needs confirm set to true.']);
+                }
+                if ($id === false) {
+                    throw ValidationException::withFields(['id' => 'Firing needs a saved automation.']);
+                }
+                $rules()->allowed($u, $id, $this->can(...));
+                if ($dry['would_run'] !== true) {
+                    $dry['fired'] = false;
+
+                    return $dry;
+                }
+                $dry['fired'] = true;
+                $dry['run'] = $this->runner()->runNow($u, $id, $run->actor()->kind === 'user');
+            }
+
+            return $dry;
         }));
         $r->post('/api/v1/automations/blocks', $write(fn (int $u): array => $rules()->saveBlock($u, null, $run->body(), $this->can(...)), 201));
         $r->post('/api/v1/automations/blocks/{id}', $write(fn (int $u, array $p): array => $rules()->saveBlock($u, (int) $p['id'], $run->body(), $this->can(...))));

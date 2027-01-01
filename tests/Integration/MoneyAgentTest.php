@@ -318,4 +318,52 @@ final class MoneyAgentTest extends PgsqlTestCase
             self::assertStringContainsString('create_todo_category', $e->getMessage());
         }
     }
+
+    public function testTodoListFiltersByProjectTagOverdueAndRecentCompletion(): void
+    {
+        $late = $this->svc->todos->agentCreate($this->user, [
+            'title' => 'File taxes',
+            'category' => 'Work',
+            'project' => 'Money',
+            'tags' => ['tax'],
+            'due_date' => '2026-10-01',
+        ]);
+        $this->svc->todos->agentCreate($this->user, [
+            'title' => 'Buy milk',
+            'category' => 'Home',
+            'project' => 'House',
+            'tags' => ['shop'],
+            'due_date' => '2026-10-20',
+        ]);
+        $done = $this->svc->todos->agentCreate($this->user, [
+            'title' => 'Pay card',
+            'category' => 'Work',
+            'project' => 'Money',
+            'tags' => ['tax'],
+        ]);
+        $this->svc->todos->agentComplete($this->user, (int) $done['id'], false);
+
+        $filtered = $this->svc->todos->agentList($this->user, [
+            'category' => 'Work',
+            'project' => 'Money',
+            'tag' => 'tax',
+            'overdue' => true,
+            'today' => '2026-10-14',
+            'status' => 'open',
+        ]);
+        self::assertSame(['File taxes'], array_column($filtered, 'title'));
+        self::assertSame((int) $late['id'], (int) $filtered[0]['id']);
+
+        $recent = $this->svc->todos->agentList($this->user, [
+            'completed_within_days' => 7,
+            'status' => 'open',
+        ]);
+        self::assertSame(['Pay card'], array_column($recent, 'title'));
+        try {
+            $this->svc->todos->agentList($this->user, ['completed_within_days' => 0]);
+            self::fail('0 days was accepted');
+        } catch (\InvalidArgumentException $e) {
+            self::assertStringContainsString('1 to 365', $e->getMessage());
+        }
+    }
 }

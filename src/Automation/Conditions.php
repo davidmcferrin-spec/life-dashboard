@@ -13,7 +13,7 @@ use Dashboard\Support\ValidationException;
  */
 final class Conditions
 {
-    public const KINDS = ['all', 'any', 'not', 'place', 'reading', 'alert', 'between', 'days', 'sun', 'compare'];
+    public const KINDS = ['all', 'any', 'not', 'place', 'both_home', 'both_away', 'reading', 'alert', 'between', 'days', 'sun', 'compare'];
 
     public const OPS = ['is', 'is_not', 'over', 'under'];
 
@@ -49,8 +49,32 @@ final class Conditions
                 return $is === null ? null : !$is;
             case 'place':
                 $is = $facts->isAt($userId, $one['who'], $one['place_id']);
+                if ($is === null) {
+                    return null;
+                }
+                if ($is !== $one['there']) {
+                    return false;
+                }
+                $need = (int) ($one['for_minutes'] ?? 0);
+                if ($need < 1) {
+                    return true;
+                }
+                $held = $facts->heldFor($userId, $one['who'], $one['place_id'], $one['there']);
 
-                return $is === null ? null : $is === $one['there'];
+                return $held === null ? null : $held >= $need * 60;
+            case 'both_home':
+            case 'both_away':
+                $is = $facts->bothAtHome($userId, $one['kind'] === 'both_home');
+                if ($is !== true) {
+                    return $is;
+                }
+                $need = (int) ($one['for_minutes'] ?? 0);
+                if ($need < 1) {
+                    return true;
+                }
+                $held = $facts->bothHeldFor($userId, $one['kind'] === 'both_home');
+
+                return $held === null ? null : $held >= $need * 60;
             case 'reading':
                 $now = $facts->reading($userId, $one['key']);
 
@@ -122,10 +146,22 @@ final class Conditions
         switch ($kind) {
             case 'place':
                 if (!in_array($input['who'] ?? '', LocationService::WHO, true)) {
-                    throw $bad('who must be me or car.');
+                    throw $bad('who must be me, them, or car.');
+                }
+                $minutes = filter_var($input['for_minutes'] ?? 0, FILTER_VALIDATE_INT);
+                if ($minutes === false || $minutes < 0 || $minutes > 1440) {
+                    throw $bad('for_minutes must be 0 to 1440.');
                 }
 
-                return ['kind' => 'place', 'who' => $input['who'], 'place_id' => $known->place($input['place_id'] ?? null, $field), 'there' => ($input['there'] ?? true) !== false];
+                return ['kind' => 'place', 'who' => $input['who'], 'place_id' => $known->place($input['place_id'] ?? null, $field), 'there' => ($input['there'] ?? true) !== false, 'for_minutes' => $minutes];
+            case 'both_home':
+            case 'both_away':
+                $minutes = filter_var($input['for_minutes'] ?? 0, FILTER_VALIDATE_INT);
+                if ($minutes === false || $minutes < 0 || $minutes > 1440) {
+                    throw $bad('for_minutes must be 0 to 1440.');
+                }
+
+                return ['kind' => $kind, 'for_minutes' => $minutes];
             case 'reading':
                 $op = $input['op'] ?? 'is';
                 if (!in_array($op, self::OPS, true)) {
@@ -188,7 +224,19 @@ final class Conditions
             case 'not':
                 return 'it is not so that ' . self::say($one['of'][0], $known, true);
             case 'place':
-                return ($one['who'] === 'me' ? 'I am ' : 'the car is ') . ($one['there'] ? 'at ' : 'not at ') . $known->placeName($one['place_id']);
+                $who = match ($one['who']) {
+                    'me' => 'I am ',
+                    'them' => 'the other person is ',
+                    default => 'the car is ',
+                };
+                $for = ($one['for_minutes'] ?? 0) > 0 ? ' for ' . Known::span($one['for_minutes'] * 60) : '';
+
+                return $who . ($one['there'] ? 'at ' : 'not at ') . $known->placeName($one['place_id']) . $for;
+            case 'both_home':
+            case 'both_away':
+                $for = ($one['for_minutes'] ?? 0) > 0 ? ' for ' . Known::span($one['for_minutes'] * 60) : '';
+
+                return ($one['kind'] === 'both_home' ? 'we are both home' : 'we are both away') . $for;
             case 'reading':
                 return $one['name'] . ' ' . self::WORDS[$one['op']] . ' ' . $one['value'] . (in_array($one['op'], ['over', 'under'], true) && $one['unit'] !== '' ? ' ' . $one['unit'] : '');
             case 'alert':

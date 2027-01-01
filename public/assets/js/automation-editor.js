@@ -128,7 +128,7 @@ const AutomationDraft = (function () {
     }
 
     /** Which TVs can do a step. A step that is not here is for any device. */
-    const TVS = { tv_key: ['roku', 'android_tv', 'samsung'], tv_tune: ['roku', 'android_tv', 'samsung'], tv_text: ['roku', 'android_tv'], tv_launch: ['roku', 'android_tv'], tv_install: ['roku'], tv_input: ['roku'], tv_search: ['roku'] };
+    const TVS = { tv_key: ['roku', 'android_tv', 'samsung'], tv_tune: ['roku', 'android_tv', 'samsung'], tv_volume: ['roku', 'android_tv', 'samsung'], tv_text: ['roku', 'android_tv'], tv_launch: ['roku', 'android_tv'], tv_install: ['roku'], tv_input: ['roku'], tv_search: ['roku'] };
 
     function targets(all, step) {
         return TVS[step] ? all.filter((one) => TVS[step].includes(one.type)) : all;
@@ -149,16 +149,16 @@ const AutomationEditor = (function () {
     const D = AutomationDraft;
     const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const TRIGGERS = [
-        ['arrive', 'Someone arrives'], ['leave', 'Someone leaves'], ['reading', 'A sensor, device, or reading'], ['time', 'A time of day'], ['sun', 'Sunrise or sunset'], ['every', 'Every so often'],
+        ['arrive', 'Someone arrives'], ['leave', 'Someone leaves'], ['both_home', 'We are both home'], ['both_away', 'We are both away'], ['reading', 'A sensor, device, or reading'], ['time', 'A time of day'], ['sun', 'Sunrise or sunset'], ['every', 'Every so often'],
         ['alert', 'An alert'], ['calendar', 'A calendar event'], ['timer', 'A timer finishes'], ['webhook', 'A web address is called'], ['event', 'A Home Assistant event'],
     ];
     const CONDITIONS = [
-        ['place', 'Where someone is'], ['reading', 'A sensor, device, or reading'], ['between', 'The time of day'], ['days', 'The day of the week'], ['sun', 'Day or night, by the sun'],
+        ['place', 'Where someone is'], ['both_home', 'We are both home'], ['both_away', 'We are both away'], ['reading', 'A sensor, device, or reading'], ['between', 'The time of day'], ['days', 'The day of the week'], ['sun', 'Day or night, by the sun'],
         ['alert', 'An alert'], ['compare', 'A value from this run'], ['group', 'A group of conditions'],
     ];
     const LOGIC = [['if', 'If, or else'], ['wait', 'Wait'], ['until', 'Wait until'], ['repeat', 'Repeat'], ['block', 'Use a block'], ['stop', 'Stop here']];
     const OPS = [['is', 'is'], ['is_not', 'is not'], ['over', 'is over'], ['under', 'is under']];
-    const WHO = [['me', 'I'], ['car', 'The car']];
+    const WHO = [['me', 'I'], ['them', 'The other person'], ['car', 'The car']];
     const SHORT = 8;
     const KIND_NAMES = { device: 'Computer', amt: 'Intel AMT', pdu: 'PDU', outlet: 'Outlet', plug: 'Smart plug', jetkvm: 'JetKVM', ups: 'UPS', roku: 'Roku', samsung: 'Samsung TV', android_tv: 'Android TV' };
 
@@ -361,6 +361,8 @@ const AutomationEditor = (function () {
         switch (on.kind) {
             case 'arrive':
             case 'leave': return [field('Who', pick(on, 'who', WHO, 'me')), field('Place', place(on)), lasting(on)];
+            case 'both_home':
+            case 'both_away': return [lasting(on)];
             case 'reading': return [reading(on, true)].concat(on.op === 'changes' ? [] : [lasting(on)]);
             case 'time': return [field('Time', type(on, 'at', '08:00', { type: 'time' })), days(on)];
             case 'sun': return [field('When the sun', pick(on, 'is', [['rise', 'Rises'], ['set', 'Sets']], 'set')), field('Minutes', beside(on, 'offset_minutes', 'it')), sunToday(), days(on)];
@@ -381,7 +383,9 @@ const AutomationEditor = (function () {
 
     function conditionFields(on) {
         switch (on.kind) {
-            case 'place': return [field('Who', pick(on, 'who', [['me', 'I am'], ['car', 'The car is']], 'me')), field('There or not', either(on, 'there', 'At', 'Not at')), field('Place', place(on), true)];
+            case 'place': return [field('Who', pick(on, 'who', [['me', 'I am'], ['them', 'The other person is'], ['car', 'The car is']], 'me')), field('There or not', either(on, 'there', 'At', 'Not at')), field('Place', place(on), true), lasting(on)];
+            case 'both_home':
+            case 'both_away': return [lasting(on)];
             case 'reading': return [reading(on, false)];
             case 'between': return [field('After', type(on, 'after', '08:00', { type: 'time' })), field('Before', type(on, 'before', '20:00', { type: 'time' }))];
             case 'days': return [days(on)];
@@ -425,7 +429,7 @@ const AutomationEditor = (function () {
             row.append(button('Remove', 'Remove this condition', function () { on.of.splice(i, 1); render(); }));
             node.append(row);
         });
-        node.append(adder('Add a condition', [['', CONDITIONS.filter((pair) => (pair[0] !== 'place' || options.places.length) && (pair[0] !== 'alert' || options.alerts.length))]], function (kind) {
+        node.append(adder('Add a condition', [['', CONDITIONS.filter((pair) => (!['place', 'both_home', 'both_away'].includes(pair[0]) || options.places.length) && (pair[0] !== 'alert' || options.alerts.length))]], function (kind) {
             on.of.push(kind === 'group' ? { kind: 'any', of: [] } : { kind: kind });
         }));
         return node;
@@ -633,7 +637,7 @@ const AutomationEditor = (function () {
         if (!block) {
             const when = el('div', 'auto-flow');
             draft.triggers.forEach((one, i) => when.append(card(TRIGGERS.find((pair) => pair[0] === one.kind)[1], draft.triggers, i, triggerFields(one))));
-            when.append(adder('Add what sets it off', [['', TRIGGERS.filter((pair) => (!['arrive', 'leave'].includes(pair[0]) || options.places.length) && (pair[0] !== 'alert' || options.alerts.length) && (pair[0] !== 'event' || options.entities.length))]], (kind) => draft.triggers.push({ kind: kind })));
+            when.append(adder('Add what sets it off', [['', TRIGGERS.filter((pair) => (!['arrive', 'leave', 'both_home', 'both_away'].includes(pair[0]) || options.places.length) && (pair[0] !== 'alert' || options.alerts.length) && (pair[0] !== 'event' || options.entities.length))]], (kind) => draft.triggers.push({ kind: kind })));
             parts.push(part('When any of these happens', when, draft.triggers.length ? '' : 'With none, it only runs when you or an assistant runs it.'), part('Only if', group(draft.only_if)));
         }
         parts.push(part('Do', flow(draft.steps)));

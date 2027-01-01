@@ -328,6 +328,24 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "set_habit",
+        "description": (
+            "Set a habit to done or not done for a local date (default today). "
+            "habit_id is the habit. Repeating the same done value is a no-op: unchanged is true and nothing is written again. "
+            "A count habit that is marked done is set to its daily_target. Requires metrics:write."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "habit_id": {"type": "integer"},
+                "date": {"type": "string"},
+                "done": {"type": "boolean"},
+            },
+            "required": ["habit_id", "done"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "set_habit_state",
         "description": (
             "Set a habit to done or not done for a local date (default today). "
@@ -2159,6 +2177,7 @@ TOOLS: list[dict[str, Any]] = [
             "status is open, done, or all. "
             "due_before and due_after are inclusive YYYY-MM-DD. priority is 1-5. "
             "project and tag narrow the same list. overdue is due before today and not done. "
+            "completed_within_days lists tasks completed in that many days, 1 to 365. "
             "Filters combine. Archived tasks stay out."
         ),
         "inputSchema": {
@@ -2172,6 +2191,7 @@ TOOLS: list[dict[str, Any]] = [
                 "project": {"type": "string"},
                 "tag": {"type": "string"},
                 "overdue": {"type": "boolean"},
+                "completed_within_days": {"type": "integer"},
                 "limit": {"type": "integer"},
             },
             "additionalProperties": False,
@@ -3861,6 +3881,23 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         if args:
             raise ValueError("today_context takes no arguments.")
         return "GET", "/api/v1/habits/today-context", None
+    if name == "today_bundle":
+        if args:
+            raise ValueError("today_bundle takes no arguments.")
+        return "GET", "/api/v1/habits/today-bundle", None
+    if name == "set_habit":
+        unknown = set(args) - {"habit_id", "date", "done"}
+        if unknown:
+            raise ValueError("set_habit accepts only habit_id, date, and done.")
+        if not isinstance(args.get("done"), bool):
+            raise ValueError("done must be true or false.")
+        habit_id = args.get("habit_id")
+        if isinstance(habit_id, bool) or not isinstance(habit_id, int) or habit_id < 1:
+            raise ValueError("habit_id must be a positive integer.")
+        body = {"done": args["done"]}
+        if args.get("date") not in (None, ""):
+            body["date"] = _ymd(args["date"], "date")
+        return "POST", f"/api/v1/habits/{habit_id}/set", body
     if name == "set_habit_state":
         if args.get("state") == "toggle":
             unknown = set(args) - {"metric_id", "habit", "date", "state"}
@@ -4374,7 +4411,7 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
         suffix = ("?" + urlencode(query)) if query else ""
         return "GET", "/api/v1/audit/log" + suffix, None
     if name == "list_todos":
-        return "GET", "/api/v1/todos/items" + _query(args, ("category", "status", "due_before", "due_after", "priority", "project", "tag", "overdue", "limit")), None
+        return "GET", "/api/v1/todos/items" + _query(args, ("category", "status", "due_before", "due_after", "priority", "project", "tag", "overdue", "completed_within_days", "limit")), None
     if name == "create_todo":
         body = {k: args[k] for k in ("title", "category", "due_date", "notes", "priority", "project", "tags") if k in args}
         return "POST", "/api/v1/todos/items", body

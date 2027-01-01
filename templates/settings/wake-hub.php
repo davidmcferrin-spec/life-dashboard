@@ -3,7 +3,7 @@
  * Wake Hub origin and bearer token. The token stays encrypted.
  *
  * @var array<string, mixed> $user
- * @var array{base_url: string, token_hint: string, configured: bool} $wakeSettings
+ * @var array{base_url: string, token_hint: string, configured: bool, retry_attempts?: int, retry_backoff_ms?: int, retry_budget_s?: int} $wakeSettings
  */
 $pageTitle = 'Wake Hub';
 $active = 'wake-hub';
@@ -28,6 +28,18 @@ require __DIR__ . '/_shell-top.php';
                     <label class="settings-label" for="wake-hub-token">Bearer token</label>
                     <input class="input" id="wake-hub-token" name="token" type="password" spellcheck="false" autocomplete="new-password" placeholder="<?= e($placeholder) ?>">
                     <p class="secret-field-hint"><?php readfile(__DIR__ . '/../../public/assets/vendor/lucide/lock-keyhole.svg'); ?>Encrypted<?php if ($hint !== ''): ?> <span class="secret-field-mask"><?= e($hint === 'set' ? '••••••••' : '•••••••• ' . $hint) ?></span><?php endif; ?></p>
+                </div>
+                <div class="settings-field">
+                    <label class="settings-label" for="wake-hub-retry-attempts">Power-on tries</label>
+                    <input class="input" id="wake-hub-retry-attempts" name="retry_attempts" type="number" min="1" max="8" value="<?= e((string) ($wakeSettings['retry_attempts'] ?? 3)) ?>">
+                </div>
+                <div class="settings-field">
+                    <label class="settings-label" for="wake-hub-retry-backoff">Wait between tries, milliseconds</label>
+                    <input class="input" id="wake-hub-retry-backoff" name="retry_backoff_ms" type="number" min="0" max="10000" value="<?= e((string) ($wakeSettings['retry_backoff_ms'] ?? 400)) ?>">
+                </div>
+                <div class="settings-field">
+                    <label class="settings-label" for="wake-hub-retry-budget">Stop retrying after, seconds</label>
+                    <input class="input" id="wake-hub-retry-budget" name="retry_budget_s" type="number" min="1" max="120" value="<?= e((string) ($wakeSettings['retry_budget_s'] ?? 20)) ?>">
                 </div>
             </form>
             <form method="post" action="/settings/wake-hub/test" class="mt-4">
