@@ -66,7 +66,7 @@ GAP_TOOLS: list[dict[str, Any]] = [
     ),
     _tool(
         "create_flight",
-        "Watch a flight. ident and departure_local are required. Give departure_local and arrival_local exactly as on the ticket (2027-01-04 15:10), and do not convert them: each is read in the time zone of its airport, so origin_icao and dest_icao go with them. A code can be SFO or KSFO. departure_at and arrival_at are for a time in the dashboard's zone, or one with an offset (2027-01-04T15:10:00-08:00). Requires flights:write.",
+        "Watch a flight. ident and departure_local are required. Give departure_local and arrival_local exactly as on the ticket (2027-01-04 15:10), and do not convert them: each is read in the time zone of its airport, so origin_icao and dest_icao go with them. A code can be SFO or KSFO. departure_at and arrival_at are for a time in the dashboard's zone, or one with an offset (2027-01-04T15:10:00-08:00). The airport offsets are stored and returned as departs_offset and arrives_offset. The same confirmation, ident, and departure updates that watch. Requires flights:write.",
         {
             "ident": {"type": "string"},
             "departure_at": {"type": "string"},
@@ -75,6 +75,8 @@ GAP_TOOLS: list[dict[str, Any]] = [
             "arrival_local": {"type": "string"},
             "origin_icao": {"type": "string"},
             "dest_icao": {"type": "string"},
+            "confirmation": {"type": "string"},
+            "confirmation_number": {"type": "string"},
         },
         ["ident"],
     ),
@@ -90,6 +92,8 @@ GAP_TOOLS: list[dict[str, Any]] = [
             "arrival_local": {"type": ["string", "null"]},
             "origin_icao": {"type": ["string", "null"]},
             "dest_icao": {"type": ["string", "null"]},
+            "confirmation": {"type": ["string", "null"]},
+            "confirmation_number": {"type": ["string", "null"]},
         },
         ["flight_id"],
     ),
@@ -335,9 +339,15 @@ def resolve_gap(name: str, args: dict[str, Any]) -> tuple[str, str, dict[str, An
     if name == "list_flights":
         return "GET", "/api/flights" + _flag(args, "all"), None
     if name == "create_flight":
-        return "POST", "/api/flights/create", _pick(args, ("ident", "departure_at", "arrival_at", "departure_local", "arrival_local", "origin_icao", "dest_icao"))
+        body = _pick(args, ("ident", "departure_at", "arrival_at", "departure_local", "arrival_local", "origin_icao", "dest_icao", "confirmation", "confirmation_number"))
+        if "confirmation_number" in body and "confirmation" not in body:
+            body["confirmation"] = body.pop("confirmation_number")
+        return "POST", "/api/flights/create", body
     if name == "update_flight":
-        return "POST", f"/api/flights/{_id(args, 'flight_id')}/update", _pick(args, ("ident", "departure_at", "arrival_at", "departure_local", "arrival_local", "origin_icao", "dest_icao"))
+        body = _pick(args, ("ident", "departure_at", "arrival_at", "departure_local", "arrival_local", "origin_icao", "dest_icao", "confirmation", "confirmation_number"))
+        if "confirmation_number" in body and "confirmation" not in body:
+            body["confirmation"] = body.pop("confirmation_number")
+        return "POST", f"/api/flights/{_id(args, 'flight_id')}/update", body
     if name == "delete_flight":
         return "POST", f"/api/flights/{_id(args, 'flight_id')}/delete", {}
     if name == "list_packages":

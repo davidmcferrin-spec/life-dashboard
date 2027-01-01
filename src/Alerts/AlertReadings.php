@@ -99,6 +99,8 @@ final class AlertReadings
                 $rows[] = self::row('ha|' . $one['id'] . '|state', 'Home Assistant', $one['name'], $one['choices'] === [] ? 'Value' : 'State', $one['unit'], $one['choices']);
             }
         }
+        $rows[] = self::row('trip|next|days_until', 'Travel', 'Next trip', 'Days until', 'days');
+        $rows[] = self::row('stay|next|check_in', 'Travel', 'Next hotel', 'Check-in', '');
         if ($this->host) {
             foreach ((new HostStore($this->db))->catalog() as $metric) {
                 foreach ($metric['subjects'] as $subject) {
@@ -130,6 +132,8 @@ final class AlertReadings
             'ping' => $this->pingNow((int) $subject, $field),
             'ha' => $this->host && ($states = $this->homeStates()) !== null ? HomeStates::reading($states, $subject) : null,
             'host' => $this->host ? $this->hostNow($subject, $field) : null,
+            'trip' => $this->tripNow($subject, $field),
+            'stay' => $this->stayNow($subject, $field),
             default => null,
         };
     }
@@ -355,6 +359,47 @@ final class AlertReadings
         }
 
         return ['value' => (float) $row['value'], 'text' => null, 'unit' => HostReadings::METRICS[$metric]['unit']];
+    }
+
+    /** @return array{value: ?float, text: ?string, unit: string}|null */
+    private function tripNow(string $subject, string $field): ?array
+    {
+        if ($subject !== 'next' || $field !== 'days_until') {
+            return null;
+        }
+        $today = (new \DateTimeImmutable('now', new \DateTimeZone(\Dashboard\Config::get('APP_TIMEZONE', 'America/Chicago'))))->format('Y-m-d');
+        $row = $this->db->fetchOne(
+            "SELECT start_date FROM trips
+             WHERE user_id = ? AND hidden_at IS NULL AND start_date IS NOT NULL
+               AND status IN ('idea', 'planning', 'booked')
+               AND (end_date IS NULL OR end_date >= ?::date)
+             ORDER BY start_date, id LIMIT 1",
+            [$this->userId, $today]
+        );
+        if ($row === null || $row['start_date'] === null) {
+            return null;
+        }
+        $days = (int) (new \DateTimeImmutable($today))->diff(new \DateTimeImmutable((string) $row['start_date']))->format('%r%a');
+
+        return ['value' => (float) $days, 'text' => null, 'unit' => 'days'];
+    }
+
+    /** @return array{value: ?float, text: ?string, unit: string}|null */
+    private function stayNow(string $subject, string $field): ?array
+    {
+        if ($subject !== 'next' || $field !== 'check_in') {
+            return null;
+        }
+        $today = (new \DateTimeImmutable('now', new \DateTimeZone(\Dashboard\Config::get('APP_TIMEZONE', 'America/Chicago'))))->format('Y-m-d');
+        $row = $this->db->fetchOne(
+            'SELECT check_in FROM travel_stays WHERE user_id = ? AND check_out >= ?::date ORDER BY check_in, id LIMIT 1',
+            [$this->userId, $today]
+        );
+        if ($row === null) {
+            return null;
+        }
+
+        return ['value' => null, 'text' => (string) $row['check_in'], 'unit' => ''];
     }
 
     private static function age(mixed $stamp): int

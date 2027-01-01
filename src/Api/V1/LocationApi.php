@@ -109,6 +109,18 @@ final class LocationApi
         }));
         $r->post('/api/v1/location/flown', $write(fn (int $u): array => $this->map()->addFlight($u, $run->body()), 201));
         $r->post('/api/v1/location/flown/{id}/delete', $write(fn (int $u, array $p): array => $this->map()->deleteFlight($u, (int) $p['id'], $confirm())));
+        $r->get('/api/v1/location/stays', $read(fn (int $u): array => $this->map()->listStays($u, [
+            'trip_id' => $_GET['trip_id'] ?? null,
+            'chain' => $_GET['chain'] ?? null,
+        ])));
+        $r->get('/api/v1/location/stays/loyalty', $read(function (int $u): array {
+            $year = $_GET['year'] ?? '';
+            if ($year !== '' && (!is_string($year) || preg_match('/^(19|20)\d\d$/', $year) !== 1)) {
+                throw ValidationException::withFields(['year' => 'year must be four digits.']);
+            }
+
+            return $this->map()->loyalty($u, $year === '' ? null : (int) $year);
+        }));
         $r->post('/api/v1/location/stays', $write(fn (int $u): array => $this->map()->saveStay($u, null, $run->body()), 201));
         $r->post('/api/v1/location/stays/{id}', $write(fn (int $u, array $p): array => $this->map()->saveStay($u, (int) $p['id'], $run->body())));
         $r->post('/api/v1/location/stays/{id}/delete', $write(fn (int $u, array $p): array => $this->map()->deleteStay($u, (int) $p['id'], $confirm())));

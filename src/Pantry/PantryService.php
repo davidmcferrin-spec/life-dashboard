@@ -21,6 +21,8 @@ final class PantryService
 {
     private const MAX_BATCH = 40;
 
+    private const MAX_ADD = 200;
+
     private const SOON_DAYS = 3;
 
     public function __construct(
@@ -493,8 +495,8 @@ final class PantryService
         if ($items === []) {
             throw ValidationException::withFields(['items' => 'Add at least one item.']);
         }
-        if (count($items) > self::MAX_BATCH) {
-            throw ValidationException::withFields(['items' => 'Add up to ' . self::MAX_BATCH . ' items at a time.']);
+        if (count($items) > self::MAX_ADD) {
+            throw ValidationException::withFields(['items' => 'Add up to ' . self::MAX_ADD . ' items at a time.']);
         }
         return $this->db->transaction(function () use ($userId, $items, $by): array {
             $lots = [];
@@ -754,12 +756,19 @@ final class PantryService
 
     /**
      * @param array<string, mixed> $body
-     * @return array{lots: list<array<string, mixed>>, unmatched: list<array<string, mixed>>}
+     * @return array{lots: list<array<string, mixed>>, unmatched: list<array<string, mixed>>, order_ref: ?string, updated: bool, substitutions: list<array<string, mixed>>}
      */
     public function importOrder(int $userId, array $body, string $by): array
     {
         $this->ensureDefaults($userId);
-        $store = $this->optionalText($body['store'] ?? null, 80, 'store');
+        $parsed = WalmartOrder::fromBody($body);
+        if ($parsed !== null) {
+            $body['store'] = $body['store'] ?? $parsed['store'];
+            $body['order_ref'] = $body['order_ref'] ?? $parsed['order_ref'];
+            $body['purchased_at'] = $body['purchased_at'] ?? $parsed['purchased_at'];
+            $body['items'] = $parsed['items'];
+        }
+        $store = $this->optionalText($body['store'] ?? null, 80, 'store') ?? '';
         $orderRef = $this->optionalText($body['order_ref'] ?? null, 80, 'order_ref');
         $purchased = isset($body['purchased_at']) && $body['purchased_at'] !== ''
             ? $this->date((string) $body['purchased_at'], 'purchased_at')
@@ -768,12 +777,35 @@ final class PantryService
         if (!is_array($lines) || $lines === []) {
             throw ValidationException::withFields(['items' => 'Add at least one line.']);
         }
-        if (count($lines) > self::MAX_BATCH) {
-            throw ValidationException::withFields(['items' => 'Import up to ' . self::MAX_BATCH . ' lines at a time.']);
+        if (count($lines) > self::MAX_ADD) {
+            throw ValidationException::withFields(['items' => 'Import up to ' . self::MAX_ADD . ' lines at a time.']);
         }
         return $this->db->transaction(function () use ($userId, $lines, $store, $orderRef, $purchased, $by): array {
+            $orderId = null;
+            $again = false;
+            if ($orderRef !== null && $orderRef !== '') {
+                $existing = $this->db->fetchOne(
+                    'SELECT id FROM pantry_orders WHERE user_id = ? AND store = ? AND order_ref = ?',
+                    [$userId, $store, $orderRef]
+                );
+                if ($existing !== null) {
+                    $orderId = (int) $existing['id'];
+                    $again = true;
+                    $this->db->execute(
+                        'UPDATE pantry_orders SET purchased_at = ?, updated_at = (now() AT TIME ZONE \'UTC\') WHERE id = ?',
+                        [$purchased, $orderId]
+                    );
+                    $this->db->execute('DELETE FROM pantry_order_lines WHERE order_id = ?', [$orderId]);
+                } else {
+                    $orderId = (int) $this->db->fetchScalar(
+                        'INSERT INTO pantry_orders (user_id, store, order_ref, purchased_at) VALUES (?, ?, ?, ?) RETURNING id',
+                        [$userId, $store, $orderRef, $purchased]
+                    );
+                }
+            }
             $lots = [];
             $unmatched = [];
+            $substitutions = [];
             foreach ($lines as $i => $line) {
                 if (!is_array($line)) {
                     $unmatched[] = ['index' => $i, 'reason' => 'Each line must be an object.'];
@@ -781,6 +813,7 @@ final class PantryService
                 }
                 $matched = $this->matchOrderLine($userId, $line);
                 $product = $matched['product'];
+                $lot = null;
                 if ($product === null) {
                     $unmatched[] = [
                         'index' => $i,
@@ -788,22 +821,112 @@ final class PantryService
                         'upc' => isset($line['upc']) ? mb_substr(trim((string) $line['upc']), 0, 32) : null,
                         'reason' => $matched['reason'],
                     ];
-                    continue;
+                } else {
+                    $lineUnit = $line['unit'] ?? null;
+                    $prior = $again && $orderRef
+                        ? $this->db->fetchOne(
+                            'SELECT id FROM pantry_lots WHERE user_id = ? AND order_ref = ? AND product_id = ? ORDER BY id DESC LIMIT 1',
+                            [$userId, $orderRef, (int) $product['id']]
+                        )
+                        : null;
+                    if ($prior !== null) {
+                        $lot = $this->adjust($userId, (int) $prior['id'], [
+                            'quantity' => $line['quantity'] ?? $line['qty'] ?? 1,
+                            'unit_price' => $line['unit_price'] ?? $line['price'] ?? null,
+                        ], $by)['lot'];
+                    } else {
+                        $lot = $this->addOne($userId, [
+                            'product_id' => (int) $product['id'],
+                            'quantity' => $line['quantity'] ?? $line['qty'] ?? 1,
+                            'unit' => $lineUnit === '' ? null : $lineUnit,
+                            'location' => $line['location'] ?? 'pantry',
+                            'purchased_at' => $purchased,
+                            'store' => $line['store'] ?? $store,
+                            'order_ref' => $orderRef,
+                            'unit_price' => $line['unit_price'] ?? $line['price'] ?? null,
+                        ], $by);
+                    }
+                    $lots[] = $lot;
                 }
-                $lineUnit = $line['unit'] ?? null;
-                $lots[] = $this->addOne($userId, [
-                    'product_id' => (int) $product['id'],
-                    'quantity' => $line['quantity'] ?? $line['qty'] ?? 1,
-                    'unit' => $lineUnit === '' ? null : $lineUnit,
-                    'location' => $line['location'] ?? 'pantry',
-                    'purchased_at' => $purchased,
-                    'store' => $line['store'] ?? $store,
-                    'order_ref' => $orderRef,
-                    'unit_price' => $line['unit_price'] ?? $line['price'] ?? null,
-                ], $by);
+                $original = isset($line['original_name']) ? mb_substr(trim((string) $line['original_name']), 0, 200) : '';
+                $substituted = !empty($line['substituted']) || ($original !== '' && strcasecmp($original, (string) ($line['name'] ?? '')) !== 0);
+                $approved = array_key_exists('approved', $line) ? $line['approved'] : ($substituted ? true : null);
+                if ($substituted) {
+                    $substitutions[] = [
+                        'original' => $original,
+                        'item' => isset($line['name']) ? (string) $line['name'] : '',
+                        'approved' => $approved === null ? null : (bool) $approved,
+                    ];
+                }
+                if ($orderId !== null) {
+                    $this->db->execute(
+                        'INSERT INTO pantry_order_lines (
+                            order_id, user_id, name, quantity, unit, unit_price, original_name, substituted, approved, lot_id, unmatched_reason
+                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        [
+                            $orderId, $userId,
+                            mb_substr(trim((string) ($line['name'] ?? 'Item')), 0, 200) ?: 'Item',
+                            $line['quantity'] ?? $line['qty'] ?? 1,
+                            mb_substr((string) ($line['unit'] ?? ''), 0, 16),
+                            $line['unit_price'] ?? $line['price'] ?? null,
+                            $original,
+                            $substituted ? 1 : 0,
+                            $approved === null ? null : ((bool) $approved ? 1 : 0),
+                            $lot['id'] ?? null,
+                            $product === null ? mb_substr((string) ($matched['reason'] ?? ''), 0, 200) : '',
+                        ]
+                    );
+                }
             }
-            return ['lots' => $lots, 'unmatched' => $unmatched];
+            return [
+                'lots' => $lots,
+                'unmatched' => $unmatched,
+                'order_ref' => $orderRef,
+                'updated' => $again,
+                'substitutions' => $substitutions,
+            ];
         });
+    }
+
+    /**
+     * @return array{orders: list<array<string, mixed>>}
+     */
+    public function listOrders(int $userId, ?string $store = null): array
+    {
+        $store = $store !== null ? trim($store) : '';
+        $rows = $this->db->fetchAll(
+            "SELECT * FROM pantry_orders WHERE user_id = ? AND (? = '' OR lower(store) = lower(?)) ORDER BY purchased_at DESC, id DESC LIMIT 100",
+            [$userId, $store, $store]
+        );
+        $orders = [];
+        foreach ($rows as $row) {
+            $lines = $this->db->fetchAll(
+                'SELECT name, quantity, unit, unit_price, original_name, substituted, approved, lot_id, unmatched_reason
+                 FROM pantry_order_lines WHERE order_id = ? ORDER BY id',
+                [(int) $row['id']]
+            );
+            $orders[] = [
+                'id' => (int) $row['id'],
+                'store' => (string) $row['store'],
+                'order_ref' => (string) $row['order_ref'],
+                'purchased_at' => (string) $row['purchased_at'],
+                'lines' => array_map(static function (array $line): array {
+                    return [
+                        'name' => (string) $line['name'],
+                        'quantity' => (float) $line['quantity'],
+                        'unit' => (string) $line['unit'],
+                        'unit_price' => $line['unit_price'] !== null ? (float) $line['unit_price'] : null,
+                        'original_name' => (string) $line['original_name'],
+                        'substituted' => (bool) $line['substituted'],
+                        'approved' => $line['approved'] === null ? null : (bool) $line['approved'],
+                        'lot_id' => $line['lot_id'] !== null ? (int) $line['lot_id'] : null,
+                        'unmatched_reason' => (string) $line['unmatched_reason'],
+                    ];
+                }, $lines),
+            ];
+        }
+
+        return ['orders' => $orders];
     }
 
     /**

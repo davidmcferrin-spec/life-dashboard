@@ -35,7 +35,7 @@ DOCUMENT = {
     "kind": {"type": "string", "enum": ["id", "license", "insurance", "vehicle", "warranty", "receipt", "contract", "medical", "membership", "other"]},
 }
 PLACE = {"name": STR, "kind": {"type": "string", "enum": ["home", "office", "other"]}, "where": STR, "here": BOOL, "radius_m": INT}
-STAY = {"name": STR, "city": STR, "airport": STR, "check_in": STR, "check_out": STR, "where": STR, "notes": STR}
+STAY = {"name": STR, "property": STR, "chain": STR, "confirmation": STR, "address": STR, "city": STR, "airport": STR, "check_in": STR, "check_out": STR, "where": STR, "notes": STR, "paid_amount": NUM, "points_used": INT, "trip_id": INT}
 AUTOMATION = {"name": STR, "enabled": BOOL, "triggers": OBJS, "only_if": OBJ, "steps": OBJS, "again": {"type": "string", "enum": ["skip", "restart"]}, "cooldown_minutes": INT, "ask_minutes": INT, "new_hook": BOOL, "on_phone": BOOL}
 ALERT = {
     "name": STR, "reading": STR, "test": {"type": "string", "enum": ["above", "below", "is", "silent"]}, "threshold": NUM, "want": STR, "unit": STR,
@@ -66,6 +66,15 @@ class Entry:
 
 ENTRIES: tuple[Entry, ...] = (
     # Travel
+    Entry("delete_trip", "POST", "/api/v1/trips/{trip_id}/delete",
+          "Hide a trip. The row stays. purge true and confirm true delete it for good. confirm must be true. Requires trips:write.",
+          {"trip_id": INT, "purge": BOOL}, ("trip_id",), confirm=True, sample={"trip_id": 1}),
+    Entry("dedupe_trips", "POST", "/api/v1/trips/dedupe",
+          "Find trips and flight legs that share a confirmation number. dry_run true (the default) lists them and changes nothing. dry_run false hides the extra trips and drops extra flight watches, and needs confirm true. Requires trips:write.",
+          {"dry_run": BOOL}, sample={"dry_run": True}),
+    Entry("list_pantry_orders", "GET", "/api/v1/pantry/orders",
+          "Imported grocery orders, with lines, prices, and substitutions. store keeps one store. Requires pantry:read.",
+          {"store": STR}, sample={"store": "Walmart"}),
     Entry("get_travel_board", "GET", "/api/v1/trips/travel",
           "The Travel page: the next trip with its days until, flights, leave-by times and packing list, then later trips, ideas and past trips. "
           "Flights are left out without flights:read. Requires trips:read."),
@@ -335,9 +344,15 @@ ENTRIES: tuple[Entry, ...] = (
           "Put a flight already flown on the travel map. origin and dest are airport codes and flown_on is YYYY-MM-DD. One tracked with create_flight is added by itself after it lands. Requires location:write.",
           {"origin": STR, "dest": STR, "flown_on": STR, "ident": STR}, ("origin", "dest", "flown_on"), sample={"origin": "HSV", "dest": "BNA", "flown_on": "2026-01-01"}),
     Entry("delete_past_flight", "POST", "/api/v1/location/flown/{flight_id}/delete", "Take a flight off the travel map. confirm must be true. Requires location:write.", {"flight_id": INT}, confirm=True, sample={"flight_id": 1}),
+    Entry("list_hotel_stays", "GET", "/api/v1/location/stays",
+          "Hotel stays: chain, property, confirmation, dates, nights, paid amount or points, and the trip. Filter by trip_id or chain. Requires location:read.",
+          {"trip_id": INT, "chain": STR}, sample={"chain": "Hilton"}),
+    Entry("hotel_loyalty", "GET", "/api/v1/location/stays/loyalty",
+          "Nights per hotel chain per year. A stay over New Year counts each night in the year it fell. year keeps one year. Requires location:read.",
+          {"year": INT}, sample={"year": 2026}),
     Entry("add_hotel_stay", "POST", "/api/v1/location/stays",
-          "Log a hotel stay on the travel map. Dates are YYYY-MM-DD. where is optional coordinates or a long map link. Without it the stay goes where the phone slept, or at airport, a nearby airport's code. Requires location:write.",
-          STAY, ("name", "check_in", "check_out"), sample={"name": "Hotel", "airport": "BNA", "check_in": "2026-01-01", "check_out": "2026-01-03"}),
+          "Log a hotel stay. Dates are YYYY-MM-DD. name or property is the hotel. chain, confirmation, address, paid_amount or points_used, and trip_id may be set. The same confirmation updates that stay. where is optional coordinates or a long map link. Without it the stay goes where the phone slept, or at airport, a nearby airport's code. Requires location:write.",
+          STAY, ("check_in", "check_out"), sample={"name": "Hotel", "airport": "BNA", "check_in": "2026-01-01", "check_out": "2026-01-03"}),
     Entry("update_hotel_stay", "POST", "/api/v1/location/stays/{stay_id}", "Change a hotel stay. Omitted fields stay, and a blank where clears the spot. Requires location:write.", {"stay_id": INT, **STAY}, sample={"stay_id": 1, "city": "Nashville"}),
     Entry("delete_hotel_stay", "POST", "/api/v1/location/stays/{stay_id}/delete", "Delete a hotel stay. confirm must be true. Requires location:write.", {"stay_id": INT}, confirm=True, sample={"stay_id": 1}),
     # Home Assistant

@@ -23,6 +23,12 @@ final class BoardApi
         $r->post('/api/v1/digests', fn () => $this->run(fn (int $u) => $this->svc->briefsDigest->publish($u, $this->runner->body()), 201, true));
         $r->get('/api/v1/trips', fn () => $this->run(fn (int $u) => $this->svc->trips->list($u, $this->tripFilters())));
         $r->post('/api/v1/trips', fn () => $this->run(fn (int $u) => $this->svc->trips->create($u, $this->runner->body(), $this->actor(), $this->ai()), 201, true));
+        $r->post('/api/v1/trips/dedupe', fn () => $this->run(function (int $u): array {
+            $body = $this->runner->body();
+            $dry = !array_key_exists('dry_run', $body) || ($body['dry_run'] ?? true) !== false;
+
+            return $this->svc->trips->dedupe($u, $dry, ($body['confirm'] ?? false) === true);
+        }, 200, true));
         $r->get('/api/v1/trips/travel', fn () => $this->run(function (int $u): array {
             $scopes = $this->runner->grantedScopes();
 
@@ -38,6 +44,7 @@ final class BoardApi
         ), 200, true));
         $r->get('/api/v1/trips/{id}', fn (array $p) => $this->run(fn (int $u) => $this->svc->trips->get($u, self::id($p, 'That trip was not found.'))));
         $r->post('/api/v1/trips/{id}', fn (array $p) => $this->run(fn (int $u) => $this->svc->trips->update($u, self::id($p, 'That trip was not found.'), $this->runner->body(), $this->actor(), $this->ai()), 200, true));
+        $r->post('/api/v1/trips/{id}/delete', fn (array $p) => $this->run(fn (int $u) => $this->svc->trips->delete($u, self::id($p, 'That trip was not found.'), $this->runner->body()), 200, true));
         $r->post('/api/v1/trips/{id}/template', fn (array $p) => $this->run(function (int $u) use ($p): array {
             $body = $this->runner->body();
             $body['template'] = true;
@@ -75,6 +82,7 @@ final class BoardApi
             'owner_bot' => self::str('owner_bot'),
             'tag'       => self::str('tag'),
             'upcoming'  => self::flag('upcoming'),
+            'include_hidden' => self::flag('include_hidden'),
         ];
     }
 

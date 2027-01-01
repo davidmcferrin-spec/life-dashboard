@@ -37,7 +37,9 @@ BOARD_TOOLS: list[dict[str, Any]] = [
             "Create a trip. status is idea, planning, booked, or done. owner_bot defaults to this key. "
             "template true writes the standard page in 04 Travel (overview, dates, flights, lodging, budget, packing, to-dos). "
             "page_ids, shopping_item_ids, and handoff_ids set trip_id on those rows. "
-            "A shopping order_wave or a handoff tag that matches the trip also links it. Requires trips:write."
+            "A shopping order_wave or a handoff tag that matches the trip also links it. "
+            "address, check_in, and check_out are lodging; empty ones are filled from the trip's stays. "
+            "The same confirmation updates that trip instead of creating another. Requires trips:write."
         ),
         "inputSchema": {
             "type": "object",
@@ -50,6 +52,11 @@ BOARD_TOOLS: list[dict[str, Any]] = [
                 "owner_bot": {"type": ["string", "null"]},
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "notes": {"type": "string"},
+                "address": {"type": "string"},
+                "check_in": {"type": ["string", "null"]},
+                "check_out": {"type": ["string", "null"]},
+                "confirmation": {"type": "string"},
+                "confirmation_number": {"type": "string"},
                 "template": {"type": "boolean"},
                 "page_ids": {"type": "array", "items": {"type": "integer"}},
                 "shopping_item_ids": {"type": "array", "items": {"type": "integer"}},
@@ -77,6 +84,11 @@ BOARD_TOOLS: list[dict[str, Any]] = [
                 "owner_bot": {"type": ["string", "null"]},
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "notes": {"type": "string"},
+                "address": {"type": "string"},
+                "check_in": {"type": ["string", "null"]},
+                "check_out": {"type": ["string", "null"]},
+                "confirmation": {"type": "string"},
+                "confirmation_number": {"type": "string"},
                 "template": {"type": "boolean"},
                 "page_ids": {"type": "array", "items": {"type": "integer"}},
                 "shopping_item_ids": {"type": "array", "items": {"type": "integer"}},
@@ -98,6 +110,7 @@ BOARD_TOOLS: list[dict[str, Any]] = [
                 "owner_bot": {"type": "string"},
                 "tag": {"type": "string"},
                 "upcoming": {"type": "boolean"},
+                "include_hidden": {"type": "boolean"},
             },
             "additionalProperties": False,
         },
@@ -306,6 +319,7 @@ def _digest(args: dict[str, Any]) -> dict[str, Any]:
 def _trip(args: dict[str, Any], creating: bool) -> dict[str, Any]:
     allowed = {
         "name", "destination", "start_date", "end_date", "status", "owner_bot", "tags", "notes",
+        "address", "check_in", "check_out", "confirmation", "confirmation_number",
         "template", "page_ids", "shopping_item_ids", "handoff_ids",
     }
     if not creating:
@@ -321,11 +335,16 @@ def _trip(args: dict[str, Any], creating: bool) -> dict[str, Any]:
             body[key] = _text(args.get(key), key, limit, required=False) if args.get(key) not in (None, "") else None
             if key == "notes" and body[key] is None:
                 body[key] = ""
-    for key in ("start_date", "end_date"):
+    for key in ("start_date", "end_date", "check_in", "check_out"):
         if key in args and args.get(key) not in (None, ""):
             body[key] = _date(args.get(key), key)
         elif key in args:
             body[key] = None
+    if "address" in args:
+        body["address"] = _text(args.get("address"), "address", 240, required=False) if args.get("address") not in (None, "") else ""
+    confirm = args.get("confirmation", args.get("confirmation_number"))
+    if "confirmation" in args or "confirmation_number" in args:
+        body["confirmation"] = _text(confirm, "confirmation", 80, required=False) if confirm not in (None, "") else ""
     if "status" in args and args.get("status") not in (None, ""):
         status = args.get("status")
         if status not in _TRIP_STATUS:
@@ -344,9 +363,9 @@ def _trip(args: dict[str, Any], creating: bool) -> dict[str, Any]:
 
 
 def _trip_query(args: dict[str, Any]) -> str:
-    unknown = set(args) - {"status", "owner_bot", "tag", "upcoming"}
+    unknown = set(args) - {"status", "owner_bot", "tag", "upcoming", "include_hidden"}
     if unknown:
-        raise ValueError("list_trips accepts status, owner_bot, tag, and upcoming.")
+        raise ValueError("list_trips accepts status, owner_bot, tag, upcoming, and include_hidden.")
     query: dict[str, str] = {}
     if args.get("status") not in (None, ""):
         if args.get("status") not in _TRIP_STATUS:
@@ -361,6 +380,11 @@ def _trip_query(args: dict[str, Any]) -> str:
             raise ValueError("upcoming must be true or false.")
         if args["upcoming"]:
             query["upcoming"] = "1"
+    if "include_hidden" in args:
+        if not isinstance(args.get("include_hidden"), bool):
+            raise ValueError("include_hidden must be true or false.")
+        if args["include_hidden"]:
+            query["include_hidden"] = "1"
     return ("?" + urlencode(query)) if query else ""
 
 

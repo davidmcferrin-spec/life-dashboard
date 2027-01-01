@@ -96,6 +96,7 @@ final class FlightWatchService
         ?string $destIcao = null,
         ?string $departureLocal = null,
         ?string $arrivalLocal = null,
+        ?string $confirmation = null,
     ): array {
         $this->ensureDefaults($userId);
 
@@ -113,16 +114,35 @@ final class FlightWatchService
         if (!isset($times['departure_at'])) {
             throw new \InvalidArgumentException('Enter when it leaves.');
         }
+        $confirm = self::confirmation($confirmation);
+        $origin = $originIcao !== null ? strtoupper(trim($originIcao)) : null;
+        $dest = $destIcao !== null ? strtoupper(trim($destIcao)) : null;
+        $offsets = self::offsets($times['departure_at'], $times['arrival_at'] ?? null, $origin, $dest);
+        $existing = $this->repo->findByConfirmation($userId, $confirm, $ident, $times['departure_at']);
+        if ($existing !== null) {
+            $this->repo->update((int) $existing['id'], $userId, [
+                'ident' => $ident,
+                'departure_at' => $times['departure_at'],
+                'arrival_at' => $times['arrival_at'] ?? null,
+                'origin_icao' => $origin,
+                'dest_icao' => $dest,
+                'confirmation' => $confirm,
+            ] + $offsets);
+            $row = $this->repo->findByIdForUser((int) $existing['id'], $userId);
+
+            return $this->format($row ?? $existing);
+        }
 
         $id = $this->repo->insert([
             'user_id'      => $userId,
             'ident'        => $ident,
             'departure_at' => $times['departure_at'],
             'arrival_at'   => $times['arrival_at'] ?? null,
-            'origin_icao'  => $originIcao !== null ? strtoupper(trim($originIcao)) : null,
-            'dest_icao'    => $destIcao !== null ? strtoupper(trim($destIcao)) : null,
+            'origin_icao'  => $origin,
+            'dest_icao'    => $dest,
             'sort_order'   => $this->repo->nextSortOrder($userId),
-        ]);
+            'confirmation' => $confirm,
+        ] + $offsets);
 
         $row = $this->repo->findByIdForUser($id, $userId);
 
@@ -152,14 +172,24 @@ final class FlightWatchService
         if (array_key_exists('is_active', $fields)) {
             $allowed['is_active'] = $fields['is_active'] ? 1 : 0;
         }
+        if (array_key_exists('confirmation', $fields) || array_key_exists('confirmation_number', $fields)) {
+            $allowed['confirmation'] = self::confirmation($fields['confirmation'] ?? $fields['confirmation_number'] ?? '');
+        }
 
+        $now = $this->repo->findByIdForUser($id, $userId);
+        if ($now === null) {
+            return null;
+        }
         if (array_intersect_key($fields, ['departure_at' => 1, 'arrival_at' => 1, 'departure_local' => 1, 'arrival_local' => 1]) !== []) {
-            $now = $this->repo->findByIdForUser($id, $userId);
-            if ($now === null) {
-                return null;
-            }
             $allowed += self::times($fields, array_merge($now, $allowed));
         }
+        $flight = array_merge($now, $allowed);
+        $allowed += self::offsets(
+            (string) ($flight['departure_at'] ?? ''),
+            isset($flight['arrival_at']) && $flight['arrival_at'] !== null && $flight['arrival_at'] !== '' ? (string) $flight['arrival_at'] : null,
+            isset($flight['origin_icao']) ? (string) $flight['origin_icao'] : null,
+            isset($flight['dest_icao']) ? (string) $flight['dest_icao'] : null,
+        );
 
         if ($allowed === []) {
             $row = $this->repo->findByIdForUser($id, $userId);
@@ -205,6 +235,65 @@ final class FlightWatchService
         }
 
         return $out;
+    }
+
+    /** @return array{departure_offset: ?string, arrival_offset: ?string} */
+    private static function offsets(string $departureAt, ?string $arrivalAt, ?string $origin, ?string $dest): array
+    {
+        return [
+            'departure_offset' => FlightTimes::offsetAt($departureAt, FlightTimes::zone($origin)),
+            'arrival_offset' => $arrivalAt === null ? null : FlightTimes::offsetAt($arrivalAt, FlightTimes::zone($dest)),
+        ];
+    }
+
+    private static function confirmation(mixed $value): string
+    {
+        $text = is_string($value) || is_numeric($value) ? trim((string) $value) : '';
+        if (mb_strlen($text) > 80) {
+            throw new \InvalidArgumentException('Keep the confirmation to 80 characters.');
+        }
+
+        return $text;
+    }
+
+    /**
+     * Same confirmation, ident, and departure keep one watch. dry_run lists the extras.
+     *
+     * @return array{dry_run: bool, groups: list<array<string, mixed>>, hidden: int}
+     */
+    public function dedupe(int $userId, bool $dryRun, bool $confirm): array
+    {
+        $groups = [];
+        $byKey = [];
+        foreach ($this->repo->withConfirmation($userId) as $row) {
+            $key = mb_strtolower((string) $row['confirmation']) . '|' . (string) $row['ident'] . '|' . (string) $row['departure_at'];
+            $byKey[$key][] = $row;
+        }
+        $hidden = 0;
+        foreach ($byKey as $rows) {
+            if (count($rows) < 2) {
+                continue;
+            }
+            $keep = $rows[0];
+            $drop = array_slice($rows, 1);
+            $groups[] = [
+                'confirmation' => (string) $keep['confirmation'],
+                'ident' => (string) $keep['ident'],
+                'keep_id' => (int) $keep['id'],
+                'drop_ids' => array_map(static fn (array $row): int => (int) $row['id'], $drop),
+            ];
+            if (!$dryRun) {
+                if (!$confirm) {
+                    throw new \InvalidArgumentException('Applying this needs confirm set to true.');
+                }
+                foreach ($drop as $row) {
+                    $this->repo->delete((int) $row['id'], $userId);
+                    $hidden++;
+                }
+            }
+        }
+
+        return ['dry_run' => $dryRun, 'groups' => $groups, 'hidden' => $hidden];
     }
 
     public function delete(int $id, int $userId): bool
@@ -364,6 +453,7 @@ final class FlightWatchService
             'last_checked_at' => $row['last_checked_at'] ?? null,
             'external_url'    => $this->buildExternalUrl($row),
             'timezone'        => $tz,
+            'confirmation'    => (string) ($row['confirmation'] ?? ''),
         ] + FlightTimes::of($row);
     }
 

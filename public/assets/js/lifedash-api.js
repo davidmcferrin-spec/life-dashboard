@@ -146,9 +146,21 @@
             };
         };
         const here = read(undefined);
-        const there = zone ? read(zone) : here;
+        const stamped = String(iso || '').match(/([+-]\d{2}:\d{2}|Z)$/);
+        let there = zone ? read(zone) : here;
+        if (!zone && stamped) {
+            // The stored offset is the airport clock when the zone name is not known.
+            const local = String(iso).match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/);
+            if (local) {
+                const hour = Number(local[2]);
+                const clock = ((hour + 11) % 12 + 1) + ':' + local[3] + ' ' + (hour >= 12 ? 'PM' : 'AM') + ' GMT' + (stamped[1] === 'Z' ? '' : stamped[1]);
+                there = { wall: local[1] + ' ' + clock, day: local[1], week: '', clock: clock };
+            }
+        }
+        const hm = (clock) => clock.replace(/ (GMT.*|[A-Z]{2,5})$/, '');
         const text = (day && there.day !== day ? there.week + ' ' : '') + there.clock;
-        return there.wall === here.wall ? text : text + ' (' + (here.day !== there.day ? here.week + ' ' : '') + here.clock + ' your time)';
+        const same = there.day === here.day && hm(there.clock) === hm(here.clock);
+        return same ? text : text + ' (' + (here.day !== there.day ? here.week + ' ' : '') + here.clock + ' your time)';
     }
 
     const fmt = {

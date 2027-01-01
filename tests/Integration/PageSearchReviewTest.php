@@ -73,6 +73,37 @@ final class PageSearchReviewTest extends PgsqlTestCase
         self::assertNotSame($first['pages'][0]['id'], $second['pages'][0]['id']);
     }
 
+    public function testLexicalSearchRanksTitleThenPhraseThenBodyWords(): void
+    {
+        $exact = (int) $this->pages->create($this->user, ['title' => 'Home IPTV', 'body' => 'channels'])['id'];
+        $phrase = (int) $this->pages->create($this->user, ['title' => 'Home IPTV setup', 'body' => 'channels'])['id'];
+        $bodyPhrase = (int) $this->pages->create($this->user, ['title' => 'Living room', 'body' => 'The Home IPTV box sits here'])['id'];
+        $bodyWords = (int) $this->pages->create($this->user, ['title' => 'Notes', 'body' => 'home repairs and the iptv remote'])['id'];
+        $found = $this->pages->listed($this->user, 'Home IPTV', 10);
+        self::assertSame([$exact, $phrase, $bodyPhrase, $bodyWords], array_column($found['pages'], 'id'));
+        self::assertGreaterThan($found['pages'][1]['rank'], $found['pages'][0]['rank']);
+        self::assertGreaterThan($found['pages'][2]['rank'], $found['pages'][1]['rank']);
+        self::assertGreaterThan($found['pages'][3]['rank'], $found['pages'][2]['rank']);
+    }
+
+    public function testSearchQueriesWithSpecialCharactersStayLiteral(): void
+    {
+        $quoted = (int) $this->pages->create($this->user, ['title' => 'Quote', 'body' => 'He said "marmalade" today'])['id'];
+        $percent = (int) $this->pages->create($this->user, ['title' => 'Percent', 'body' => 'Save 50% on rice'])['id'];
+        $under = (int) $this->pages->create($this->user, ['title' => 'Under', 'body' => 'file_name_here'])['id'];
+        $slash = (int) $this->pages->create($this->user, ['title' => 'Slash', 'body' => 'path\\to\\jar'])['id'];
+        $uni = (int) $this->pages->create($this->user, ['title' => 'Cafe', 'body' => 'café crème brûlée'])['id'];
+        $this->pages->create($this->user, ['title' => 'Other', 'body' => 'plain rice and milk']);
+
+        self::assertSame([$quoted], array_column($this->pages->listed($this->user, '"marmalade"', 10)['pages'], 'id'));
+        self::assertContains($percent, array_column($this->pages->listed($this->user, '50%', 10)['pages'], 'id'));
+        self::assertNotContains($under, array_column($this->pages->listed($this->user, '50%', 10)['pages'], 'id'));
+        self::assertSame([$under], array_column($this->pages->listed($this->user, 'file_name_here', 10)['pages'], 'id'));
+        self::assertContains($slash, array_column($this->pages->listed($this->user, 'path\\to\\jar', 10)['pages'], 'id'));
+        self::assertSame([$uni], array_column($this->pages->listed($this->user, 'crème', 10)['pages'], 'id'));
+        self::assertSame([], $this->pages->listed($this->user, '%_%', 10)['pages']);
+    }
+
     public function testSearchReportsTheNextPageAndAStableTotal(): void
     {
         for ($n = 1; $n <= 5; $n++) {
