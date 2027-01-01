@@ -276,6 +276,21 @@ final class Facts
         return $this->location->isAt($userId, $who, $placeId);
     }
 
+    public function heldFor(int $userId, string $who, int $placeId, bool $there): ?int
+    {
+        return $this->location->heldFor($userId, $who, $placeId, $there);
+    }
+
+    public function bothAtHome(int $userId, bool $home): ?bool
+    {
+        return $this->location->bothAtHome($userId, $home);
+    }
+
+    public function bothHeldFor(int $userId, bool $home): ?int
+    {
+        return $this->location->bothHeldFor($userId, $home);
+    }
+
     /** Whether an alert is on. One that is turned off is not. */
     public function alert(int $userId, int $alertId): ?bool
     {

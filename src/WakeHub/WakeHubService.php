@@ -75,12 +75,14 @@ final class WakeHubService
                 }
             }
             $item['methods'] = $methods;
+            $item['tags'] = self::tagsOf($row);
             $out[] = $item;
         }
         foreach (['amt' => '/api/v1/amt', 'plug' => '/api/v1/plugs', 'jetkvm' => '/api/v1/jetkvm', 'ups' => '/api/v1/ups', 'roku' => '/api/v1/rokus', 'samsung' => '/api/v1/samsung', 'android_tv' => '/api/v1/android-tvs'] as $kind => $path) {
             foreach ($this->rows($client, $path) as $row) {
                 $item = $this->item($kind, $row, false);
                 if ($item !== null) {
+                    $item['tags'] = self::tagsOf($row);
                     $out[] = $item;
                 }
             }
@@ -91,6 +93,7 @@ final class WakeHubService
                 continue;
             }
             $outlets = is_array($row['outlets'] ?? null) ? $row['outlets'] : [];
+            $pdu['tags'] = self::tagsOf($row);
             $out[] = $pdu;
             foreach ($outlets as $outlet) {
                 if (!is_array($outlet)) {
@@ -110,6 +113,7 @@ final class WakeHubService
                     'host'      => $pdu['host'],
                     'enabled'   => true,
                     'reachable' => null,
+                    'tags'      => self::tagsOf($outlet),
                 ];
             }
         }
@@ -256,6 +260,10 @@ final class WakeHubService
 
         $out = $this->outcome($parsed, 'status', $status);
         $out['state'] = WakeHubState::of($parsed->kind, $status);
+        $audio = WakeHubVolume::of($parsed->kind, $status);
+        $out['volume'] = $audio['volume'];
+        $out['mute'] = $audio['mute'];
+        $out['supports_volume'] = $audio['supports'];
         if ($parsed->kind === 'pdu') {
             // One PDU read answers for every outlet, so the page does not ask per outlet.
             $out['outlets'] = [];
@@ -308,8 +316,10 @@ final class WakeHubService
             throw $e;
         }
         $this->record($userId, $actor, $tool, $parsed, 'wake', true, $stamp, (string) ($result['name'] ?? ''));
+        $out = $this->outcome($parsed, 'wake', $result);
+        $out['attempts'] = (int) ($result['attempts'] ?? 1);
 
-        return $this->outcome($parsed, 'wake', $result);
+        return $out;
     }
 
     /**
@@ -351,8 +361,12 @@ final class WakeHubService
             throw $e;
         }
         $this->record($userId, $actor, $tool, $parsed, $action, true, $stamp, $method);
+        $out = $this->outcome($parsed, $action, $result);
+        if ($action === 'on') {
+            $out['attempts'] = (int) ($result['attempts'] ?? 1);
+        }
 
-        return $this->outcome($parsed, $action, $result);
+        return $out;
     }
 
     /**
@@ -777,7 +791,11 @@ final class WakeHubService
             );
         }
 
-        return new WakeHubClient($creds['base_url'], $creds['token'], $this->transport);
+        return new WakeHubClient($creds['base_url'], $creds['token'], $this->transport, [
+            'attempts' => $creds['retry_attempts'],
+            'backoff_ms' => $creds['retry_backoff_ms'],
+            'budget_ms' => $creds['retry_budget_s'] * 1000,
+        ]);
     }
 
     /**
@@ -849,6 +867,292 @@ final class WakeHubService
         }
 
         return $item;
+    }
+
+    /**
+     * Which devices belong to a salvo or a tag, and which salvos and tags a device is in.
+     *
+     * @param array<string, mixed> $query
+     * @return array<string, mixed>
+     */
+    public function membership(int $userId, array $query): array
+    {
+        $devices = $this->devices($userId)['devices'];
+        $salvos = $this->salvos($userId)['salvos'];
+        $tags = $this->client($userId)->tags();
+        foreach ($devices as $device) {
+            foreach ($device['tags'] ?? [] as $tag) {
+                if (is_string($tag) && $tag !== '' && !in_array($tag, $tags, true)) {
+                    $tags[] = $tag;
+                }
+            }
+        }
+        $deviceId = trim((string) ($query['device_id'] ?? ''));
+        $salvo = trim((string) ($query['salvo'] ?? ''));
+        $tag = trim((string) ($query['tag'] ?? ''));
+        $byId = [];
+        foreach ($devices as $device) {
+            $byId[(string) $device['id']] = $device;
+        }
+        if ($deviceId !== '') {
+            $parsed = WakeHubTarget::parse($deviceId);
+            $row = $byId[$parsed->ref] ?? throw new WakeHubException('That Wake Hub device was not found.', 'not_found', 404);
+            $inSalvos = [];
+            foreach ($salvos as $one) {
+                if ($this->salvoHas($one, $parsed->ref, $row['tags'] ?? [])) {
+                    $inSalvos[] = ['slug' => $one['slug'], 'name' => $one['name']];
+                }
+            }
+
+            return ['device_id' => $parsed->ref, 'tags' => $row['tags'] ?? [], 'salvos' => $inSalvos];
+        }
+        if ($salvo !== '') {
+            $found = null;
+            foreach ($salvos as $one) {
+                if ($one['slug'] === $salvo) {
+                    $found = $one;
+                    break;
+                }
+            }
+            if ($found === null) {
+                throw new WakeHubException('That Wake Hub salvo was not found.', 'not_found', 404);
+            }
+
+            return ['salvo' => $found['slug'], 'name' => $found['name'], 'devices' => $this->salvoDevices($found, $devices), 'tags' => $this->salvoTags($found)];
+        }
+        if ($tag !== '') {
+            $want = mb_strtolower(ltrim($tag, '#'));
+            $members = [];
+            foreach ($devices as $device) {
+                foreach ($device['tags'] ?? [] as $owned) {
+                    if (mb_strtolower(ltrim((string) $owned, '#')) === $want) {
+                        $members[] = ['id' => $device['id'], 'name' => $device['name'], 'type' => $device['type']];
+                        break;
+                    }
+                }
+            }
+            $inSalvos = [];
+            foreach ($salvos as $one) {
+                if (in_array($want, array_map(static fn (string $one): string => mb_strtolower(ltrim($one, '#')), $this->salvoTags($one)), true)) {
+                    $inSalvos[] = ['slug' => $one['slug'], 'name' => $one['name']];
+                }
+            }
+
+            return ['tag' => $tag, 'devices' => $members, 'salvos' => $inSalvos];
+        }
+
+        return [
+            'tags' => array_map(function (string $name) use ($devices, $salvos): array {
+                $want = mb_strtolower(ltrim($name, '#'));
+                $members = [];
+                foreach ($devices as $device) {
+                    foreach ($device['tags'] ?? [] as $owned) {
+                        if (mb_strtolower(ltrim((string) $owned, '#')) === $want) {
+                            $members[] = $device['id'];
+                            break;
+                        }
+                    }
+                }
+                $in = [];
+                foreach ($salvos as $one) {
+                    if (in_array($want, array_map(static fn (string $tag): string => mb_strtolower(ltrim($tag, '#')), $this->salvoTags($one)), true)) {
+                        $in[] = $one['slug'];
+                    }
+                }
+
+                return ['tag' => $name, 'devices' => $members, 'salvos' => $in];
+            }, $tags),
+            'salvos' => array_map(fn (array $one): array => ['slug' => $one['slug'], 'name' => $one['name'], 'devices' => array_column($this->salvoDevices($one, $devices), 'id'), 'tags' => $this->salvoTags($one)], $salvos),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function volume(int $userId, int|string $target): array
+    {
+        $status = $this->status($userId, $target);
+        if (!in_array($status['type'], WakeHubVolume::TV, true) && ($status['supports_volume'] ?? false) !== true) {
+            throw ValidationException::withFields(['device_id' => 'Volume is for a Roku, Samsung, or Android TV.']);
+        }
+
+        return [
+            'device_id' => $status['device_id'],
+            'type' => $status['type'],
+            'volume' => $status['volume'],
+            'mute' => $status['mute'],
+            'supports_volume' => $status['supports_volume'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    public function setVolume(int $userId, int|string $target, array $input, string $actor, ?string $tool, array $stamp): array
+    {
+        $parsed = $this->tv($target, WakeHubVolume::TV, 'Volume');
+        $action = strtolower(trim((string) ($input['action'] ?? '')));
+        if (!in_array($action, WakeHubVolume::ACTIONS, true)) {
+            throw ValidationException::withFields(['action' => 'action must be set, up, down, mute, or unmute.']);
+        }
+        $now = $this->volume($userId, $parsed->ref);
+        if ($action === 'mute' && $now['mute'] === true) {
+            return $now + ['action' => $action, 'unchanged' => true];
+        }
+        if ($action === 'unmute' && $now['mute'] === false) {
+            return $now + ['action' => $action, 'unchanged' => true];
+        }
+        if (($action === 'mute' || $action === 'unmute') && $now['mute'] === null) {
+            throw new WakeHubException('This TV does not report mute, so a mute key could turn the sound the wrong way.', 'wakehub_invalid', 422);
+        }
+        if ($action === 'set') {
+            return $this->stepVolume($userId, $parsed, $now, $input, $actor, $tool, $stamp);
+        }
+        $this->key($userId, $parsed->ref, ['keys' => [WakeHubVolume::key($parsed->kind, $action)], 'confirm' => true], $actor, $tool, $stamp);
+        $after = $this->volume($userId, $parsed->ref);
+
+        return $after + ['action' => $action, 'unchanged' => false];
+    }
+
+    /**
+     * A remote accepts at most 16 keys at once, so a longer move is sent in batches.
+     *
+     * @param array<string, mixed> $now
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    private function stepVolume(int $userId, WakeHubTarget $parsed, array $now, array $input, string $actor, ?string $tool, array $stamp): array
+    {
+        $want = filter_var($input['volume'] ?? null, FILTER_VALIDATE_INT);
+        if ($want === false || $want < 0 || $want > 100) {
+            throw ValidationException::withFields(['volume' => 'volume must be 0 to 100.']);
+        }
+        if ($now['volume'] === null) {
+            throw new WakeHubException('This TV does not report its volume. Use up, down, mute, or unmute.', 'wakehub_invalid', 422);
+        }
+        if ($now['volume'] === $want) {
+            return $now + ['action' => 'set', 'unchanged' => true];
+        }
+        $after = $now;
+        for ($batch = 0; $batch < 8 && $after['volume'] !== $want; $batch++) {
+            $step = $want > $after['volume'] ? 'up' : 'down';
+            $keys = array_fill(0, min(WakeHubRemote::KEY_SEQUENCE_MAX, abs($want - $after['volume'])), WakeHubVolume::key($parsed->kind, $step));
+            $this->key($userId, $parsed->ref, ['keys' => $keys, 'confirm' => true], $actor, $tool, $stamp);
+            $seen = $this->volume($userId, $parsed->ref);
+            if ($seen['volume'] === null || $seen['volume'] === $after['volume']) {
+                throw new WakeHubException(
+                    'The volume reached ' . ($seen['volume'] ?? $after['volume']) . ', not ' . $want . '.',
+                    'wakehub_invalid',
+                    422,
+                    ['volume' => $seen['volume'] ?? $after['volume'], 'wanted' => $want]
+                );
+            }
+            $after = $seen;
+        }
+        if ($after['volume'] !== $want) {
+            throw new WakeHubException(
+                'The volume reached ' . $after['volume'] . ', not ' . $want . '.',
+                'wakehub_invalid',
+                422,
+                ['volume' => $after['volume'], 'wanted' => $want]
+            );
+        }
+
+        return $after + ['action' => 'set', 'unchanged' => false];
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return list<string>
+     */
+    private static function tagsOf(array $row): array
+    {
+        $tags = [];
+        foreach (is_array($row['tags'] ?? null) ? $row['tags'] : [] as $tag) {
+            if (is_string($tag) && trim($tag) !== '') {
+                $tags[] = trim($tag);
+            }
+        }
+
+        return $tags;
+    }
+
+    /**
+     * @param array<string, mixed> $salvo
+     * @param list<string> $tags
+     */
+    private function salvoHas(array $salvo, string $deviceId, array $tags): bool
+    {
+        foreach ($this->salvoDevices($salvo, [['id' => $deviceId, 'name' => '', 'type' => '', 'tags' => $tags]]) as $one) {
+            if ($one['id'] === $deviceId) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $salvo
+     * @param list<array<string, mixed>> $devices
+     * @return list<array{id: string, name: string, type: string}>
+     */
+    private function salvoDevices(array $salvo, array $devices): array
+    {
+        $want = [];
+        $tags = array_map(static fn (string $tag): string => mb_strtolower(ltrim($tag, '#')), $this->salvoTags($salvo));
+        foreach (is_array($salvo['steps'] ?? null) ? $salvo['steps'] : [] as $step) {
+            if (!is_array($step)) {
+                continue;
+            }
+            $kind = (string) ($step['target_kind'] ?? '');
+            $id = $step['target_id'] ?? null;
+            if ($kind !== '' && $kind !== 'tag' && is_numeric($id)) {
+                $want[] = $kind === 'device' ? (string) (int) $id : $kind . ':' . (int) $id;
+                if ($kind === 'outlet' && isset($step['pdu_id'])) {
+                    $want[] = 'pdu:' . (int) $step['pdu_id'] . ':' . (int) $id;
+                }
+            }
+        }
+        $out = [];
+        $seen = [];
+        foreach ($devices as $device) {
+            $id = (string) ($device['id'] ?? '');
+            $owned = array_map(static fn (string $tag): string => mb_strtolower(ltrim($tag, '#')), is_array($device['tags'] ?? null) ? $device['tags'] : []);
+            if ($id === '' || isset($seen[$id])) {
+                continue;
+            }
+            if (in_array($id, $want, true) || array_intersect($tags, $owned) !== []) {
+                $seen[$id] = true;
+                $out[] = ['id' => $id, 'name' => (string) ($device['name'] ?? ''), 'type' => (string) ($device['type'] ?? '')];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $salvo
+     * @return list<string>
+     */
+    private function salvoTags(array $salvo): array
+    {
+        $tags = [];
+        foreach (is_array($salvo['steps'] ?? null) ? $salvo['steps'] : [] as $step) {
+            if (!is_array($step) || ($step['target_kind'] ?? '') !== 'tag') {
+                continue;
+            }
+            foreach (is_array($step['tags'] ?? null) ? $step['tags'] : [] as $tag) {
+                if (is_string($tag) && trim($tag) !== '' && !in_array($tag, $tags, true)) {
+                    $tags[] = trim($tag);
+                }
+            }
+        }
+
+        return $tags;
     }
 
     /**

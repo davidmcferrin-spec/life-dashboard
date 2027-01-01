@@ -51,6 +51,7 @@ final class ToolPrefs
         'location' => [
             ['name' => 'person_entity', 'label' => 'Home Assistant person or phone', 'type' => 'text', 'default' => ''],
             ['name' => 'car_entity', 'label' => 'Home Assistant device tracker for the car', 'type' => 'text', 'default' => ''],
+            ['name' => 'partner_entity', 'label' => 'Home Assistant person for the other person', 'type' => 'text', 'default' => ''],
             ['name' => 'keep_days', 'label' => 'Days to keep location points, or 0 for always', 'type' => 'number', 'default' => 730, 'min' => 0, 'max' => 36500],
         ],
         'handoffs' => [

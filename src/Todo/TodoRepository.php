@@ -293,7 +293,7 @@ final class TodoRepository
     /**
      * Owned lists only. status all is open plus completed. Archived stays out.
      *
-     * @param array{category?: ?string, status?: string, due_before?: ?string, due_after?: ?string, priority?: int|null, project?: string, tag?: string, overdue?: bool, today?: ?string, limit?: int} $filters
+     * @param array{category?: ?string, status?: string, due_before?: ?string, due_after?: ?string, priority?: int|null, project?: string, tag?: string, overdue?: bool, today?: ?string, completed_within_days?: int|null, limit?: int} $filters
      * @return list<array<string, mixed>>
      */
     public function searchOwned(int $userId, array $filters): array
@@ -344,6 +344,11 @@ final class TodoRepository
                 $sql .= ' AND i.due_date IS NOT NULL AND i.due_date < ? AND i.status NOT IN (\'completed\', \'archived\')';
                 $params[] = $today;
             }
+        }
+        $within = $filters['completed_within_days'] ?? null;
+        if (is_int($within) && $within > 0) {
+            $sql .= ' AND i.status = \'completed\' AND i.completed_at IS NOT NULL AND i.completed_at >= ?';
+            $params[] = gmdate('Y-m-d H:i:s', time() - $within * 86400);
         }
         $limit = max(1, min(200, (int) ($filters['limit'] ?? 50)));
         $sql .= ' ORDER BY i.priority NULLS LAST, i.due_date NULLS LAST, i.sort_order ASC, i.id ASC LIMIT ' . $limit;

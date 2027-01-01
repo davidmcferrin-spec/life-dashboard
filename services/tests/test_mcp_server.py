@@ -290,6 +290,9 @@ def test_money_tools_resolve_onto_the_money_api():
     assert "category=Work" in path
     assert "status=open" in path
     assert "project=Cortex" in path and "tag=batch" in path and "overdue=True" in path
+    method, path, body = resolve("list_todos", {"completed_within_days": 7})
+    assert method == "GET"
+    assert "completed_within_days=7" in path
     method, path, body = resolve("list_todos", {"category": "all", "status": "open"})
     assert method == "GET"
     assert body is None

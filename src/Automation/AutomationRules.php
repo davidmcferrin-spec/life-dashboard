@@ -125,7 +125,7 @@ final class AutomationRules
         $numbers = [];
         // A place's edge and a number near its limit can flicker, so those rest. A room is left and entered often, and each counts.
         $kinds = array_column($clean['triggers'], 'kind');
-        $rest = array_intersect($kinds, ['arrive', 'leave']) !== [] ? 10 : (array_intersect(array_column($clean['triggers'], 'op'), ['over', 'under']) !== [] ? 5 : 0);
+        $rest = array_intersect($kinds, ['arrive', 'leave', 'both_home', 'both_away']) !== [] ? 10 : (array_intersect(array_column($clean['triggers'], 'op'), ['over', 'under']) !== [] ? 5 : 0);
         foreach (['cooldown_minutes' => [$old['cooldown_minutes'] ?? $rest, 0], 'ask_minutes' => [$old['ask_minutes'] ?? 60, 1]] as $key => [$default, $min]) {
             $value = filter_var($input[$key] ?? $default, FILTER_VALIDATE_INT);
             if ($value === false || $value < $min || $value > 1440) {

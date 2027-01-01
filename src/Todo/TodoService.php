@@ -326,6 +326,16 @@ final class TodoService
         $project = $this->optionalProjectFilter($filters['project'] ?? null);
         $tag = $this->optionalTagFilter($filters['tag'] ?? null);
         $overdue = filter_var($filters['overdue'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $completedWithin = null;
+        if (isset($filters['completed_within_days']) && $filters['completed_within_days'] !== '' && $filters['completed_within_days'] !== null) {
+            $completedWithin = filter_var($filters['completed_within_days'], FILTER_VALIDATE_INT);
+            if ($completedWithin === false || $completedWithin < 1 || $completedWithin > 365) {
+                throw new \InvalidArgumentException('completed_within_days must be 1 to 365.');
+            }
+            if ($status === 'open') {
+                $status = 'done';
+            }
+        }
         $today = isset($filters['today']) && is_string($filters['today']) && $filters['today'] !== ''
             ? $this->optionalDue($filters['today'], 'today')
             : Clock::fromConfig()->today();
@@ -343,6 +353,7 @@ final class TodoService
             'tag'        => $tag,
             'overdue'    => $overdue,
             'today'      => $today,
+            'completed_within_days' => $completedWithin,
             'limit'      => min(200, $limit),
         ]);
         return array_map(function (array $row): array {

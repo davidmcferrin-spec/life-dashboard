@@ -20,7 +20,7 @@ use Dashboard\Support\ValidationException;
  */
 final class LocationService
 {
-    public const WHO = ['me', 'car'];
+    public const WHO = ['me', 'car', 'them'];
 
     public const KINDS = ['home', 'office', 'other'];
 
@@ -60,6 +60,8 @@ final class LocationService
                 // The bigger places around that one.
                 'also' => $row === null ? [] : array_map(static fn (int $id): string => $names[$id], array_values(array_diff(self::insideOf($row, $names), [(int) $row['place_id']]))),
                 'since' => self::iso($row['since'] ?? null),
+                'arrived_at' => self::iso($row['arrived_at'] ?? null),
+                'tracking_started_at' => self::iso($row['tracking_started_at'] ?? $row['since'] ?? null),
                 'seen_at' => self::iso($row['seen_at'] ?? null),
                 'latitude' => $point === null ? null : (float) $point['latitude'],
                 'longitude' => $point === null ? null : (float) $point['longitude'],
@@ -120,7 +122,7 @@ final class LocationService
     public function poll(int $userId): array
     {
         $prefs = ToolPrefs::read($this->db, $userId, 'location');
-        $wanted = array_filter(['me' => (string) $prefs['person_entity'], 'car' => (string) $prefs['car_entity']]);
+        $wanted = array_filter(['me' => (string) $prefs['person_entity'], 'car' => (string) $prefs['car_entity'], 'them' => (string) ($prefs['partner_entity'] ?? '')]);
         if ($wanted === [] || $this->home === null) {
             return [];
         }
@@ -284,6 +286,68 @@ final class LocationService
         return $row === null ? null : in_array($placeId, self::insideOf($row, [$placeId => '']), true);
     }
 
+    /** How long someone has been at or away from a place, in seconds. Null when it is not known. */
+    public function heldFor(int $userId, string $who, int $placeId, bool $there): ?int
+    {
+        $is = $this->isAt($userId, $who, $placeId);
+        if ($is === null || $is !== $there) {
+            return $is === null ? null : 0;
+        }
+        $row = $this->db->fetchOne('SELECT arrived_at, tracking_started_at, since FROM location_now WHERE user_id = ? AND who = ?', [$userId, $who]);
+        $stamp = $row['arrived_at'] ?? null;
+        if (!is_string($stamp) || $stamp === '') {
+            return null;
+        }
+
+        return max(0, $this->clock->now()->getTimestamp() - (int) strtotime($stamp . ' UTC'));
+    }
+
+    public function homeId(int $userId): ?int
+    {
+        foreach ($this->places($userId) as $place) {
+            if ($place['kind'] === 'home') {
+                return $place['id'];
+            }
+        }
+
+        return null;
+    }
+
+    /** Both people at home, or both away from it. Null when either is not known. */
+    public function bothAtHome(int $userId, bool $home): ?bool
+    {
+        $place = $this->homeId($userId);
+        if ($place === null) {
+            return null;
+        }
+        $me = $this->isAt($userId, 'me', $place);
+        $them = $this->isAt($userId, 'them', $place);
+        if ($me === null || $them === null) {
+            return null;
+        }
+
+        return $home ? ($me && $them) : (!$me && !$them);
+    }
+
+    public function bothHeldFor(int $userId, bool $home): ?int
+    {
+        $is = $this->bothAtHome($userId, $home);
+        if ($is === null || $is === false) {
+            return $is === null ? null : 0;
+        }
+        $place = $this->homeId($userId);
+        if ($place === null) {
+            return null;
+        }
+        $me = $this->heldFor($userId, 'me', $place, $home);
+        $them = $this->heldFor($userId, 'them', $place, $home);
+        if ($me === null || $them === null) {
+            return null;
+        }
+
+        return min($me, $them);
+    }
+
     /**
      * Coordinates typed, pasted as a map link, looked up by city, or taken from the phone's last point.
      *
@@ -367,10 +431,12 @@ final class LocationService
         $current = $now === null || $now['place_id'] === null ? null : (int) $now['place_id'];
         $stamp = gmdate(self::UTC, $at);
         $this->db->execute(
-            'INSERT INTO location_now (user_id, who, place_id, inside, since, seen_at) VALUES (?, ?, ?, ?::jsonb, ?, ?)
+            'INSERT INTO location_now (user_id, who, place_id, inside, since, seen_at, tracking_started_at, arrived_at) VALUES (?, ?, ?, ?::jsonb, ?, ?, ?, NULL)
              ON CONFLICT (user_id, who) DO UPDATE SET since = CASE WHEN location_now.place_id IS DISTINCT FROM EXCLUDED.place_id THEN EXCLUDED.since ELSE location_now.since END,
+                 arrived_at = CASE WHEN location_now.place_id IS DISTINCT FROM EXCLUDED.place_id THEN EXCLUDED.since ELSE location_now.arrived_at END,
+                 tracking_started_at = COALESCE(location_now.tracking_started_at, EXCLUDED.tracking_started_at),
                  place_id = EXCLUDED.place_id, inside = EXCLUDED.inside, seen_at = EXCLUDED.seen_at',
-            [$userId, $who, $next, json_encode($inside, JSON_THROW_ON_ERROR), $stamp, $stamp]
+            [$userId, $who, $next, json_encode($inside, JSON_THROW_ON_ERROR), $stamp, $stamp, $stamp]
         );
         // The first reading says where someone is, not that they went there.
         if ($now === null || $this->clock->now()->getTimestamp() - $at > self::FRESH) {
@@ -439,8 +505,8 @@ final class LocationService
             $next = $inside[0] ?? null;
             $current = $now['place_id'] === null ? null : (int) $now['place_id'];
             $this->db->execute(
-                'UPDATE location_now SET place_id = ?, inside = ?::jsonb, since = CASE WHEN ? = 1 THEN ?::timestamp ELSE since END WHERE user_id = ? AND who = ?',
-                [$next, json_encode($inside, JSON_THROW_ON_ERROR), $next === $current ? 0 : 1, $point['at'], $userId, $who]
+                'UPDATE location_now SET place_id = ?, inside = ?::jsonb, since = CASE WHEN ? = 1 THEN ?::timestamp ELSE since END, arrived_at = CASE WHEN ? = 1 THEN ?::timestamp ELSE arrived_at END WHERE user_id = ? AND who = ?',
+                [$next, json_encode($inside, JSON_THROW_ON_ERROR), $next === $current ? 0 : 1, $point['at'], $next === $current ? 0 : 1, $point['at'], $userId, $who]
             );
         }
     }

@@ -75,7 +75,7 @@ final class LocationApi
         $r->get('/api/v1/location/now', $read(fn (int $u): array => $this->location()->now($u) + ['can_control' => $this->admin($u)]));
         $r->post('/api/v1/location/settings', $write(function (int $u) use ($run): array {
             $body = $run->body();
-            foreach (['person_entity', 'car_entity'] as $key) {
+            foreach (['person_entity', 'car_entity', 'partner_entity'] as $key) {
                 if (($body[$key] ?? '') === '') {
                     continue;
                 }
@@ -132,13 +132,12 @@ final class LocationApi
         $r->get('/api/v1/automations/asks', $read(static fn (int $u): array => ['asks' => $rules()->asks($u)]));
         $r->get('/api/v1/automations/blocks', $read(static fn (int $u): array => ['blocks' => $rules()->blocks($u)]));
         $r->post('/api/v1/automations', $write(fn (int $u): array => $rules()->save($u, null, $run->body(), $this->can(...)), 201));
-        $r->post('/api/v1/automations/test', $write(function (int $u) use ($run, $rules): array {
-            $body = $run->body();
-            $id = filter_var($body['id'] ?? null, FILTER_VALIDATE_INT);
-            $old = $id === false ? null : $rules()->find($u, $id);
-
-            return $this->runner()->rehearse($u, $rules()->clean($u, $body, $old, $this->can(...)));
-        }));
+        $r->post('/api/v1/automations/test', $write(fn (int $u): array => $this->runner()->test(
+            $u,
+            $run->body(),
+            $this->can(...),
+            $run->actor()->kind === 'user'
+        )));
         $r->post('/api/v1/automations/blocks', $write(fn (int $u): array => $rules()->saveBlock($u, null, $run->body(), $this->can(...)), 201));
         $r->post('/api/v1/automations/blocks/{id}', $write(fn (int $u, array $p): array => $rules()->saveBlock($u, (int) $p['id'], $run->body(), $this->can(...))));
         $r->post('/api/v1/automations/blocks/{id}/delete', $write(static fn (int $u, array $p): array => $rules()->deleteBlock($u, (int) $p['id'], $confirm())));

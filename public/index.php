@@ -1922,6 +1922,9 @@ $router->post('/settings/wake-hub', function () use ($auth, $db): void {
         (new \Dashboard\WakeHub\WakeHubSettings($db))->save($userId, [
             'base_url' => (string) ($_POST['base_url'] ?? ''),
             'token'    => (string) ($_POST['token'] ?? ''),
+            'retry_attempts' => $_POST['retry_attempts'] ?? null,
+            'retry_backoff_ms' => $_POST['retry_backoff_ms'] ?? null,
+            'retry_budget_s' => $_POST['retry_budget_s'] ?? null,
         ]);
         (new \Dashboard\Audit\AuditLog($db))->record($userId, 'user', null, 'POST', '/settings/wake-hub', [
             'entity' => 'wake_hub',

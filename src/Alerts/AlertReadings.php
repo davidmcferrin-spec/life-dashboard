@@ -195,6 +195,10 @@ final class AlertReadings
             $rows[] = self::row('wake|' . $id . '|media', 'Wake Hub', $name, 'Now playing', '');
             $rows[] = self::row('wake|' . $id . '|channel', 'Wake Hub', $name, 'Channel', '');
         }
+        if (in_array($type, ['roku', 'samsung', 'android_tv'], true)) {
+            $rows[] = self::row('wake|' . $id . '|volume', 'Wake Hub', $name, 'Volume', '');
+            $rows[] = self::row('wake|' . $id . '|mute', 'Wake Hub', $name, 'Mute', '', ['Muted', 'Unmuted']);
+        }
 
         return $rows;
     }
@@ -213,6 +217,18 @@ final class AlertReadings
     {
         if (in_array($field, ['app', 'media', 'channel'], true)) {
             return $this->wakeTvNow($target, $field);
+        }
+        if ($field === 'volume' || $field === 'mute') {
+            $status = $this->wakeStatus($target);
+            if ($status === null) {
+                return null;
+            }
+            $audio = \Dashboard\WakeHub\WakeHubVolume::of((string) $status['type'], is_array($status['result'] ?? null) ? $status['result'] : []);
+            if ($field === 'volume') {
+                return $audio['volume'] === null ? null : ['value' => (float) $audio['volume'], 'text' => null, 'unit' => ''];
+            }
+
+            return $audio['mute'] === null ? null : ['value' => null, 'text' => $audio['mute'] ? 'Muted' : 'Unmuted', 'unit' => ''];
         }
         $status = $this->wakeStatus($target);
         if ($status === null) {

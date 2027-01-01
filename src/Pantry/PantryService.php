@@ -794,12 +794,18 @@ final class PantryService
                     $orderId = (int) $existing['id'];
                     $again = true;
                     $oldLines = $this->db->fetchAll(
-                        'SELECT l.id, l.name, l.quantity, l.unit, l.lot_id, lots.product_id
+                        'SELECT l.id, l.name, l.quantity, l.unit, l.lot_id, l.product_id, l.units_per_package, l.scaled_quantity, lots.product_id AS lot_product_id
                          FROM pantry_order_lines l
                          LEFT JOIN pantry_lots lots ON lots.id = l.lot_id
                          WHERE l.order_id = ? ORDER BY l.id',
                         [$orderId]
                     );
+                    foreach ($oldLines as &$oldLine) {
+                        if ($oldLine['product_id'] === null && $oldLine['lot_product_id'] !== null) {
+                            $oldLine['product_id'] = $oldLine['lot_product_id'];
+                        }
+                    }
+                    unset($oldLine);
                     $this->db->execute(
                         'UPDATE pantry_orders SET store = ?, purchased_at = ?, updated_at = (now() AT TIME ZONE \'UTC\') WHERE id = ?',
                         [$store, $purchased, $orderId]
@@ -838,7 +844,7 @@ final class PantryService
                         $lot = $this->applyOrderDelta(
                             $userId,
                             (int) $prior['lot_id'],
-                            $this->scaledOrderQty($product, $prior['quantity'], $prior['unit'] ?? null),
+                            $this->storedOrderQty($userId, $prior, $product),
                             $this->scaledOrderQty($product, $line['quantity'] ?? $line['qty'] ?? 1, $lineUnit),
                             $by
                         );
@@ -872,10 +878,12 @@ final class PantryService
                     ];
                 }
                 if ($orderId !== null) {
+                    $scaled = $product === null ? null : $this->scaledOrderQty($product, $line['quantity'] ?? $line['qty'] ?? 1, $line['unit'] ?? null);
+                    $pack = $product === null ? null : ($product['units_per_package'] ?? null);
                     $this->db->execute(
                         'INSERT INTO pantry_order_lines (
-                            order_id, user_id, name, quantity, unit, unit_price, original_name, substituted, approved, lot_id, unmatched_reason
-                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                            order_id, user_id, name, quantity, unit, unit_price, original_name, substituted, approved, lot_id, unmatched_reason, product_id, units_per_package, scaled_quantity
+                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                         [
                             $orderId, $userId,
                             mb_substr(trim((string) ($line['name'] ?? 'Item')), 0, 200) ?: 'Item',
@@ -887,6 +895,9 @@ final class PantryService
                             $approved === null ? null : ((bool) $approved ? 1 : 0),
                             $lot['id'] ?? null,
                             $product === null ? mb_substr((string) ($matched['reason'] ?? ''), 0, 200) : '',
+                            $product === null ? null : (int) $product['id'],
+                            is_numeric($pack) ? $pack : null,
+                            $scaled,
                         ]
                     );
                 }
@@ -896,11 +907,7 @@ final class PantryService
                     if (isset($usedOld[(int) $old['id']]) || $old['lot_id'] === null) {
                         continue;
                     }
-                    $productId = $old['product_id'] !== null ? (int) $old['product_id'] : 0;
-                    $oldScaled = $productId > 0
-                        ? $this->scaledOrderQty($this->requireProduct($userId, $productId), $old['quantity'], $old['unit'] ?? null)
-                        : (float) $old['quantity'];
-                    $this->applyOrderDelta($userId, (int) $old['lot_id'], $oldScaled, 0.0, $by);
+                    $this->applyOrderDelta($userId, (int) $old['lot_id'], $this->storedOrderQty($userId, $old, null), 0.0, $by);
                 }
             }
             return [
@@ -1521,6 +1528,32 @@ final class PantryService
         return (float) $this->scaledQuantity($product, $quantity, $rawUnit)[0];
     }
 
+    /**
+     * The quantity that was applied when the line was stored. A later pack-size change must not rewrite it.
+     *
+     * @param array<string, mixed> $line
+     * @param array<string, mixed>|null $product
+     */
+    private function storedOrderQty(int $userId, array $line, ?array $product): float
+    {
+        if (isset($line['scaled_quantity']) && is_numeric($line['scaled_quantity'])) {
+            return (float) $line['scaled_quantity'];
+        }
+        $productId = isset($line['product_id']) && $line['product_id'] !== null ? (int) $line['product_id'] : 0;
+        $row = $product;
+        if ($row === null && $productId > 0) {
+            $row = $this->db->fetchOne('SELECT * FROM pantry_products WHERE id = ? AND user_id = ?', [$productId, $userId]);
+        }
+        if ($row === null) {
+            return (float) $line['quantity'];
+        }
+        if (isset($line['units_per_package']) && is_numeric($line['units_per_package'])) {
+            $row['units_per_package'] = $line['units_per_package'];
+        }
+
+        return $this->scaledOrderQty($row, $line['quantity'], $line['unit'] ?? null);
+    }
+
     /** @return array<string, mixed>|null */
     private function applyOrderDelta(int $userId, int $lotId, float $oldQty, float $newQty, string $by): ?array
     {
@@ -1530,19 +1563,19 @@ final class PantryService
         }
         $status = (string) $lot['status'];
         if ($status === 'tossed' || $status === 'expired') {
-            return $this->lot($userId, $lotId);
+            return $this->lotOrSkip($userId, $lotId);
         }
         $current = $status === 'on_hand' ? (float) $lot['quantity'] : 0.0;
         $delta = $newQty - $oldQty;
         if ($status === 'used' && $delta >= -0.0005) {
-            return $this->lot($userId, $lotId);
+            return $this->lotOrSkip($userId, $lotId);
         }
         $next = $current + $delta;
         if ($next < 0) {
             $next = 0.0;
         }
         if (abs($next - $current) <= 0.0005 && !($status === 'on_hand' && $next <= 0.0005 && $current > 0.0005)) {
-            return $this->lot($userId, $lotId);
+            return $this->lotOrSkip($userId, $lotId);
         }
         $nextStatus = $next <= 0.0005 ? 'used' : 'on_hand';
         $this->db->execute(
@@ -1551,7 +1584,17 @@ final class PantryService
         );
         $this->event($userId, $lotId, 'adjust', $this->trimNum(abs($next - $current)), $by, 'Order import');
 
-        return $this->lot($userId, $lotId);
+        return $this->lotOrSkip($userId, $lotId);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function lotOrSkip(int $userId, int $lotId): ?array
+    {
+        try {
+            return $this->lot($userId, $lotId);
+        } catch (NotFoundException) {
+            return null;
+        }
     }
 
     /**

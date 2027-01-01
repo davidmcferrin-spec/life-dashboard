@@ -105,7 +105,7 @@ final class AutomationLive
         $this->watched = array_fill_keys($this->runner->entities(), true);
         foreach ($this->db->fetchAll('SELECT id FROM users WHERE is_admin = 1') as $row) {
             $settings = \Dashboard\Settings\ToolPrefs::read($this->db, (int) $row['id'], 'location');
-            foreach (['person_entity', 'car_entity'] as $key) {
+            foreach (['person_entity', 'car_entity', 'partner_entity'] as $key) {
                 if (($settings[$key] ?? '') !== '') {
                     $this->watched[(string) $settings[$key]] = true;
                 }

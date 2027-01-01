@@ -151,6 +151,29 @@ final class WakeHubAutomationTest extends TestCase
         self::assertSame('YouTube', $android['text'] ?? null);
     }
 
+    public function testVolumeAndMembershipAreAutomationReadsAndWrites(): void
+    {
+        $calls = [];
+        [$known, $hub] = $this->ready($calls);
+        $saved = Actions::clean(['do' => 'tv_volume', 'target' => 'roku:6', 'action' => 'up', 'just_do' => true], $known);
+        self::assertSame('tv_volume', $saved['do']);
+        $read = Actions::clean(['do' => 'wake_read', 'what' => 'volume', 'target' => 'roku:6'], $known);
+        self::assertSame('volume', $read['what']);
+        $members = Actions::clean(['do' => 'wake_read', 'what' => 'membership', 'tag' => 'office'], $known);
+        self::assertSame('membership', $members['what']);
+        $act = new Actions($this->db(), new Clock('UTC'), $hub);
+        $volume = $act->run(1, $read, 'test');
+        self::assertSame(18, $volume['volume']);
+        self::assertFalse($volume['mute']);
+        $listed = $act->run(1, $members, 'test');
+        self::assertSame('office', $listed['tag']);
+        $act->run(1, $saved, 'test');
+        self::assertContains('/api/v1/rokus/6/key', array_column($calls, 1));
+        $readings = new AlertReadings($this->db(), $hub, 1, false);
+        self::assertSame(18.0, $readings->now('wake|roku:6|volume')['value'] ?? null);
+        self::assertSame('Unmuted', $readings->now('wake|roku:6|mute')['text'] ?? null);
+    }
+
     /**
      * @param list<array{0: string, 1: string, 2: ?string}> $calls
      * @param array<string, mixed> $media
@@ -171,7 +194,11 @@ final class WakeHubAutomationTest extends TestCase
                 '/api/v1/rokus/6/key', '/api/v1/rokus/6/text', '/api/v1/rokus/6/launch', '/api/v1/rokus/6/install', '/api/v1/rokus/6/input', '/api/v1/rokus/6/search', '/api/v1/rokus/6/tune' => $ok(['roku_id' => 6, 'ok' => true]),
                 '/api/v1/rokus/6/device-info' => $ok(['roku_id' => 6, 'is_tv' => true]),
                 '/api/v1/rokus/6/power' => $ok(['roku_id' => 6, 'ok' => true]),
-                '/api/v1/rokus/6/status' => $ok(['roku_id' => 6, 'on' => false, 'power_state' => 'Standby']),
+                '/api/v1/rokus/6/status' => $ok(['roku_id' => 6, 'on' => false, 'power_state' => 'Standby', 'volume' => 18, 'mute' => false]),
+                '/api/v1/devices' => ['status' => 200, 'body' => '[{"id":2,"name":"Desk","host":"10.0.0.4","enabled":true,"tags":["office"]}]'],
+                '/api/v1/rokus' => ['status' => 200, 'body' => '[{"id":6,"name":"Bedroom TV","host":"192.168.0.50","tags":["office"]}]'],
+                '/api/v1/salvos' => ['status' => 200, 'body' => '[]'],
+                '/api/v1/tags' => ['status' => 200, 'body' => '["office"]'],
                 '/api/v1/rokus/6/active-app' => $ok(['roku_id' => 6, 'app' => ['id' => '12', 'name' => 'Cinema']]),
                 '/api/v1/rokus/6/media' => $ok(['roku_id' => 6] + $media),
                 '/api/v1/android-tvs/3/status' => $ok(['android_tv_id' => 3, 'on' => true, 'app' => 'YouTube']),

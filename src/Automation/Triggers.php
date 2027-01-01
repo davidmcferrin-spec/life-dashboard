@@ -10,12 +10,12 @@ use Dashboard\Support\ValidationException;
 /** What can set an automation off. Checks one when it is saved, and spells it out. AutomationRunner watches them. */
 final class Triggers
 {
-    public const KINDS = ['arrive', 'leave', 'reading', 'alert', 'time', 'sun', 'every', 'calendar', 'timer', 'webhook', 'event'];
+    public const KINDS = ['arrive', 'leave', 'both_home', 'both_away', 'reading', 'alert', 'time', 'sun', 'every', 'calendar', 'timer', 'webhook', 'event'];
 
     public const MOST = 10;
 
     /** Those that are so for a while, and can be asked to stay so first. */
-    public const LASTING = ['arrive', 'leave', 'reading', 'alert'];
+    public const LASTING = ['arrive', 'leave', 'both_home', 'both_away', 'reading', 'alert'];
 
     /** @return list<array<string, mixed>> */
     public static function clean(mixed $input, Known $known): array
@@ -53,9 +53,13 @@ final class Triggers
             case 'arrive':
             case 'leave':
                 if (!in_array($input['who'] ?? '', LocationService::WHO, true)) {
-                    throw $bad('who must be me or car.');
+                    throw $bad('who must be me, them, or car.');
                 }
                 $out = ['kind' => $kind, 'who' => $input['who'], 'place_id' => $known->place($input['place_id'] ?? null, 'triggers')];
+                break;
+            case 'both_home':
+            case 'both_away':
+                $out = ['kind' => $kind];
                 break;
             case 'reading':
                 $op = $input['op'] ?? 'is';
@@ -109,11 +113,18 @@ final class Triggers
     public static function say(array $one, Known $known): string
     {
         $for = ($one['for_minutes'] ?? 0) > 0 ? ' for ' . Known::span($one['for_minutes'] * 60) : '';
-        $me = ($one['who'] ?? '') === 'me';
+        $who = match ($one['who'] ?? '') {
+            'me' => 'I',
+            'them' => 'the other person',
+            default => 'the car',
+        };
+        $verb = ($one['who'] ?? '') === 'me' ? '' : 's';
 
         return match ($one['kind']) {
-            'arrive' => ($me ? 'I arrive at ' : 'the car arrives at ') . $known->placeName($one['place_id']) . ($for === '' ? '' : ' and stay' . ($me ? '' : 's') . $for),
-            'leave' => ($me ? 'I leave ' : 'the car leaves ') . $known->placeName($one['place_id']) . ($for === '' ? '' : ' and stay' . ($me ? '' : 's') . ' away' . $for),
+            'arrive' => ($who === 'I' ? 'I arrive at ' : $who . ' arrives at ') . $known->placeName($one['place_id']) . ($for === '' ? '' : ' and stay' . $verb . $for),
+            'leave' => ($who === 'I' ? 'I leave ' : $who . ' leaves ') . $known->placeName($one['place_id']) . ($for === '' ? '' : ' and stay' . $verb . ' away' . $for),
+            'both_home' => 'we are both home' . $for,
+            'both_away' => 'we are both away' . $for,
             'reading' => $one['op'] === 'changes' ? $one['name'] . ' changes' : Conditions::say($one, $known) . $for,
             'alert' => 'the alert ' . $known->alertName($one['alert_id']) . ($one['on'] ? ' starts' : ' is over') . ($for === '' ? '' : ' and stays so' . $for),
             'time' => 'it is ' . Known::clock($one['at']) . Known::dayWords($one['days']),

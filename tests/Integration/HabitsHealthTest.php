@@ -227,4 +227,26 @@ final class HabitsHealthTest extends PgsqlTestCase
         self::assertSame([], $this->svc->healthLog->listAppointments($this->user, true, null, null)['appointments']);
         self::assertSame([], $this->svc->healthLog->listAppointments($this->other, true, null, null)['appointments']);
     }
+
+    public function testSetHabitIsIdempotentForADate(): void
+    {
+        $read = $this->svc->habits->create($this->user, ['name' => 'Read', 'key' => 'read']);
+        $on = $this->svc->habits->set($this->user, (int) $read['id'], true, '2026-11-21', 'ai');
+        self::assertTrue($on['done']);
+        self::assertFalse($on['unchanged']);
+        $again = $this->svc->habits->set($this->user, (int) $read['id'], true, '2026-11-21', 'ai');
+        self::assertTrue($again['done']);
+        self::assertTrue($again['unchanged']);
+        $off = $this->svc->habits->set($this->user, (int) $read['id'], false, '2026-11-21', 'ai');
+        self::assertFalse($off['done']);
+        self::assertFalse($off['unchanged']);
+        $offAgain = $this->svc->habits->set($this->user, (int) $read['id'], false, '2026-11-21', 'ai');
+        self::assertTrue($offAgain['unchanged']);
+        $today = $this->svc->habits->todayStatus($this->user);
+        $byKey = [];
+        foreach ($today['items'] as $item) {
+            $byKey[$item['key']] = $item;
+        }
+        self::assertFalse($byKey['read']['done']);
+    }
 }

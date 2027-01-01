@@ -24,11 +24,13 @@ final class WakeHubClient
 
     /**
      * @param callable|null $transport function(string $method, string $url, ?string $body, array $headers, int $timeout): array{status: int, body: string, sent?: bool}
+     * @param array{attempts?: int, backoff_ms?: int, budget_ms?: int} $retry power-on retries. attempts 1 is one try.
      */
     public function __construct(
         private readonly string $baseUrl,
         private readonly string $token,
         private readonly mixed $transport = null,
+        private readonly array $retry = [],
     ) {
     }
 
@@ -153,7 +155,7 @@ final class WakeHubClient
         }
 
         return $this->object(
-            $this->call('POST', '/api/v1/devices/' . $target->id . '/wake', [], self::TIMEOUT_WAKE),
+            $this->callRetry('POST', '/api/v1/devices/' . $target->id . '/wake', [], self::TIMEOUT_WAKE),
             'wake'
         );
     }
@@ -166,11 +168,16 @@ final class WakeHubClient
     {
         $wire = $action === 'set' ? 'set' : WakeHubActions::forKind($target->kind, $action);
         if ($target->kind === 'device') {
-            return $this->object($this->call('POST', '/api/v1/devices/' . $target->id . '/power', [
+            $body = [
                 'action'  => $wire,
                 'method'  => $method,
                 'confirm' => $confirm,
-            ], self::TIMEOUT_WAKE), 'power');
+            ];
+            $payload = $action === 'on'
+                ? $this->callRetry('POST', '/api/v1/devices/' . $target->id . '/power', $body, self::TIMEOUT_WAKE)
+                : $this->call('POST', '/api/v1/devices/' . $target->id . '/power', $body, self::TIMEOUT_WAKE);
+
+            return $this->object($payload, 'power');
         }
         if ($target->kind === 'amt') {
             $path = '/api/v1/amt/' . $target->id . '/power';
@@ -200,7 +207,40 @@ final class WakeHubClient
             throw new WakeHubException('That Wake Hub target cannot take a power action.', 'wakehub_invalid', 422);
         }
 
-        return $this->object($this->call('POST', $path, $body, self::TIMEOUT_POWER), 'power');
+        $payload = $action === 'on'
+            ? $this->callRetry('POST', $path, $body, self::TIMEOUT_POWER)
+            : $this->call('POST', $path, $body, self::TIMEOUT_POWER);
+
+        return $this->object($payload, 'power');
+    }
+
+    /**
+     * Tags Wake Hub knows. An older hub with no tags route answers an empty list.
+     *
+     * @return list<string>
+     */
+    public function tags(): array
+    {
+        try {
+            $payload = $this->call('GET', '/api/v1/tags', null, self::TIMEOUT_READ);
+        } catch (WakeHubException $e) {
+            $hub = (int) ($e->extra['hub_status'] ?? 0);
+            if ($e->status === 404 || $hub === 404) {
+                return [];
+            }
+            throw $e;
+        }
+        if (!array_is_list($payload)) {
+            throw new WakeHubException('Wake Hub returned an unexpected list for /api/v1/tags.', 'wakehub_invalid', 502);
+        }
+        $tags = [];
+        foreach ($payload as $tag) {
+            if (is_string($tag) && trim($tag) !== '') {
+                $tags[] = trim($tag);
+            }
+        }
+
+        return $tags;
     }
 
     /**
@@ -238,6 +278,59 @@ final class WakeHubClient
     public function post(string $path, array $body, int $timeout = self::TIMEOUT_POWER): array
     {
         return $this->object($this->call('POST', $path, $body, $timeout), 'write');
+    }
+
+    /**
+     * Power-on can fail with "No route to host" while the LAN is still coming up. Retry only that kind of miss.
+     *
+     * @param array<string, mixed>|null $body
+     * @return array<string, mixed>|list<mixed>
+     */
+    private function callRetry(string $method, string $path, ?array $body, int $timeout): array
+    {
+        $attempts = max(1, min(8, (int) ($this->retry['attempts'] ?? 3)));
+        $backoff = max(0, min(10000, (int) ($this->retry['backoff_ms'] ?? 400)));
+        $budget = max(0, min(120000, (int) ($this->retry['budget_ms'] ?? 20000)));
+        $started = (int) (microtime(true) * 1000);
+        $last = null;
+        for ($n = 1; $n <= $attempts; $n++) {
+            $spent = (int) (microtime(true) * 1000) - $started;
+            if ($budget > 0 && $spent >= $budget) {
+                $done = max(1, $n - 1);
+                $why = $last ?? $this->unreachable();
+                throw new WakeHubException(
+                    $why->getMessage() . ' Tried ' . $done . ' time' . ($done === 1 ? '' : 's') . '.',
+                    $why->codeName,
+                    $why->status,
+                    $why->extra + ['attempts' => $done, 'final_error' => $why->getMessage()]
+                );
+            }
+            try {
+                $payload = $this->call($method, $path, $body, $timeout);
+                if (is_array($payload) && !array_is_list($payload)) {
+                    $payload['attempts'] = $n;
+                }
+
+                return $payload;
+            } catch (WakeHubException $e) {
+                $last = $e;
+                $spent = (int) (microtime(true) * 1000) - $started;
+                $wait = $backoff * (2 ** ($n - 1));
+                if ($e->codeName !== 'wakehub_unreachable' || $n === $attempts || ($budget > 0 && ($spent >= $budget || $spent + $wait >= $budget))) {
+                    throw new WakeHubException(
+                        $e->getMessage() . ' Tried ' . $n . ' time' . ($n === 1 ? '' : 's') . '.',
+                        $e->codeName,
+                        $e->status,
+                        $e->extra + ['attempts' => $n, 'final_error' => $e->getMessage()]
+                    );
+                }
+                if ($wait > 0) {
+                    usleep($wait * 1000);
+                }
+            }
+        }
+
+        throw $last ?? $this->unreachable();
     }
 
     /**
@@ -297,8 +390,8 @@ final class WakeHubClient
         if (is_callable($this->transport)) {
             try {
                 $response = ($this->transport)($method, $url, $body, $headers, $timeout);
-            } catch (\RuntimeException) {
-                throw $this->unreachable();
+            } catch (\RuntimeException $e) {
+                throw $this->unreachable($e->getMessage());
             }
             if (!is_array($response)) {
                 throw $this->unreachable();
@@ -342,7 +435,7 @@ final class WakeHubClient
         $errstr = '';
         $socket = @stream_socket_client($remote, $errno, $errstr, self::TIMEOUT_CONNECT, STREAM_CLIENT_CONNECT, $context);
         if ($socket === false) {
-            throw $this->unreachable();
+            throw $this->unreachable($errstr !== '' ? $errstr : ('connect failed (' . $errno . ')'));
         }
         $lines = [];
         foreach ($headers as $name => $value) {
@@ -361,7 +454,7 @@ final class WakeHubClient
         $written = @fwrite($socket, $request);
         if ($written === false || $written < strlen($request)) {
             fclose($socket);
-            throw $this->unreachable();
+            throw $this->unreachable('the request could not be written');
         }
         stream_set_timeout($socket, $timeout);
         try {
@@ -374,7 +467,7 @@ final class WakeHubClient
             throw $this->sentTimeout();
         }
         if (!is_string($raw) || $raw === '') {
-            throw $this->unreachable();
+            throw $this->unreachable('Wake Hub closed the connection');
         }
         [$status, $payload] = $this->splitHttp($raw);
 
@@ -485,12 +578,16 @@ final class WakeHubClient
         return new WakeHubException($message, $code, $http, ['hub_status' => $status]);
     }
 
-    private function unreachable(): WakeHubException
+    private function unreachable(string $detail = ''): WakeHubException
     {
+        $detail = trim($this->redact($detail));
+        $why = $detail !== '' ? ' (' . $detail . ')' : '';
+
         return new WakeHubException(
-            'Wake Hub is unreachable at ' . $this->baseUrl . '.',
+            'Wake Hub is unreachable at ' . $this->baseUrl . $why . '.',
             'wakehub_unreachable',
-            502
+            502,
+            $detail !== '' ? ['detail' => $detail] : []
         );
     }
 
