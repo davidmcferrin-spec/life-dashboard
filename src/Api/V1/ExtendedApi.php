@@ -264,9 +264,7 @@ final class ExtendedApi
             $defaultLimit = ($q !== null && trim($q) !== '') ? 20 : 100;
             $all = self::flag('all');
             $offset = max(0, (int) ($_GET['offset'] ?? 0));
-            $limit = array_key_exists('limit', $_GET)
-                ? (int) $_GET['limit']
-                : (($all && $offset === 0) ? PageService::WHOLE_VAULT : $defaultLimit);
+            $limit = $this->pageListLimit($all, $offset, $defaultLimit);
             $listed = $this->svc->pages->listed(
                 $u,
                 $q,
@@ -280,10 +278,14 @@ final class ExtendedApi
                 $offset
             );
             $out = [
-                'pages'       => $listed['pages'],
-                'total'       => $listed['total'],
-                'next_offset' => $listed['next_offset'],
+                'pages'             => $listed['pages'],
+                'total'             => $listed['total'],
+                'next_offset'       => $listed['next_offset'],
+                'total_is_estimate' => $listed['total_is_estimate'],
             ];
+            if ($this->runner->actor()->kind === 'ai') {
+                $out['truncated'] = $listed['next_offset'] !== null && count($listed['pages']) >= PageService::MCP_LIST_CEILING;
+            }
             if ($folderSet) {
                 $out['folder'] = $this->svc->pages->folderSummary($u, $folderId);
             }
@@ -371,9 +373,7 @@ final class ExtendedApi
             $timestamp = self::strParam('timestamp') ?? self::strParam('since') ?? self::strParam('updated_since') ?? '';
             $all = self::flag('all');
             $offset = max(0, (int) ($_GET['offset'] ?? 0));
-            $limit = array_key_exists('limit', $_GET)
-                ? (int) $_GET['limit']
-                : (($all && $offset === 0) ? PageService::WHOLE_VAULT : 100);
+            $limit = $this->pageListLimit($all, $offset, 100);
             $listed = $this->svc->pages->changedWindow(
                 $u,
                 $timestamp,
@@ -385,11 +385,15 @@ final class ExtendedApi
                 $all,
                 $offset
             );
-            return [
+            $out = [
                 'pages'       => $listed['pages'],
                 'total'       => $listed['total'],
                 'next_offset' => $listed['next_offset'],
             ];
+            if ($this->runner->actor()->kind === 'ai') {
+                $out['truncated'] = $listed['next_offset'] !== null && count($listed['pages']) >= PageService::MCP_LIST_CEILING;
+            }
+            return $out;
         }));
         $r->get('/api/v1/pages/section', fn () => $this->run(function (int $u): array {
             return ['section' => $this->svc->pages->getSection($u, [
@@ -1739,6 +1743,20 @@ final class ExtendedApi
             return ['recipe' => $this->svc->pantry->upsertRecipe($u, $body)];
         }, 200, true));
         $r->get('/api/v1/pantry/what-can-i-make', fn () => $this->run(fn (int $u) => $this->svc->pantry->whatCanIMake($u)));
+    }
+
+    /** A bearer whole-vault read stops at the MCP ceiling. The signed-in Vault page still asks for every page. */
+    private function pageListLimit(bool $all, int $offset, int $defaultLimit): int
+    {
+        $ceiling = $this->runner->actor()->kind === 'ai' ? PageService::MCP_LIST_CEILING : PageService::WHOLE_VAULT;
+        $limit = array_key_exists('limit', $_GET)
+            ? (int) $_GET['limit']
+            : (($all && $offset === 0) ? $ceiling : $defaultLimit);
+        if ($this->runner->actor()->kind === 'ai') {
+            return max(1, min($ceiling, $limit));
+        }
+
+        return $limit;
     }
 
     private function actorLabel(): string

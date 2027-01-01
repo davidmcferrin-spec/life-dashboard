@@ -1,4 +1,6 @@
-from lifedash.mcp_server import TOOLS, handle_message, resolve
+import json
+
+from lifedash.mcp_server import TOOLS, RequestLimiter, handle_message, resolve
 
 
 VAULT_TOOLS = (
@@ -162,6 +164,11 @@ def test_vault_tools_are_advertised_and_resolve():
     assert "all=1" in path
     assert "limit=50" in path
     assert "offset=100" in path
+    method, path, body = resolve("search_pages", {"all": True})
+    assert "all=1" in path
+    assert "limit=2000" in path
+    method, path, body = resolve("search_pages", {"all": True, "limit": 5000})
+    assert "limit=2000" in path
     method, path, body = resolve("list_changed_pages", {"since": "2026-11-01", "all": True, "offset": 20})
     assert "all=1" in path
     assert "offset=20" in path
@@ -197,3 +204,46 @@ def test_vault_tools_are_advertised_and_resolve():
     assert "nextCursor" not in reply["result"]
     for name in VAULT_TOOLS:
         assert name in listed
+
+
+def test_mcp_page_list_is_compact_and_stops_at_two_thousand():
+    rows = [
+        {
+            "id": n,
+            "title": f"Page {n}",
+            "folder": "Notes",
+            "updated_at": "2026-11-01 00:00:00",
+            "slug": f"page-{n}",
+            "snippet": "a long snippet that should not travel over MCP",
+            "url": f"/brain/{n}",
+            "rank": 40,
+        }
+        for n in range(1, 2002)
+    ]
+
+    def fetch(method, path, body, authorization, tool):
+        if path == "/api/v1/agent-prompt":
+            return 200, {"ok": True}
+        assert path.startswith("/api/v1/pages?")
+        assert "limit=2000" in path
+        return 200, {"pages": rows, "total": 2001, "next_offset": 2000, "total_is_estimate": False}
+
+    reply = handle_message(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_pages", "arguments": {"all": True}}},
+        "Bearer ld_ok",
+        fetch,
+        RequestLimiter(limit=10),
+    )
+    payload = json.loads(reply["result"]["content"][0]["text"])
+    assert reply["result"]["isError"] is False
+    assert len(payload["pages"]) == 2000
+    assert payload["truncated"] is True
+    assert payload["next_offset"] == 2000
+    assert payload["pages"][0] == {
+        "id": 1,
+        "title": "Page 1",
+        "folder": "Notes",
+        "updated_at": "2026-11-01 00:00:00",
+    }
+    assert "snippet" not in payload["pages"][0]
+    assert "url" not in payload["pages"][0]

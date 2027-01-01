@@ -25,6 +25,9 @@ final class PageService
     /** The Vault page needs every page: one it does not have looks like a broken link. */
     public const WHOLE_VAULT = 20000;
 
+    /** A bearer list stays small enough for one MCP reply. The Vault page still loads the whole vault. */
+    public const MCP_LIST_CEILING = 2000;
+
     /** Vault Changelog. A bearer full replace of this id needs expected_version. append_page and patch_page do not. */
     public const CHANGELOG_PAGE_ID = 91;
 
@@ -60,7 +63,7 @@ final class PageService
     /**
      * One window of the page list, with the total and the offset of the next window.
      *
-     * @return array{pages: list<array<string, mixed>>, total: int, next_offset: ?int}
+     * @return array{pages: list<array<string, mixed>>, total: int, next_offset: ?int, total_is_estimate: bool}
      */
     public function listed(
         int $userId,
@@ -76,13 +79,14 @@ final class PageService
     ): array {
         [$limit, $offset] = $this->listWindow($limit, $all, $offset);
         $query = $query !== null ? trim($query) : '';
-        [$pages, $total] = $this->listRows($userId, $query, $limit, $folderId, $folderSet, $includeArchived, $updatedSince, $lastEditor, $offset, $all);
+        [$pages, $total, $estimate] = $this->listRows($userId, $query, $limit, $folderId, $folderSet, $includeArchived, $updatedSince, $lastEditor, $offset, $all);
         $next = $offset + count($pages);
 
         return [
-            'pages'       => $pages,
-            'total'       => $total,
-            'next_offset' => $next < $total ? $next : null,
+            'pages'             => $pages,
+            'total'             => $total,
+            'next_offset'       => $next < $total ? $next : null,
+            'total_is_estimate' => $estimate,
         ];
     }
 
@@ -164,7 +168,7 @@ final class PageService
     }
 
     /**
-     * @return array{0: list<array<string, mixed>>, 1: int}
+     * @return array{0: list<array<string, mixed>>, 1: int, 2: bool}
      */
     private function listRows(
         int $userId,
@@ -214,7 +218,7 @@ final class PageService
                 )
             );
 
-            return [$pages, $total];
+            return [$pages, $total, false];
         }
 
         $like = mb_strlen($query) >= 3
@@ -228,18 +232,23 @@ final class PageService
             ? ''
             : ' WHEN title ILIKE ? THEN 2 WHEN body ILIKE ? THEN 1';
         $orderParams = array_merge([$query], $phraseParams);
-        $fts = $this->db->fetchAll(
-            "SELECT {$columns}, body
-             FROM pages
-             WHERE user_id = ?{$live}{$clause}{$sinceSql}{$editorSql}
+        [$flagSql, $flagParams] = $this->bodyMatchSql($query);
+        $matchWhere = "user_id = ?{$live}{$clause}{$sinceSql}{$editorSql}
                AND (
                  to_tsvector('english', title || ' ' || body) @@ plainto_tsquery('english', ?)
                  OR lower(title) = lower(?)
                  {$phraseSql}
-               )
-             ORDER BY CASE WHEN lower(title) = lower(?) THEN 3{$orderPhrase} ELSE 0 END DESC, updated_at DESC
-             LIMIT " . ($all ? self::WHOLE_VAULT : 200),
-            array_merge([$userId], $folderParams, $sinceParams, $editorParams, [$query, $query], $phraseParams, $orderParams)
+               )";
+        $matchParams = array_merge([$userId], $folderParams, $sinceParams, $editorParams, [$query, $query], $phraseParams);
+        $ftsTotal = (int) $this->db->fetchScalar("SELECT COUNT(*) FROM pages WHERE {$matchWhere}", $matchParams);
+        $candidateCap = self::WHOLE_VAULT;
+        $fts = $this->db->fetchAll(
+            "SELECT {$columns}, {$flagSql}
+             FROM pages
+             WHERE {$matchWhere}
+             ORDER BY CASE WHEN lower(title) = lower(?) THEN 3{$orderPhrase} ELSE 0 END DESC, updated_at DESC, id DESC
+             LIMIT {$candidateCap}",
+            array_merge($flagParams, $matchParams, $orderParams)
         );
         $byId = [];
         foreach ($fts as $row) {
@@ -248,7 +257,8 @@ final class PageService
             $row['lexical'] = true;
             $byId[$id] = $row;
         }
-        foreach ($this->aliasHits($userId, $query, $like) as $row) {
+        $aliasRows = $this->aliasHits($userId, $query, $like);
+        foreach ($aliasRows as $row) {
             if (!$this->rowVisible($row, $includeArchived, $folderSet, $folderId, $folderParams, $sinceParams[0] ?? null)) {
                 continue;
             }
@@ -265,7 +275,7 @@ final class PageService
             }
             $byId[$id]['former'][] = $former;
         }
-        $semantic = $byId === [] ? $this->semantic($userId, $query, $offset + $limit, $includeArchived) : [];
+        $semantic = $byId === [] ? $this->semantic($userId, $query, self::WHOLE_VAULT, $includeArchived) : [];
         if ($folderSet) {
             $allowed = array_flip($folderParams);
             $semantic = array_values(array_filter(
@@ -290,9 +300,10 @@ final class PageService
             if (isset($byId[$id])) {
                 continue;
             }
-            $row['body'] = '';
             $row['former'] = [];
             $row['lexical'] = false;
+            $row['body_phrase'] = false;
+            $row['body_words'] = false;
             $byId[$id] = $row;
         }
         $ranked = [];
@@ -300,9 +311,11 @@ final class PageService
             $row['rank'] = PageRank::score(
                 $query,
                 (string) $row['title'],
-                (string) ($row['body'] ?? ''),
+                '',
                 $row['former'] ?? [],
-                (bool) ($row['lexical'] ?? true)
+                (bool) ($row['lexical'] ?? true),
+                $this->sqlFlag($row['body_phrase'] ?? false),
+                $this->sqlFlag($row['body_words'] ?? false)
             );
             $ranked[] = $row;
         }
@@ -310,28 +323,31 @@ final class PageService
             if ($a['rank'] !== $b['rank']) {
                 return $b['rank'] <=> $a['rank'];
             }
+            $score = ((float) ($b['score'] ?? 0)) <=> ((float) ($a['score'] ?? 0));
+            if ($score !== 0) {
+                return $score;
+            }
             $time = strcmp((string) $b['updated_at'], (string) $a['updated_at']);
             if ($time !== 0) {
                 return $time;
             }
             return $b['id'] <=> $a['id'];
         });
+        $window = array_slice($ranked, $offset, $limit);
+        $snippets = $this->searchSnippets($userId, $window, $query);
         $folders = $this->folderNames($userId);
         $pages = array_map(
-            function (array $row) use ($query, $folders): array {
+            function (array $row) use ($folders, $snippets): array {
                 $brief = $this->brief($row, $folders);
                 $brief['rank'] = (int) $row['rank'];
-                $brief['snippet'] = PagePatch::snippetAround(
-                    (string) $row['title'],
-                    (string) ($row['body'] ?? ''),
-                    $query
-                );
+                $brief['snippet'] = $snippets[(int) $row['id']] ?? '';
                 return $brief;
             },
-            array_slice($ranked, $offset, $limit)
+            $window
         );
+        $estimate = $ftsTotal > count($fts) || count($aliasRows) >= $candidateCap;
 
-        return [$pages, count($ranked)];
+        return [$pages, count($ranked), $estimate];
     }
 
     /**
@@ -2757,8 +2773,14 @@ final class PageService
             $row['score'] = $score;
             $scored[] = $row;
         }
-        usort($scored, static fn (array $a, array $b): int => $b['score'] <=> $a['score']);
-        return array_slice($scored, 0, $limit);
+        usort($scored, static function (array $a, array $b): int {
+            $score = $b['score'] <=> $a['score'];
+            if ($score !== 0) {
+                return $score;
+            }
+            return (int) $b['id'] <=> (int) $a['id'];
+        });
+        return array_slice($scored, 0, max(1, $limit));
     }
 
     /**
@@ -2768,16 +2790,79 @@ final class PageService
     {
         $flag = $like === null ? '0' : '1';
         $pattern = $like ?? '%';
+        [$flagSql, $flagParams] = $this->bodyMatchSql($query, 'p.body');
         return $this->db->fetchAll(
             "SELECT p.id, p.title, p.slug, p.kind, p.folder_id, p.parent_id, p.favorited_at,
-                    p.updated_at, p.updated_by, p.archived_at, p.body, t.title AS former_title
+                    p.updated_at, p.updated_by, p.archived_at, {$flagSql}, t.title AS former_title
              FROM page_titles t
              JOIN pages p ON p.id = t.page_id AND p.user_id = t.user_id
              WHERE t.user_id = ? AND (lower(t.title) = lower(?) OR (? = '1' AND t.title ILIKE ?))
              ORDER BY t.created_at DESC, t.id DESC
-             LIMIT 200",
-            [$userId, $query, $flag, $pattern]
+             LIMIT " . self::WHOLE_VAULT,
+            array_merge($flagParams, [$userId, $query, $flag, $pattern])
         );
+    }
+
+    /**
+     * Body phrase and word flags, so ranking does not load every matching body.
+     *
+     * @return array{0: string, 1: list<string>}
+     */
+    private function bodyMatchSql(string $query, string $column = 'body'): array
+    {
+        $phrase = $this->wordBoundaryRegex($query);
+        $words = preg_split('/\s+/u', trim($query)) ?: [];
+        $words = array_values(array_filter($words, static fn (string $word): bool => $word !== ''));
+        $params = [$phrase];
+        if (count($words) < 2) {
+            return ["({$column} ~* ?) AS body_phrase, FALSE AS body_words", $params];
+        }
+        $parts = [];
+        foreach ($words as $word) {
+            $parts[] = "{$column} ~* ?";
+            $params[] = $this->wordBoundaryRegex($word);
+        }
+
+        return ["({$column} ~* ?) AS body_phrase, (" . implode(' AND ', $parts) . ') AS body_words', $params];
+    }
+
+    private function wordBoundaryRegex(string $value): string
+    {
+        $quoted = preg_replace('/([\\\\.\\[\\]{}()*+?|^$])/', '\\\\$1', $value) ?? $value;
+
+        return '(^|[^[:alnum:]])' . $quoted . '([^[:alnum:]]|$)';
+    }
+
+    private function sqlFlag(mixed $value): bool
+    {
+        return $value === true || $value === 1 || $value === '1' || $value === 't' || $value === 'true';
+    }
+
+    /**
+     * Snippets need the body, and only for the window this call returns.
+     *
+     * @param list<array<string, mixed>> $window
+     * @return array<int, string>
+     */
+    private function searchSnippets(int $userId, array $window, string $query): array
+    {
+        if ($window === []) {
+            return [];
+        }
+        $ids = [];
+        foreach ($window as $row) {
+            $ids[] = (int) $row['id'];
+        }
+        $marks = implode(', ', array_fill(0, count($ids), '?'));
+        $out = [];
+        foreach ($this->db->fetchAll(
+            "SELECT id, title, body FROM pages WHERE user_id = ? AND id IN ({$marks})",
+            array_merge([$userId], $ids)
+        ) as $row) {
+            $out[(int) $row['id']] = PagePatch::snippetAround((string) $row['title'], (string) $row['body'], $query);
+        }
+
+        return $out;
     }
 
     /**

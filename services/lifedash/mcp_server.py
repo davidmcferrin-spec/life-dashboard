@@ -523,10 +523,11 @@ TOOLS: list[dict[str, Any]] = [
             "updated_since (YYYY-MM-DD or a timestamp, UTC) lists pages changed since then. "
             "last_editor filters to the token or user that last wrote the page. "
             "Pages do not store an owner bot. There is no owner column. "
-            "Each page includes updated_at, last_editor, folder, rank, snippet, and url. "
+            "Search still ranks title and body matches. "
             "limit defaults to 20 when q is set. Without all, at most 200 pages come back. "
             "all true sends all=1 and lifts that cap. offset skips that many matches. "
-            "The reply includes total and next_offset so a caller can walk every page."
+            "The reply lists id, title, folder, and updated_at, at most 2000 rows. "
+            "truncated and next_offset say when to ask for the rest. total_is_estimate is set when the count is capped."
         ),
         "inputSchema": {
             "type": "object",
@@ -552,7 +553,8 @@ TOOLS: list[dict[str, Any]] = [
             "last_editor limits the list to that writer. Pages do not store an owner bot, and this does not add one. "
             "Archived pages are omitted unless include_archived is true. "
             "Without all, at most 200 pages come back. all true sends all=1 and lifts that cap. "
-            "offset skips that many pages. The reply includes total and next_offset so a caller can walk every page."
+            "offset skips that many pages. The reply lists id, title, folder, and updated_at, at most 2000 rows. "
+            "truncated and next_offset say when to ask for the rest."
         ),
         "inputSchema": {
             "type": "object",
@@ -833,7 +835,8 @@ TOOLS: list[dict[str, Any]] = [
             "Vault pages updated since a UTC timestamp or YYYY-MM-DD. "
             "Each row is id, title, folder, updated_at, and last_editor. "
             "all true sends all=1 so the default page cap does not hide older matches. "
-            "limit and offset walk the list. The reply includes total and next_offset."
+            "limit and offset walk the list. The reply lists id, title, folder, and updated_at, at most 2000 rows. "
+            "truncated and next_offset say when to ask for the rest."
         ),
         "inputSchema": {
             "type": "object",
@@ -3285,6 +3288,19 @@ mark_alias_descriptions(TOOLS)
 TOOLS[:] = order_canonical_then_aliases(TOOLS)
 
 
+PAGE_LIST_CEILING = 2000
+_PAGE_LIST_TOOLS = frozenset({"search_pages", "list_changed_pages", "pages_changed_since"})
+_PAGE_LIST_FIELDS = ("id", "title", "folder", "updated_at")
+
+
+def _page_list_limit(args: dict[str, Any]) -> int | None:
+    if args.get("limit") is not None:
+        return min(PAGE_LIST_CEILING, max(1, int(args["limit"])))
+    if args.get("all") is True:
+        return PAGE_LIST_CEILING
+    return None
+
+
 def _page_list_query(args: dict[str, Any], since_key: str) -> str:
     query: dict[str, Any] = {}
     if args.get("q"):
@@ -3302,13 +3318,53 @@ def _page_list_query(args: dict[str, Any], since_key: str) -> str:
         query["updated_since"] = since
     if isinstance(args.get("last_editor"), str) and args["last_editor"].strip() != "":
         query["last_editor"] = args["last_editor"].strip()
-    if args.get("limit") is not None:
-        query["limit"] = int(args["limit"])
+    limit = _page_list_limit(args)
+    if limit is not None:
+        query["limit"] = limit
     if args.get("offset") is not None:
         query["offset"] = int(args["offset"])
     if args.get("all") is True:
         query["all"] = "1"
     return ("?" + urlencode(query)) if query else ""
+
+
+def _compact_page_list(name: str, payload: Any, args: dict[str, Any]) -> Any:
+    """MCP list replies keep id, title, folder, and updated_at, and stop at 2000 rows."""
+    if name not in _PAGE_LIST_TOOLS:
+        return payload
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            return payload
+    if not isinstance(payload, dict) or not isinstance(payload.get("pages"), list):
+        return payload
+    pages = payload["pages"]
+    kept = pages[:PAGE_LIST_CEILING]
+    compact = []
+    for row in kept:
+        if isinstance(row, dict):
+            compact.append({key: row.get(key) for key in _PAGE_LIST_FIELDS})
+    offset = 0
+    if args.get("offset") is not None:
+        offset = max(0, int(args["offset"]))
+    next_offset = payload.get("next_offset")
+    truncated = len(pages) > PAGE_LIST_CEILING or (
+        len(compact) >= PAGE_LIST_CEILING and next_offset is not None
+    )
+    if len(pages) > PAGE_LIST_CEILING:
+        next_offset = offset + len(compact)
+    out: dict[str, Any] = {
+        "pages": compact,
+        "total": payload.get("total"),
+        "next_offset": next_offset,
+        "truncated": truncated or bool(payload.get("truncated")),
+    }
+    if "total_is_estimate" in payload:
+        out["total_is_estimate"] = payload["total_is_estimate"]
+    if "folder" in payload:
+        out["folder"] = payload["folder"]
+    return out
 
 
 def _folder_query(args: dict[str, Any]) -> str:
@@ -3885,8 +3941,9 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
             query["folder"] = args["folder"].strip()
         if isinstance(args.get("last_editor"), str) and args["last_editor"].strip() != "":
             query["last_editor"] = args["last_editor"].strip()
-        if args.get("limit") not in (None, ""):
-            query["limit"] = str(int(args["limit"]))
+        limit = _page_list_limit(args)
+        if limit is not None:
+            query["limit"] = str(limit)
         if args.get("offset") not in (None, ""):
             query["offset"] = str(int(args["offset"]))
         if args.get("all") is True:
@@ -5326,6 +5383,8 @@ def handle_message(
         if payload in ("", None) and status < 400:
             status = 502
             payload = {"error": "The dashboard returned an empty response."}
+        if status < 400:
+            payload = _compact_page_list(name, payload, params.get("arguments") or {})
         text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
         if text.strip() == "":
             status = 502

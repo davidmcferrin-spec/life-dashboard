@@ -13,8 +13,15 @@ final class PageRank
     /**
      * @param list<string> $formerTitles
      */
-    public static function score(string $query, string $title, string $body, array $formerTitles = [], bool $lexical = true): int
-    {
+    public static function score(
+        string $query,
+        string $title,
+        string $body,
+        array $formerTitles = [],
+        bool $lexical = true,
+        ?bool $bodyPhrase = null,
+        ?bool $bodyWords = null,
+    ): int {
         $query = trim($query);
         if ($query === '') {
             return 0;
@@ -24,9 +31,11 @@ final class PageRank
         foreach ($formerTitles as $former) {
             $best = max($best, self::titleScore($query, (string) $former, 900, 700, 520));
         }
-        if (self::hasPhrase($body, $query)) {
+        $phrase = $bodyPhrase ?? self::hasPhrase($body, $query);
+        $words = $bodyWords ?? self::hasAllWords($body, $query);
+        if ($phrase) {
             $best = max($best, 400);
-        } elseif (self::hasAllWords($body, $query)) {
+        } elseif ($words) {
             $best = max($best, 160);
         }
         if ($best > 0) {
