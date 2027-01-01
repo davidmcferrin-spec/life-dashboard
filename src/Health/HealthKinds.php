@@ -16,7 +16,7 @@ final class HealthKinds
         'basal_temp', 'vo2_max', 'exercise', 'planned_exercise', 'active_kcal',
         'total_kcal', 'distance', 'floors', 'hydration', 'glucose', 'nutrition',
         'elevation', 'speed', 'power', 'cycle_rpm', 'steps_cadence', 'wheelchair',
-        'mindfulness',
+        'mindfulness', 'snore', 'apnea',
     ];
 
     public const METRICS = [
@@ -26,7 +26,7 @@ final class HealthKinds
         'basal_temp', 'vo2_max', 'active_kcal', 'total_kcal', 'distance', 'floors',
         'hydration', 'glucose', 'nutrition_kcal', 'protein_g', 'carb_g', 'fat_g',
         'fiber_g', 'sugar_g', 'sodium_g', 'elevation', 'speed', 'power', 'cycle_rpm',
-        'steps_cadence', 'wheelchair', 'mindful_min', 'exercise_min',
+        'steps_cadence', 'wheelchair', 'mindful_min', 'exercise_min', 'snore_min', 'apnea_ahi',
     ];
 
     /**
@@ -72,6 +72,10 @@ final class HealthKinds
         'cycling_cadence' => ['kind' => 'cycle_rpm', 'roll' => 'avg', 'unit' => 'rpm', 'min' => 0, 'max' => 250, 'fields' => ['mean', 'value']],
         'cycle_rpm' => ['kind' => 'cycle_rpm', 'roll' => 'avg', 'unit' => 'rpm', 'min' => 0, 'max' => 250, 'fields' => ['mean', 'value']],
         'steps_cadence' => ['kind' => 'steps_cadence', 'roll' => 'avg', 'unit' => 'spm', 'min' => 0, 'max' => 300, 'fields' => ['mean', 'value']],
+        'snore' => ['kind' => 'snore', 'roll' => 'sum', 'unit' => 'min', 'min' => 0, 'max' => 1440, 'fields' => ['snore_min', 'minutes', 'value']],
+        'snoring' => ['kind' => 'snore', 'roll' => 'sum', 'unit' => 'min', 'min' => 0, 'max' => 1440, 'fields' => ['snore_min', 'minutes', 'value']],
+        'apnea' => ['kind' => 'apnea', 'roll' => 'latest', 'unit' => 'events/h', 'min' => 0, 'max' => 200, 'fields' => ['events_per_hour', 'ahi', 'value']],
+        'sleep_apnea' => ['kind' => 'apnea', 'roll' => 'latest', 'unit' => 'events/h', 'min' => 0, 'max' => 200, 'fields' => ['events_per_hour', 'ahi', 'value']],
     ];
 
     /** @return list<string> */
@@ -94,6 +98,8 @@ final class HealthKinds
             'planned_exercise' => 'planned_exercise',
             'nutrition' => 'nutrition',
             'mindfulness' => 'mindfulness',
+            'snore', 'snoring' => 'snore',
+            'apnea', 'sleep_apnea' => 'apnea',
             default => self::EXTRA[$type]['kind'] ?? null,
         };
     }
@@ -128,6 +134,8 @@ final class HealthKinds
             'steps_cadence' => 'steps_cadence',
             'mindfulness' => 'mindful_min',
             'exercise' => 'exercise_min',
+            'snore' => 'snore_min',
+            'apnea' => 'apnea_ahi',
             default => null,
         };
     }
@@ -137,9 +145,9 @@ final class HealthKinds
         return match ($kind) {
             'body_fat', 'lean_body_mass', 'bone_mass', 'body_water', 'bmr', 'height',
             'hrv', 'oxygen_sat', 'resp_rate', 'body_temp', 'skin_temp', 'basal_temp',
-            'vo2_max', 'glucose' => 'latest',
+            'vo2_max', 'glucose', 'apnea' => 'latest',
             'active_kcal', 'total_kcal', 'distance', 'floors', 'hydration', 'elevation',
-            'wheelchair', 'nutrition', 'mindfulness', 'exercise' => 'sum',
+            'wheelchair', 'nutrition', 'mindfulness', 'exercise', 'snore' => 'sum',
             'speed', 'power', 'cycle_rpm', 'steps_cadence' => 'avg',
             default => null,
         };
@@ -167,7 +175,8 @@ final class HealthKinds
             'cycle_rpm' => 'rpm',
             'steps_cadence' => 'spm',
             'wheelchair' => 'count',
-            'mindful_min', 'exercise_min', 'sleep' => 'min',
+            'mindful_min', 'exercise_min', 'sleep', 'snore_min' => 'min',
+            'apnea_ahi' => 'events/h',
             'steps' => 'count',
             'body' => 'lb',
             'resting_hr' => 'bpm',

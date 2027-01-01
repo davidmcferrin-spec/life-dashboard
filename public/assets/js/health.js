@@ -163,7 +163,7 @@
         }
         return '<div class="g-panel">' + panelHead('heart-pulse', 'Blood pressure', bp.as_of_label)
             + '<div class="g-panel-body"><div class="bp-read"><b>' + esc(bp.display) + '</b><small>mmHg</small>' + chip(bp.status_label, bp.tone) + '</div>'
-            + '<p class="mc-note">' + esc(bp.note || '') + '</p>'
+            + '<p class="mc-note">' + esc(bp.note || '') + (bp.origin_pkg || bp.source ? ' · ' + esc(bp.origin_pkg || bp.source) : '') + '</p>'
             + '<div class="bp-scale"><div class="bp-line"><span>Sys</span>' + bpTrack(80, 180, bp.systolic, [
                 { from: 80, to: 120, color: 'rgba(61,220,151,.75)' },
                 { from: 120, to: 130, color: 'rgba(245,196,81,.75)' },

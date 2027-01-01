@@ -442,7 +442,7 @@ ENTRIES: tuple[Entry, ...] = (
           "One health metric over time, up to everything stored, with an average for each week or month, for each year, and for the same length of "
           "time before. days is 7, 30, 90, 365, or 0 for everything. metric is steps, sleep, workouts, body (weight), bp, heart_rate, resting_hr, hrv, "
           "oxygen_sat, distance, floors, active_kcal, total_kcal, exercise_min, hydration, body_fat, lean_mass, body_water, bmr, glucose, skin_temp, "
-          "resp_rate, or vo2_max. The answer's metrics lists the ones with something stored. Requires health:read.",
+          "resp_rate, vo2_max, snore_min, or apnea_ahi. The answer's metrics lists the ones with something stored. Requires health:read.",
           {"metric": STR, "days": {"type": "integer", "enum": [7, 30, 90, 365, 0]}}, ("metric",), sample={"metric": "steps", "days": 365}),
     Entry("get_water", "GET", "/api/v1/health/water", "Today's water and the goal, in ml, water_unit, the unit the person sees, and today's AG1 and coffees. Requires health:read."),
     Entry("log_water", "POST", "/api/v1/health/water",
@@ -499,6 +499,38 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("ollama_save_settings", "POST", "/api/v1/ollama/settings", "Save the Ollama address and models. Needs an admin's key. Requires ollama:write.",
           {"base_url": STR, "chat_model": STR, "embed_model": STR}, ("base_url", "chat_model"), sample={"base_url": "http://127.0.0.1:11434", "chat_model": "x"}),
     Entry("ollama_test", "POST", "/api/v1/ollama/test", "Check that Ollama answers. Needs an admin's key. Requires ollama:read."),
+    Entry("health_import", "POST", "/api/v1/health/import",
+          "Import a batch of health records from a named source. source is required. Records dedupe by source plus external id, or by source plus start time when there is no id, so a re-import updates instead of duplicating. "
+          "The batch uses the same record shape as Health Connect ingest and does not change the phone last-sync. Requires health:write.",
+          {"source": STR, "records": OBJS, "zone_offset_minutes": INT, "replace": OBJS}, ("source", "records"),
+          sample={"source": "manual", "records": [{"type": "weight", "id": "w1", "start": "2026-12-18T08:00:00Z", "kg": 80}]}),
+    Entry("health_samples", "GET", "/api/v1/health/samples",
+          "Stored health samples, including origin_pkg, previous values, and hidden readings when include_hidden is true. "
+          "kind, from, to, limit, offset, and cursor narrow the list. Requires health:read.",
+          {"kind": STR, "from": STR, "to": STR, "limit": INT, "offset": INT, "cursor": STR, "include_hidden": BOOL},
+          sample={"kind": "weight", "from": "2026-12-18", "to": "2026-12-18"}),
+    Entry("health_hide_reading", "POST", "/api/v1/health/readings/hide",
+          "Exclude a bad reading from daily values without deleting it. Give id, or kind and day, and optionally origin_pkg, value, and reason. Requires health:write.",
+          {"id": INT, "kind": STR, "day": STR, "origin_pkg": STR, "value": NUM, "reason": STR},
+          sample={"kind": "weight", "day": "2026-12-18", "value": 285.2}),
+    Entry("health_restore_reading", "POST", "/api/v1/health/readings/restore",
+          "Put a hidden reading back into daily values. Give id, or kind and day. Requires health:write.",
+          {"id": INT, "kind": STR, "day": STR, "origin_pkg": STR, "value": NUM},
+          sample={"kind": "weight", "day": "2026-12-18"}),
+    Entry("health_log_glucose", "POST", "/api/v1/health/glucose",
+          "Store a glucose reading in mg/dL. context is fasting, pre_meal, post_meal, bedtime, or random. source defaults to manual. Requires health:write.",
+          {"mg_dl": NUM, "context": STR, "taken_at": STR, "source": STR, "origin_pkg": STR, "external_id": STR}, ("mg_dl",),
+          sample={"mg_dl": 95, "context": "fasting"}),
+    Entry("health_glucose", "GET", "/api/v1/health/glucose",
+          "Glucose readings with their context. Hidden readings stay out unless include_hidden is true. limit, offset, and cursor page the list. Requires health:read.",
+          {"from": STR, "to": STR, "limit": INT, "offset": INT, "cursor": STR, "include_hidden": BOOL}),
+    Entry("health_log_sleep_night", "POST", "/api/v1/health/sleep-nights",
+          "Store snoring minutes, apnea events per hour, or both for one night. day is the morning the night ended. source defaults to manual. Requires health:write.",
+          {"day": STR, "snore_min": NUM, "apnea_ahi": NUM, "source": STR, "origin_pkg": STR}, ("day",),
+          sample={"day": "2026-12-30", "snore_min": 12, "apnea_ahi": 4.5}),
+    Entry("health_sleep_nights", "GET", "/api/v1/health/sleep-nights",
+          "Snoring and sleep-apnea readings per night, with source. Hidden readings stay out unless include_hidden is true. Requires health:read.",
+          {"from": STR, "to": STR, "limit": INT, "offset": INT, "cursor": STR, "include_hidden": BOOL}),
 )
 
 _BY_NAME = {entry.name: entry for entry in ENTRIES}

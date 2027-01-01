@@ -52,12 +52,22 @@ final class PlatformApi
 
         $r->get('/api/v1/health/status', fn () => $this->run(fn (int $u) => $this->svc->health->status($u)));
         $r->get('/api/v1/health/readiness', fn () => $this->run(fn (int $u) => $this->svc->health->readiness($u, self::str('day'))));
-        $r->get('/api/v1/health/sleep', fn () => $this->run(fn (int $u) => $this->svc->health->sleep($u, self::str('from') ?? '', self::str('to') ?? '')));
+        $r->get('/api/v1/health/sleep', fn () => $this->run(fn (int $u) => $this->svc->health->sleep(
+            $u,
+            self::str('from') ?? '',
+            self::str('to') ?? '',
+            self::str('limit'),
+            self::str('offset'),
+            self::str('cursor')
+        )));
         $r->get('/api/v1/health/workouts', fn () => $this->run(fn (int $u) => $this->svc->health->workouts(
             $u,
             self::str('from') ?? '',
             self::str('to') ?? '',
-            self::str('include_superseded') === '1' || self::str('include_superseded') === 'true'
+            self::str('include_superseded') === '1' || self::str('include_superseded') === 'true',
+            self::str('limit'),
+            self::str('offset'),
+            self::str('cursor')
         )));
         $r->post('/api/v1/health/workouts/dedupe', fn () => $this->run(function (int $u): array {
             $this->requireAdmin($u, 'Workout dedupe requires an admin.');
@@ -86,7 +96,11 @@ final class PlatformApi
             $u,
             self::str('metric') ?? '',
             self::str('from') ?? '',
-            self::str('to') ?? ''
+            self::str('to') ?? '',
+            self::str('limit'),
+            self::str('offset'),
+            self::str('cursor'),
+            self::str('include_hidden') === '1' || self::str('include_hidden') === 'true'
         )));
         $r->get('/api/v1/health/brief', fn () => $this->run(fn (int $u) => $this->svc->health->brief($u)));
         $r->post('/api/v1/health/sync', fn () => $this->run(fn (int $u) => $this->svc->health->sync($u), 200, true));
@@ -94,16 +108,45 @@ final class PlatformApi
         $r->post('/api/v1/health/meals', fn () => $this->run(fn (int $u) => $this->svc->health->logMeal($u, $this->runner->body()), 201, true));
         $r->post('/api/v1/health/body', fn () => $this->run(fn (int $u) => $this->svc->health->logBody($u, $this->runner->body()), 201, true));
         $r->post('/api/v1/health/meal-log', fn () => $this->run(fn (int $u) => $this->svc->healthLog->logMeal($u, $this->runner->body(), $this->runner->actor()->source()), 201, true));
-        $r->get('/api/v1/health/meal-log', fn () => $this->run(fn (int $u) => $this->svc->healthLog->listMeals($u, self::str('from'), self::str('to'))));
+        $r->get('/api/v1/health/meal-log', fn () => $this->run(fn (int $u) => $this->svc->healthLog->listMeals($u, self::str('from'), self::str('to'), self::str('limit'), self::str('offset'), self::str('cursor'))));
         $r->post('/api/v1/health/blood-pressure', fn () => $this->run(fn (int $u) => $this->svc->healthLog->logBloodPressure($u, $this->runner->body()), 201, true));
-        $r->get('/api/v1/health/blood-pressure', fn () => $this->run(fn (int $u) => $this->svc->healthLog->listBloodPressure($u, self::str('from'), self::str('to'))));
+        $r->get('/api/v1/health/blood-pressure', fn () => $this->run(fn (int $u) => $this->svc->healthLog->listBloodPressure(
+            $u,
+            self::str('from'),
+            self::str('to'),
+            self::str('limit'),
+            self::str('offset'),
+            self::str('cursor'),
+            self::str('include_hidden') === '1' || self::str('include_hidden') === 'true'
+        )));
+        $r->post('/api/v1/health/import', fn () => $this->run(function (int $u): array {
+            $body = $this->runner->body();
+            $body['import'] = true;
+            if (!isset($body['source']) || trim((string) $body['source']) === '') {
+                throw \Dashboard\Support\ValidationException::withFields(['source' => 'Source is required.']);
+            }
+
+            return (new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock, $this->svc->health))->ingest($u, $body);
+        }, 200, true));
+        $r->get('/api/v1/health/samples', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthReadings($this->svc->db, $this->svc->clock, new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock, $this->svc->health)))
+            ->listSamples($u, self::str('kind'), self::str('from'), self::str('to'), self::str('limit'), self::str('offset'), self::str('cursor'), self::str('include_hidden') === '1' || self::str('include_hidden') === 'true')));
+        $r->post('/api/v1/health/readings/hide', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthHide($this->svc->db, $this->svc->clock, new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock, $this->svc->health)))
+            ->hide($u, $this->runner->body()), 200, true));
+        $r->post('/api/v1/health/readings/restore', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthHide($this->svc->db, $this->svc->clock, new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock, $this->svc->health)))
+            ->restore($u, $this->runner->body()), 200, true));
+        $r->post('/api/v1/health/glucose', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthReadings($this->svc->db, $this->svc->clock))->logGlucose($u, $this->runner->body()), 201, true));
+        $r->get('/api/v1/health/glucose', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthReadings($this->svc->db, $this->svc->clock))
+            ->listGlucose($u, self::str('from'), self::str('to'), self::str('limit'), self::str('offset'), self::str('cursor'), self::str('include_hidden') === '1' || self::str('include_hidden') === 'true')));
+        $r->post('/api/v1/health/sleep-nights', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthReadings($this->svc->db, $this->svc->clock))->logSleepNight($u, $this->runner->body()), 201, true));
+        $r->get('/api/v1/health/sleep-nights', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthReadings($this->svc->db, $this->svc->clock))
+            ->listSleepNights($u, self::str('from'), self::str('to'), self::str('limit'), self::str('offset'), self::str('cursor'), self::str('include_hidden') === '1' || self::str('include_hidden') === 'true')));
         $r->post('/api/v1/health/medications', fn () => $this->run(fn (int $u) => $this->svc->healthLog->addMedication($u, $this->runner->body()), 201, true));
         $r->post('/api/v1/health/medications/{id}/update', fn (array $p) => $this->run(fn (int $u) => $this->svc->healthLog->updateMedication($u, self::id($p), $this->runner->body()), 200, true));
         $r->get('/api/v1/health/medications', fn () => $this->run(function (int $u): array {
             $active = self::str('active');
             $flag = $active === null ? null : $active === '1' || $active === 'true';
 
-            return $this->svc->healthLog->listMedications($u, $flag);
+            return $this->svc->healthLog->listMedications($u, $flag, self::str('limit'), self::str('offset'), self::str('cursor'));
         }));
         $r->post('/api/v1/health/medications/{id}/doses', fn (array $p) => $this->run(fn (int $u) => $this->svc->healthLog->logDose($u, self::id($p), $this->runner->body()), 201, true));
         $r->post('/api/v1/health/appointments', fn () => $this->run(fn (int $u) => $this->svc->healthLog->addAppointment($u, $this->runner->body()), 201, true));
@@ -115,7 +158,10 @@ final class PlatformApi
                 $u,
                 $upcoming === '1' || $upcoming === 'true',
                 self::str('from'),
-                self::str('to')
+                self::str('to'),
+                self::str('limit'),
+                self::str('offset'),
+                self::str('cursor')
             );
         }));
 
@@ -123,7 +169,13 @@ final class PlatformApi
         $r->get('/api/v1/health/summary', fn () => $this->run(function (int $u): array {
             $days = (int) (self::str('days') ?? '30');
 
-            return (new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock))->summary($u, $days);
+            return (new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock))->summary(
+                $u,
+                $days,
+                self::str('limit'),
+                self::str('offset'),
+                self::str('cursor')
+            );
         }));
         $r->get('/api/v1/health/history', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthHistory($this->svc->db, $this->svc->clock))
             ->read($u, self::str('metric') ?? 'steps', \Dashboard\Health\HealthHistory::range(self::str('days')))));
@@ -188,7 +240,13 @@ final class PlatformApi
         $r->get('/api/v1/health/trends', fn () => $this->run(function (int $u): array {
             $days = (int) (self::str('days') ?? '30');
 
-            return (new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock))->summary($u, $days);
+            return (new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock))->summary(
+                $u,
+                $days,
+                self::str('limit'),
+                self::str('offset'),
+                self::str('cursor')
+            );
         }));
         $r->get('/api/v1/health/ingest', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock))->status($u)));
         $r->post('/api/v1/health/ingest', fn () => $this->run(function (int $u): array {
@@ -227,7 +285,7 @@ final class PlatformApi
             $from = $days === 0 ? '1970-01-01' : (new \DateTimeImmutable($this->svc->clock->today()))->modify('-' . ($days - 1) . ' days')->format('Y-m-d');
             $summary = new \Dashboard\Health\HealthSummary($this->svc->db, $this->svc->clock);
 
-            return $summary->activities($u, $from, (int) (self::str('limit') ?? '12')) + ['week' => $summary->week($u)];
+            return $summary->activities($u, $from, self::str('limit') ?? 12, self::str('offset'), self::str('cursor')) + ['week' => $summary->week($u)];
         }));
         $r->post('/api/v1/strava/sync', fn () => $this->run(fn (int $u) => (new \Dashboard\Health\StravaService($this->svc->db, $this->svc->clock))->sync($u), 200, true));
         $r->post('/api/v1/strava/history', fn () => $this->run(function (int $u): array {

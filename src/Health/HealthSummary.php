@@ -20,7 +20,7 @@ final class HealthSummary
     /**
      * @return array<string, mixed>
      */
-    public function summary(int $userId, int $days = 30): array
+    public function summary(int $userId, int $days = 30, mixed $limit = null, mixed $offset = null, mixed $cursor = null): array
     {
         $days = self::days($days);
         $today = $this->clock->today();
@@ -86,9 +86,9 @@ final class HealthSummary
         if ($weight === []) {
             $weight = $this->bodyWeight($userId, $from, $today);
         }
-        $activities = $this->activities($userId, $from);
-        $exercise = $this->sessions($userId, $from, $today, 'exercise');
-        $mindfulness = $this->sessions($userId, $from, $today, 'mindfulness');
+        $activities = $this->activities($userId, $from, $limit ?? 12, $offset, $cursor);
+        $exercise = $this->sessions($userId, $from, $today, 'exercise', $limit, $offset, $cursor);
+        $mindfulness = $this->sessions($userId, $from, $today, 'mindfulness', $limit, $offset, $cursor);
         $strava = (new StravaSettings($this->db))->view();
         $report = $this->bridgeReport($userId);
         $bridgeEmpty = $report['empty_reason'];
@@ -107,9 +107,14 @@ final class HealthSummary
             'weight'      => $weight,
             'metrics'     => $metrics,
             'units'       => (new HealthDays($this->db, $this->clock))->units($userId),
-            'exercise'    => $exercise,
-            'mindfulness' => $mindfulness,
+            'exercise'    => $exercise['sessions'],
+            'mindfulness' => $mindfulness['sessions'],
             'activities'  => $activities['activities'],
+            'exercise_next_cursor' => $exercise['next_cursor'],
+            'mindfulness_next_cursor' => $mindfulness['next_cursor'],
+            'activities_next_cursor' => $activities['next_cursor'],
+            'limit' => $exercise['limit'],
+            'offset' => $exercise['offset'],
             'week'        => $this->week($userId, $today),
             'ingest'      => $report['ingest'],
             'strava'      => [
@@ -130,27 +135,30 @@ final class HealthSummary
                 'activities' => $activities['activities'] === []
                     ? ($strava['connected'] ? 'No Strava activities in this range.' : 'Connect Strava in Settings, Health, to see rides, runs, walks, and hikes.')
                     : '',
-                'exercise' => $exercise === [] ? 'No Health Connect exercise sessions in this range.' : '',
-                'mindfulness' => $mindfulness === [] ? 'No mindfulness sessions in this range.' : '',
+                'exercise' => $exercise['sessions'] === [] ? 'No Health Connect exercise sessions in this range.' : '',
+                'mindfulness' => $mindfulness['sessions'] === [] ? 'No mindfulness sessions in this range.' : '',
             ],
         ];
     }
 
     /**
-     * @return list<array<string, mixed>>
+     * @return array{sessions: list<array<string, mixed>>, limit: int, offset: int, next_cursor: string|null}
      */
-    private function sessions(int $userId, string $from, string $to, string $kind): array
+    private function sessions(int $userId, string $from, string $to, string $kind, mixed $limit = null, mixed $offset = null, mixed $cursor = null): array
     {
+        $page = HealthPage::parse($limit, $offset, $cursor, 50, 50);
         $rows = $this->db->fetchAll(
             'SELECT started_at, ended_at, value, detail, zone_offset_minutes, source, external_id, dedupe_key
              FROM health_samples
-             WHERE user_id = ? AND kind = ?
+             WHERE user_id = ? AND kind = ? AND hidden_at IS NULL
                AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date >= ?::date
                AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date <= ?::date
              ORDER BY started_at DESC
-             LIMIT 50',
-            [$userId, $kind, $from, $to]
+             LIMIT ? OFFSET ?',
+            [$userId, $kind, $from, $to, $page['limit'] + 1, $page['offset']]
         );
+        $cut = HealthPage::slice($rows, $page['limit'], $page['offset']);
+        $rows = $cut['rows'];
         $hidden = [];
         if ($kind === 'exercise') {
             foreach ($this->db->fetchAll(
@@ -180,7 +188,12 @@ final class HealthSummary
             ];
         }
 
-        return $out;
+        return [
+            'sessions' => $out,
+            'limit' => $cut['limit'],
+            'offset' => $cut['offset'],
+            'next_cursor' => $cut['next_cursor'],
+        ];
     }
 
     /**
@@ -278,24 +291,29 @@ final class HealthSummary
     /**
      * @return array{activities: list<array<string, mixed>>}
      */
-    public function activities(int $userId, string $from, int $limit = 12): array
+    public function activities(int $userId, string $from, mixed $limit = 12, mixed $offset = null, mixed $cursor = null): array
     {
-        $limit = max(1, min(50, $limit));
+        $page = HealthPage::parse($limit, $offset, $cursor, 12, 50);
         $rows = $this->db->fetchAll(
             'SELECT id, title, sport, started_at, minutes, distance_m, elevation_m, avg_hr, zone_offset_minutes
              FROM health_workouts
              WHERE user_id = ? AND authority = \'strava\' AND superseded_by IS NULL AND CAST(started_at AS date) >= ?
              ORDER BY started_at DESC
-             LIMIT 50',
-            [$userId, $from]
+             LIMIT ? OFFSET ?',
+            [$userId, $from, $page['limit'] + 1, $page['offset']]
         );
-        $rows = array_slice($rows, 0, $limit);
+        $cut = HealthPage::slice($rows, $page['limit'], $page['offset']);
         $out = [];
-        foreach ($rows as $row) {
+        foreach ($cut['rows'] as $row) {
             $out[] = self::activity($row);
         }
 
-        return ['activities' => $out];
+        return [
+            'activities' => $out,
+            'limit' => $cut['limit'],
+            'offset' => $cut['offset'],
+            'next_cursor' => $cut['next_cursor'],
+        ];
     }
 
     /**

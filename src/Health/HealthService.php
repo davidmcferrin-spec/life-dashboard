@@ -70,17 +70,20 @@ final class HealthService
     /**
      * @return array{sleep: list<array<string, mixed>>}
      */
-    public function sleep(int $userId, string $from, string $to): array
+    public function sleep(int $userId, string $from, string $to, mixed $limit = null, mixed $offset = null, mixed $cursor = null): array
     {
-        return ['sleep' => $this->metrics($userId, 'sleep', $from, $to)['points']];
+        $page = $this->metrics($userId, 'sleep', $from, $to, $limit, $offset, $cursor);
+
+        return ['sleep' => $page['points'], 'limit' => $page['limit'], 'offset' => $page['offset'], 'next_cursor' => $page['next_cursor']];
     }
 
     /**
      * @return array{workouts: list<array<string, mixed>>}
      */
-    public function workouts(int $userId, string $from, string $to, bool $includeSuperseded = false): array
+    public function workouts(int $userId, string $from, string $to, bool $includeSuperseded = false, mixed $limit = null, mixed $offset = null, mixed $cursor = null): array
     {
         [$from, $to] = $this->range($from, $to);
+        $page = HealthPage::parse($limit, $offset, $cursor, 100, 100);
         $live = $includeSuperseded ? '' : ' AND superseded_by IS NULL';
         $rows = $this->db->fetchAll(
             'SELECT id, title, started_at, ended_at, minutes, authority, provenance,
@@ -88,35 +91,48 @@ final class HealthService
                     superseded_by, superseded_reason
              FROM health_workouts
              WHERE user_id = ? AND CAST(started_at AS date) >= ? AND CAST(started_at AS date) <= ?' . $live . '
-             ORDER BY started_at DESC
-             LIMIT 100',
-            [$userId, $from, $to]
+             ORDER BY started_at DESC, id DESC
+             LIMIT ? OFFSET ?',
+            [$userId, $from, $to, $page['limit'] + 1, $page['offset']]
         );
+        $cut = HealthPage::slice($rows, $page['limit'], $page['offset']);
+        $shown = $includeSuperseded ? $cut['rows'] : SameWorkout::once($cut['rows']);
 
-        $shown = $includeSuperseded ? $rows : SameWorkout::once($rows);
-
-        return ['workouts' => array_map(fn (array $row): array => $this->workout($row), $shown)];
+        return [
+            'workouts' => array_map(fn (array $row): array => $this->workout($row), $shown),
+            'limit' => $cut['limit'],
+            'offset' => $cut['offset'],
+            'next_cursor' => $cut['next_cursor'],
+        ];
     }
 
     /**
      * @return array{points: list<array<string, mixed>>}
      */
-    public function metrics(int $userId, string $metric, string $from, string $to): array
+    public function metrics(int $userId, string $metric, string $from, string $to, mixed $limit = null, mixed $offset = null, mixed $cursor = null, bool $includeHidden = false): array
     {
         if ($metric !== '' && !in_array($metric, HealthKinds::METRICS, true)) {
             throw ValidationException::withFields(['metric' => 'Unknown metric.']);
         }
         [$from, $to] = $this->range($from, $to);
+        $page = HealthPage::parse($limit, $offset, $cursor, 2000, 2000);
+        $hidden = $includeHidden ? '' : ' AND hidden_at IS NULL';
         $rows = $this->db->fetchAll(
-            'SELECT id, metric, day, value, unit, authority, provenance, note
+            'SELECT id, metric, day, value, unit, authority, provenance, note, origin_pkg, previous_value, revised_at, hidden_at
              FROM health_points
-             WHERE user_id = ? AND day >= ? AND day <= ? AND (? = \'\' OR metric = ?)
-             ORDER BY day DESC, metric
-             LIMIT 2000',
-            [$userId, $from, $to, $metric, $metric]
+             WHERE user_id = ? AND day >= ? AND day <= ? AND (? = \'\' OR metric = ?)' . $hidden . '
+             ORDER BY day DESC, metric, id DESC
+             LIMIT ? OFFSET ?',
+            [$userId, $from, $to, $metric, $metric, $page['limit'] + 1, $page['offset']]
         );
+        $cut = HealthPage::slice($rows, $page['limit'], $page['offset']);
 
-        return ['points' => array_map(fn (array $row): array => $this->point($row), $rows)];
+        return [
+            'points' => array_map(fn (array $row): array => $this->point($row), $cut['rows']),
+            'limit' => $cut['limit'],
+            'offset' => $cut['offset'],
+            'next_cursor' => $cut['next_cursor'],
+        ];
     }
 
     /**
@@ -210,24 +226,102 @@ final class HealthService
         if (!is_numeric($minutes) || (float) $minutes <= 0 || (float) $minutes > 1440) {
             throw ValidationException::withFields(['minutes' => 'Minutes must be between 0 and 1440.']);
         }
+        $notes = $this->note($input['notes'] ?? $input['note'] ?? null);
+        $source = HealthReadings::source($input['source'] ?? $input['authority'] ?? 'manual');
+        $authority = $source === 'manual' ? 'manual' : Authority::fromProvider($source);
+        $origin = HealthReadings::origin($input['origin_pkg'] ?? $input['origin'] ?? null);
+        $sport = trim((string) ($input['type'] ?? $input['sport'] ?? ''));
+        $sport = $sport === '' ? null : mb_substr(preg_replace('/[^a-z0-9_]/', '_', strtolower($sport)) ?? $sport, 0, 32);
+        $distance = $input['distance_m'] ?? $input['distance'] ?? null;
+        if ($distance !== null && $distance !== '' && (!is_numeric($distance) || (float) $distance < 0 || (float) $distance > 500000)) {
+            throw ValidationException::withFields(['distance_m' => 'Distance must be from 0 to 500000 meters.']);
+        }
+        $distanceM = ($distance === null || $distance === '') ? null : round((float) $distance, 1);
+        $kcal = $input['calories'] ?? $input['kcal'] ?? null;
+        if ($kcal !== null && $kcal !== '' && (!is_numeric($kcal) || (float) $kcal < 0 || (float) $kcal > 20000)) {
+            throw ValidationException::withFields(['calories' => 'Calories must be from 0 to 20000.']);
+        }
+        $started = $this->workoutInstant($input['start'] ?? $input['started_at'] ?? null);
+        $ended = $this->workoutInstant($input['end'] ?? $input['ended_at'] ?? null);
         $day = $this->optionalDay($input['day'] ?? null);
-        $started = $day . ' 12:00:00';
-        $note = $this->note($input['note'] ?? null);
-        $dedupe = 'manual:workout:' . hash('sha256', $day . '|' . mb_strtolower($title) . '|' . $minutes);
-        $provenance = $this->manualProvenance($note);
+        if ($started === null) {
+            $started = $day . ' 12:00:00';
+        } else {
+            $day = $this->clock->localDateOf(new \DateTimeImmutable($started, new \DateTimeZone('UTC')));
+        }
+        if ($ended === null) {
+            $ended = gmdate('Y-m-d H:i:s', strtotime($started . ' UTC') + (int) round((float) $minutes * 60));
+        }
+        if ($ended <= $started) {
+            throw ValidationException::withFields(['end' => 'The end must be after the start.']);
+        }
+        $external = trim((string) ($input['external_id'] ?? $input['id'] ?? ''));
+        $sampleKey = substr($source . ':exercise:' . ($external !== '' ? $external : hash('sha256', $started . '|' . mb_strtolower($title) . '|' . $minutes)), 0, 160);
+        $dedupe = substr('hc:' . $source . ':exercise:' . ($external !== '' ? $external : $sampleKey), 0, 160);
+        $provenance = $authority === 'manual' ? $this->manualProvenance($notes) : [
+            'provider' => $source,
+            'source' => $source,
+            'observed_at' => $started,
+            'ingested_at' => gmdate('Y-m-d H:i:s'),
+        ];
+        if ($notes !== null) {
+            $provenance['note'] = $notes;
+        }
+        if ($origin !== null) {
+            $provenance['origin_pkg'] = $origin;
+        }
+        if ($kcal !== null && $kcal !== '') {
+            $provenance['calories'] = round((float) $kcal, 1);
+        }
         $this->db->execute(
-            'INSERT INTO health_workouts (user_id, title, started_at, minutes, authority, provenance, dedupe_key)
-             VALUES (?, ?, ?, ?, \'manual\', ?::jsonb, ?)
+            'INSERT INTO health_workouts (user_id, title, started_at, ended_at, minutes, authority, provenance, dedupe_key, sport, distance_m, origin_pkg)
+             VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?)
              ON CONFLICT (user_id, dedupe_key) DO UPDATE
-             SET title = EXCLUDED.title, minutes = EXCLUDED.minutes, provenance = EXCLUDED.provenance',
-            [$userId, $title, $started, round((float) $minutes, 2), json_encode($provenance, JSON_THROW_ON_ERROR), $dedupe]
+             SET title = EXCLUDED.title, started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at,
+                 minutes = EXCLUDED.minutes, authority = EXCLUDED.authority, provenance = EXCLUDED.provenance,
+                 sport = EXCLUDED.sport, distance_m = EXCLUDED.distance_m, origin_pkg = EXCLUDED.origin_pkg',
+            [$userId, $title, $started, $ended, round((float) $minutes, 2), $authority, json_encode($provenance, JSON_THROW_ON_ERROR), $dedupe, $sport, $distanceM, $origin]
         );
+        $detail = [
+            'title' => $title,
+            'exercise_type' => $sport ?? 'other',
+            'duration_min' => round((float) $minutes, 2),
+        ];
+        if ($notes !== null) {
+            $detail['notes'] = $notes;
+        }
+        if ($origin !== null) {
+            $detail['origin_pkg'] = $origin;
+        }
+        $this->db->execute(
+            'INSERT INTO health_samples (user_id, kind, source, external_id, started_at, ended_at, zone_offset_minutes, value, detail, dedupe_key, origin_pkg)
+             VALUES (?, \'exercise\', ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+             ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
+                previous_value = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value THEN health_samples.value ELSE health_samples.previous_value END,
+                revised_at = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value THEN (now() AT TIME ZONE \'UTC\') ELSE health_samples.revised_at END,
+                started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at, value = EXCLUDED.value,
+                detail = EXCLUDED.detail, origin_pkg = EXCLUDED.origin_pkg, updated_at = (now() AT TIME ZONE \'UTC\')',
+            [$userId, $source, $external !== '' ? $external : null, $started, $ended, (int) round($this->clock->timezone()->getOffset(new \DateTimeImmutable($started, new \DateTimeZone('UTC'))) / 60), round((float) $minutes, 2), json_encode($detail, JSON_THROW_ON_ERROR), $sampleKey, $origin]
+        );
+        (new HealthIngest($this->db, $this->clock, $this))->reroll($userId, [$day]);
         $row = $this->db->fetchOne(
-            'SELECT id, title, started_at, ended_at, minutes, authority, provenance FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+            'SELECT id, title, started_at, ended_at, minutes, authority, provenance, sport, distance_m, origin_pkg FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
             [$userId, $dedupe]
         );
 
         return ['workout' => $this->workout($row ?? [])];
+    }
+
+    private function workoutInstant(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        try {
+            return $this->clock->utcString($this->clock->parse((string) $value));
+        } catch (\InvalidArgumentException $e) {
+            throw ValidationException::withFields(['start' => $e->getMessage()]);
+        }
     }
 
     /**
@@ -246,8 +340,11 @@ final class HealthService
         }
         $value = ($calories === null || $calories === '') ? null : round((float) $calories, 1);
         $day = $this->optionalDay($input['day'] ?? null);
-        $dedupe = 'manual:meal:' . hash('sha256', $day . '|' . mb_strtolower($note) . '|' . ($value ?? ''));
-        $this->putPoint($userId, 'meal', $day, $value, $value === null ? 'note' : 'kcal', 'manual', $note, $dedupe, $this->manualProvenance(null));
+        $source = HealthReadings::source($input['source'] ?? $input['authority'] ?? 'manual');
+        $authority = $source === 'manual' ? 'manual' : Authority::fromProvider($source);
+        $dedupe = $source . ':meal:' . hash('sha256', $day . '|' . mb_strtolower($note) . '|' . ($value ?? ''));
+        $provenance = $authority === 'manual' ? $this->manualProvenance(null) : ['provider' => $source, 'source' => $source];
+        $this->putPoint($userId, 'meal', $day, $value, $value === null ? 'note' : 'kcal', $authority, $note, $dedupe, $provenance);
 
         return ['meal' => $this->point($this->findPoint($userId, $dedupe))];
     }
@@ -264,8 +361,15 @@ final class HealthService
         }
         $day = $this->optionalDay($input['day'] ?? null);
         $note = $this->note($input['note'] ?? null);
-        $dedupe = 'manual:body:' . $day;
-        $this->putPoint($userId, 'body', $day, round((float) $weight, 2), 'lb', 'manual', $note, $dedupe, $this->manualProvenance(null));
+        $source = HealthReadings::source($input['source'] ?? $input['authority'] ?? 'manual');
+        $authority = $source === 'manual' ? 'manual' : Authority::fromProvider($source);
+        $origin = HealthReadings::origin($input['origin_pkg'] ?? $input['origin'] ?? null);
+        $dedupe = $source . ':body:' . $day;
+        $provenance = $authority === 'manual' ? $this->manualProvenance(null) : ['provider' => $source, 'source' => $source];
+        if ($origin !== null) {
+            $provenance['origin_pkg'] = $origin;
+        }
+        $this->putPoint($userId, 'body', $day, round((float) $weight, 2), 'lb', $authority, $note, $dedupe, $provenance, $origin);
         $this->rebuildDays($userId, [$day]);
         $this->refreshBrief($userId, $day);
 
@@ -290,7 +394,8 @@ final class HealthService
                     (string) $point['authority'],
                     $point['note'] ?? null,
                     (string) $point['dedupe_key'],
-                    is_array($point['provenance'] ?? null) ? $point['provenance'] : []
+                    is_array($point['provenance'] ?? null) ? $point['provenance'] : [],
+                    isset($point['origin_pkg']) && is_string($point['origin_pkg']) ? $point['origin_pkg'] : null
                 );
                 $days[(string) $point['day']] = true;
             }
@@ -342,7 +447,7 @@ final class HealthService
         $rows = $this->db->fetchAll(
             'SELECT metric, day, value, authority FROM health_points
              WHERE user_id = ? AND day >= ? AND day <= ? AND metric IN (\'sleep\', \'hrv\', \'resting_hr\', \'steps\')
-               AND value IS NOT NULL',
+               AND value IS NOT NULL AND hidden_at IS NULL',
             [$userId, $start, $end]
         );
         $prior = $this->db->fetchAll(
@@ -420,7 +525,7 @@ final class HealthService
         $rows = $this->db->fetchAll(
             "SELECT id, metric, day, value, unit, authority
              FROM health_points
-             WHERE user_id = ? AND day IN ({$dayPlace}) AND value IS NOT NULL
+             WHERE user_id = ? AND day IN ({$dayPlace}) AND value IS NOT NULL AND hidden_at IS NULL
                AND metric IN ({$metricPlace})
              ORDER BY day, metric, id",
             array_merge([$userId], $days, $metrics)
@@ -503,13 +608,17 @@ final class HealthService
         ?string $note,
         string $dedupe,
         array $provenance,
+        ?string $origin = null,
     ): void {
         $this->db->execute(
-            'INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, note, dedupe_key)
-             VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+            'INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, note, dedupe_key, origin_pkg)
+             VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
              ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
+                previous_value = CASE WHEN health_points.value IS DISTINCT FROM EXCLUDED.value THEN health_points.value ELSE health_points.previous_value END,
+                revised_at = CASE WHEN health_points.value IS DISTINCT FROM EXCLUDED.value THEN (now() AT TIME ZONE \'UTC\') ELSE health_points.revised_at END,
                 value = EXCLUDED.value, unit = EXCLUDED.unit, authority = EXCLUDED.authority,
-                provenance = EXCLUDED.provenance, note = EXCLUDED.note',
+                provenance = EXCLUDED.provenance, note = EXCLUDED.note,
+                origin_pkg = COALESCE(EXCLUDED.origin_pkg, health_points.origin_pkg)',
             [
                 $userId,
                 $metric,
@@ -520,6 +629,7 @@ final class HealthService
                 json_encode($provenance === [] ? new \stdClass() : $provenance, JSON_THROW_ON_ERROR),
                 $note,
                 $dedupe,
+                $origin,
             ]
         );
     }
@@ -530,7 +640,7 @@ final class HealthService
     private function findPoint(int $userId, string $dedupe): array
     {
         $row = $this->db->fetchOne(
-            'SELECT id, metric, day, value, unit, authority, provenance, note
+            'SELECT id, metric, day, value, unit, authority, provenance, note, origin_pkg, previous_value, revised_at, hidden_at
              FROM health_points WHERE user_id = ? AND dedupe_key = ?',
             [$userId, $dedupe]
         );
@@ -634,6 +744,10 @@ final class HealthService
             'authority'  => (string) ($row['authority'] ?? ''),
             'provenance' => is_array($provenance) ? $provenance : [],
             'note'       => isset($row['note']) && $row['note'] !== null ? (string) $row['note'] : null,
+            'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : (is_array($provenance) ? ($provenance['origin_pkg'] ?? null) : null),
+            'previous_value' => isset($row['previous_value']) && $row['previous_value'] !== null ? (float) $row['previous_value'] : null,
+            'revised_at' => isset($row['revised_at']) && $row['revised_at'] !== null ? (string) $row['revised_at'] : null,
+            'hidden' => ($row['hidden_at'] ?? null) !== null,
         ];
     }
 

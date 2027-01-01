@@ -67,7 +67,7 @@ final class HealthDays
         $sql = 'SELECT day FROM (
                     SELECT day FROM health_daily WHERE user_id = ?
                     UNION
-                    SELECT day FROM health_points WHERE user_id = ? AND value IS NOT NULL
+                    SELECT day FROM health_points WHERE user_id = ? AND value IS NOT NULL AND hidden_at IS NULL
                     UNION
                     SELECT ' . $workoutDay . ' AS day FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL
                     UNION
@@ -148,6 +148,7 @@ final class HealthDays
                     'unit' => (string) ($latest['unit'] ?? '') !== '' ? (string) $latest['unit'] : HealthKinds::unitForMetric($metric),
                     'day' => (string) $latest['day'],
                     'authority' => (string) $latest['authority'],
+                    'origin_pkg' => isset($latest['origin_pkg']) && $latest['origin_pkg'] !== null ? (string) $latest['origin_pkg'] : null,
                     'as_of' => true,
                 ];
             }
@@ -276,9 +277,9 @@ final class HealthDays
         }
         $place = implode(',', array_fill(0, count($days), '?'));
         $points = $this->db->fetchAll(
-            "SELECT id, metric, day, value, unit, authority
+            "SELECT id, metric, day, value, unit, authority, origin_pkg
              FROM health_points
-             WHERE user_id = ? AND day IN ({$place}) AND value IS NOT NULL
+             WHERE user_id = ? AND day IN ({$place}) AND value IS NOT NULL AND hidden_at IS NULL
              ORDER BY day, metric, id",
             array_merge([$userId], $days)
         );
@@ -321,6 +322,7 @@ final class HealthDays
                     'unit' => (string) ($winner['unit'] ?? '') !== '' ? (string) $winner['unit'] : HealthKinds::unitForMetric($metric),
                     'day' => $day,
                     'authority' => (string) $winner['authority'],
+                    'origin_pkg' => isset($winner['origin_pkg']) && $winner['origin_pkg'] !== null ? (string) $winner['origin_pkg'] : null,
                     'as_of' => false,
                 ];
             }
@@ -372,15 +374,15 @@ final class HealthDays
     private function latestWinners(int $userId, string $asOf): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT p.id, p.metric, p.day, p.value, p.unit, p.authority
+            'SELECT p.id, p.metric, p.day, p.value, p.unit, p.authority, p.origin_pkg
              FROM health_points p
              INNER JOIN (
                  SELECT metric, MAX(day) AS day
                  FROM health_points
-                 WHERE user_id = ? AND day <= ? AND value IS NOT NULL AND metric <> \'meal\'
+                 WHERE user_id = ? AND day <= ? AND value IS NOT NULL AND hidden_at IS NULL AND metric <> \'meal\'
                  GROUP BY metric
              ) latest ON latest.metric = p.metric AND latest.day = p.day
-             WHERE p.user_id = ? AND p.value IS NOT NULL
+             WHERE p.user_id = ? AND p.value IS NOT NULL AND p.hidden_at IS NULL
              ORDER BY p.metric, p.id',
             [$userId, $asOf, $userId]
         );
