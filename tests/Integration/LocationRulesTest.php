@@ -999,4 +999,29 @@ final class LocationRulesTest extends PgsqlTestCase
         self::assertFalse($saved['fired']);
         self::assertSame([], $this->told());
     }
+
+    public function testFireRefusesATokenThatCannotReadTheTrigger(): void
+    {
+        $rule = $this->rule([
+            'enabled' => false,
+            'triggers' => [['kind' => 'reading', 'key' => 'health|steps|today', 'op' => 'over', 'value' => 1000]],
+            'steps' => [['do' => 'notify', 'title' => 'Walked']],
+        ]);
+        $few = static fn (string $scope): bool => $scope !== 'health:read';
+        try {
+            $this->runner('2027-01-04 08:01')->test($this->user, ['id' => $rule['id']], $few, true);
+            self::fail('dry run read health without health:read');
+        } catch (ForbiddenException) {
+        }
+        try {
+            $this->runner('2027-01-04 08:01')->test($this->user, [
+                'id' => $rule['id'],
+                'fire' => true,
+                'confirm' => true,
+            ], $few, true);
+            self::fail('fire read health without health:read');
+        } catch (ForbiddenException) {
+        }
+        self::assertSame([], $this->told());
+    }
 }

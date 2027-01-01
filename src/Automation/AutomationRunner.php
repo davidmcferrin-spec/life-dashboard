@@ -312,9 +312,7 @@ final class AutomationRunner
             }
         }
         $old = $id === false ? null : $rules->find($userId, $id);
-        $parts = $fire
-            ? ['triggers' => $old['triggers'], 'only_if' => $old['only_if'], 'steps' => $old['steps']]
-            : $rules->clean($userId, $body, $old, $can);
+        $parts = $rules->clean($userId, $fire ? [] : $body, $old, $can);
         $dry = $this->rehearse($userId, $parts);
         if (!$fire) {
             return $dry;

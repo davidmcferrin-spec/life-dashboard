@@ -1147,6 +1147,41 @@ PHP;
         self::assertCount(14, $batches[1]);
     }
 
+    public function testSetVolumeReportsTheReachedValueWhenTheTvStopsMoving(): void
+    {
+        Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
+        $db = new WakePrefMemory();
+        $settings = new WakeHubSettings($db);
+        $settings->save(1, ['base_url' => 'http://hub.lan:9000', 'token' => 'wake-token-not-in-the-clear-99']);
+        $volume = 10;
+        $hub = new WakeHubService($db, new AuditLog($db), $settings, function (string $method, string $url, ?string $body) use (&$volume): array {
+            $path = (string) parse_url($url, PHP_URL_PATH);
+            if ($path === '/api/v1/rokus/6/status') {
+                return ['status' => 200, 'body' => json_encode(['roku_id' => 6, 'on' => true, 'volume' => $volume, 'mute' => false], JSON_THROW_ON_ERROR)];
+            }
+            if ($path === '/api/v1/rokus/6/key') {
+                $sent = json_decode((string) $body, true);
+                foreach ($sent['keys'] ?? [$sent['key'] ?? ''] as $one) {
+                    if ($one === 'VolumeUp' && $volume < 26) {
+                        $volume++;
+                    }
+                }
+
+                return ['status' => 200, 'body' => '{"roku_id":6,"ok":true}'];
+            }
+
+            return ['status' => 404, 'body' => '{"error":{"code":"not_found","message":"missing"}}'];
+        });
+        try {
+            $hub->setVolume(1, 'roku:6', ['action' => 'set', 'volume' => 40], 'ai', 'wake_hub_tv_set_volume', []);
+            self::fail('set volume reported success after the TV stopped');
+        } catch (WakeHubException $e) {
+            self::assertSame('wakehub_invalid', $e->codeName);
+            self::assertSame(26, $e->extra['volume']);
+            self::assertSame(40, $e->extra['wanted']);
+        }
+    }
+
     public function testMuteIsRefusedWhenTheTvDoesNotReportMute(): void
     {
         Config::overlay('APP_SECRET', 'unit-test-app-secret-value');
