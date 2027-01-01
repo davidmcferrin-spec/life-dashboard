@@ -131,33 +131,64 @@ final class PageWriteToolsTest extends TestCase
         PageService::guardFullReplace(91, 'patch_page', []);
         PageService::guardFullReplace(91, 'append_page', []);
         PageService::guardFullReplace(4, 'write_page', []);
-        PageService::guardFullReplace(91, 'write_page', ['expected_version' => 3]);
         PageService::guardFullReplace(91, null, [], 'user');
-        PageService::guardFullReplace(91, null, ['expected_version' => 2], 'ai');
+        try {
+            PageService::guardFullReplace(91, 'write_page', ['expected_version' => 3]);
+            self::fail('page 91 write_page is refused even with expected_version');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('append-only', $e->getMessage());
+        }
         try {
             PageService::guardFullReplace(91, 'write_page', []);
-            self::fail('page 91 write_page needs expected_version');
+            self::fail('page 91 write_page is refused');
         } catch (ValidationException $e) {
-            self::assertStringContainsString('expected_version', $e->getMessage());
+            self::assertStringContainsString('append-only', $e->getMessage());
         }
         try {
             PageService::guardFullReplace(91, 'dashboard', ['body' => 'whole']);
-            self::fail('the generic dashboard write needs expected_version on page 91');
+            self::fail('the generic dashboard write is refused on page 91');
         } catch (ValidationException $e) {
             self::assertStringContainsString('append-only', $e->getMessage());
         }
         try {
             PageService::guardFullReplace(91, null, ['body' => 'whole'], 'ai');
-            self::fail('a bearer update with no tool header still needs expected_version');
+            self::fail('a bearer update with no tool header is refused');
         } catch (ValidationException $e) {
-            self::assertStringContainsString('expected_version', $e->getMessage());
+            self::assertStringContainsString('append-only', $e->getMessage());
         }
         try {
             PageService::guardFullReplace(91, 'patch_page', ['body' => 'whole'], 'ai');
             self::fail('a bearer update is refused whatever the tool header');
         } catch (ValidationException $e) {
-            self::assertStringContainsString('expected_version', $e->getMessage());
+            self::assertStringContainsString('append-only', $e->getMessage());
         }
+    }
+
+    public function testMissingDateHeadingIsCreatedNewestFirstAndDedupeSkips(): void
+    {
+        $body = "# Vault Changelog\n\nIntro.\n\n## 2026-12-20 · Friday\n\n- new\n\n## 2026-12-10\n\n- old\n";
+        $added = PagePatch::appendUnder($body, '- mid', '2026-12-15', null, 'end', false, true);
+        self::assertTrue($added['created_heading']);
+        self::assertStringContainsString("## 2026-12-20 · Friday\n\n- new\n\n## 2026-12-15\n\n- mid\n\n## 2026-12-10", $added['body']);
+        $again = PagePatch::appendUnder($added['body'], '- mid', '2026-12-15', null, 'end', false, true);
+        self::assertTrue($again['skipped']);
+        $named = PagePatch::appendUnder($body, '- same day', '2026-12-20', null, 'end', false, false);
+        self::assertFalse($named['created_heading']);
+        self::assertStringContainsString('- same day', $named['body']);
+        self::assertSame(1, substr_count($named['body'], '## 2026-12-20'));
+    }
+
+    public function testMoveAndReverseSections(): void
+    {
+        $body = "# Page\n\nIntro.\n\n## Alpha\n\na\n\n## Beta\n\nb\n\n## Gamma\n\nc\n";
+        $moved = PagePatch::moveSection($body, 'Gamma', 'Alpha');
+        self::assertLessThan(strpos($moved, '## Alpha'), strpos($moved, '## Gamma'));
+        $reversed = PagePatch::reorderSections($body, null, true);
+        self::assertLessThan(strpos($reversed, '## Beta'), strpos($reversed, '## Gamma'));
+        self::assertLessThan(strpos($reversed, '## Alpha'), strpos($reversed, '## Beta'));
+        $replaced = PagePatch::apply($body, 'replace_section', 'fresh', 'Beta');
+        self::assertStringContainsString("## Beta\n\nfresh\n", $replaced);
+        self::assertStringContainsString("## Alpha\n\na\n", $replaced);
     }
 
     public function testArchiveMovesOnlyOlderDateSections(): void

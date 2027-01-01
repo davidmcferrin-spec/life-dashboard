@@ -257,8 +257,11 @@ final class VaultPagesTest extends PgsqlTestCase
             self::assertStringContainsString('## Notes', (string) $kept['body']);
             self::assertStringNotContainsString('## 2026-12-10', (string) $kept['body']);
             $archive = $this->pages->get($this->user, (int) $moved['archive_id']);
-            self::assertSame(PageService::ARCHIVE_TITLE, $archive['title']);
+            self::assertSame('Vault Changelog 2026-12', $archive['title']);
             self::assertSame($kept['folder_id'], $archive['folder_id']);
+            self::assertSame($id, $archive['parent_id']);
+            self::assertStringContainsString('- old', (string) $archive['body']);
+            self::assertStringContainsString('[[Vault Changelog 2026-12]]', (string) $kept['body']);
             self::assertStringContainsString('- old', (string) $archive['body']);
             $audit = $this->db->fetchOne(
                 "SELECT action FROM audit_events WHERE user_id = ? AND action = 'page.changelog_archive'",

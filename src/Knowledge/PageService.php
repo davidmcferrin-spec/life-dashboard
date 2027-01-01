@@ -49,6 +49,50 @@ final class PageService
     ): array {
         $limit = max(1, min(200, $limit));
         $query = $query !== null ? trim($query) : '';
+        return $this->listRows($userId, $query, $limit, $folderId, $folderSet, $includeArchived, $updatedSince, $lastEditor);
+    }
+
+    /**
+     * Pages updated since a timestamp. Each row is id, title, folder, updated_at, and last_editor.
+     *
+     * @return list<array{id: int, title: string, folder: ?string, updated_at: string, last_editor: string}>
+     */
+    public function changedSince(
+        int $userId,
+        string $timestamp,
+        int $limit = 100,
+        ?int $folderId = null,
+        bool $folderSet = false,
+        bool $includeArchived = false,
+        ?string $lastEditor = null,
+    ): array {
+        $timestamp = trim($timestamp);
+        if ($timestamp === '') {
+            throw ValidationException::withFields(['timestamp' => 'timestamp is required, as YYYY-MM-DD or a timestamp.']);
+        }
+        $rows = $this->listRows($userId, '', $limit, $folderId, $folderSet, $includeArchived, $timestamp, $lastEditor);
+        return array_map(static fn (array $row): array => [
+            'id'          => (int) $row['id'],
+            'title'       => (string) $row['title'],
+            'folder'      => $row['folder'] ?? null,
+            'updated_at'  => (string) $row['updated_at'],
+            'last_editor' => (string) ($row['last_editor'] ?? ''),
+        ], $rows);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function listRows(
+        int $userId,
+        string $query,
+        int $limit,
+        ?int $folderId,
+        bool $folderSet,
+        bool $includeArchived,
+        ?string $updatedSince,
+        ?string $lastEditor,
+    ): array {
         [$clause, $folderParams] = $this->folderClause($userId, $folderId, $folderSet, 'folder_id');
         $live = $includeArchived ? '' : ' AND archived_at IS NULL';
         $sinceSql = '';
@@ -69,8 +113,9 @@ final class PageService
         }
         $columns = 'id, title, slug, kind, folder_id, parent_id, favorited_at, updated_at, updated_by, archived_at';
         if ($query === '') {
+            $folders = $this->folderNames($userId);
             return array_map(
-                fn (array $row): array => $this->brief($row),
+                fn (array $row): array => $this->brief($row, $folders),
                 $this->db->fetchAll(
                     "SELECT {$columns} FROM pages
                      WHERE user_id = ?{$live}{$clause}{$sinceSql}{$editorSql}
@@ -128,7 +173,7 @@ final class PageService
             }
             $byId[$id]['former'][] = $former;
         }
-        $semantic = $this->semantic($userId, $query, $limit, $includeArchived);
+        $semantic = $byId === [] ? $this->semantic($userId, $query, $limit, $includeArchived) : [];
         if ($folderSet) {
             $allowed = array_flip($folderParams);
             $semantic = array_values(array_filter(
@@ -179,8 +224,18 @@ final class PageService
             }
             return $b['id'] <=> $a['id'];
         });
+        $folders = $this->folderNames($userId);
         return array_map(
-            fn (array $row): array => $this->brief($row),
+            function (array $row) use ($query, $folders): array {
+                $brief = $this->brief($row, $folders);
+                $brief['rank'] = (int) $row['rank'];
+                $brief['snippet'] = PagePatch::snippetAround(
+                    (string) $row['title'],
+                    (string) ($row['body'] ?? ''),
+                    $query
+                );
+                return $brief;
+            },
             array_slice($ranked, 0, $limit)
         );
     }
@@ -268,6 +323,32 @@ final class PageService
         if (isset($view['tail'])) {
             $page['body'] = PagePatch::tailLines((string) $page['body'], (int) $view['tail']);
         }
+        if (isset($view['newest_sections'])) {
+            $slice = PagePatch::newestSections((string) $page['body'], (int) $view['newest_sections']);
+            $page['body'] = $slice['body'];
+            $page['sections'] = $slice['headings'];
+        }
+        $page['bytes'] = strlen((string) $page['body']);
+        $page['headings'] = PagePatch::headings((string) ($row['body'] ?? $page['body']));
+        $maxBytes = isset($view['max_bytes']) ? (int) $view['max_bytes'] : 0;
+        $offset = isset($view['offset']) ? (int) $view['offset'] : 0;
+        if (!empty($view['truncate']) && $maxBytes < 1) {
+            $maxBytes = (new VaultSettings($this->db))->read($userId)['page_read_bytes'];
+        }
+        if ($maxBytes > 0 || $offset > 0) {
+            if ($maxBytes < 1) {
+                $maxBytes = (new VaultSettings($this->db))->read($userId)['page_read_bytes'];
+            }
+            $cut = PagePatch::sliceBytes((string) $page['body'], $offset, $maxBytes);
+            $page['body'] = $cut['body'];
+            $page['offset'] = $cut['offset'];
+            $page['next_offset'] = $cut['next_offset'];
+            $page['truncated'] = $cut['truncated'];
+            $page['bytes'] = $cut['bytes'];
+            if ($cut['truncated']) {
+                $page['notice'] = 'This body is truncated. Pass offset or next_offset to read the next slice, heading for one section, tail_lines for the end, or newest_sections for the newest date headings.';
+            }
+        }
         return $page;
     }
 
@@ -312,7 +393,7 @@ final class PageService
      */
     public function update(int $userId, int $id, array $input, string $actor = 'user', ?string $tool = null, ?string $editor = null): array
     {
-        self::guardFullReplace($id, $tool, $input, $actor);
+        $this->guardFullReplaceFor($userId, $id, $tool, $input, $actor);
         $checked = $this->expectation($input);
         $run = function () use ($userId, $id, $input, $actor, $tool, $editor, $checked): array {
             if ($checked !== null) {
@@ -514,7 +595,7 @@ final class PageService
     }
 
     /**
-     * Version, title, and folder path. The body is not read.
+     * Version, updated_at, size, and section headings. The body is not returned.
      *
      * @return array<string, mixed>
      */
@@ -522,7 +603,7 @@ final class PageService
     {
         $pageId = $this->resolvePageId($userId, $id, $title, $slug);
         $row = $this->db->fetchOne(
-            'SELECT id, title, folder_id, updated_at, updated_by FROM pages WHERE id = ? AND user_id = ?',
+            'SELECT id, title, folder_id, updated_at, updated_by, body FROM pages WHERE id = ? AND user_id = ?',
             [$pageId, $userId]
         );
         if ($row === null) {
@@ -533,6 +614,7 @@ final class PageService
             static fn (array $crumb): string => (string) $crumb['name'],
             $this->breadcrumbs($userId, $folderId)
         );
+        $body = (string) $row['body'];
 
         return [
             'id'          => (int) $row['id'],
@@ -543,6 +625,9 @@ final class PageService
             'folder'      => $names === [] ? null : implode('/', $names),
             'url'         => PageUrl::forId($pageId),
             'last_editor' => (string) ($row['updated_by'] ?? ''),
+            'bytes'       => strlen($body),
+            'size'        => strlen($body),
+            'headings'    => PagePatch::headings($body),
         ];
     }
 
@@ -641,8 +726,12 @@ final class PageService
         $heading = isset($input['heading']) ? (string) $input['heading'] : null;
         $position = isset($input['position']) ? (string) $input['position'] : 'end';
         $today = Clock::fromConfig()->today();
-        $saved = $this->db->transaction(function () use ($userId, $id, $allow, $mode, $text, $heading, $position, $today, $actor, $tool, $editor): array {
+        $checked = $this->expectation($input);
+        $saved = $this->db->transaction(function () use ($userId, $id, $allow, $mode, $text, $heading, $position, $today, $actor, $tool, $editor, $checked): array {
             $locked = $this->lockPage($userId, $id);
+            if ($checked !== null) {
+                $this->assertFresh($userId, $id, $checked);
+            }
             $source = PagePatch::touchUpdated((string) $locked['body'], $today);
             $body = PagePatch::apply($source, $mode, $text, $heading, $position, $allow);
             return $this->commitUpdate($userId, $id, ['body' => $body], $actor, $tool, $editor, false);
@@ -652,9 +741,14 @@ final class PageService
             $this->maybeEmbed($userId, (int) $fresh['id'], (string) $fresh['title'], (string) $fresh['body']);
         }
         $written = $this->withLint($saved['page']);
+        $headingName = $heading !== null && trim((string) $heading) !== '' ? PagePatch::headingLabel((string) $heading) : null;
         if (!self::inputFlag($input, 'return_body', true)) {
-            return $this->slimWrite($written, trim($text));
+            $slim = $this->slimWrite($written, trim($text));
+            $slim['heading'] = $headingName;
+            return $slim;
         }
+        $written['heading'] = $headingName;
+        $written['snippet'] = trim($text);
         return $written;
     }
 
@@ -685,8 +779,13 @@ final class PageService
         $allow = self::inputFlag($input, 'allow_escaped_newlines', false);
         $position = isset($input['position']) ? (string) $input['position'] : 'end';
         $returnBody = self::inputFlag($input, 'return_body', true);
-        $saved = $this->db->transaction(function () use ($userId, $id, $text, $heading, $subheading, $create, $dedupe, $allow, $position, $actor, $tool, $editor): array {
+        $newestFirst = self::inputFlag($input, 'newest_first', false);
+        $checked = $this->expectation($input);
+        $saved = $this->db->transaction(function () use ($userId, $id, $text, $heading, $subheading, $create, $dedupe, $allow, $position, $newestFirst, $checked, $actor, $tool, $editor): array {
             $locked = $this->lockPage($userId, $id);
+            if ($checked !== null) {
+                $this->assertFresh($userId, $id, $checked);
+            }
             $applied = PagePatch::appendUnder(
                 (string) $locked['body'],
                 $text,
@@ -695,7 +794,8 @@ final class PageService
                 $position,
                 $create,
                 $dedupe,
-                $allow
+                $allow,
+                $newestFirst
             );
             if ($applied['skipped']) {
                 return ['applied' => $applied, 'written' => null];
@@ -708,14 +808,14 @@ final class PageService
         $applied = $saved['applied'];
         if ($saved['written'] === null) {
             $current = $this->withLint($this->get($userId, $id));
-            return $this->finishAppend($current, $applied, $returnBody);
+            return $this->finishAppend($current, $applied, $returnBody, $heading, $userId);
         }
         $written = $saved['written'];
         if ($written['changed']) {
             $fresh = $written['page'];
             $this->maybeEmbed($userId, (int) $fresh['id'], (string) $fresh['title'], (string) $fresh['body']);
         }
-        return $this->finishAppend($this->withLint($written['page']), $applied, $returnBody);
+        return $this->finishAppend($this->withLint($written['page']), $applied, $returnBody, $heading, $userId);
     }
 
     /**
@@ -759,7 +859,7 @@ final class PageService
      */
     public function changelogArchive(int $userId, array $input, string $actor = 'user', ?string $tool = null, ?string $editor = null): array
     {
-        $before = trim((string) ($input['before'] ?? ''));
+        $before = $this->archiveBefore($input);
         $pageId = self::CHANGELOG_PAGE_ID;
         if (array_key_exists('page_id', $input) && $input['page_id'] !== null && $input['page_id'] !== '') {
             $pageId = $this->optionalPageId($input) ?? self::CHANGELOG_PAGE_ID;
@@ -775,6 +875,7 @@ final class PageService
         if ($split['headings'] === []) {
             throw ValidationException::withFields(['before' => 'Nothing older than that date. Nothing was written.']);
         }
+        $months = $this->archiveMonths($split['sections']);
         $version = $this->currentVersion($pageId);
         $token = PagePatch::signArchive($pageId, $before, $version, $split['headings'], $this->planSecret());
         if (!self::inputFlag($input, 'confirm', false)) {
@@ -784,6 +885,7 @@ final class PageService
                 'before'     => $before,
                 'version'    => $version,
                 'headings'   => $split['headings'],
+                'months'     => array_keys($months),
                 'plan_token' => $token,
             ];
         }
@@ -796,53 +898,60 @@ final class PageService
             throw ValidationException::withFields(['plan_token' => 'plan_token does not match this archive. Nothing was written.']);
         }
         $outcome = $this->db->transaction(function () use ($userId, $pageId, $before, $plan, $actor, $tool, $editor): array {
-            $archiveRow = $this->db->fetchOne(
-                'SELECT id FROM pages WHERE user_id = ? AND archived_at IS NULL AND lower(title) = lower(?)',
-                [$userId, self::ARCHIVE_TITLE]
-            );
-            $ids = [$pageId];
-            if ($archiveRow !== null) {
-                $ids[] = (int) $archiveRow['id'];
-            }
-            sort($ids);
-            $locked = [];
-            foreach ($ids as $id) {
-                $locked[$id] = $this->lockPage($userId, $id);
-            }
+            $this->lockPage($userId, $pageId);
             $version = $this->currentVersion($pageId);
             if ($version !== $plan['version']) {
                 return ['skipped' => true, 'reason' => 'version_changed', 'version' => $version];
             }
-            $fresh = PagePatch::takeOlderDates((string) $locked[$pageId]['body'], $before);
+            $locked = $this->lockPage($userId, $pageId);
+            $fresh = PagePatch::takeOlderDates((string) $locked['body'], $before);
             if ($fresh['headings'] !== $plan['headings']) {
                 return ['skipped' => true, 'reason' => 'version_changed', 'version' => $version];
             }
-            $folderId = $this->nullableInt($locked[$pageId]['folder_id'] ?? null);
-            if ($archiveRow === null) {
-                $created = $this->create($userId, [
-                    'title'     => self::ARCHIVE_TITLE,
-                    'body'      => "# " . self::ARCHIVE_TITLE . "\n\nWeeks that left the changelog.\n",
-                    'folder_id' => $folderId,
-                ], $actor, $tool, $editor);
-                $archiveId = (int) $created['id'];
-                $archiveBody = (string) $created['body'];
-            } else {
-                $archiveId = (int) $archiveRow['id'];
-                $archiveBody = (string) $locked[$archiveId]['body'];
+            $folderId = $this->nullableInt($locked['folder_id'] ?? null);
+            $months = $this->archiveMonths($fresh['sections']);
+            $archives = [];
+            foreach ($months as $month => $sections) {
+                $title = 'Vault Changelog ' . $month;
+                $row = $this->db->fetchOne(
+                    'SELECT id, body FROM pages WHERE user_id = ? AND archived_at IS NULL AND lower(title) = lower(?)',
+                    [$userId, $title]
+                );
+                if ($row === null) {
+                    $created = $this->create($userId, [
+                        'title'     => $title,
+                        'body'      => '# ' . $title . "\n\nDays that left the changelog.\n",
+                        'folder_id' => $folderId,
+                        'parent_id' => $pageId,
+                    ], $actor, $tool, $editor);
+                    $archiveId = (int) $created['id'];
+                    $archiveBody = (string) $created['body'];
+                } else {
+                    $archiveId = (int) $row['id'];
+                    $this->lockPage($userId, $archiveId);
+                    $archiveBody = (string) $row['body'];
+                }
+                $archiveBody = PagePatch::insertMovedDates($archiveBody, $sections);
+                $archived = $this->commitUpdate($userId, $archiveId, ['body' => $archiveBody], $actor, $tool, $editor, false, false);
+                $archives[] = [
+                    'id'    => $archiveId,
+                    'title' => $title,
+                    'url'   => (string) $archived['page']['url'],
+                    'body'  => (string) $archived['page']['body'],
+                ];
             }
-            $archiveBody = PagePatch::insertMovedDates($archiveBody, $fresh['sections']);
-            $kept = $this->commitUpdate($userId, $pageId, ['body' => $fresh['kept']], $actor, $tool, $editor, false, false);
-            $archived = $this->commitUpdate($userId, $archiveId, ['body' => $archiveBody], $actor, $tool, $editor, false, false);
+            $keptBody = $this->linkArchiveMonths($fresh['kept'], array_keys($months));
+            $kept = $this->commitUpdate($userId, $pageId, ['body' => $keptBody], $actor, $tool, $editor, false, false);
+            $first = $archives[0];
             return [
                 'skipped'       => false,
-                'archive_id'    => $archiveId,
+                'archive_id'    => $first['id'],
+                'archives'      => $archives,
                 'version'       => (int) $kept['page']['version'],
                 'headings'      => $fresh['headings'],
-                'archive_url'   => (string) $archived['page']['url'],
+                'archive_url'   => $first['url'],
                 'source_title'  => (string) $kept['page']['title'],
                 'source_body'   => (string) $kept['page']['body'],
-                'archive_title' => (string) $archived['page']['title'],
-                'archive_body'  => (string) $archived['page']['body'],
             ];
         });
         if ($outcome['skipped'] === true) {
@@ -859,20 +968,225 @@ final class PageService
             'before'     => $before,
             'headings'   => $outcome['headings'],
             'archive_id' => $outcome['archive_id'],
-            'pages'      => 2,
+            'pages'      => 1 + count($outcome['archives']),
         ]);
         $this->maybeEmbed($userId, $pageId, (string) $outcome['source_title'], (string) $outcome['source_body']);
-        $this->maybeEmbed($userId, (int) $outcome['archive_id'], (string) $outcome['archive_title'], (string) $outcome['archive_body']);
+        foreach ($outcome['archives'] as $archive) {
+            $this->maybeEmbed($userId, (int) $archive['id'], (string) $archive['title'], (string) $archive['body']);
+        }
         return [
             'applied'     => true,
             'dry_run'     => false,
             'page_id'     => $pageId,
             'archive_id'  => $outcome['archive_id'],
             'archive_url' => $outcome['archive_url'],
+            'archives'    => array_map(static fn (array $row): array => [
+                'id' => $row['id'],
+                'title' => $row['title'],
+                'url' => $row['url'],
+            ], $outcome['archives']),
             'version'     => $outcome['version'],
             'headings'    => $outcome['headings'],
             'url'         => PageUrl::forId($pageId),
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    private function archiveBefore(array $input): string
+    {
+        $before = trim((string) ($input['before'] ?? ''));
+        if ($before !== '') {
+            return $before;
+        }
+        $days = $input['days'] ?? null;
+        if (!is_int($days) && !(is_string($days) && preg_match('/^[1-9][0-9]*$/', $days) === 1)) {
+            throw ValidationException::withFields(['before' => 'Pass before as YYYY-MM-DD, or days as a positive day count.']);
+        }
+        $days = (int) $days;
+        if ($days < 1 || $days > 3650) {
+            throw ValidationException::withFields(['days' => 'days must be from 1 to 3650.']);
+        }
+        $today = Clock::fromConfig()->today();
+        $cut = (new \DateTimeImmutable($today))->modify('-' . $days . ' days');
+        return $cut->format('Y-m-d');
+    }
+
+    /**
+     * @param list<string> $sections
+     * @return array<string, list<string>>
+     */
+    private function archiveMonths(array $sections): array
+    {
+        $months = [];
+        foreach ($sections as $section) {
+            $line = strtok(trim($section, "\n"), "\n");
+            $date = PagePatch::dateKey(PagePatch::headingLabel(is_string($line) ? $line : ''));
+            $month = $date !== null ? substr($date, 0, 7) : 'undated';
+            $months[$month][] = $section;
+        }
+        krsort($months);
+        return $months;
+    }
+
+    /**
+     * @param list<string> $months
+     */
+    private function linkArchiveMonths(string $body, array $months): string
+    {
+        foreach ($months as $month) {
+            $title = 'Vault Changelog ' . $month;
+            if (str_contains($body, '[[' . $title . ']]')) {
+                continue;
+            }
+            $applied = PagePatch::appendUnder($body, '- [[' . $title . ']]', 'Archives', null, 'end', true, true);
+            $body = $applied['body'];
+        }
+        return $body;
+    }
+
+    /**
+     * One heading's markdown, with version and updated_at.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function getSection(int $userId, array $input): array
+    {
+        $heading = trim((string) ($input['heading'] ?? ''));
+        if ($heading === '') {
+            throw ValidationException::withFields(['heading' => 'heading is required.']);
+        }
+        $page = $this->find(
+            $userId,
+            $this->optionalPageId($input),
+            $this->optionalString($input, 'title'),
+            $this->optionalString($input, 'slug'),
+            ['heading' => $heading]
+        );
+        return [
+            'id'         => (int) $page['id'],
+            'title'      => (string) $page['title'],
+            'heading'    => (string) ($page['section'] ?? PagePatch::headingLabel($heading)),
+            'body'       => (string) $page['body'],
+            'version'    => (int) $page['version'],
+            'updated_at' => (string) $page['updated_at'],
+            'url'        => (string) $page['url'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function moveSection(int $userId, array $input, string $actor = 'user', ?string $tool = null, ?string $editor = null): array
+    {
+        $heading = trim((string) ($input['heading'] ?? ''));
+        if ($heading === '') {
+            throw ValidationException::withFields(['heading' => 'heading is required.']);
+        }
+        $before = isset($input['before_heading']) ? trim((string) $input['before_heading']) : '';
+        return $this->rewriteLocked($userId, $input, $actor, $tool, $editor, static function (string $body) use ($heading, $before): string {
+            return PagePatch::moveSection($body, $heading, $before === '' ? null : $before);
+        }, $heading);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function reorderSections(int $userId, array $input, string $actor = 'user', ?string $tool = null, ?string $editor = null): array
+    {
+        $reverse = self::inputFlag($input, 'reverse', false) || self::inputFlag($input, 'reverse_h2', false);
+        $order = $input['order'] ?? null;
+        if ($order !== null && !is_array($order)) {
+            throw ValidationException::withFields(['order' => 'order must be a list of heading texts.']);
+        }
+        if (!$reverse && $order === null) {
+            $reverse = true;
+        }
+        return $this->rewriteLocked($userId, $input, $actor, $tool, $editor, static function (string $body) use ($order, $reverse): string {
+            return PagePatch::reorderSections($body, is_array($order) ? array_values($order) : null, $reverse);
+        }, null);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function batchAppend(int $userId, array $input, string $actor = 'user', ?string $tool = null, ?string $editor = null): array
+    {
+        $items = $input['items'] ?? null;
+        if (!is_array($items) || $items === []) {
+            throw ValidationException::withFields(['items' => 'items must be a non-empty list of appends.']);
+        }
+        if (count($items) > 20) {
+            throw ValidationException::withFields(['items' => 'At most 20 appends in one call.']);
+        }
+        $out = [];
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                throw ValidationException::withFields(['items' => 'Each item is an append_page body.']);
+            }
+            $out[] = $this->append($userId, $item, $actor, $tool ?? 'append_pages', $editor);
+        }
+        return ['results' => $out];
+    }
+
+    /**
+     * Append a log line, then the matching changelog line on page 91.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function logAndChangelog(int $userId, array $input, string $actor = 'user', ?string $tool = null, ?string $editor = null): array
+    {
+        $log = $this->append($userId, $input, $actor, $tool ?? 'log_and_changelog', $editor);
+        $changelog = $this->changelogAdd($userId, [
+            'bot'         => (string) ($input['bot'] ?? ''),
+            'folder'      => (string) ($input['folder'] ?? ''),
+            'text'        => (string) ($input['changelog'] ?? $input['text'] ?? ''),
+            'return_body' => false,
+        ], $actor, $tool ?? 'log_and_changelog', $editor);
+        return ['log' => $log, 'changelog' => $changelog];
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @param callable(string): string $rewrite
+     * @return array<string, mixed>
+     */
+    private function rewriteLocked(int $userId, array $input, string $actor, ?string $tool, ?string $editor, callable $rewrite, ?string $heading): array
+    {
+        $page = $this->find(
+            $userId,
+            $this->optionalPageId($input),
+            $this->optionalString($input, 'title'),
+            $this->optionalString($input, 'slug')
+        );
+        $id = (int) $page['id'];
+        $checked = $this->expectation($input);
+        $saved = $this->db->transaction(function () use ($userId, $id, $rewrite, $checked, $actor, $tool, $editor): array {
+            $locked = $this->lockPage($userId, $id);
+            if ($checked !== null) {
+                $this->assertFresh($userId, $id, $checked);
+            }
+            $body = $rewrite((string) $locked['body']);
+            return $this->commitUpdate($userId, $id, ['body' => $body], $actor, $tool, $editor, false);
+        });
+        if ($saved['changed']) {
+            $fresh = $saved['page'];
+            $this->maybeEmbed($userId, (int) $fresh['id'], (string) $fresh['title'], (string) $fresh['body']);
+        }
+        $written = $this->withLint($saved['page']);
+        if (!self::inputFlag($input, 'return_body', true)) {
+            $slim = $this->slimWrite($written, $heading ?? 'reordered');
+            $slim['heading'] = $heading;
+            return $slim;
+        }
+        $written['heading'] = $heading;
+        return $written;
     }
 
     /**
@@ -1393,13 +1707,92 @@ final class PageService
             'SELECT id, title FROM pages WHERE user_id = ? AND archived_at IS NULL AND lower(title) = lower(?)',
             [$userId, $parsed['title']]
         );
+        $prefix = false;
+        if ($row === null) {
+            $hits = $this->prefixTitleHits($userId, $parsed['title']);
+            if (count($hits) === 1) {
+                $row = $hits[0];
+                $prefix = true;
+            }
+        }
         return [
             'title'           => $parsed['title'],
             'heading'         => $parsed['heading'],
             'alias'           => $parsed['alias'],
             'page_id'         => $row !== null ? (int) $row['id'] : null,
             'resolved_title'  => $row !== null ? (string) $row['title'] : null,
+            'prefix'          => $prefix,
         ];
+    }
+
+    /**
+     * Live titles that start with $title plus a space, dash, or em dash.
+     *
+     * @return list<array{id: int|string, title: string}>
+     */
+    private function prefixTitleHits(int $userId, string $title): array
+    {
+        $title = trim($title);
+        if ($title === '') {
+            return [];
+        }
+        $like = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $title) . '%';
+        $rows = $this->db->fetchAll(
+            'SELECT id, title FROM pages WHERE user_id = ? AND archived_at IS NULL AND title ILIKE ? ESCAPE \'\\\' ORDER BY id ASC',
+            [$userId, $like]
+        );
+        $out = [];
+        $want = mb_strtolower($title);
+        foreach ($rows as $row) {
+            $have = mb_strtolower((string) $row['title']);
+            if ($have === $want) {
+                continue;
+            }
+            if (!str_starts_with($have, $want)) {
+                continue;
+            }
+            $next = mb_substr((string) $row['title'], mb_strlen($title), 1);
+            if ($next !== '' && !preg_match('/[\s\-—–:]/u', $next)) {
+                continue;
+            }
+            $out[] = $row;
+        }
+        return $out;
+    }
+
+    /**
+     * Unresolved [[links]] on one page, or on every live page when page_id is omitted.
+     *
+     * @return array{pages: list<array<string, mixed>>}
+     */
+    public function brokenLinks(int $userId, ?int $pageId = null): array
+    {
+        $sql = 'SELECT id, title, body FROM pages WHERE user_id = ? AND archived_at IS NULL';
+        $params = [$userId];
+        if ($pageId !== null) {
+            $sql .= ' AND id = ?';
+            $params[] = $pageId;
+        }
+        $sql .= ' ORDER BY id ASC';
+        $pages = [];
+        foreach ($this->db->fetchAll($sql, $params) as $row) {
+            $missing = [];
+            foreach (Wikilinks::titles((string) $row['body']) as $title) {
+                $resolved = $this->resolveLink($userId, '[[' . $title . ']]');
+                if ($resolved['page_id'] === null) {
+                    $missing[] = $title;
+                }
+            }
+            if ($missing !== []) {
+                $pages[] = [
+                    'id'     => (int) $row['id'],
+                    'title'  => (string) $row['title'],
+                    'links'  => $missing,
+                    'url'    => PageUrl::forId((int) $row['id']),
+                ];
+            }
+        }
+        return ['pages' => $pages];
     }
 
     /**
@@ -1531,7 +1924,7 @@ final class PageService
                         [$parentId, $userId, $id]
                     );
                     $this->db->execute(
-                        "UPDATE pages SET folder_id = ?, updated_at = (now() AT TIME ZONE 'UTC') WHERE user_id = ? AND folder_id = ?",
+                        'UPDATE pages SET folder_id = ? WHERE user_id = ? AND folder_id = ?',
                         [$parentId, $userId, $id]
                     );
                 }
@@ -2087,11 +2480,25 @@ final class PageService
                AND lower(p.title) = lower(l.to_title)',
             [$userId]
         );
+        $open = $this->db->fetchAll(
+            'SELECT id, to_title FROM page_links WHERE user_id = ? AND to_page_id IS NULL',
+            [$userId]
+        );
+        foreach ($open as $link) {
+            $hits = $this->prefixTitleHits($userId, (string) $link['to_title']);
+            if (count($hits) !== 1) {
+                continue;
+            }
+            $this->db->execute(
+                'UPDATE page_links SET to_page_id = ? WHERE id = ? AND user_id = ?',
+                [(int) $hits[0]['id'], (int) $link['id'], $userId]
+            );
+        }
         $this->db->execute(
             'UPDATE page_links AS l SET to_page_id = NULL
-             WHERE l.user_id = ? AND NOT EXISTS (
+             WHERE l.user_id = ? AND to_page_id IS NOT NULL AND NOT EXISTS (
                  SELECT 1 FROM pages AS p
-                 WHERE p.user_id = l.user_id AND p.archived_at IS NULL AND lower(p.title) = lower(l.to_title)
+                 WHERE p.id = l.to_page_id AND p.user_id = l.user_id AND p.archived_at IS NULL
              )',
             [$userId]
         );
@@ -2332,22 +2739,26 @@ final class PageService
      *
      * @param array<string, mixed> $input
      */
-    public static function guardFullReplace(int $id, ?string $tool, array $input, string $actor = 'user'): void
+    public static function guardFullReplace(int $id, ?string $tool, array $input, string $actor = 'user', array $appendOnly = [self::CHANGELOG_PAGE_ID]): void
     {
-        if ($id !== self::CHANGELOG_PAGE_ID) {
+        if (!in_array($id, $appendOnly, true)) {
             return;
         }
         $agent = $actor === 'ai' || $tool === 'write_page' || $tool === 'dashboard';
         if (!$agent) {
             return;
         }
-        $raw = $input['expected_version'] ?? null;
-        $ok = is_int($raw) || (is_string($raw) && preg_match('/^[1-9][0-9]*$/', $raw) === 1);
-        if (!$ok) {
-            throw ValidationException::withFields([
-                'expected_version' => 'Page 91 (Vault Changelog) is append-only. A full replace needs expected_version. append_page and patch_page still add lines.',
-            ]);
-        }
+        throw ValidationException::withFields([
+            'body' => 'Page ' . $id . ' is append-only. Use append_page, patch_page, or changelog_add. A full rewrite is refused.',
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    private function guardFullReplaceFor(int $userId, int $id, ?string $tool, array $input, string $actor): void
+    {
+        self::guardFullReplace($id, $tool, $input, $actor, (new VaultSettings($this->db))->appendOnlyIds($userId));
     }
 
     /**
@@ -2406,10 +2817,11 @@ final class PageService
     private function slimWrite(array $page, string $snippet): array
     {
         $out = [
-            'id'      => (int) $page['id'],
-            'version' => (int) $page['version'],
-            'url'     => (string) $page['url'],
-            'snippet' => $snippet,
+            'id'         => (int) $page['id'],
+            'version'    => (int) $page['version'],
+            'updated_at' => (string) ($page['updated_at'] ?? ''),
+            'url'        => (string) $page['url'],
+            'snippet'    => $snippet,
         ];
         if (isset($page['lint']) && is_array($page['lint']) && $page['lint'] !== []) {
             $out['lint'] = $page['lint'];
@@ -2422,10 +2834,12 @@ final class PageService
      * @param array{skipped: bool, snippet: string, created_heading: bool, created: list<string>, skipped_lines: int} $applied
      * @return array<string, mixed>
      */
-    private function finishAppend(array $page, array $applied, bool $returnBody): array
+    private function finishAppend(array $page, array $applied, bool $returnBody, ?string $heading = null, int $userId = 0): array
     {
+        $headingName = $heading !== null && trim($heading) !== '' ? PagePatch::headingLabel($heading) : null;
         if (!$returnBody) {
             $slim = $this->slimWrite($page, (string) $applied['snippet']);
+            $slim['heading'] = $headingName;
             if ($applied['skipped']) {
                 $slim['skipped'] = true;
             }
@@ -2438,15 +2852,25 @@ final class PageService
             }
             return $slim;
         }
+        $page['snippet'] = $applied['snippet'];
+        $page['heading'] = $headingName;
         if ($applied['skipped']) {
             $page['skipped'] = true;
-            $page['snippet'] = $applied['snippet'];
         }
         if ($applied['created_heading']) {
             $page['created_heading'] = true;
+            $page['created'] = $applied['created'];
         }
         if ($applied['skipped_lines'] > 0 && !$applied['skipped']) {
             $page['skipped_lines'] = $applied['skipped_lines'];
+        }
+        $max = $userId > 0 ? (new VaultSettings($this->db))->read($userId)['page_read_bytes'] : 12000;
+        if (isset($page['body']) && strlen((string) $page['body']) > (int) $max) {
+            $cut = PagePatch::sliceBytes((string) $page['body'], 0, (int) $max);
+            $page['body'] = $cut['body'];
+            $page['truncated'] = true;
+            $page['next_offset'] = $cut['next_offset'];
+            $page['notice'] = 'The page body is truncated in this write result. id, version, updated_at, heading, and snippet are complete.';
         }
         return $page;
     }
@@ -2796,15 +3220,17 @@ final class PageService
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
-    private function brief(array $row): array
+    private function brief(array $row, array $folders = []): array
     {
         $id = (int) $row['id'];
+        $folderId = isset($row['folder_id']) && $row['folder_id'] !== null && $row['folder_id'] !== '' ? (int) $row['folder_id'] : null;
         return [
             'id'          => $id,
             'title'       => (string) $row['title'],
             'slug'        => (string) $row['slug'],
             'kind'        => (string) $row['kind'],
-            'folder_id'   => isset($row['folder_id']) && $row['folder_id'] !== null && $row['folder_id'] !== '' ? (int) $row['folder_id'] : null,
+            'folder_id'   => $folderId,
+            'folder'      => $folderId !== null ? ($folders[$folderId] ?? null) : null,
             'parent_id'   => $this->nullableInt($row['parent_id'] ?? null),
             'favorite'    => isset($row['favorited_at']) && $row['favorited_at'] !== null && $row['favorited_at'] !== '',
             'updated_at'  => (string) $row['updated_at'],
@@ -2812,6 +3238,18 @@ final class PageService
             'archived'    => isset($row['archived_at']) && $row['archived_at'] !== null && $row['archived_at'] !== '',
             'url'         => PageUrl::forId($id),
         ];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function folderNames(int $userId): array
+    {
+        $out = [];
+        foreach ($this->db->fetchAll('SELECT id, name FROM page_folders WHERE user_id = ?', [$userId]) as $row) {
+            $out[(int) $row['id']] = (string) $row['name'];
+        }
+        return $out;
     }
 
     /**

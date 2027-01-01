@@ -17,7 +17,7 @@ BASE_CALLS = {
     ),
     "read_page": (
         {"page_id": 4},
-        ("GET", "/api/v1/pages/4", None),
+        ("GET", "/api/v1/pages/4?truncate=true", None),
     ),
     "get_page_meta": (
         {"page_id": 91},

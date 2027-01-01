@@ -228,7 +228,8 @@ final class ShellTokenTest extends PgsqlTestCase
         ]);
         self::assertSame('24h', $clock['values']['format']);
         self::assertSame('inconsolata', $clock['values']['font']);
-        self::assertSame([], $tool->get($this->user, 'vault')['fields']);
+        self::assertContains('append_only_pages', array_column($tool->get($this->user, 'vault')['fields'], 'name'));
+        self::assertContains('mcp_caller_limit', array_column($tool->get($this->user, 'vault')['fields'], 'name'));
     }
 
     private function dispatch(string $token, string $method, string $uri): CapturedResponse

@@ -600,7 +600,9 @@ def test_rate_limit_stops_the_next_call_without_fetching():
 
     first = call(1, auth)
     assert first["result"]["isError"] is False
-    assert first["result"]["rate_limit"] == {"limit": 2, "remaining": 1}
+    assert first["result"]["rate_limit"]["limit"] == 2
+    assert first["result"]["rate_limit"]["remaining"] == 1
+    assert first["result"]["rate_limit"]["reset_at"]
     second = call(2, auth)
     assert second["result"]["isError"] is False
     assert second["result"]["rate_limit"]["remaining"] == 0
