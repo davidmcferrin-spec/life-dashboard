@@ -102,10 +102,10 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "health_workouts",
-        "description": "Stored workouts between from and to, including manual logs.",
+        "description": "Stored workouts between from and to, including manual logs. Superseded copies are left out unless include_superseded is true.",
         "inputSchema": {
             "type": "object",
-            "properties": {"from": _DAY, "to": _DAY},
+            "properties": {"from": _DAY, "to": _DAY, "include_superseded": {"type": "boolean"}},
             "additionalProperties": False,
         },
     },
@@ -435,6 +435,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
         "description": (
             "Every metric recorded on one day, plus workouts and mindfulness. "
             "as_of true also returns last-known values for metrics not recorded that day. "
+            "Superseded workout copies are left out unless include_superseded is true. "
             "Uses health:read."
         ),
         "inputSchema": {
@@ -442,6 +443,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "date": _DAY,
                 "as_of": {"type": "boolean"},
+                "include_superseded": {"type": "boolean"},
             },
             "required": ["date"],
             "additionalProperties": False,
@@ -636,8 +638,17 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
         _only(name, args, {"from", "to"})
         return "GET", "/api/v1/health/sleep" + _days(args, ("from", "to")), None
     if name == "health_workouts":
-        _only(name, args, {"from", "to"})
-        return "GET", "/api/v1/health/workouts" + _days(args, ("from", "to")), None
+        _only(name, args, {"from", "to", "include_superseded"})
+        query = {}
+        for key in ("from", "to"):
+            if args.get(key) not in (None, ""):
+                query[key] = _day(args[key], key)
+        if args.get("include_superseded") is True:
+            query["include_superseded"] = "1"
+        elif args.get("include_superseded") not in (None, False):
+            raise ValueError("include_superseded must be true or false.")
+        suffix = ("?" + urlencode(query)) if query else ""
+        return "GET", "/api/v1/health/workouts" + suffix, None
     if name == "health_metrics":
         _only(name, args, {"metric", "from", "to"})
         metric = args.get("metric") or ""
@@ -793,7 +804,7 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
                 body[key] = args[key]
         return "POST", "/api/v1/health/display", body
     if name == "health_day":
-        _only(name, args, {"date", "as_of"})
+        _only(name, args, {"date", "as_of", "include_superseded"})
         if "date" not in args:
             raise ValueError("health_day requires date.")
         day = _day(args["date"], "date")
@@ -803,6 +814,10 @@ def resolve_platform(name: str, args: dict[str, Any]) -> tuple[str, str, dict[st
                 raise ValueError("as_of must be true or false.")
             if args["as_of"]:
                 query["as_of"] = "1"
+        if args.get("include_superseded") is True:
+            query["include_superseded"] = "1"
+        elif args.get("include_superseded") not in (None, False):
+            raise ValueError("include_superseded must be true or false.")
         suffix = ("?" + urlencode(query)) if query else ""
         return "GET", f"/api/v1/health/day/{day}" + suffix, None
     if name == "health_ingest_status":

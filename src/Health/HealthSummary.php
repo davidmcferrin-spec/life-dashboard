@@ -142,7 +142,7 @@ final class HealthSummary
     private function sessions(int $userId, string $from, string $to, string $kind): array
     {
         $rows = $this->db->fetchAll(
-            'SELECT started_at, ended_at, value, detail, zone_offset_minutes
+            'SELECT started_at, ended_at, value, detail, zone_offset_minutes, source, external_id, dedupe_key
              FROM health_samples
              WHERE user_id = ? AND kind = ?
                AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date >= ?::date
@@ -151,8 +151,23 @@ final class HealthSummary
              LIMIT 50',
             [$userId, $kind, $from, $to]
         );
+        $hidden = [];
+        if ($kind === 'exercise') {
+            foreach ($this->db->fetchAll(
+                'SELECT dedupe_key FROM health_workouts WHERE user_id = ? AND superseded_by IS NOT NULL',
+                [$userId]
+            ) as $gone) {
+                $hidden[(string) $gone['dedupe_key']] = true;
+            }
+        }
         $out = [];
         foreach ($rows as $row) {
+            if ($kind === 'exercise') {
+                $key = 'hc:' . $row['source'] . ':exercise:' . ($row['external_id'] ?: $row['dedupe_key']);
+                if (isset($hidden[$key])) {
+                    continue;
+                }
+            }
             $detail = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
             $detail = is_array($detail) ? $detail : [];
             $out[] = [
@@ -269,7 +284,7 @@ final class HealthSummary
         $rows = $this->db->fetchAll(
             'SELECT id, title, sport, started_at, minutes, distance_m, elevation_m, avg_hr, zone_offset_minutes
              FROM health_workouts
-             WHERE user_id = ? AND authority = \'strava\' AND CAST(started_at AS date) >= ?
+             WHERE user_id = ? AND authority = \'strava\' AND superseded_by IS NULL AND CAST(started_at AS date) >= ?
              ORDER BY started_at DESC
              LIMIT 50',
             [$userId, $from]
@@ -293,7 +308,7 @@ final class HealthSummary
         $rows = $this->db->fetchAll(
             'SELECT sport, distance_m, minutes
              FROM health_workouts
-             WHERE user_id = ? AND authority = \'strava\'
+             WHERE user_id = ? AND authority = \'strava\' AND superseded_by IS NULL
                AND CAST(started_at AS date) >= ? AND CAST(started_at AS date) <= ?',
             [$userId, $start, $today]
         );

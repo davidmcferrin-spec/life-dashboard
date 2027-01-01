@@ -129,6 +129,10 @@ final class HealthIngest
             $covered = $this->dropCovered($userId, array_keys($days));
             $this->rollDays($userId, array_keys($days));
             $this->syncSessions($userId, $windows, $parsed);
+            if ($this->exerciseTouched($windows, $parsed)) {
+                (new WorkoutDedupe($this->db, $this->clock, $this->health, new \Dashboard\Audit\AuditLog($this->db)))
+                    ->afterIngest($userId, array_keys($days));
+            }
             if (!$imported) {
                 $this->remember($userId, $counts, $warning);
             }
@@ -694,6 +698,10 @@ final class HealthIngest
         if (isset($record['notes']) && is_string($record['notes']) && $record['notes'] !== '') {
             $detail['notes'] = mb_substr($record['notes'], 0, 200, 'UTF-8');
         }
+        $origin = self::originPkg($record);
+        if ($origin !== null) {
+            $detail['origin_pkg'] = $origin;
+        }
 
         return self::row($source, $kind, $externalId, $when, $endAt, $offset, round($minutes, 2), null, null, $detail, 'upsert');
     }
@@ -845,6 +853,21 @@ final class HealthIngest
         ];
     }
 
+    /** @param array<string, mixed> $record */
+    private static function originPkg(array $record): ?string
+    {
+        $raw = $record['origin_pkg'] ?? $record['data_origin'] ?? $record['origin'] ?? $record['package_name'] ?? null;
+        if (!is_string($raw)) {
+            return null;
+        }
+        $pkg = trim($raw);
+        if ($pkg === '' || mb_strlen($pkg) > 120) {
+            return null;
+        }
+
+        return $pkg;
+    }
+
     private static function kindFor(string $type, string $start, ?string $end): string
     {
         $span = $end === null ? 0 : strtotime($end . ' UTC') - strtotime($start . ' UTC');
@@ -951,10 +974,20 @@ final class HealthIngest
         foreach ($rows as $row) {
             $days[(int) $row['user_id']][(string) $row['day']][] = $row;
         }
+        $dedupe = new WorkoutDedupe($this->db, $this->clock, $this->health, new \Dashboard\Audit\AuditLog($this->db));
         $health = $this->health ?? new HealthService($this->db, $this->clock);
         $fixed = 0;
         foreach ($days as $userId => $byDay) {
             foreach ($byDay as $day => $sessions) {
+                if ($dedupe->exerciseKept($userId, $day)) {
+                    continue;
+                }
+                if ($dedupe->autoEnabled($userId)) {
+                    if ($dedupe->recountUnion($userId, $day)) {
+                        $fixed++;
+                    }
+                    continue;
+                }
                 if (count($sessions) < 2) {
                     continue;
                 }
@@ -1064,7 +1097,17 @@ final class HealthIngest
             }
         }
         ['total' => $sleep, 'stages' => $stages] = SleepSessions::day($sessions);
-        if ($exercise !== []) {
+        $dedupe = new WorkoutDedupe($this->db, $this->clock, $this->health);
+        if ($dedupe->exerciseKept($userId, $day)) {
+            $kept = $this->db->fetchScalar(
+                'SELECT value FROM health_points WHERE user_id = ? AND metric = \'exercise_min\' AND day = ? AND value IS NOT NULL
+                 ORDER BY CASE authority WHEN \'manual\' THEN 0 ELSE 1 END, id DESC LIMIT 1',
+                [$userId, $day]
+            );
+            if (is_numeric($kept)) {
+                $sums['exercise_min'] = (float) $kept;
+            }
+        } elseif ($exercise !== []) {
             $sums['exercise_min'] = self::exerciseMinutes($exercise);
         }
         $steps = $stepsDay ?? ($stepsBuckets > 0 ? $stepsBuckets : null);
@@ -1273,6 +1316,35 @@ final class HealthIngest
         if (!$exerciseTouched) {
             return;
         }
+        $this->writeSessions($userId, $windows, $parsed);
+    }
+
+    /**
+     * @param list<array{source: string, kind: string, start: string, end: string}> $windows
+     * @param list<array<string, mixed>> $parsed
+     */
+    private function exerciseTouched(array $windows, array $parsed): bool
+    {
+        foreach ($windows as $window) {
+            if ($window['kind'] === 'exercise') {
+                return true;
+            }
+        }
+        foreach ($parsed as $record) {
+            if (($record['kind'] ?? '') === 'exercise') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<array{source: string, kind: string, start: string, end: string}> $windows
+     * @param list<array<string, mixed>> $parsed
+     */
+    private function writeSessions(int $userId, array $windows, array $parsed): void
+    {
         // Only the time around what changed. Years of older workouts are not written again at each sync.
         $from = '0001-01-01 00:00:00';
         $to = '9999-01-01 00:00:00';
@@ -1307,16 +1379,28 @@ final class HealthIngest
             $sport = isset($detail['exercise_type']) ? mb_substr((string) $detail['exercise_type'], 0, 32, 'UTF-8') : null;
             $minutes = $row['value'] !== null ? (float) $row['value'] : ($detail['duration_min'] ?? null);
             $imported = $row['source'] === self::IMPORTED;
+            $origin = isset($detail['origin_pkg']) && is_string($detail['origin_pkg']) ? $detail['origin_pkg'] : null;
+            $provenance = $imported
+                ? ['provider' => 'Samsung Health export', 'source' => self::IMPORTED]
+                : ['provider' => 'Health Connect', 'source' => 'health_connect'];
+            if ($origin !== null) {
+                $provenance['origin_pkg'] = $origin;
+            }
             $dedupe = substr('hc:' . $row['source'] . ':exercise:' . ($row['external_id'] ?: $row['dedupe_key']), 0, 160);
             $keep[$dedupe] = true;
+            $before = $this->db->fetchOne(
+                'SELECT id, started_at, ended_at FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+                [$userId, $dedupe]
+            );
             $this->db->execute(
                 'INSERT INTO health_workouts (
                     user_id, title, started_at, ended_at, minutes, authority, provenance, dedupe_key,
-                    sport, zone_offset_minutes
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
+                    sport, zone_offset_minutes, origin_pkg
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?)
                  ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
                     title = EXCLUDED.title, started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at,
-                    minutes = EXCLUDED.minutes, sport = EXCLUDED.sport, zone_offset_minutes = EXCLUDED.zone_offset_minutes',
+                    minutes = EXCLUDED.minutes, sport = EXCLUDED.sport, zone_offset_minutes = EXCLUDED.zone_offset_minutes,
+                    provenance = EXCLUDED.provenance, origin_pkg = EXCLUDED.origin_pkg',
                 [
                     $userId,
                     $title === '' ? 'Exercise' : $title,
@@ -1324,12 +1408,19 @@ final class HealthIngest
                     $row['ended_at'],
                     $minutes,
                     $imported ? 'samsung' : 'health_connect',
-                    json_encode($imported ? ['provider' => 'Samsung Health export', 'source' => self::IMPORTED] : ['provider' => 'Health Connect', 'source' => 'health_connect'], JSON_THROW_ON_ERROR),
+                    json_encode($provenance, JSON_THROW_ON_ERROR),
                     $dedupe,
                     $sport,
                     (int) $row['zone_offset_minutes'],
+                    $origin,
                 ]
             );
+            if ($before !== null && self::timesMoved($before, (string) $row['started_at'], $row['ended_at'] !== null ? (string) $row['ended_at'] : null)) {
+                $tool = new WorkoutDedupe($this->db, $this->clock, $this->health);
+                if ($tool->autoEnabled($userId)) {
+                    $tool->clearLinksFor($userId, (int) $before['id']);
+                }
+            }
         }
         $existing = $this->db->fetchAll(
             'SELECT dedupe_key FROM health_workouts
@@ -1345,6 +1436,19 @@ final class HealthIngest
                 );
             }
         }
+    }
+
+    /**
+     * @param array<string, mixed> $before
+     */
+    private static function timesMoved(array $before, string $start, ?string $end): bool
+    {
+        $oldStart = strtotime((string) $before['started_at'] . ' UTC');
+        $newStart = strtotime($start . ' UTC');
+        $oldEnd = $before['ended_at'] !== null && $before['ended_at'] !== '' ? strtotime((string) $before['ended_at'] . ' UTC') : null;
+        $newEnd = $end !== null && $end !== '' ? strtotime($end . ' UTC') : null;
+
+        return $oldStart !== $newStart || $oldEnd !== $newEnd;
     }
 
     /**

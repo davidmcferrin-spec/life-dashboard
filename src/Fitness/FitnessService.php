@@ -1183,7 +1183,7 @@ final class FitnessService
 
         return SameWorkout::once($this->db->fetchAll(
             'SELECT id, title, minutes, sport, started_at, ended_at, authority FROM health_workouts
-             WHERE user_id = ?
+             WHERE user_id = ? AND superseded_by IS NULL
                AND (started_at + (COALESCE(zone_offset_minutes, ?) * INTERVAL \'1 minute\'))::date = ?::date
              ORDER BY started_at',
             [$userId, $fallback, $day]
