@@ -48,7 +48,7 @@ EXEMPT = {
     r"GET /api/v1/spotify/(library/notes|tracks/catalog|playlists/by-spotify/\{spotify_id\})": COVERED,
     r"GET /api/v1/stocks/sheet": COVERED,
     r"GET /api/v1/money/plaid/settings": COVERED,
-    r"GET /api/v1/pages/(graph/access|images/\{id\}|lookup)": COVERED,
+    r"GET /api/v1/pages/(images/\{id\}|lookup)": COVERED,
     r"POST /api/v1/pages/\{id\}/(open|embedding|update|archive|unarchive)": COVERED,
     r"POST /api/v1/widgets/\{id\}/update": COVERED,
     r"POST /api/v1/fitness/workouts/seen": COVERED,

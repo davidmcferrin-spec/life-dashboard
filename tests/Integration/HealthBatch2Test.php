@@ -599,6 +599,53 @@ final class HealthBatch2Test extends PgsqlTestCase
         self::assertSame((int) $before['id'], $workoutId);
     }
 
+    public function testHidingAWithingsWorkoutSetsHiddenAtAndRestoreClearsIt(): void
+    {
+        $ingest = new HealthIngest($this->db, $this->clock);
+        $ingest->ingest($this->user, [
+            'source' => 'withings',
+            'import' => true,
+            'records' => [[
+                'type' => 'exercise',
+                'id' => 'w-walk',
+                'start' => '2026-12-18T16:00:00-06:00',
+                'end' => '2026-12-18T16:30:00-06:00',
+                'exercise_type' => 'walking',
+                'title' => 'Withings walk',
+            ]],
+        ]);
+        $key = 'hc:withings:exercise:w-walk';
+        $row = $this->db->fetchOne(
+            'SELECT id, hidden_at FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+            [$this->user, $key]
+        );
+        self::assertNotNull($row);
+        self::assertNull($row['hidden_at']);
+        $sampleId = (int) $this->db->fetchScalar(
+            'SELECT id FROM health_samples WHERE user_id = ? AND kind = ? AND source = ?',
+            [$this->user, 'exercise', 'withings']
+        );
+        $hide = new HealthHide($this->db, $this->clock, $ingest);
+        $hide->hide($this->user, ['id' => $sampleId]);
+        $hidden = $this->db->fetchOne(
+            'SELECT id, hidden_at FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+            [$this->user, $key]
+        );
+        self::assertSame((int) $row['id'], (int) $hidden['id']);
+        self::assertNotNull($hidden['hidden_at']);
+        self::assertSame(1, (int) $this->db->fetchScalar(
+            'SELECT COUNT(*) FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+            [$this->user, $key]
+        ));
+        $hide->restore($this->user, ['id' => $sampleId]);
+        $restored = $this->db->fetchOne(
+            'SELECT id, hidden_at FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+            [$this->user, $key]
+        );
+        self::assertSame((int) $row['id'], (int) $restored['id']);
+        self::assertNull($restored['hidden_at']);
+    }
+
     public function testALegacyManualWorkoutSurvivesAnExerciseSync(): void
     {
         $day = '2026-12-15';

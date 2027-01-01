@@ -156,6 +156,31 @@ def test_vault_tools_are_advertised_and_resolve():
     assert "q=Home" in path or "q=Home+IPTV" in path or "Home" in path
     assert "folder=Health" in path
     assert "updated_since=2026-11-01" in path
+    method, path, body = resolve("search_pages", {"all": True, "limit": 50, "offset": 100})
+    assert method == "GET"
+    assert path.startswith("/api/v1/pages?")
+    assert "all=1" in path
+    assert "limit=50" in path
+    assert "offset=100" in path
+    method, path, body = resolve("list_changed_pages", {"since": "2026-11-01", "all": True, "offset": 20})
+    assert "all=1" in path
+    assert "offset=20" in path
+    method, path, body = resolve("pages_changed_since", {"timestamp": "2026-11-01", "all": True, "limit": 40, "offset": 10})
+    assert path.startswith("/api/v1/pages/changed?")
+    assert "all=1" in path
+    assert "limit=40" in path
+    assert "offset=10" in path
+    method, path, body = resolve("get_brain_activity", {"today": True, "limit": 500})
+    assert method == "GET"
+    assert path.startswith("/api/v1/pages/graph/access?")
+    assert "limit=500" in path
+    assert "today=" in path
+    described = {tool["name"]: tool["description"] for tool in TOOLS}
+    assert "all" in described["search_pages"]
+    assert "offset" in described["search_pages"]
+    assert "next_offset" in described["search_pages"]
+    assert "all" in described["list_changed_pages"]
+    assert "today" in described["get_brain_activity"]
 
     def fetch(method, path, body, authorization, tool):
         if path == "/api/v1/agent-prompt":

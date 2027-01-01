@@ -524,7 +524,9 @@ TOOLS: list[dict[str, Any]] = [
             "last_editor filters to the token or user that last wrote the page. "
             "Pages do not store an owner bot. There is no owner column. "
             "Each page includes updated_at, last_editor, folder, rank, snippet, and url. "
-            "limit defaults to 20 when q is set."
+            "limit defaults to 20 when q is set. Without all, at most 200 pages come back. "
+            "all true sends all=1 and lifts that cap. offset skips that many matches. "
+            "The reply includes total and next_offset so a caller can walk every page."
         ),
         "inputSchema": {
             "type": "object",
@@ -536,6 +538,8 @@ TOOLS: list[dict[str, Any]] = [
                 "updated_since": {"type": "string"},
                 "last_editor": {"type": "string"},
                 "limit": {"type": "integer"},
+                "offset": {"type": "integer"},
+                "all": {"type": "boolean"},
             },
             "additionalProperties": False,
         },
@@ -546,7 +550,9 @@ TOOLS: list[dict[str, Any]] = [
             "List vault pages updated since a UTC date (YYYY-MM-DD or a timestamp). "
             "Each page includes id, title, folder, updated_at, and last_editor, the token name or user that last wrote it, plus url. "
             "last_editor limits the list to that writer. Pages do not store an owner bot, and this does not add one. "
-            "Archived pages are omitted unless include_archived is true."
+            "Archived pages are omitted unless include_archived is true. "
+            "Without all, at most 200 pages come back. all true sends all=1 and lifts that cap. "
+            "offset skips that many pages. The reply includes total and next_offset so a caller can walk every page."
         ),
         "inputSchema": {
             "type": "object",
@@ -557,6 +563,8 @@ TOOLS: list[dict[str, Any]] = [
                 "folder": {"type": "string"},
                 "last_editor": {"type": "string"},
                 "limit": {"type": "integer"},
+                "offset": {"type": "integer"},
+                "all": {"type": "boolean"},
             },
             "required": ["since"],
             "additionalProperties": False,
@@ -823,7 +831,9 @@ TOOLS: list[dict[str, Any]] = [
         "name": "pages_changed_since",
         "description": (
             "Vault pages updated since a UTC timestamp or YYYY-MM-DD. "
-            "Each row is id, title, folder, updated_at, and last_editor."
+            "Each row is id, title, folder, updated_at, and last_editor. "
+            "all true sends all=1 so the default page cap does not hide older matches. "
+            "limit and offset walk the list. The reply includes total and next_offset."
         ),
         "inputSchema": {
             "type": "object",
@@ -835,6 +845,8 @@ TOOLS: list[dict[str, Any]] = [
                 "folder": {"type": "string"},
                 "last_editor": {"type": "string"},
                 "limit": {"type": "integer"},
+                "offset": {"type": "integer"},
+                "all": {"type": "boolean"},
             },
             "additionalProperties": False,
         },
@@ -3292,6 +3304,10 @@ def _page_list_query(args: dict[str, Any], since_key: str) -> str:
         query["last_editor"] = args["last_editor"].strip()
     if args.get("limit") is not None:
         query["limit"] = int(args["limit"])
+    if args.get("offset") is not None:
+        query["offset"] = int(args["offset"])
+    if args.get("all") is True:
+        query["all"] = "1"
     return ("?" + urlencode(query)) if query else ""
 
 
@@ -3871,6 +3887,10 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
             query["last_editor"] = args["last_editor"].strip()
         if args.get("limit") not in (None, ""):
             query["limit"] = str(int(args["limit"]))
+        if args.get("offset") not in (None, ""):
+            query["offset"] = str(int(args["offset"]))
+        if args.get("all") is True:
+            query["all"] = "1"
         return "GET", "/api/v1/pages/changed?" + urlencode(query), None
     if name == "get_page":
         if args.get("include_body") is False:

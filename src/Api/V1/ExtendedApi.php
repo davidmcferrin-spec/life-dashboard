@@ -25,6 +25,7 @@ use Dashboard\Settings\PreferenceService;
 use Dashboard\Pantry\MealBuilder;
 use Dashboard\Knowledge\PageImageService;
 use Dashboard\Knowledge\PageReplace;
+use Dashboard\Knowledge\PageService;
 use Dashboard\Knowledge\VaultSettings;
 use Dashboard\Mcp\AgentPrompt;
 use Dashboard\Router\Router;
@@ -261,18 +262,28 @@ final class ExtendedApi
             $since = self::strParam('updated_since') ?? self::strParam('since');
             $q = self::strParam('q');
             $defaultLimit = ($q !== null && trim($q) !== '') ? 20 : 100;
-            $pages = $this->svc->pages->list(
+            $all = self::flag('all');
+            $offset = max(0, (int) ($_GET['offset'] ?? 0));
+            $limit = array_key_exists('limit', $_GET)
+                ? (int) $_GET['limit']
+                : (($all && $offset === 0) ? PageService::WHOLE_VAULT : $defaultLimit);
+            $listed = $this->svc->pages->listed(
                 $u,
                 $q,
-                (int) ($_GET['limit'] ?? $defaultLimit),
+                $limit,
                 $folderId,
                 $folderSet,
                 self::flag('include_archived'),
                 $since,
                 self::strParam('last_editor'),
-                self::flag('all')
+                $all,
+                $offset
             );
-            $out = ['pages' => $pages];
+            $out = [
+                'pages'       => $listed['pages'],
+                'total'       => $listed['total'],
+                'next_offset' => $listed['next_offset'],
+            ];
             if ($folderSet) {
                 $out['folder'] = $this->svc->pages->folderSummary($u, $folderId);
             }
@@ -358,15 +369,27 @@ final class ExtendedApi
         $r->get('/api/v1/pages/changed', fn () => $this->run(function (int $u): array {
             [$folderId, $folderSet] = $this->folderFilter($u);
             $timestamp = self::strParam('timestamp') ?? self::strParam('since') ?? self::strParam('updated_since') ?? '';
-            return ['pages' => $this->svc->pages->changedSince(
+            $all = self::flag('all');
+            $offset = max(0, (int) ($_GET['offset'] ?? 0));
+            $limit = array_key_exists('limit', $_GET)
+                ? (int) $_GET['limit']
+                : (($all && $offset === 0) ? PageService::WHOLE_VAULT : 100);
+            $listed = $this->svc->pages->changedWindow(
                 $u,
                 $timestamp,
-                (int) ($_GET['limit'] ?? 100),
+                $limit,
                 $folderId,
                 $folderSet,
                 self::flag('include_archived'),
-                self::strParam('last_editor')
-            )];
+                self::strParam('last_editor'),
+                $all,
+                $offset
+            );
+            return [
+                'pages'       => $listed['pages'],
+                'total'       => $listed['total'],
+                'next_offset' => $listed['next_offset'],
+            ];
         }));
         $r->get('/api/v1/pages/section', fn () => $this->run(function (int $u): array {
             return ['section' => $this->svc->pages->getSection($u, [

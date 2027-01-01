@@ -23,7 +23,7 @@ final class PageService
     public const KINDS = ['note', 'daily', 'project', 'reference', 'review'];
     public const MAX_BODY = 200000;
     /** The Vault page needs every page: one it does not have looks like a broken link. */
-    private const WHOLE_VAULT = 20000;
+    public const WHOLE_VAULT = 20000;
 
     /** Vault Changelog. A bearer full replace of this id needs expected_version. append_page and patch_page do not. */
     public const CHANGELOG_PAGE_ID = 91;
@@ -49,10 +49,41 @@ final class PageService
         ?string $updatedSince = null,
         ?string $lastEditor = null,
         bool $all = false,
+        int $offset = 0,
     ): array {
-        $limit = $all ? self::WHOLE_VAULT : max(1, min(200, $limit));
+        if ($all && $limit === 100 && $offset === 0) {
+            $limit = self::WHOLE_VAULT;
+        }
+        return $this->listed($userId, $query, $limit, $folderId, $folderSet, $includeArchived, $updatedSince, $lastEditor, $all, $offset)['pages'];
+    }
+
+    /**
+     * One window of the page list, with the total and the offset of the next window.
+     *
+     * @return array{pages: list<array<string, mixed>>, total: int, next_offset: ?int}
+     */
+    public function listed(
+        int $userId,
+        ?string $query = null,
+        int $limit = 100,
+        ?int $folderId = null,
+        bool $folderSet = false,
+        bool $includeArchived = false,
+        ?string $updatedSince = null,
+        ?string $lastEditor = null,
+        bool $all = false,
+        int $offset = 0,
+    ): array {
+        [$limit, $offset] = $this->listWindow($limit, $all, $offset);
         $query = $query !== null ? trim($query) : '';
-        return $this->listRows($userId, $query, $limit, $folderId, $folderSet, $includeArchived, $updatedSince, $lastEditor);
+        [$pages, $total] = $this->listRows($userId, $query, $limit, $folderId, $folderSet, $includeArchived, $updatedSince, $lastEditor, $offset, $all);
+        $next = $offset + count($pages);
+
+        return [
+            'pages'       => $pages,
+            'total'       => $total,
+            'next_offset' => $next < $total ? $next : null,
+        ];
     }
 
     /**
@@ -68,23 +99,72 @@ final class PageService
         bool $folderSet = false,
         bool $includeArchived = false,
         ?string $lastEditor = null,
+        bool $all = false,
+        int $offset = 0,
+    ): array {
+        if ($all && $limit === 100 && $offset === 0) {
+            $limit = self::WHOLE_VAULT;
+        }
+        return $this->changedWindow($userId, $timestamp, $limit, $folderId, $folderSet, $includeArchived, $lastEditor, $all, $offset)['pages'];
+    }
+
+    /**
+     * @return array{pages: list<array{id: int, title: string, folder: ?string, updated_at: string, last_editor: string}>, total: int, next_offset: ?int}
+     */
+    public function changedWindow(
+        int $userId,
+        string $timestamp,
+        int $limit = 100,
+        ?int $folderId = null,
+        bool $folderSet = false,
+        bool $includeArchived = false,
+        ?string $lastEditor = null,
+        bool $all = false,
+        int $offset = 0,
     ): array {
         $timestamp = trim($timestamp);
         if ($timestamp === '') {
             throw ValidationException::withFields(['timestamp' => 'timestamp is required, as YYYY-MM-DD or a timestamp.']);
         }
-        $rows = $this->listRows($userId, '', $limit, $folderId, $folderSet, $includeArchived, $timestamp, $lastEditor);
-        return array_map(static fn (array $row): array => [
+        [$limit, $offset] = $this->listWindow($limit, $all, $offset, false);
+        [$rows, $total] = $this->listRows($userId, '', $limit, $folderId, $folderSet, $includeArchived, $timestamp, $lastEditor, $offset, $all);
+        $pages = array_map(static fn (array $row): array => [
             'id'          => (int) $row['id'],
             'title'       => (string) $row['title'],
             'folder'      => $row['folder'] ?? null,
             'updated_at'  => (string) $row['updated_at'],
             'last_editor' => (string) ($row['last_editor'] ?? ''),
         ], $rows);
+        $next = $offset + count($pages);
+
+        return [
+            'pages'       => $pages,
+            'total'       => $total,
+            'next_offset' => $next < $total ? $next : null,
+        ];
     }
 
     /**
-     * @return list<array<string, mixed>>
+     * all lifts the 200-page cap. A whole-vault read with the default limit still returns every page.
+     *
+     * @return array{0: int, 1: int}
+     */
+    private function listWindow(int $limit, bool $all, int $offset, bool $capWithoutAll = true): array
+    {
+        $offset = max(0, $offset);
+        if ($all) {
+            $limit = max(1, min(self::WHOLE_VAULT, $limit));
+        } elseif ($capWithoutAll) {
+            $limit = max(1, min(200, $limit));
+        } else {
+            $limit = max(1, min(self::WHOLE_VAULT, $limit));
+        }
+
+        return [$limit, $offset];
+    }
+
+    /**
+     * @return array{0: list<array<string, mixed>>, 1: int}
      */
     private function listRows(
         int $userId,
@@ -95,6 +175,8 @@ final class PageService
         bool $includeArchived,
         ?string $updatedSince,
         ?string $lastEditor,
+        int $offset = 0,
+        bool $all = false,
     ): array {
         [$clause, $folderParams] = $this->folderClause($userId, $folderId, $folderSet, 'folder_id');
         $live = $includeArchived ? '' : ' AND archived_at IS NULL';
@@ -115,17 +197,24 @@ final class PageService
             $editorParams[] = $lastEditor;
         }
         $columns = 'id, title, slug, kind, folder_id, parent_id, favorited_at, updated_at, updated_by, archived_at';
+        $limit = max(1, $limit);
+        $offset = max(0, $offset);
         if ($query === '') {
             $folders = $this->folderNames($userId);
-            return array_map(
+            $where = "user_id = ?{$live}{$clause}{$sinceSql}{$editorSql}";
+            $params = array_merge([$userId], $folderParams, $sinceParams, $editorParams);
+            $total = (int) $this->db->fetchScalar("SELECT COUNT(*) FROM pages WHERE {$where}", $params);
+            $pages = array_map(
                 fn (array $row): array => $this->brief($row, $folders),
                 $this->db->fetchAll(
                     "SELECT {$columns} FROM pages
-                     WHERE user_id = ?{$live}{$clause}{$sinceSql}{$editorSql}
-                     ORDER BY updated_at DESC, id DESC LIMIT {$limit}",
-                    array_merge([$userId], $folderParams, $sinceParams, $editorParams)
+                     WHERE {$where}
+                     ORDER BY updated_at DESC, id DESC LIMIT {$limit} OFFSET {$offset}",
+                    $params
                 )
             );
+
+            return [$pages, $total];
         }
 
         $like = mb_strlen($query) >= 3
@@ -149,7 +238,7 @@ final class PageService
                  {$phraseSql}
                )
              ORDER BY CASE WHEN lower(title) = lower(?) THEN 3{$orderPhrase} ELSE 0 END DESC, updated_at DESC
-             LIMIT 200",
+             LIMIT " . ($all ? self::WHOLE_VAULT : 200),
             array_merge([$userId], $folderParams, $sinceParams, $editorParams, [$query, $query], $phraseParams, $orderParams)
         );
         $byId = [];
@@ -176,7 +265,7 @@ final class PageService
             }
             $byId[$id]['former'][] = $former;
         }
-        $semantic = $byId === [] ? $this->semantic($userId, $query, $limit, $includeArchived) : [];
+        $semantic = $byId === [] ? $this->semantic($userId, $query, $offset + $limit, $includeArchived) : [];
         if ($folderSet) {
             $allowed = array_flip($folderParams);
             $semantic = array_values(array_filter(
@@ -228,7 +317,7 @@ final class PageService
             return $b['id'] <=> $a['id'];
         });
         $folders = $this->folderNames($userId);
-        return array_map(
+        $pages = array_map(
             function (array $row) use ($query, $folders): array {
                 $brief = $this->brief($row, $folders);
                 $brief['rank'] = (int) $row['rank'];
@@ -239,8 +328,10 @@ final class PageService
                 );
                 return $brief;
             },
-            array_slice($ranked, 0, $limit)
+            array_slice($ranked, $offset, $limit)
         );
+
+        return [$pages, count($ranked)];
     }
 
     /**
