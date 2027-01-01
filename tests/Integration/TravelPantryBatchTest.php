@@ -452,4 +452,92 @@ final class TravelPantryBatchTest extends PgsqlTestCase
         self::assertCount(1, $kroger);
         self::assertSame('kroger', $kroger[0]['store']);
     }
+
+    public function testPantryReimportScalesPackSizeDeltas(): void
+    {
+        $this->svc->pantry->upsertProduct($this->user, [
+            'name' => 'Cola',
+            'category' => 'Beverages',
+            'units_per_package' => 12,
+            'piece_unit' => 'bottles',
+        ]);
+        $this->svc->pantry->upsertProduct($this->user, ['name' => 'Chips', 'category' => 'Snacks']);
+
+        $first = $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK1',
+            'items' => [
+                ['name' => 'Cola', 'quantity' => 1],
+                ['name' => 'Chips', 'quantity' => 1],
+            ],
+        ], 'ada');
+        $colaId = (int) $first['lots'][0]['id'];
+        self::assertSame('Cola', $first['lots'][0]['name']);
+        self::assertEquals(12.0, (float) $first['lots'][0]['quantity']);
+
+        $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK1',
+            'items' => [
+                ['name' => 'Cola', 'quantity' => 1],
+                ['name' => 'Chips', 'quantity' => 1],
+            ],
+        ], 'ada');
+        $same = $this->db->fetchOne('SELECT quantity, status FROM pantry_lots WHERE id = ?', [$colaId]);
+        self::assertSame('on_hand', $same['status']);
+        self::assertEquals(12.0, (float) $same['quantity']);
+
+        $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK1',
+            'items' => [
+                ['name' => 'Cola', 'quantity' => 2],
+                ['name' => 'Chips', 'quantity' => 1],
+            ],
+        ], 'ada');
+        $raised = $this->db->fetchOne('SELECT quantity, status FROM pantry_lots WHERE id = ?', [$colaId]);
+        self::assertSame('on_hand', $raised['status']);
+        self::assertEquals(24.0, (float) $raised['quantity']);
+
+        $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK1',
+            'items' => [['name' => 'Chips', 'quantity' => 1]],
+        ], 'ada');
+        $dropped = $this->db->fetchOne('SELECT quantity, status FROM pantry_lots WHERE id = ?', [$colaId]);
+        self::assertSame('used', $dropped['status']);
+        self::assertEquals(0.0, (float) $dropped['quantity']);
+
+        $partial = $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK2',
+            'items' => [
+                ['name' => 'Cola', 'quantity' => 1],
+                ['name' => 'Chips', 'quantity' => 1],
+            ],
+        ], 'ada');
+        $partialId = (int) $partial['lots'][0]['id'];
+        self::assertEquals(12.0, (float) $partial['lots'][0]['quantity']);
+        $this->svc->pantry->consume($this->user, ['lot_id' => $partialId, 'quantity' => 3], 'ada');
+        $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK2',
+            'items' => [
+                ['name' => 'Cola', 'quantity' => 1],
+                ['name' => 'Chips', 'quantity' => 1],
+            ],
+        ], 'ada');
+        $kept = $this->db->fetchOne('SELECT quantity, status FROM pantry_lots WHERE id = ?', [$partialId]);
+        self::assertSame('on_hand', $kept['status']);
+        self::assertEquals(9.0, (float) $kept['quantity']);
+
+        $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'PACK2',
+            'items' => [['name' => 'Chips', 'quantity' => 1]],
+        ], 'ada');
+        $gone = $this->db->fetchOne('SELECT quantity, status FROM pantry_lots WHERE id = ?', [$partialId]);
+        self::assertSame('used', $gone['status']);
+        self::assertEquals(0.0, (float) $gone['quantity']);
+    }
 }
