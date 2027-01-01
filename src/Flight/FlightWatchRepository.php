@@ -134,7 +134,8 @@ final class FlightWatchRepository
 
         return $this->db->fetchOne(
             'SELECT * FROM user_flight_watches
-             WHERE user_id = ? AND lower(confirmation) = lower(?) AND ident = ? AND departure_at = ?',
+             WHERE user_id = ? AND lower(confirmation) = lower(?) AND ident = ? AND departure_at = ?
+             ORDER BY is_active DESC, id ASC',
             [$userId, $confirmation, $ident, $departureAt]
         );
     }
@@ -143,9 +144,17 @@ final class FlightWatchRepository
     public function withConfirmation(int $userId): array
     {
         return $this->db->fetchAll(
-            "SELECT * FROM user_flight_watches WHERE user_id = ? AND confirmation <> '' ORDER BY id ASC",
+            "SELECT * FROM user_flight_watches WHERE user_id = ? AND confirmation <> '' AND is_active = 1 ORDER BY id ASC",
             [$userId]
         );
+    }
+
+    public function hide(int $id, int $userId): bool
+    {
+        return $this->db->execute(
+            'UPDATE user_flight_watches SET is_active = 0 WHERE id = ? AND user_id = ?',
+            [$id, $userId]
+        ) > 0;
     }
 
     public function countForUser(int $userId): int

@@ -129,10 +129,14 @@ final class TravelMap
         if ($set['name'] === '') {
             $errors['name'] = 'Enter the hotel\'s name.';
         }
+        $brand = $set['chain'] !== '' ? $set['chain'] : $set['name'];
         if ($id === null && $set['confirmation'] !== '') {
             $same = $this->db->fetchOne(
-                'SELECT id FROM travel_stays WHERE user_id = ? AND lower(confirmation) = lower(?)',
-                [$userId, $set['confirmation']]
+                'SELECT id FROM travel_stays
+                 WHERE user_id = ? AND lower(confirmation) = lower(?)
+                   AND lower(CASE WHEN chain <> \'\' THEN chain ELSE name END) = lower(?)
+                 ORDER BY id ASC',
+                [$userId, $set['confirmation'], $brand]
             );
             if ($same !== null) {
                 return $this->saveStay($userId, (int) $same['id'], $input);
@@ -153,7 +157,7 @@ final class TravelMap
         if ($tripId !== null && $tripId !== '' && $set['trip_id'] === null) {
             $errors['trip_id'] = 'trip_id must be a trip.';
         }
-        if ($set['trip_id'] !== null && $this->db->fetchOne('SELECT id FROM trips WHERE id = ? AND user_id = ?', [$set['trip_id'], $userId]) === null) {
+        if ($set['trip_id'] !== null && $this->db->fetchOne('SELECT id FROM trips WHERE id = ? AND user_id = ? AND hidden_at IS NULL', [$set['trip_id'], $userId]) === null) {
             $errors['trip_id'] = 'That trip was not found.';
         }
         if ($set['airport'] !== '' && !isset($errors['airport'])) {
@@ -167,6 +171,18 @@ final class TravelMap
         $set['check_out'] = self::day($input['check_out'] ?? $old['check_out'] ?? null, 'check_out', $errors);
         if ($errors === [] && ($set['check_out'] < $set['check_in'] || self::days($set['check_in'], $set['check_out']) > 366)) {
             $errors['check_out'] = 'Check out must be 0 to 366 days after check in.';
+        }
+        if ($errors === [] && $set['confirmation'] !== '') {
+            $clash = $this->db->fetchOne(
+                'SELECT id FROM travel_stays
+                 WHERE user_id = ? AND lower(confirmation) = lower(?)
+                   AND lower(CASE WHEN chain <> \'\' THEN chain ELSE name END) = lower(?)
+                   AND (?::bigint IS NULL OR id <> ?)',
+                [$userId, $set['confirmation'], $brand, $id, $id]
+            );
+            if ($clash !== null) {
+                $errors['confirmation'] = 'That confirmation is already on another stay at this hotel.';
+            }
         }
         if ($errors !== []) {
             throw ValidationException::withFields($errors);

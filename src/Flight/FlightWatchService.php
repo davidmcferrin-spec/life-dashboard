@@ -274,6 +274,11 @@ final class FlightWatchService
             if (count($rows) < 2) {
                 continue;
             }
+            usort($rows, static function (array $a, array $b): int {
+                $active = ((int) ($b['is_active'] ?? 0)) <=> ((int) ($a['is_active'] ?? 0));
+
+                return $active !== 0 ? $active : ((int) $a['id'] <=> (int) $b['id']);
+            });
             $keep = $rows[0];
             $drop = array_slice($rows, 1);
             $groups[] = [
@@ -287,7 +292,7 @@ final class FlightWatchService
                     throw new \InvalidArgumentException('Applying this needs confirm set to true.');
                 }
                 foreach ($drop as $row) {
-                    $this->repo->delete((int) $row['id'], $userId);
+                    $this->repo->hide((int) $row['id'], $userId);
                     $hidden++;
                 }
             }

@@ -53,7 +53,39 @@ final class WalmartOrderTest extends TestCase
         self::assertSame('Bananas', $text['items'][0]['name']);
         self::assertEquals(2.0, $text['items'][0]['quantity']);
         self::assertSame('Whole Milk', $text['items'][1]['original_name']);
+        self::assertSame('Oat Milk', $text['items'][1]['name']);
         self::assertFalse($text['items'][1]['approved']);
+    }
+
+    public function testOmittedApprovalStaysUnknownAndSaltWordingStays(): void
+    {
+        $json = WalmartOrder::fromBody([
+            'json' => [
+                'orderId' => '2000999',
+                'items' => [
+                    [
+                        'name' => 'Salted Butter',
+                        'quantity' => 1,
+                        'substitution' => ['original' => 'Unsalted Butter'],
+                    ],
+                ],
+            ],
+        ]);
+        self::assertSame('Salted Butter', $json['items'][0]['name']);
+        self::assertNull($json['items'][0]['approved']);
+
+        $text = WalmartOrder::fromBody([
+            'text' => "Order #55555\nSubstitution: Unsalted Butter -> Salted Butter declined\n",
+        ]);
+        self::assertSame('Salted Butter', $text['items'][0]['name']);
+        self::assertSame('Unsalted Butter', $text['items'][0]['original_name']);
+        self::assertFalse($text['items'][0]['approved']);
+    }
+
+    public function testAnOversizedImportIsRefusedBeforeParsing(): void
+    {
+        $this->expectException(ValidationException::class);
+        WalmartOrder::fromBody(['text' => str_repeat('a', WalmartOrder::MAX_BYTES + 1)]);
     }
 
     public function testAMissingOrderNumberIsRefused(): void

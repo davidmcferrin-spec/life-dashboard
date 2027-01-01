@@ -119,6 +119,15 @@ test('nothing in the automations area uses a browser suggestion bubble', () => {
     }
 });
 
+test('the stay form sends chain, confirmation, address, paid, points, and trip', () => {
+    const page = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'templates/travel-map.php'), 'utf8');
+    const js = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'public/assets/js/travel-map.js'), 'utf8');
+    for (const name of ['chain', 'confirmation', 'address', 'paid_amount', 'points_used', 'trip_id']) {
+        assert.match(page, new RegExp('name="' + name + '"'));
+        assert.match(js, new RegExp(name));
+    }
+});
+
 test('a distance is said in miles, then meters', () => {
     assert.deepEqual([100, 400, 800, 1609, 16093, 24140, 160934, 3000].map(Rules.distance), [
         '0.06 miles (100 m)', '0.25 miles (400 m)', '0.5 miles (800 m)', '1 mile (1.6 km)', '10 miles (16 km)', '15 miles (24 km)', '100 miles (161 km)', '1.9 miles (3 km)',

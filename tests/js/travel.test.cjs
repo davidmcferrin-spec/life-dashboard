@@ -41,3 +41,12 @@ test('the saved copy covers Travel only and leaves on sign-out', () => {
     const name = /const CACHE = '([^']+)'/.exec(worker)[1];
     assert.ok(shell.includes("caches.delete('" + name + "')"));
 });
+
+test('the trip form sends lodging and confirmation', () => {
+    const page = fs.readFileSync(path.join(root, 'templates/trips.php'), 'utf8');
+    const js = fs.readFileSync(path.join(root, 'public/assets/js/travel.js'), 'utf8');
+    for (const name of ['confirmation', 'address', 'check_in', 'check_out']) {
+        assert.match(page, new RegExp('name="' + name + '"'));
+        assert.match(js, new RegExp(name));
+    }
+});

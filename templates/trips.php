@@ -47,6 +47,10 @@ $pageTitle = 'Trips';
                 </select>
             </label>
             <label>Tags<input class="input" name="tags" placeholder="work, family" maxlength="200"></label>
+            <label>Confirmation<input class="input" name="confirmation" maxlength="80"></label>
+            <label class="full">Lodging address<input class="input" name="address" maxlength="240"></label>
+            <label>Check in<input class="input" name="check_in" type="date"></label>
+            <label>Check out<input class="input" name="check_out" type="date"></label>
             <label class="full">Notes<textarea class="input" name="notes" rows="3" maxlength="8000"></textarea></label>
             <label class="check full" id="trip-template"><input type="checkbox" name="template" checked> Start a vault page with my packing list</label>
             <p class="g-form-error" hidden></p>

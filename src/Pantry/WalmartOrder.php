@@ -16,8 +16,11 @@ final class WalmartOrder
      * @param array<string, mixed> $body
      * @return array{store: string, order_ref: string, purchased_at: ?string, items: list<array<string, mixed>>}|null
      */
+    public const MAX_BYTES = 256000;
+
     public static function fromBody(array $body): ?array
     {
+        self::cap($body);
         if (isset($body['json']) && (is_array($body['json']) || is_string($body['json']))) {
             $raw = $body['json'];
         } elseif (isset($body['csv']) && is_string($body['csv']) && trim($body['csv']) !== '') {
@@ -151,11 +154,12 @@ final class WalmartOrder
             }
             if (preg_match('/substitut(?:ed|ion)\s*:?\s*(.+?)\s*(?:->|→|with)\s*(.+)$/i', $line, $m) === 1) {
                 $pendingOriginal = trim($m[1]);
+                $got = trim($m[2]);
                 $items[] = self::line([
-                    'name' => trim($m[2]),
+                    'name' => self::withoutApproval($got),
                     'original_name' => $pendingOriginal,
                     'substituted' => true,
-                    'approved' => !preg_match('/\b(declined|rejected|not approved)\b/i', $line),
+                    'approved' => self::approvalIn($got),
                 ]);
                 $pendingOriginal = '';
                 continue;
@@ -206,8 +210,9 @@ final class WalmartOrder
         if ($approved !== null && $approved !== '') {
             $approved = filter_var($approved, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
         } else {
-            $approved = $substituted ? true : null;
+            $approved = null;
         }
+        $name = self::withoutApproval($name);
 
         return [
             'name' => $name,
@@ -253,5 +258,39 @@ final class WalmartOrder
         $text = is_string($value) ? trim($value) : '';
 
         return mb_substr($text, 0, $max);
+    }
+
+    /** @param array<string, mixed> $body */
+    private static function cap(array $body): void
+    {
+        foreach (['text', 'csv', 'json', 'raw', 'walmart'] as $key) {
+            if (!array_key_exists($key, $body)) {
+                continue;
+            }
+            $value = $body[$key];
+            $bytes = is_string($value) ? strlen($value) : (is_array($value) ? strlen((string) json_encode($value)) : 0);
+            if ($bytes > self::MAX_BYTES) {
+                throw ValidationException::withFields([$key => 'Keep the import under ' . self::MAX_BYTES . ' bytes.']);
+            }
+        }
+    }
+
+    private static function approvalIn(string $text): ?bool
+    {
+        if (preg_match('/\b(declined|rejected|not approved)\b/i', $text) === 1) {
+            return false;
+        }
+        if (preg_match('/\b(approved|accepted)\b/i', $text) === 1) {
+            return true;
+        }
+
+        return null;
+    }
+
+    private static function withoutApproval(string $name): string
+    {
+        $clean = preg_replace('/\b(declined|rejected|not approved|approved|accepted)\b/i', '', $name) ?? $name;
+
+        return trim(preg_replace('/\s+/', ' ', $clean) ?? $clean);
     }
 }

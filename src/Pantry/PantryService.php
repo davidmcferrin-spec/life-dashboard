@@ -761,6 +761,7 @@ final class PantryService
     public function importOrder(int $userId, array $body, string $by): array
     {
         $this->ensureDefaults($userId);
+        $this->capImport($body);
         $parsed = WalmartOrder::fromBody($body);
         if ($parsed !== null) {
             $body['store'] = $body['store'] ?? $parsed['store'];
@@ -768,7 +769,7 @@ final class PantryService
             $body['purchased_at'] = $body['purchased_at'] ?? $parsed['purchased_at'];
             $body['items'] = $parsed['items'];
         }
-        $store = $this->optionalText($body['store'] ?? null, 80, 'store') ?? '';
+        $store = mb_strtolower($this->optionalText($body['store'] ?? null, 80, 'store') ?? '');
         $orderRef = $this->optionalText($body['order_ref'] ?? null, 80, 'order_ref');
         $purchased = isset($body['purchased_at']) && $body['purchased_at'] !== ''
             ? $this->date((string) $body['purchased_at'], 'purchased_at')
@@ -783,17 +784,25 @@ final class PantryService
         return $this->db->transaction(function () use ($userId, $lines, $store, $orderRef, $purchased, $by): array {
             $orderId = null;
             $again = false;
+            $oldLines = [];
             if ($orderRef !== null && $orderRef !== '') {
                 $existing = $this->db->fetchOne(
-                    'SELECT id FROM pantry_orders WHERE user_id = ? AND store = ? AND order_ref = ?',
+                    'SELECT id FROM pantry_orders WHERE user_id = ? AND lower(store) = ? AND order_ref = ?',
                     [$userId, $store, $orderRef]
                 );
                 if ($existing !== null) {
                     $orderId = (int) $existing['id'];
                     $again = true;
+                    $oldLines = $this->db->fetchAll(
+                        'SELECT l.id, l.name, l.quantity, l.lot_id, lots.product_id
+                         FROM pantry_order_lines l
+                         LEFT JOIN pantry_lots lots ON lots.id = l.lot_id
+                         WHERE l.order_id = ? ORDER BY l.id',
+                        [$orderId]
+                    );
                     $this->db->execute(
-                        'UPDATE pantry_orders SET purchased_at = ?, updated_at = (now() AT TIME ZONE \'UTC\') WHERE id = ?',
-                        [$purchased, $orderId]
+                        'UPDATE pantry_orders SET store = ?, purchased_at = ?, updated_at = (now() AT TIME ZONE \'UTC\') WHERE id = ?',
+                        [$store, $purchased, $orderId]
                     );
                     $this->db->execute('DELETE FROM pantry_order_lines WHERE order_id = ?', [$orderId]);
                 } else {
@@ -806,6 +815,7 @@ final class PantryService
             $lots = [];
             $unmatched = [];
             $substitutions = [];
+            $usedOld = [];
             foreach ($lines as $i => $line) {
                 if (!is_array($line)) {
                     $unmatched[] = ['index' => $i, 'reason' => 'Each line must be an object.'];
@@ -814,6 +824,7 @@ final class PantryService
                 $matched = $this->matchOrderLine($userId, $line);
                 $product = $matched['product'];
                 $lot = null;
+                $qty = (float) ($line['quantity'] ?? $line['qty'] ?? 1);
                 if ($product === null) {
                     $unmatched[] = [
                         'index' => $i,
@@ -823,17 +834,9 @@ final class PantryService
                     ];
                 } else {
                     $lineUnit = $line['unit'] ?? null;
-                    $prior = $again && $orderRef
-                        ? $this->db->fetchOne(
-                            'SELECT id FROM pantry_lots WHERE user_id = ? AND order_ref = ? AND product_id = ? ORDER BY id DESC LIMIT 1',
-                            [$userId, $orderRef, (int) $product['id']]
-                        )
-                        : null;
-                    if ($prior !== null) {
-                        $lot = $this->adjust($userId, (int) $prior['id'], [
-                            'quantity' => $line['quantity'] ?? $line['qty'] ?? 1,
-                            'unit_price' => $line['unit_price'] ?? $line['price'] ?? null,
-                        ], $by)['lot'];
+                    $prior = $again ? $this->takeOldLine($oldLines, $usedOld, (int) $product['id'], (string) ($line['name'] ?? '')) : null;
+                    if ($prior !== null && $prior['lot_id'] !== null) {
+                        $lot = $this->applyOrderDelta($userId, (int) $prior['lot_id'], (float) $prior['quantity'], $qty, $by);
                     } else {
                         $lot = $this->addOne($userId, [
                             'product_id' => (int) $product['id'],
@@ -846,11 +849,16 @@ final class PantryService
                             'unit_price' => $line['unit_price'] ?? $line['price'] ?? null,
                         ], $by);
                     }
-                    $lots[] = $lot;
+                    if ($lot !== null) {
+                        $lots[] = $lot;
+                    }
                 }
                 $original = isset($line['original_name']) ? mb_substr(trim((string) $line['original_name']), 0, 200) : '';
                 $substituted = !empty($line['substituted']) || ($original !== '' && strcasecmp($original, (string) ($line['name'] ?? '')) !== 0);
-                $approved = array_key_exists('approved', $line) ? $line['approved'] : ($substituted ? true : null);
+                $approved = array_key_exists('approved', $line) ? $line['approved'] : null;
+                if ($approved === '') {
+                    $approved = null;
+                }
                 if ($substituted) {
                     $substitutions[] = [
                         'original' => $original,
@@ -876,6 +884,14 @@ final class PantryService
                             $product === null ? mb_substr((string) ($matched['reason'] ?? ''), 0, 200) : '',
                         ]
                     );
+                }
+            }
+            if ($again) {
+                foreach ($oldLines as $old) {
+                    if (isset($usedOld[(int) $old['id']]) || $old['lot_id'] === null) {
+                        continue;
+                    }
+                    $this->applyOrderDelta($userId, (int) $old['lot_id'], (float) $old['quantity'], 0.0, $by);
                 }
             }
             return [
@@ -1444,6 +1460,79 @@ final class PantryService
                 $upc !== null ? 'lookup' : 'manual',
             ]
         ));
+    }
+
+    /** @param array<string, mixed> $body */
+    private function capImport(array $body): void
+    {
+        foreach (['text', 'csv', 'json', 'raw', 'walmart', 'items', 'lines'] as $key) {
+            if (!array_key_exists($key, $body)) {
+                continue;
+            }
+            $value = $body[$key];
+            $bytes = is_string($value) ? strlen($value) : (is_array($value) ? strlen((string) json_encode($value)) : 0);
+            if ($bytes > WalmartOrder::MAX_BYTES) {
+                throw ValidationException::withFields([$key => 'Keep the import under ' . WalmartOrder::MAX_BYTES . ' bytes.']);
+            }
+        }
+    }
+
+    /**
+     * @param list<array<string, mixed>> $oldLines
+     * @param array<int, true> $usedOld
+     * @return array<string, mixed>|null
+     */
+    private function takeOldLine(array $oldLines, array &$usedOld, int $productId, string $name): ?array
+    {
+        $want = $this->nameKey($name);
+        foreach ($oldLines as $old) {
+            $id = (int) $old['id'];
+            if (isset($usedOld[$id])) {
+                continue;
+            }
+            $sameProduct = $old['product_id'] !== null && (int) $old['product_id'] === $productId;
+            $sameName = $this->nameKey((string) $old['name']) === $want;
+            if ($sameProduct || ($old['product_id'] === null && $sameName)) {
+                $usedOld[$id] = true;
+
+                return $old;
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function applyOrderDelta(int $userId, int $lotId, float $oldQty, float $newQty, string $by): ?array
+    {
+        $lot = $this->db->fetchOne('SELECT * FROM pantry_lots WHERE id = ? AND user_id = ? FOR UPDATE', [$lotId, $userId]);
+        if ($lot === null) {
+            return null;
+        }
+        $status = (string) $lot['status'];
+        if ($status === 'tossed' || $status === 'expired') {
+            return $this->lot($userId, $lotId);
+        }
+        $current = $status === 'on_hand' ? (float) $lot['quantity'] : 0.0;
+        $delta = $newQty - $oldQty;
+        if ($status === 'used' && $delta >= -0.0005) {
+            return $this->lot($userId, $lotId);
+        }
+        $next = $current + $delta;
+        if ($next < 0) {
+            $next = 0.0;
+        }
+        if (abs($next - $current) <= 0.0005 && !($status === 'on_hand' && $next <= 0.0005 && $current > 0.0005)) {
+            return $this->lot($userId, $lotId);
+        }
+        $nextStatus = $next <= 0.0005 ? 'used' : 'on_hand';
+        $this->db->execute(
+            'UPDATE pantry_lots SET quantity = ?, status = ?, updated_at = (now() AT TIME ZONE \'UTC\') WHERE id = ? AND user_id = ?',
+            [$this->trimNum($next), $nextStatus, $lotId, $userId]
+        );
+        $this->event($userId, $lotId, 'adjust', $this->trimNum(abs($next - $current)), $by, 'Order import');
+
+        return $this->lot($userId, $lotId);
     }
 
     /**

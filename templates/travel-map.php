@@ -55,10 +55,16 @@ $pageTitle = 'Travel map';
     <?php $modalId = 'stay-modal'; $modalTitle = 'Add hotel'; require __DIR__ . '/partials/modal-open.php'; ?>
         <form id="stay-form" class="g-form" novalidate>
             <label class="full">Hotel<input class="input" name="name" maxlength="160"></label>
+            <label>Chain<input class="input" name="chain" maxlength="80"></label>
+            <label>Confirmation<input class="input" name="confirmation" maxlength="80"></label>
             <label>City<input class="input" name="city" maxlength="120"></label>
             <label>Nearest airport<input class="input" name="airport" list="airport-list" maxlength="60" autocomplete="off" placeholder="BNA, or a city"></label>
             <label>Check in<input class="input" name="check_in" type="date"></label>
             <label>Check out<input class="input" name="check_out" type="date"></label>
+            <label class="full">Address<input class="input" name="address" maxlength="240"></label>
+            <label>Paid<input class="input" name="paid_amount" inputmode="decimal"></label>
+            <label>Points<input class="input" name="points_used" inputmode="numeric"></label>
+            <label>Trip<input class="input" name="trip_id" inputmode="numeric"></label>
             <label class="full">Exact spot<input class="input" name="where" maxlength="2000" autocomplete="off" placeholder="Optional: a map link, or 36.16, -86.78"></label>
             <p class="full g-row-note">Without an exact spot, it goes where your phone spent the night, or at the airport.</p>
             <label class="full">Notes<textarea class="input" name="notes" rows="2" maxlength="4000"></textarea></label>

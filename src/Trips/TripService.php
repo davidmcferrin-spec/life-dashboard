@@ -41,7 +41,7 @@ final class TripService
         $fields = $this->fields($input, true, $actor);
         if ($fields['confirmation'] !== '') {
             $same = $this->db->fetchOne(
-                'SELECT id FROM trips WHERE user_id = ? AND lower(confirmation) = lower(?)',
+                'SELECT id FROM trips WHERE user_id = ? AND lower(confirmation) = lower(?) AND hidden_at IS NULL ORDER BY id ASC',
                 [$userId, $fields['confirmation']]
             );
             if ($same !== null) {
@@ -77,13 +77,23 @@ final class TripService
      */
     public function update(int $userId, int $id, array $input, string $actor, bool $ai): array
     {
+        $restore = ($input['restore'] ?? false) === true;
         $current = $this->raw($userId, $id, true);
         $fields = $this->fields($input, false, $actor, $current);
+        if ($restore && $fields['confirmation'] !== '') {
+            $clash = $this->db->fetchOne(
+                'SELECT id FROM trips WHERE user_id = ? AND lower(confirmation) = lower(?) AND hidden_at IS NULL AND id <> ?',
+                [$userId, $fields['confirmation'], $id]
+            );
+            if ($clash !== null) {
+                throw ValidationException::withFields(['confirmation' => 'That confirmation is already on another trip.']);
+            }
+        }
         $this->db->execute(
             'UPDATE trips
              SET name = ?, destination = ?, start_date = ?, end_date = ?, status = ?, owner_bot = ?,
                  tags = ?::text[], notes = ?, address = ?, check_in = ?, check_out = ?, confirmation = ?,
-                 hidden_at = NULL, updated_at = ?
+                 updated_at = ?
              WHERE id = ? AND user_id = ?',
             [
                 $fields['name'], $fields['destination'], $fields['start_date'], $fields['end_date'],
@@ -92,12 +102,18 @@ final class TripService
                 $this->stamp(), $id, $userId,
             ]
         );
+        if ($restore) {
+            $this->db->execute(
+                'UPDATE trips SET hidden_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?',
+                [$this->stamp(), $id, $userId]
+            );
+        }
         if (!empty($input['template'])) {
             $this->template($userId, $id, $actor, $ai);
         }
         $this->link($userId, $id, $input);
 
-        return ['trip' => $this->present($userId, $id, true)];
+        return ['trip' => $this->present($userId, $id, true, true)];
     }
 
     /**
@@ -186,12 +202,12 @@ final class TripService
      *
      * @return array{dry_run: bool, trips: list<array<string, mixed>>, flights: list<array<string, mixed>>}
      */
-    public function dedupe(int $userId, bool $dryRun, bool $confirm): array
+    public function dedupe(int $userId, bool $dryRun, bool $confirm, bool $flightsWrite = true): array
     {
         $tripGroups = [];
         $byConfirm = [];
         foreach ($this->db->fetchAll(
-            "SELECT id, name, confirmation FROM trips WHERE user_id = ? AND confirmation <> '' ORDER BY id ASC",
+            "SELECT id, name, confirmation FROM trips WHERE user_id = ? AND confirmation <> '' AND hidden_at IS NULL ORDER BY id ASC",
             [$userId]
         ) as $row) {
             $byConfirm[mb_strtolower((string) $row['confirmation'])][] = $row;
@@ -219,9 +235,18 @@ final class TripService
                 }
             }
         }
-        $flights = \Dashboard\Flight\FlightWatchService::fromDatabase($this->db)->dedupe($userId, $dryRun, $confirm);
+        $flightGroups = [];
+        if ($flightsWrite) {
+            $flights = \Dashboard\Flight\FlightWatchService::fromDatabase($this->db)->dedupe($userId, $dryRun, $confirm);
+            $flightGroups = $flights['groups'];
+        } elseif (!$dryRun) {
+            $peek = \Dashboard\Flight\FlightWatchService::fromDatabase($this->db)->dedupe($userId, true, false);
+            if ($peek['groups'] !== []) {
+                throw new \Dashboard\Support\ForbiddenException('Hiding extra flight watches needs flights:write.');
+            }
+        }
 
-        return ['dry_run' => $dryRun, 'trips' => $tripGroups, 'flights' => $flights['groups']];
+        return ['dry_run' => $dryRun, 'trips' => $tripGroups, 'flights' => $flightGroups];
     }
 
     /**
@@ -452,9 +477,9 @@ final class TripService
     /**
      * @return array<string, mixed>
      */
-    private function present(int $userId, int $id, bool $withLinks): array
+    private function present(int $userId, int $id, bool $withLinks, bool $hiddenOk = false): array
     {
-        $card = $this->card($this->raw($userId, $id));
+        $card = $this->card($this->raw($userId, $id, $hiddenOk));
         if (!$withLinks) {
             return $card;
         }

@@ -64,7 +64,7 @@ final class Actions
         'note' => ['label' => 'Write in the vault', 'scope' => 'pages:write', 'fields' => [['page', 'Page', 'text', true], ['text', 'Text to add', 'long', true], ['changelog', 'Also add a changelog line', 'off', false]]],
         'water' => ['label' => 'Log water', 'scope' => 'health:write', 'fields' => [['ml', 'Milliliters', 'number', true]]],
         'stay' => ['label' => 'Log a hotel stay', 'scope' => 'location:write', 'fields' => [['name', 'Hotel', 'text', true], ['check_in', 'Check in', 'text', true], ['check_out', 'Check out', 'text', true], ['chain', 'Chain', 'text', false], ['confirmation', 'Confirmation', 'text', false]]],
-        'pantry_order' => ['label' => 'Import a grocery order', 'scope' => 'pantry:write', 'fields' => [['text', 'Order text, CSV, or JSON', 'long', true], ['order_ref', 'Order number', 'text', false]]],
+        'pantry_order' => ['label' => 'Import a grocery order', 'scope' => 'pantry:write', 'fields' => [['text', 'Order text, CSV, or JSON', 'long', true], ['order_ref', 'Order number', 'text', false], ['store', 'Store', 'text', false]]],
         'ai' => ['label' => 'Ask the assistant', 'scope' => 'assist:write', 'fields' => [['ask', 'Question', 'long', true], ['save_as', 'Name for the answer', 'name', false]]],
         'docker' => ['label' => 'Unraid container', 'scope' => 'unraid:write', 'admin' => true, 'fields' => [['id', 'Container', 'container', true], ['action', 'Do', ['start' => 'Start', 'stop' => 'Stop', 'restart' => 'Restart'], true]]],
         'vm' => ['label' => 'Unraid VM', 'scope' => 'unraid:write', 'admin' => true, 'fields' => [['id', 'VM', 'vm', true], ['action', 'Do', ['start' => 'Start', 'stop' => 'Stop'], true]]],
@@ -499,7 +499,7 @@ final class Actions
                 $this->services()->pantry->importOrder($userId, [
                     'text' => $step['text'],
                     'order_ref' => $step['order_ref'] ?? null,
-                    'store' => 'Walmart',
+                    'store' => $step['store'] ?? 'Walmart',
                 ], 'automation');
 
                 return null;

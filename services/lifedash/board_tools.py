@@ -70,7 +70,7 @@ BOARD_TOOLS: list[dict[str, Any]] = [
         "name": "update_trip",
         "description": (
             "Change a trip. template true creates the 04 Travel page when the trip does not have one yet. "
-            "Requires trips:write."
+            "restore true brings a hidden trip back. Requires trips:write."
         ),
         "inputSchema": {
             "type": "object",
@@ -89,6 +89,7 @@ BOARD_TOOLS: list[dict[str, Any]] = [
                 "check_out": {"type": ["string", "null"]},
                 "confirmation": {"type": "string"},
                 "confirmation_number": {"type": "string"},
+                "restore": {"type": "boolean"},
                 "template": {"type": "boolean"},
                 "page_ids": {"type": "array", "items": {"type": "integer"}},
                 "shopping_item_ids": {"type": "array", "items": {"type": "integer"}},
@@ -324,6 +325,7 @@ def _trip(args: dict[str, Any], creating: bool) -> dict[str, Any]:
     }
     if not creating:
         allowed.add("trip_id")
+        allowed.add("restore")
     unknown = set(args) - allowed
     if unknown:
         raise ValueError("Unexpected trip field.")
@@ -356,6 +358,10 @@ def _trip(args: dict[str, Any], creating: bool) -> dict[str, Any]:
         if not isinstance(args.get("template"), bool):
             raise ValueError("template must be true or false.")
         body["template"] = args["template"]
+    if not creating and "restore" in args:
+        if not isinstance(args.get("restore"), bool):
+            raise ValueError("restore must be true or false.")
+        body["restore"] = args["restore"]
     for key in ("page_ids", "shopping_item_ids", "handoff_ids"):
         if key in args:
             body[key] = _ids(args.get(key), key)

@@ -26,8 +26,10 @@ final class BoardApi
         $r->post('/api/v1/trips/dedupe', fn () => $this->run(function (int $u): array {
             $body = $this->runner->body();
             $dry = !array_key_exists('dry_run', $body) || ($body['dry_run'] ?? true) !== false;
+            $scopes = $this->runner->grantedScopes();
+            $flightsWrite = $scopes === null || Scope::allows($scopes, 'flights:write');
 
-            return $this->svc->trips->dedupe($u, $dry, ($body['confirm'] ?? false) === true);
+            return $this->svc->trips->dedupe($u, $dry, ($body['confirm'] ?? false) === true, $flightsWrite);
         }, 200, true));
         $r->get('/api/v1/trips/travel', fn () => $this->run(function (int $u): array {
             $scopes = $this->runner->grantedScopes();
