@@ -209,7 +209,12 @@ body.glass-shell .g-home-list details summary, body.glass-shell .g-home-list det
 
 body.glass-shell .ld-digest-feed { padding: 16px; }
 body.glass-shell .brain-stage { background: color-mix(in srgb, var(--solid) 78%, transparent); }
-body.glass-shell .brain-tree-pane, body.glass-shell .brain-context { border-radius: 0; box-shadow: none; }
+body.glass-shell .brain-note-head { background: color-mix(in srgb, var(--solid) 78%, transparent); }
+body.glass-shell .brain-tree-pane, body.glass-shell .brain-context { border-radius: 0; border-width: 0 1px; box-shadow: none; }
+body.glass-shell .brain-search-field .input, body.glass-shell .brain-search-field .input:focus { background: transparent; border: 0; box-shadow: none; outline: 0; }
+body.glass-shell .brain-shell, body.glass-shell .brain-shell * { scrollbar-color: rgb(var(--tint) / .22) transparent; scrollbar-width: thin; }
+@media (max-width: 1100px) { body.glass-shell .brain-context { background: var(--glass-solid); } }
+@media (max-width: 620px) { body.glass-shell .brain-tree-pane { background: var(--glass-solid); } }
 body.glass-shell main > .settings-block, body.glass-shell aside.settings-block, body.glass-shell section.settings-block { padding: 16px; }
 body.glass-shell .ld-meal-drawer { left: var(--sidebar-w); background: var(--glass-solid); }
 @media (max-width: 900px) { body.glass-shell .ld-meal-drawer { left: 0; } }

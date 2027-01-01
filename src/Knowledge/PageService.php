@@ -22,6 +22,8 @@ final class PageService
 {
     public const KINDS = ['note', 'daily', 'project', 'reference', 'review'];
     public const MAX_BODY = 200000;
+    /** The Vault page needs every page: one it does not have looks like a broken link. */
+    private const WHOLE_VAULT = 20000;
 
     /** Vault Changelog. A bearer full replace of this id needs expected_version. append_page and patch_page do not. */
     public const CHANGELOG_PAGE_ID = 91;
@@ -46,8 +48,9 @@ final class PageService
         bool $includeArchived = false,
         ?string $updatedSince = null,
         ?string $lastEditor = null,
+        bool $all = false,
     ): array {
-        $limit = max(1, min(200, $limit));
+        $limit = $all ? self::WHOLE_VAULT : max(1, min(200, $limit));
         $query = $query !== null ? trim($query) : '';
         [$clause, $folderParams] = $this->folderClause($userId, $folderId, $folderSet, 'folder_id');
         $live = $includeArchived ? '' : ' AND archived_at IS NULL';
@@ -294,7 +297,7 @@ final class PageService
             'INSERT INTO pages (user_id, title, slug, kind, body, folder_id, parent_id, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
             [$userId, $title, $slug, $kind, $body, $folderId, $parentId, $editor]
         );
-        $this->addRevision($userId, $id, 1, $title, $body);
+        $this->addRevision($userId, $id, 1, $title, $body, $editor);
         $this->syncLinks($userId, $id, $body);
         $this->relink($userId);
         $this->maybeEmbed($userId, $id, $title, $body);
@@ -359,11 +362,11 @@ final class PageService
             "UPDATE pages SET title = ?, kind = ?, body = ?, updated_by = ?, updated_at = (now() AT TIME ZONE 'UTC') WHERE id = ? AND user_id = ?",
             [$title, $kind, $body, $editor, $id, $userId]
         );
-        $this->addRevision($userId, $id, $version, $title, $body);
+        $this->addRevision($userId, $id, $version, $title, $body, $editor);
         $this->syncLinks($userId, $id, $body);
         if ($title !== $oldTitle) {
             $this->rememberTitle($userId, $id, $oldTitle, (string) $page['slug']);
-            $this->renameIncoming($userId, $id, $oldTitle, $title, $actor, $tool);
+            $this->renameIncoming($userId, $id, $oldTitle, $title, $actor, $tool, $editor);
         }
         $this->relink($userId);
         if ($embed) {
@@ -392,7 +395,7 @@ final class PageService
                 'INSERT INTO pages (user_id, title, slug, kind, body, updated_by) VALUES (?, ?, ?, ?, ?, ?) RETURNING id',
                 [$userId, $title, $slug, $kind, $body, $label]
             );
-            $this->addRevision($userId, $id, 1, $title, $body);
+            $this->addRevision($userId, $id, 1, $title, $body, $label);
             $this->syncLinks($userId, $id, $body);
             $this->relink($userId);
             $this->maybeEmbed($userId, $id, $title, $body);
@@ -1806,13 +1809,14 @@ final class PageService
     }
 
     /**
-     * Rolling page reads and writes for the mesh panel. No titles.
+     * Page reads and writes for the Brain page. No titles.
+     * With $pagesSince (UTC) it is only the events that name a page, from that time on.
      *
      * @return list<array{id: int, page_id: int, verb: string, actor: string, source: string, at: string}>
      */
-    public function graphAccess(int $userId, int $limit = 80): array
+    public function graphAccess(int $userId, int $limit = 80, ?string $pagesSince = null): array
     {
-        return BrainActivity::signals($this->audit->pageEvents($userId, $limit));
+        return BrainActivity::signals($this->audit->pageEvents($userId, $limit, $pagesSince));
     }
 
     /**
@@ -1824,8 +1828,9 @@ final class PageService
             'version'    => (int) $row['version'],
             'title'      => (string) $row['title'],
             'created_at' => (string) $row['created_at'],
+            'edited_by'  => $row['edited_by'] !== null ? (string) $row['edited_by'] : null,
         ], $this->db->fetchAll(
-            'SELECT version, title, created_at FROM page_revisions WHERE page_id = ? AND user_id = ? ORDER BY version DESC LIMIT 30',
+            'SELECT version, title, created_at, edited_by FROM page_revisions WHERE page_id = ? AND user_id = ? ORDER BY version DESC LIMIT 30',
             [$id, $userId]
         ));
     }
@@ -1976,7 +1981,7 @@ final class PageService
         return $out;
     }
 
-    private function renameIncoming(int $userId, int $pageId, string $from, string $to, string $actor, ?string $tool): void
+    private function renameIncoming(int $userId, int $pageId, string $from, string $to, string $actor, ?string $tool, ?string $editor = null): void
     {
         $rows = $this->db->fetchAll(
             'SELECT p.id, p.title, p.body
@@ -2003,7 +2008,7 @@ final class PageService
                 "UPDATE pages SET body = ?, updated_at = (now() AT TIME ZONE 'UTC') WHERE id = ? AND user_id = ?",
                 [$next, $id, $userId]
             );
-            $this->addRevision($userId, $id, $version, (string) $row['title'], $next);
+            $this->addRevision($userId, $id, $version, (string) $row['title'], $next, $editor);
             $this->syncLinks($userId, $id, $next);
             $this->audit->record($userId, $actor, $tool, 'page.update', 'page:' . $id, [
                 'title'  => (string) $row['title'],
@@ -2192,11 +2197,11 @@ final class PageService
         return $left !== '' && $left === $right;
     }
 
-    private function addRevision(int $userId, int $pageId, int $version, string $title, string $body): void
+    private function addRevision(int $userId, int $pageId, int $version, string $title, string $body, ?string $editor = null): void
     {
         $this->db->execute(
-            'INSERT INTO page_revisions (page_id, user_id, version, title, body) VALUES (?, ?, ?, ?, ?)',
-            [$pageId, $userId, $version, $title, $body]
+            'INSERT INTO page_revisions (page_id, user_id, version, title, body, edited_by) VALUES (?, ?, ?, ?, ?, ?)',
+            [$pageId, $userId, $version, $title, $body, $editor]
         );
     }
 

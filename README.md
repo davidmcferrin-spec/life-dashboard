@@ -122,7 +122,7 @@ Set places such as Home on the same page. A room inside the house is too small f
 
 ### Vault, todos, and the rest
 
-The vault (`/brain`) is Markdown pages with folders, wikilinks, revisions, and search. Todos live at `/todos`, with a board that can filter or group by project. Project hubs at `/projects` point at GitHub repos, vault pages, Dropbox paths, links, and snippets.
+The vault (`/brain`) is Markdown pages with folders, wikilinks, revisions, and search. A checkbox in a note can be ticked while reading. Each saved version shows who wrote it and when. Todos live at `/todos`, with a board that can filter or group by project. Project hubs at `/projects` point at GitHub repos, vault pages, Dropbox paths, links, and snippets.
 
 Also shipped: habits and mood, metrics widgets, news and Reddit, Spotify, weather, bookmarks, clipboards and CloudPad, files, calls, investing, stocks (including a read-only Google Sheet), fitness coaching, handoffs, the morning brief, ping targets, Wake Hub, and the Agents page for OpenCode, Claude Code, Grok CLI, Ollama, and Hermes.
 

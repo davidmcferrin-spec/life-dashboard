@@ -108,17 +108,19 @@ final class AuditLog
      *
      * @return list<array<string, mixed>>
      */
-    public function pageEvents(int $userId, int $limit = 80): array
+    public function pageEvents(int $userId, int $limit = 80, ?string $pagesSince = null): array
     {
-        $limit = max(1, min(200, $limit));
+        $limit = max(1, min($pagesSince === null ? 200 : 500, $limit));
+        $only = $pagesSince === null ? '' : " AND created_at >= ?
+               AND (resource LIKE 'page:%' OR resource ~ '/pages/[0-9]' OR jsonb_exists(detail, 'page_id'))";
         $rows = $this->db->fetchAll(
             "SELECT id, actor, tool, action, resource, detail, created_at
              FROM audit_events
              WHERE user_id = ?
-               AND actor IN ('ai', 'user')
+               AND actor IN ('ai', 'user'){$only}
              ORDER BY id DESC
              LIMIT {$limit}",
-            [$userId]
+            $pagesSince === null ? [$userId] : [$userId, $pagesSince]
         );
         $events = [];
         foreach ($rows as $row) {
