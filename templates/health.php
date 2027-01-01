@@ -53,6 +53,7 @@ $glassIcon = static function (string $name, string $class = '') : void {
     <details class="g-panel health-log">
         <summary class="g-panel-head"><?php $glassIcon('list-checks'); ?><span class="g-panel-title">Logs and connections</span></summary>
         <div class="g-panel-body health-log-stack">
+            <p class="ld-error" id="health-log-error" role="alert"></p>
             <section class="g-panel" id="health-setup" hidden></section>
             <section class="g-panel" id="health-mindfulness"></section>
             <section class="g-panel" id="health-strava"></section>
@@ -71,8 +72,32 @@ $glassIcon = static function (string $name, string $class = '') : void {
                     <p>Log workout</p>
                     <input name="title" placeholder="Title" required maxlength="80">
                     <input name="minutes" type="number" min="1" max="1440" step="1" placeholder="Minutes" required>
+                    <input name="start" type="datetime-local" aria-label="Start">
+                    <input name="end" type="datetime-local" aria-label="End">
+                    <input name="type" placeholder="Type" maxlength="32">
+                    <input name="distance_m" type="number" min="0" max="500000" step="1" placeholder="Distance, meters">
+                    <input name="calories" type="number" min="0" max="20000" step="1" placeholder="Calories">
                     <input name="note" placeholder="Note" maxlength="500">
                     <button class="g-btn primary" type="submit">Save workout</button>
+                </form>
+                <form id="health-glucose-form" class="g-panel health-log-form">
+                    <p>Glucose</p>
+                    <input name="mg_dl" type="number" min="20" max="600" step="0.1" placeholder="mg/dL" required>
+                    <select name="context" aria-label="Context">
+                        <option value="random">Random</option>
+                        <option value="fasting">Fasting</option>
+                        <option value="pre_meal">Before a meal</option>
+                        <option value="post_meal">After a meal</option>
+                        <option value="bedtime">Bedtime</option>
+                    </select>
+                    <button class="g-btn primary" type="submit">Save glucose</button>
+                </form>
+                <form id="health-sleep-night-form" class="g-panel health-log-form">
+                    <p>Sleep night</p>
+                    <input name="day" type="date" aria-label="Night" required>
+                    <input name="snore_min" type="number" min="0" max="1440" step="0.1" placeholder="Snore minutes">
+                    <input name="apnea_ahi" type="number" min="0" max="200" step="0.1" placeholder="Apnea events per hour">
+                    <button class="g-btn primary" type="submit">Save night</button>
                 </form>
                 <form id="health-meal-form" class="g-panel health-log-form">
                     <p>Log meal</p>

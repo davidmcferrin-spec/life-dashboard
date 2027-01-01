@@ -90,24 +90,29 @@ final class HealthLogService
     /**
      * @return array{from: string, to: string, meals: list<array<string, mixed>>}
      */
-    public function listMeals(int $userId, ?string $from, ?string $to): array
+    public function listMeals(int $userId, ?string $from, ?string $to, mixed $limit = null, mixed $offset = null, mixed $cursor = null): array
     {
         [$from, $to] = $this->range($from, $to, 13);
+        $page = HealthPage::parse($limit, $offset, $cursor, 100, 100);
         $rows = $this->db->fetchAll(
             'SELECT id, detail, started_at
              FROM health_samples
-             WHERE user_id = ? AND kind = \'meal\'
+             WHERE user_id = ? AND kind = \'meal\' AND hidden_at IS NULL
                AND COALESCE(detail->>\'eaten_on\', started_at::date::text) >= ?
                AND COALESCE(detail->>\'eaten_on\', started_at::date::text) <= ?
              ORDER BY COALESCE(detail->>\'eaten_on\', started_at::date::text) DESC, id DESC
-             LIMIT 100',
-            [$userId, $from, $to]
+             LIMIT ? OFFSET ?',
+            [$userId, $from, $to, $page['limit'] + 1, $page['offset']]
         );
+        $cut = HealthPage::slice($rows, $page['limit'], $page['offset']);
 
         return [
             'from'  => $from,
             'to'    => $to,
-            'meals' => array_map(fn (array $row): array => $this->meal($row), $rows),
+            'meals' => array_map(fn (array $row): array => $this->meal($row), $cut['rows']),
+            'limit' => $cut['limit'],
+            'offset' => $cut['offset'],
+            'next_cursor' => $cut['next_cursor'],
         ];
     }
 
@@ -128,13 +133,29 @@ final class HealthLogService
         $position = $this->choice($input['position'] ?? null, self::POSITIONS, 'position');
         $notes = $this->optionalText($input['notes'] ?? null, 500, 'notes');
         $created = $this->clock->utcString($this->clock->now());
+        $source = HealthReadings::source($input['source'] ?? $input['authority'] ?? 'manual');
+        $origin = HealthReadings::origin($input['origin_pkg'] ?? $input['origin'] ?? null);
+        $external = trim((string) ($input['external_id'] ?? ''));
+        $dedupe = $external !== ''
+            ? HealthIngest::dedupeKey($source, 'blood_pressure', $taken, $external)
+            : $source . ':bp:' . $userId . ':' . $taken . ':' . ($source === 'manual' ? bin2hex(random_bytes(4)) : '');
         $id = $this->db->fetchScalar(
-            'INSERT INTO health_samples (user_id, kind, source, started_at, value, value_min, value_max, detail, dedupe_key)
-             VALUES (?, \'blood_pressure\', \'manual\', ?, ?, ?, ?, ?::jsonb, ?)
+            'INSERT INTO health_samples (user_id, kind, source, started_at, zone_offset_minutes, value, value_min, value_max, detail, dedupe_key, origin_pkg)
+             VALUES (?, \'blood_pressure\', ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+             ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
+                previous_value = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value THEN health_samples.value ELSE health_samples.previous_value END,
+                previous_value_min = CASE WHEN health_samples.value_min IS DISTINCT FROM EXCLUDED.value_min THEN health_samples.value_min ELSE health_samples.previous_value_min END,
+                revised_at = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value OR health_samples.value_min IS DISTINCT FROM EXCLUDED.value_min
+                    THEN (now() AT TIME ZONE \'UTC\') ELSE health_samples.revised_at END,
+                value = EXCLUDED.value, value_min = EXCLUDED.value_min, value_max = EXCLUDED.value_max,
+                detail = EXCLUDED.detail, origin_pkg = COALESCE(EXCLUDED.origin_pkg, health_samples.origin_pkg),
+                updated_at = (now() AT TIME ZONE \'UTC\')
              RETURNING id',
             [
                 $userId,
+                $source,
                 $taken,
+                (int) round($this->clock->timezone()->getOffset($this->clock->parse($taken . 'Z')) / 60),
                 $systolic,
                 $diastolic,
                 $pulse,
@@ -147,14 +168,19 @@ final class HealthLogService
                     'notes' => $notes,
                     'created_at' => $created,
                 ], JSON_THROW_ON_ERROR),
-                'manual:bp:' . $userId . ':' . $taken . ':' . bin2hex(random_bytes(4)),
+                $dedupe,
+                $origin,
             ]
         );
         $day = $this->clock->localDateOf($this->clock->parse($taken . 'Z'));
-        $latest = $this->latestReadingOn($userId, $day);
-        $canonical = new HealthCanonical($this->db, $this->clock);
-        $canonical->put($userId, 'bp_sys', $day, (float) $latest['systolic'], 'mmHg');
-        $canonical->put($userId, 'bp_dia', $day, (float) $latest['diastolic'], 'mmHg');
+        if ($source === 'manual') {
+            $latest = $this->latestReadingOn($userId, $day);
+            $canonical = new HealthCanonical($this->db, $this->clock);
+            $canonical->put($userId, 'bp_sys', $day, (float) $latest['systolic'], 'mmHg');
+            $canonical->put($userId, 'bp_dia', $day, (float) $latest['diastolic'], 'mmHg');
+        } else {
+            (new HealthIngest($this->db, $this->clock))->reroll($userId, [$day]);
+        }
 
         return ['reading' => $this->reading($this->mustReading($userId, (int) $id))];
     }
@@ -162,17 +188,20 @@ final class HealthLogService
     /**
      * @return array{from: string, to: string, readings: list<array<string, mixed>>, average: array<string, mixed>}
      */
-    public function listBloodPressure(int $userId, ?string $from, ?string $to): array
+    public function listBloodPressure(int $userId, ?string $from, ?string $to, mixed $limit = null, mixed $offset = null, mixed $cursor = null, bool $includeHidden = false): array
     {
         [$from, $to] = $this->range($from, $to, 29);
+        $page = HealthPage::parse($limit, $offset, $cursor, 100, 100);
+        $hidden = $includeHidden ? '' : ' AND hidden_at IS NULL';
+        $daySql = '(started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date';
         $rows = $this->db->fetchAll(
-            'SELECT id, started_at, value, value_min, value_max, detail
+            'SELECT id, started_at, value, value_min, value_max, detail, source, origin_pkg, hidden_at, hidden_reason, revised_at, previous_value, previous_value_min
              FROM health_samples
-             WHERE user_id = ? AND kind = \'blood_pressure\' AND source = \'manual\'
-               AND started_at::date >= ?::date AND started_at::date <= ?::date
+             WHERE user_id = ? AND kind = \'blood_pressure\'' . $hidden . '
+               AND ' . $daySql . ' >= ?::date AND ' . $daySql . ' <= ?::date
              ORDER BY started_at DESC, id DESC
-             LIMIT 100',
-            [$userId, $from, $to]
+             LIMIT ? OFFSET ?',
+            [$userId, $from, $to, $page['limit'] + 1, $page['offset']]
         );
         $avg = $this->db->fetchOne(
             'SELECT AVG(value)::double precision AS systolic,
@@ -180,17 +209,21 @@ final class HealthLogService
                     AVG(value_max)::double precision AS pulse,
                     COUNT(*) AS n
              FROM health_samples
-             WHERE user_id = ? AND kind = \'blood_pressure\' AND source = \'manual\'
-               AND started_at::date >= ?::date AND started_at::date <= ?::date',
+             WHERE user_id = ? AND kind = \'blood_pressure\'' . $hidden . '
+               AND ' . $daySql . ' >= ?::date AND ' . $daySql . ' <= ?::date',
             [$userId, $from, $to]
         );
-        $readings = array_map(fn (array $row): array => $this->reading($row), $rows);
+        $cut = HealthPage::slice($rows, $page['limit'], $page['offset']);
+        $readings = array_map(fn (array $row): array => $this->reading($row), $cut['rows']);
 
         return [
             'from'     => $from,
             'to'       => $to,
             'readings' => $readings,
             'average'  => self::averages($avg ?? []),
+            'limit' => $cut['limit'],
+            'offset' => $cut['offset'],
+            'next_cursor' => $cut['next_cursor'],
         ];
     }
 
@@ -256,19 +289,26 @@ final class HealthLogService
     /**
      * @return array{medications: list<array<string, mixed>>}
      */
-    public function listMedications(int $userId, ?bool $active): array
+    public function listMedications(int $userId, ?bool $active, mixed $limit = null, mixed $offset = null, mixed $cursor = null): array
     {
         $flag = $active === null ? '' : ($active ? '1' : '0');
+        $page = HealthPage::parse($limit, $offset, $cursor, 200, 200);
         $rows = $this->db->fetchAll(
             'SELECT id, name, dose, schedule, active, started_on, stopped_on, notes, created_at, updated_at
              FROM medications
              WHERE user_id = ? AND (? = \'\' OR active = (? = \'1\'))
              ORDER BY active DESC, name ASC, id ASC
-             LIMIT 200',
-            [$userId, $flag, $flag]
+             LIMIT ? OFFSET ?',
+            [$userId, $flag, $flag, $page['limit'] + 1, $page['offset']]
         );
+        $cut = HealthPage::slice($rows, $page['limit'], $page['offset']);
 
-        return ['medications' => array_map(fn (array $row): array => $this->medication($row), $rows)];
+        return [
+            'medications' => array_map(fn (array $row): array => $this->medication($row), $cut['rows']),
+            'limit' => $cut['limit'],
+            'offset' => $cut['offset'],
+            'next_cursor' => $cut['next_cursor'],
+        ];
     }
 
     /**
@@ -347,16 +387,17 @@ final class HealthLogService
     /**
      * @return array{appointments: list<array<string, mixed>>}
      */
-    public function listAppointments(int $userId, bool $upcoming, ?string $from, ?string $to): array
+    public function listAppointments(int $userId, bool $upcoming, ?string $from, ?string $to, mixed $limit = null, mixed $offset = null, mixed $cursor = null): array
     {
+        $page = HealthPage::parse($limit, $offset, $cursor, 100, 100);
         if ($upcoming) {
             $rows = $this->db->fetchAll(
                 'SELECT id, provider, specialty, starts_at, location, reason, status, follow_up, created_at, updated_at
                  FROM appointments
                  WHERE user_id = ? AND status = \'scheduled\' AND starts_at >= ?
                  ORDER BY starts_at ASC, id ASC
-                 LIMIT 100',
-                [$userId, $this->clock->utcString($this->clock->now())]
+                 LIMIT ? OFFSET ?',
+                [$userId, $this->clock->utcString($this->clock->now()), $page['limit'] + 1, $page['offset']]
             );
         } else {
             [$from, $to] = $this->range($from, $to, 30);
@@ -365,12 +406,18 @@ final class HealthLogService
                  FROM appointments
                  WHERE user_id = ? AND starts_at::date >= ?::date AND starts_at::date <= ?::date
                  ORDER BY starts_at ASC, id ASC
-                 LIMIT 100',
-                [$userId, $from, $to]
+                 LIMIT ? OFFSET ?',
+                [$userId, $from, $to, $page['limit'] + 1, $page['offset']]
             );
         }
+        $cut = HealthPage::slice($rows, $page['limit'], $page['offset']);
 
-        return ['appointments' => array_map(fn (array $row): array => $this->appointment($row), $rows)];
+        return [
+            'appointments' => array_map(fn (array $row): array => $this->appointment($row), $cut['rows']),
+            'limit' => $cut['limit'],
+            'offset' => $cut['offset'],
+            'next_cursor' => $cut['next_cursor'],
+        ];
     }
 
     /**
@@ -524,6 +571,12 @@ final class HealthLogService
             'position'   => isset($detail['position']) && $detail['position'] !== null ? (string) $detail['position'] : null,
             'notes'      => isset($detail['notes']) && $detail['notes'] !== null ? (string) $detail['notes'] : null,
             'created_at' => (string) ($detail['created_at'] ?? $row['started_at'] ?? ''),
+            'source'     => (string) ($row['source'] ?? 'manual'),
+            'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
+            'hidden'     => ($row['hidden_at'] ?? null) !== null,
+            'revised_at' => isset($row['revised_at']) && $row['revised_at'] !== null ? (string) $row['revised_at'] : null,
+            'previous_systolic' => isset($row['previous_value']) && $row['previous_value'] !== null ? (float) $row['previous_value'] : null,
+            'previous_diastolic' => isset($row['previous_value_min']) && $row['previous_value_min'] !== null ? (float) $row['previous_value_min'] : null,
         ];
     }
 
@@ -605,7 +658,7 @@ final class HealthLogService
     private function mustReading(int $userId, int $id): array
     {
         $row = $this->db->fetchOne(
-            'SELECT id, started_at, value, value_min, value_max, detail
+            'SELECT id, started_at, value, value_min, value_max, detail, source, origin_pkg, hidden_at, hidden_reason, revised_at, previous_value, previous_value_min
              FROM health_samples WHERE id = ? AND user_id = ? AND kind = \'blood_pressure\'',
             [$id, $userId]
         );
@@ -816,7 +869,7 @@ final class HealthLogService
         $row = $this->db->fetchOne(
             'SELECT id, value AS systolic, value_min AS diastolic, started_at AS taken_at
              FROM health_samples
-             WHERE user_id = ? AND kind = \'blood_pressure\' AND source = \'manual\'
+             WHERE user_id = ? AND kind = \'blood_pressure\' AND source = \'manual\' AND hidden_at IS NULL
                AND started_at >= ? AND started_at < ?
              ORDER BY started_at DESC, id DESC
              LIMIT 1',

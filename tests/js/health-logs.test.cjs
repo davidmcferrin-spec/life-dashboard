@@ -52,6 +52,7 @@ function boot(options) {
         'health-settings-form', 'health-set-units', 'health-set-ranges', 'health-set-steps',
         'health-set-sleep', 'health-set-water', 'health-set-water-unit', 'health-set-water-name', 'health-set-stale', 'health-bridge-status',
         'health-bp-form', 'health-body-form', 'health-workout-form', 'health-meal-form',
+        'health-glucose-form', 'health-sleep-night-form', 'health-log-error',
         'health-med-form', 'health-appt-form', 'health-sync', 'health-setup',
         'health-mindfulness', 'health-strava', 'health-workouts', 'health-meals',
         'health-meds', 'health-appts', 'health-weight-input', 'glass-banner',
@@ -149,7 +150,15 @@ test('restored log forms and Open Wearables sync post to the health API', async 
     await new Promise((resolve) => setTimeout(resolve, 0));
     nodes['health-workout-form'].listeners.submit({
         preventDefault() {},
-        target: { values: { title: 'Row', minutes: '30', note: '' }, reset() {} },
+        target: { values: { title: 'Row', minutes: '30', note: '', start: '', end: '', type: 'rowing', distance_m: '2000', calories: '180' }, reset() {} },
+    });
+    nodes['health-glucose-form'].listeners.submit({
+        preventDefault() {},
+        target: { values: { mg_dl: '95', context: 'fasting' }, reset() {} },
+    });
+    nodes['health-sleep-night-form'].listeners.submit({
+        preventDefault() {},
+        target: { values: { day: '2026-12-30', snore_min: '18', apnea_ahi: '6.5' }, reset() {} },
     });
     nodes['health-meal-form'].listeners.submit({
         preventDefault() {},
@@ -167,11 +176,17 @@ test('restored log forms and Open Wearables sync post to the health API', async 
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.deepEqual(posts.map((row) => row.path), [
         '/health/workouts',
+        '/health/glucose',
+        '/health/sleep-nights',
         '/health/meal-log',
         '/health/medications',
         '/health/appointments',
         '/health/sync',
     ]);
+    assert.equal(posts[0].body.type, 'rowing');
+    assert.equal(posts[0].body.distance_m, 2000);
+    assert.equal(posts[1].body.context, 'fasting');
+    assert.equal(posts[2].body.snore_min, 18);
 });
 
 test('day modal ignores a stale response and restores focus', async () => {
