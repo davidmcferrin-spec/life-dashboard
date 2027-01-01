@@ -20,7 +20,7 @@ CREATE TRIGGER trg_spotify_mixtape_drafts_notify
     AFTER INSERT OR UPDATE OR DELETE ON spotify_mixtape_drafts
     FOR EACH ROW EXECUTE FUNCTION lifedash_notify();
 
--- A stored count of 0 with tracks still on the playlist is the live count.
+-- Stored rows can be fewer than Spotify's total, so only fill a count that is still 0.
 UPDATE spotify_playlists p
    SET track_count = counted.n
   FROM (
@@ -29,4 +29,5 @@ UPDATE spotify_playlists p
          GROUP BY playlist_id
        ) AS counted
  WHERE p.id = counted.playlist_id
-   AND p.track_count <> counted.n;
+   AND p.track_count = 0
+   AND counted.n > 0;

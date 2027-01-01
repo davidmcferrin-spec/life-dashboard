@@ -16,6 +16,7 @@ use Dashboard\Home\HomeAssistant;
 use Dashboard\Homelab\HomelabService;
 use Dashboard\Homelab\Unraid;
 use Dashboard\Notification\NotificationService;
+use Dashboard\Spotify\SpotifyException;
 use Dashboard\Spotify\SpotifyService;
 use Dashboard\Support\Clock;
 use Dashboard\Support\HttpClient;
@@ -488,8 +489,18 @@ final class Actions
 
                 return null;
             case 'playlist_privacy':
-                $library = SpotifyService::fromDatabase($this->db, $this->clock)->library();
-                $library->setPrivacy($userId, $library->resolvePlaylistId($userId, $step['playlist']), $step['public'] === 'true', 'ai');
+                $spotify = SpotifyService::fromDatabase($this->db, $this->clock);
+                $library = $spotify->library();
+                $id = $library->resolvePlaylistId($userId, $step['playlist']);
+                $library->setPrivacy($userId, $id, $step['public'] === 'true', 'ai');
+                try {
+                    $pushed = $spotify->sync()->pushInline($userId, $id);
+                } catch (SpotifyException $e) {
+                    throw new \RuntimeException($e->getMessage(), 0, $e);
+                }
+                if (!empty($pushed['queued']) || empty($pushed['verified'])) {
+                    throw new \RuntimeException((string) ($pushed['error'] ?? 'Spotify has not confirmed this privacy change.'));
+                }
 
                 return null;
             case 'playlist_clear_failed':

@@ -209,19 +209,26 @@ class Worker:
         }
 
     def _resolve_playlist_id(self, user_id: int, playlist_id: int) -> int:
-        row = self.conn.execute(
-            "SELECT id FROM spotify_playlists WHERE user_id = %s AND id = %s",
-            (user_id, playlist_id),
-        ).fetchone()
-        if row is not None:
-            return int(row["id"])
-        alias = self.conn.execute(
-            "SELECT playlist_id FROM spotify_playlist_aliases WHERE user_id = %s AND old_id = %s",
-            (user_id, playlist_id),
-        ).fetchone()
-        if alias is None:
-            raise SpotifyHttpError("Playlist not found.", 404)
-        return int(alias["playlist_id"])
+        seen: set[int] = set()
+        current = playlist_id
+        for _hop in range(8):
+            if current in seen:
+                raise SpotifyHttpError("Playlist not found.", 404)
+            seen.add(current)
+            row = self.conn.execute(
+                "SELECT id FROM spotify_playlists WHERE user_id = %s AND id = %s",
+                (user_id, current),
+            ).fetchone()
+            if row is not None:
+                return int(row["id"])
+            alias = self.conn.execute(
+                "SELECT playlist_id FROM spotify_playlist_aliases WHERE user_id = %s AND old_id = %s",
+                (user_id, current),
+            ).fetchone()
+            if alias is None:
+                raise SpotifyHttpError("Playlist not found.", 404)
+            current = int(alias["playlist_id"])
+        raise SpotifyHttpError("Playlist not found.", 404)
 
     def _pull_one(self, user_id: int, playlist_id: int) -> dict:
         playlist_id = self._resolve_playlist_id(user_id, playlist_id)

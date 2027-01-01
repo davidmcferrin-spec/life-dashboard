@@ -437,6 +437,66 @@ def test_a_retired_playlist_id_is_claimed_when_the_same_spotify_id_returns():
     assert any(params == (1378, 1, "abc", 1378) for _sql, params in seen)
 
 
+def test_a_playlist_missing_from_the_list_is_kept_when_spotify_does_not_say_404():
+    deleted = []
+
+    class Conn:
+        def execute(self, sql, params=None):
+            text = " ".join(sql.split())
+            if text.startswith("SELECT id FROM spotify_playlists WHERE user_id"):
+                return _Result([{"id": 9}])
+            if "SELECT COUNT(*)" in text:
+                return _Result([{"n": 0}])
+            if text.startswith("DELETE FROM spotify_playlists"):
+                deleted.append(params)
+            return _Result([])
+
+    def busy(*args, **kwargs):
+        raise SpotifyHttpError("busy", 503)
+
+    worker = _worker(Conn(), busy)
+    worker._note = lambda message: None
+    worker._drop_remote(1, "abc")
+    assert deleted == []
+
+
+def test_an_old_playlist_id_follows_aliases_until_the_live_row():
+    class Conn:
+        def execute(self, sql, params=None):
+            text = " ".join(sql.split())
+            current = params[1]
+            if "FROM spotify_playlists" in text:
+                return _Result([{"id": 1864}] if current == 1864 else [])
+            if "FROM spotify_playlist_aliases" in text:
+                hops = {1378: 1751, 1751: 1864}
+                if current in hops:
+                    return _Result([{"playlist_id": hops[current]}])
+                return _Result([])
+            return _Result([])
+
+    worker = _worker(Conn(), None)
+    assert worker._resolve_playlist_id(1, 1378) == 1864
+
+
+def test_a_playlist_alias_cycle_is_not_found():
+    class Conn:
+        def execute(self, sql, params=None):
+            text = " ".join(sql.split())
+            current = params[1]
+            if "FROM spotify_playlists" in text:
+                return _Result([])
+            if "FROM spotify_playlist_aliases" in text:
+                hops = {1: 2, 2: 1}
+                if current in hops:
+                    return _Result([{"playlist_id": hops[current]}])
+                return _Result([])
+            return _Result([])
+
+    worker = _worker(Conn(), None)
+    with pytest.raises(SpotifyHttpError):
+        worker._resolve_playlist_id(1, 1)
+
+
 def test_pull_one_stores_tracks_when_the_snapshot_already_matches():
     remote = {"id": "pl", "snapshot_id": "snap", "items": {"total": 35}}
     saved = []

@@ -249,19 +249,39 @@ final class SpotifyLibrary
         if ($raw === '') {
             throw ValidationException::withFields(['id' => 'Expected a playlist id.']);
         }
+        // A Spotify playlist id is 22 base62 characters, and some of those are all digits.
+        $spotifyShaped = preg_match('/^[A-Za-z0-9]{22}$/', $raw) === 1;
+        if ($spotifyShaped) {
+            $found = $this->spotifyPlaylistId($userId, $raw);
+            if ($found !== null) {
+                return $found;
+            }
+        }
         if (ctype_digit($raw) && (int) $raw > 0) {
-            return $this->currentPlaylistId($userId, (int) $raw);
+            try {
+                return $this->currentPlaylistId($userId, (int) $raw);
+            } catch (NotFoundException $e) {
+                if (!$spotifyShaped) {
+                    throw $e;
+                }
+            }
         }
         if (preg_match('/^[A-Za-z0-9]{1,64}$/', $raw) === 1) {
-            $found = $this->db->fetchScalar(
-                'SELECT id FROM spotify_playlists WHERE user_id = ? AND spotify_id = ?',
-                [$userId, $raw]
-            );
+            $found = $this->spotifyPlaylistId($userId, $raw);
             if ($found !== null) {
-                return (int) $found;
+                return $found;
             }
         }
         throw new NotFoundException('Playlist not found.');
+    }
+
+    private function spotifyPlaylistId(int $userId, string $spotifyId): ?int
+    {
+        $found = $this->db->fetchScalar(
+            'SELECT id FROM spotify_playlists WHERE user_id = ? AND spotify_id = ?',
+            [$userId, $spotifyId]
+        );
+        return $found !== null ? (int) $found : null;
     }
 
     public function playlist(int $userId, int $id): array
@@ -951,12 +971,13 @@ final class SpotifyLibrary
     }
 
     /**
-     * Drop failed staged edits. Pending edits stay. A followed playlist can be cleared too.
+     * Drop failed staged edits. Pending edits stay. A followed playlist is read-only.
      */
     public function clearFailed(int $userId, ?int $playlistId): int
     {
         if ($playlistId !== null) {
             $playlistId = $this->currentPlaylistId($userId, $playlistId);
+            $this->requireEditable($userId, $playlistId);
         }
         $sql = "UPDATE spotify_playlist_changes SET status = 'discarded', updated_at = (now() AT TIME ZONE 'UTC')
                 WHERE user_id = ? AND status = 'failed'";
@@ -964,6 +985,12 @@ final class SpotifyLibrary
         if ($playlistId !== null) {
             $sql .= ' AND playlist_id = ?';
             $params[] = $playlistId;
+        } else {
+            $sql .= ' AND playlist_id IN (
+                SELECT id FROM spotify_playlists
+                 WHERE user_id = ? AND (spotify_id IS NULL OR spotify_id = \'\' OR is_owned = 1)
+            )';
+            $params[] = $userId;
         }
         $count = $this->db->execute($sql, $params);
         $dirty = 'UPDATE spotify_playlists SET local_dirty = 0, updated_at = (now() AT TIME ZONE \'UTC\')
@@ -975,6 +1002,8 @@ final class SpotifyLibrary
         if ($playlistId !== null) {
             $dirty .= ' AND id = ?';
             $dirtyParams[] = $playlistId;
+        } else {
+            $dirty .= ' AND (spotify_id IS NULL OR spotify_id = \'\' OR is_owned = 1)';
         }
         $this->db->execute($dirty, $dirtyParams);
         return $count;
@@ -995,7 +1024,16 @@ final class SpotifyLibrary
             throw ValidationException::withFields(['id' => 'Unknown Spotify track id.']);
         }
         $row = null;
-        if (ctype_digit($raw)) {
+        // A Spotify track id is 22 base62 characters, and some of those are all digits.
+        $spotifyShaped = preg_match('/^[A-Za-z0-9]{22}$/', $raw) === 1;
+        if ($spotifyShaped) {
+            $row = $this->db->fetchOne(
+                'SELECT id, spotify_id, name, artists, album, duration_ms, explicit, image_url
+                 FROM spotify_tracks WHERE user_id = ? AND spotify_id = ?',
+                [$userId, $raw]
+            );
+        }
+        if ($row === null && ctype_digit($raw)) {
             $row = $this->db->fetchOne(
                 'SELECT id, spotify_id, name, artists, album, duration_ms, explicit, image_url
                  FROM spotify_tracks WHERE user_id = ? AND id = ?',
