@@ -124,6 +124,17 @@ final class GraphAccessTest extends PgsqlTestCase
         );
         self::assertCount(200, $pages->list($user, limit: 999));
         self::assertCount(230, $pages->list($user, all: true));
+        $first = $pages->listed($user, limit: 100, all: true, offset: 0);
+        self::assertCount(100, $first['pages']);
+        self::assertSame(230, $first['total']);
+        self::assertSame(100, $first['next_offset']);
+        $rest = $pages->listed($user, limit: 200, all: true, offset: 100);
+        self::assertCount(130, $rest['pages']);
+        self::assertNull($rest['next_offset']);
+        self::assertSame(
+            array_column($pages->list($user, all: true), 'id'),
+            array_merge(array_column($first['pages'], 'id'), array_column($rest['pages'], 'id'))
+        );
 
         $page = $pages->create($user, ['title' => 'Plan', 'body' => 'one'], 'user', editor: 'ada');
         $pages->update($user, (int) $page['id'], ['body' => 'two'], 'ai', editor: 'Claude');

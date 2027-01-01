@@ -162,6 +162,10 @@ ENTRIES: tuple[Entry, ...] = (
     # Vault
     Entry("list_favorite_pages", "GET", "/api/v1/pages/favorites", "Favorite vault pages. Requires pages:read."),
     Entry("get_vault_graph", "GET", "/api/v1/pages/graph", "Every vault page and the links between them, as the graph view shows. Requires pages:read."),
+    Entry("get_brain_activity", "GET", "/api/v1/pages/graph/access",
+          "Brain activity: recent page reads and writes, with no titles. today true keeps only today's page events. "
+          "limit is how many events to return. Requires pages:read.",
+          {"today": BOOL, "limit": INT}),
     Entry("get_page_mentions", "GET", "/api/v1/pages/{page_id}/mentions",
           "Pages that name this one without linking to it. Requires pages:read.", {"page_id": INT}, sample={"page_id": 1}),
     Entry("restore_page_version", "POST", "/api/v1/pages/{page_id}/restore",

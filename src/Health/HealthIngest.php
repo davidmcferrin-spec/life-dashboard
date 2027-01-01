@@ -1677,8 +1677,7 @@ final class HealthIngest
         }
         $existing = $this->db->fetchAll(
             'SELECT dedupe_key FROM health_workouts
-             WHERE user_id = ? AND (dedupe_key LIKE \'hc:health_connect:exercise:%\' OR dedupe_key LIKE \'hc:samsung_health:exercise:%\'
-                OR dedupe_key LIKE \'hc:manual:exercise:%\' OR dedupe_key LIKE \'manual:workout:%\')
+             WHERE user_id = ? AND (dedupe_key LIKE \'hc:%:exercise:%\' OR dedupe_key LIKE \'manual:workout:%\')
                AND started_at >= ? AND started_at < ?',
             [$userId, $from, $to]
         );
