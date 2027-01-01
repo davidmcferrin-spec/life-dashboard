@@ -178,7 +178,7 @@ function boot() {
                         };
                     }
                     if (url === '/pages/folders') return { folders: [] };
-                    if (url === '/pages') {
+                    if (url === '/pages?all=1') {
                         return {
                             pages: Object.values(store).map((item) => ({
                                 id: item.id,
@@ -271,7 +271,7 @@ test('the vault template opens on preview', () => {
     assert.match(template, /aria-label="Note actions"/);
     assert.match(template, /aria-label="Collapse all"/);
     assert.match(template, /aria-label="New note"/);
-    assert.match(template, /vendor\/lucide\/archive\.svg/);
+    assert.match(template, /vendor\/lucide\/chevrons-down-up\.svg/);
     assert.match(template, /id="brain-note-panel"/);
     assert.match(template, /id="brain-archive"/);
     assert.match(template, /id="brain-kind"/);
@@ -905,7 +905,7 @@ test('vault tree keys move, expand, and open without scrolling', async () => {
     await flush();
     const projectRow = treeRows(ui.tree).find((row) => row.dataset.treeKey === 'folder:1');
     assert.equal(projectRow.closest('.brain-folder').classList.contains('is-active'), true);
-    assert.equal(ui.gets.includes('/pages?folder_id=1'), true);
+    assert.equal(ui.gets.includes('/pages?folder_id=1&all=1'), true);
     assertPreview(ui, '# Hello');
 });
 
@@ -987,7 +987,8 @@ test('create note posts the title and the folder from the tree row', async () =>
     assert.equal(ui.posts[1].payload.title, 'Root note');
     assert.equal(ui.posts[1].payload.folder_id, undefined);
     assert.equal(ui.title.value, 'Root note');
-    assertPreview(ui, '');
+    assertPreview(ui);
+    assert.equal(ui.preview.innerHTML, '<h1 class="brain-page-title">Root note</h1><article></article>');
 });
 
 test('red-line shows the server diff against the current page', async () => {
@@ -996,7 +997,7 @@ test('red-line shows the server diff against the current page', async () => {
     const css = fs.readFileSync(path.join(root, 'public/assets/css/vault.css'), 'utf8');
     assert.match(css, /\.brain-redline del/);
     assert.match(css, /\.brain-redline ins/);
-    assert.match(css, /\.brain-stage\.is-redline \.brain-title/);
+    assert.match(css, /:has\(\.brain-stage\.is-redline\) \.brain-title/);
 
     const ui = boot();
     await flush();
@@ -1030,7 +1031,7 @@ test('red-line shows the server diff against the current page', async () => {
     assert.equal(ui.redlineSummary.textContent, '');
     assert.equal(ui.title.value, 'Home draft');
     assert.equal(ui.body.value, 'alpha line');
-    assert.equal(ui.preview.innerHTML, '<article>alpha line</article>');
+    assert.equal(ui.preview.innerHTML, '<h1 class="brain-page-title">Home draft</h1><article>alpha line</article>');
 
     ui.title.value = 'should not save';
     await ui.title.dispatch('input');

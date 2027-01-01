@@ -41,7 +41,7 @@ final class BrainActivity
             $detail = is_array($event['detail'] ?? null) ? $event['detail'] : [];
             $tokenId = isset($detail['token_id']) ? (int) $detail['token_id'] : 0;
             $verb = self::verb($detail, (string) ($event['action'] ?? ''));
-            $pageId = self::pageId(isset($event['resource']) ? (string) $event['resource'] : null);
+            $pageId = self::pageOf($event, $detail);
             $item = [
                 'id'       => (int) ($event['id'] ?? 0),
                 'token_id' => $tokenId,
@@ -99,7 +99,7 @@ final class BrainActivity
                 continue;
             }
             $detail = is_array($event['detail'] ?? null) ? $event['detail'] : [];
-            $pageId = self::pageId(isset($event['resource']) ? (string) $event['resource'] : null);
+            $pageId = self::pageOf($event, $detail);
             $tokenId = isset($detail['token_id']) ? (int) $detail['token_id'] : 0;
             $verb = self::verb($detail, (string) ($event['action'] ?? ''));
             $at = (string) ($event['created_at'] ?? '');
@@ -130,6 +130,17 @@ final class BrainActivity
             ];
         }
         return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $event
+     * @param array<string, mixed> $detail
+     */
+    private static function pageOf(array $event, array $detail): ?int
+    {
+        $named = self::pageId(isset($event['resource']) ? (string) $event['resource'] : null);
+        $read = $detail['page_id'] ?? null;
+        return $named ?? (is_int($read) && $read > 0 ? $read : null);
     }
 
     /**

@@ -18,7 +18,7 @@ final class DashboardNavTest extends TestCase
         self::assertStringContainsString('id="glass-ask"', $html);
         self::assertStringContainsString('id="live-clock"', $html);
         self::assertStringContainsString('id="app-notify-btn"', $html);
-        self::assertStringContainsString('id="brain-show-map"', $html);
+        self::assertStringNotContainsString('id="brain-show-map"', $html);
         self::assertStringContainsString('href="/logout"', $html);
         $labels = array_column(NavMap::pages(true), 'label');
         foreach (['Music', 'Investing', 'Stocks', 'Pantry', 'Meal prep', 'Brain', 'Clipboard', 'CloudPad', 'Clock', 'Shopping', 'Flights', 'Feeds', 'Release notes'] as $label) {

@@ -484,6 +484,7 @@
                 area.className = 'vault-code';
                 area.dataset.field = 'code';
                 area.value = block.text || '';
+                area.rows = lineCount(area.value);
                 area.spellcheck = false;
                 area.setAttribute('aria-label', 'Code');
                 body.appendChild(area);
@@ -508,6 +509,7 @@
                 area.className = 'vault-quote';
                 area.dataset.field = 'quote';
                 area.value = block.text || '';
+                area.rows = lineCount(area.value);
                 area.setAttribute('aria-label', block.type === 'callout' ? 'Callout' : 'Quote');
                 body.appendChild(area);
             } else if (block.type === 'image') {
@@ -575,6 +577,10 @@
             }
             row.appendChild(body);
             return row;
+        }
+
+        function lineCount(text) {
+            return Math.max(1, String(text).split('\n').length);
         }
 
         function editable(text, field, placeholder) {
@@ -720,6 +726,7 @@
             if (index < 0) return;
             const block = blocks[index];
             const field = target.dataset ? target.dataset.field : '';
+            if (field === 'code' || field === 'quote') target.rows = lineCount(target.value);
             if (field === 'text' || field === 'item') {
                 const value = target.textContent || '';
                 if (field === 'text') {

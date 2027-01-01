@@ -307,13 +307,15 @@ test('the notes column markup keeps the mobile overlay and the guarded store', (
     assert.match(template, /brain-drawer\.js/);
     assert.match(template, /id="brain-tree-toggle"/);
     assert.match(css, /--brain-tree-width: 230px/);
-    assert.match(css, /grid-template-columns: var\(--brain-tree-width\) minmax\(0, 1fr\) var\(--brain-context-width\)/);
+    assert.match(css, /grid-template-columns: var\(--brain-tree-width\) minmax\(0, 1040px\) minmax\(280px, 1fr\)/);
+    assert.match(css, /grid-template-areas: "tree head head" "tree note details"/);
+    assert.match(css, /\.brain-shell\.is-details-open \.brain-context \{ transform: none;/);
     assert.match(css, /--brain-tree-width: 210px/);
     assert.match(css, /--brain-tree-width: 190px/);
     assert.match(css, /\.brain-shell\.is-drawer-collapsed \{ --brain-tree-width: 0px; \}/);
     assert.match(css, /\.brain-drawer-resize \{[^}]*touch-action: none/);
     assert.match(css, /transform: translateX\(-105%\)/);
-    assert.match(css, /\.brain-shell\.is-tree-open \.brain-tree-pane \{ transform: translateX\(0\); \}/);
+    assert.match(css, /\.brain-shell\.is-tree-open \.brain-tree-pane \{ transform: translateX\(0\);/);
     assert.match(css, /\.brain-drawer-resize,\s*\n\s*#brain-drawer-hide \{ display: none; \}/);
     const storageFn = script.slice(script.indexOf('function drawerStorage'), script.indexOf('function drawerStorage') + 180);
     assert.match(storageFn, /try \{[\s\S]*return window\.localStorage/);

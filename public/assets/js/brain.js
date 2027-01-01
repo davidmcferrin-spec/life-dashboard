@@ -28,7 +28,11 @@
     const REDLINE_KEY = 'ld_vault_redline';
     const AUTOSAVE_MS = 600;
 
+    const RECENT_SHOWN = 5;
+
     let pages = [];
+    // Every page, while a search or a folder narrows the list. Links are checked against it.
+    let everyPage = [];
     let folders = [];
     let current = null;
     let dirty = false;
@@ -76,7 +80,7 @@
         if (!blocksReady()) return null;
         if (!blockEditor) {
             blockEditor = window.BrainBlocks.mount(host, {
-                pages: () => pages,
+                pages: () => everyPage,
                 onUploadImage(file) {
                     const form = new FormData();
                     form.append('file', file);
@@ -88,7 +92,7 @@
                 onChange(markdown, meta) {
                     if (bodyEl.value === markdown) return;
                     bodyEl.value = markdown;
-                    preview.innerHTML = window.BrainMarkdown.render(markdown, pages);
+                    paintPreview(markdown);
                     paintTags(markdown);
                     paintOutline(markdown);
                     recordHistory(meta && meta.kind === 'type' ? 'type' : 'struct');
@@ -145,8 +149,16 @@
         return source && source.innerHTML ? source.innerHTML : '';
     }
 
+    // A note that does not open with its own title gets one, so the title shows once.
+    function paintPreview(raw) {
+        const text = String(raw == null ? '' : raw);
+        const own = /^\s*#\s+\S/.test(text);
+        const title = current && !own ? '<h1 class="brain-page-title">' + esc(titleEl.value) + '</h1>' : '';
+        preview.innerHTML = title + window.BrainMarkdown.render(text, everyPage, { tick: current && !viewing });
+    }
+
     function renderMarkdown(raw) {
-        preview.innerHTML = window.BrainMarkdown.render(raw, pages);
+        paintPreview(raw);
         const host = optional('brain-blocks');
         if (blockEditor && host && host.hidden === false && blockEditor.markdown() !== String(raw == null ? '' : raw)) {
             blockEditor.load(String(raw == null ? '' : raw));
@@ -326,7 +338,7 @@
                 favorites: () => favorites,
                 recent: () => {
                     const favIds = new Set(favorites.map((page) => page.id));
-                    return recents.filter((page) => !favIds.has(page.id)).slice(0, 8);
+                    return recents.filter((page) => !favIds.has(page.id)).slice(0, RECENT_SHOWN);
                 },
                 chevron: () => treeIcon('brain-icon-chevron'),
                 onOpen: (id) => openPage(id).catch((err) => setStatus(err.message)),
@@ -339,7 +351,7 @@
         const host = optional('brain-pins');
         if (!host) return;
         const favIds = new Set(favorites.map((page) => page.id));
-        const recent = recents.filter((page) => !favIds.has(page.id)).slice(0, 8);
+        const recent = recents.filter((page) => !favIds.has(page.id)).slice(0, RECENT_SHOWN);
         if (!favorites.length && !recent.length) {
             host.hidden = true;
             host.innerHTML = '';
@@ -378,6 +390,12 @@
             const rows = linksFromGraph(page, graph);
             if (rows) paintBacklinks(rows);
         }).catch(() => {});
+    }
+
+    function revisionDay(stamp) {
+        const at = new Date(String(stamp).replace(' ', 'T').replace(/(Z|[+-]\d\d:?\d\d)?$/, (zone) => zone || 'Z'));
+        if (Number.isNaN(at.getTime())) return '';
+        return at.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     }
 
     function savedLine(page) {
@@ -915,15 +933,19 @@
         kindEl.value = page ? page.kind : 'note';
         savedSnapshot = snapshot();
         linksEl.innerHTML = (page && page.links || []).map((link) =>
-            link.id ? `<a class="brain-back" href="/brain?page=${link.id}">${esc(link.title)}</a>` : `<span class="brain-back km-missing">${esc(link.title)}</span>`
+            link.id
+                ? `<a class="brain-back" href="/brain?page=${link.id}"><span class="brain-tree-label">${esc(link.title)}</span></a>`
+                : `<span class="brain-back km-missing" title="No page has this name"><span class="brain-tree-label">${esc(link.title)}</span></span>`
         ).join('') || '<p class="ld-meta">No outgoing links.</p>';
         paintBacklinks(page && page.backlinks || []);
         paintMentions(page && page.mentions || []);
         paintFavorite(page);
         if (page) refreshBacklinks(page);
         revsEl.innerHTML = (page && page.revisions || []).map((rev) =>
-            `<li><button type="button" data-rev="${rev.version}" aria-pressed="false">v${rev.version}</button> <span class="ld-meta">${esc(fmt.monthDay(String(rev.created_at).slice(0, 10)))}</span></li>`
+            `<li><button type="button" data-rev="${rev.version}" aria-pressed="false"><span>${esc(rev.edited_by || 'Version ' + rev.version)}</span><span class="ld-meta">${esc(revisionDay(rev.created_at))}</span></button></li>`
         ).join('');
+        const see = optional('brain-see');
+        if (see) see.href = '/brain/graph' + (page ? '?page=' + Number(page.id) : '');
         renderCrumbs(page);
         if (page) treeCursor = 'page:' + page.id;
         renderTree();
@@ -950,8 +972,10 @@
 
     async function loadList(q) {
         const folder = activeFolder ? '&folder_id=' + activeFolder : '';
-        const res = await api.get('/pages' + (q ? '?q=' + encodeURIComponent(q) + folder : (folder ? '?' + folder.slice(1) : '')));
+        const narrow = q ? '?q=' + encodeURIComponent(q) + folder : '?' + folder.slice(1) + (folder ? '&' : '') + 'all=1';
+        const res = await api.get('/pages' + narrow);
         pages = res.pages || [];
+        if (!q && !folder) everyPage = pages;
         const treeRes = await api.get('/pages/folders');
         folders = treeRes.folders || [];
         if (!didExpand) {
@@ -1000,7 +1024,8 @@
         };
         if (!brief) pages.unshift(summary);
         else Object.assign(brief, summary);
-        if (optional('brain-quick')) {
+        if (everyPage !== pages && !everyPage.some((page) => page.id === summary.id)) everyPage.push(summary);
+        if (optional('brain-switcher')) {
             api.post('/pages/' + id + '/open', {}).then(() => refreshPins()).catch(() => {});
         }
         show(res.page);
@@ -1562,6 +1587,26 @@
         if (!btn) return;
         openPage(Number(btn.dataset.mention)).catch((err) => setStatus(err.message));
     });
+    if (typeof preview.addEventListener === 'function') {
+        preview.addEventListener('change', (event) => {
+            const box = event.target;
+            if (!box || !box.dataset || box.dataset.taskLine === undefined || viewing || !current) return;
+            bodyEl.value = window.BrainMarkdown.toggleTask(bodyEl.value, Number(box.dataset.taskLine), box.checked);
+            recordHistory('struct');
+            scheduleAutosave();
+        });
+    }
+    // On a narrow screen the details are a panel that opens over the note.
+    const detailsBtn = optional('brain-details');
+    function setDetails(on) {
+        shell.classList.toggle('is-details-open', on);
+        if (detailsBtn) detailsBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
+        const scrim = optional('brain-details-scrim');
+        if (scrim) scrim.hidden = !on;
+    }
+    if (detailsBtn) detailsBtn.addEventListener('click', () => setDetails(!shell.classList.contains('is-details-open')));
+    const detailsScrim = optional('brain-details-scrim');
+    if (detailsScrim) detailsScrim.addEventListener('click', () => setDetails(false));
     const quickBtn = optional('brain-quick');
     if (quickBtn) quickBtn.addEventListener('click', () => openSwitcher());
     if (typeof document.addEventListener === 'function') {
@@ -1617,14 +1662,17 @@
         closeTreeMenus();
         closeNoteMenu();
         if (shell.classList.contains('is-tree-open')) setTreeOpen(false);
+        if (shell.classList.contains('is-details-open')) setDetails(false);
     });
     const outlineEl = optional('brain-outline');
     if (outlineEl) {
         outlineEl.addEventListener('click', (event) => {
             const btn = event.target && event.target.closest ? event.target.closest('[data-outline]') : null;
             if (!btn || typeof preview.querySelector !== 'function') return;
+            if (preview.hidden) setView('preview');
+            setDetails(false);
             const node = preview.querySelector('#brain-h-' + btn.dataset.outline);
-            if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'nearest' });
+            if (node && typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'start' });
         });
     }
     titleEl.addEventListener('compositionstart', () => { composing = true; });

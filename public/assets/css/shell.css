@@ -730,17 +730,8 @@ html[data-theme-pref="system"] .app-header-theme-label[data-theme-label="system"
     flex-shrink: 0;
 }
 
-.app-shell .page-heading + .brain-shell,
-.app-shell .page-heading + .brain-graph-wrap {
+.app-shell .page-heading + .brain-shell {
     height: calc(100vh - 11.5rem);
-}
-
-.app-shell .brain-map-layer {
-    inset: 72px 0 0 224px;
-}
-
-html.app-sidebar-rail .app-shell .brain-map-layer {
-    inset: 72px 0 0 68px;
 }
 
 body.cloudpad-page .app-shell {
@@ -912,11 +903,6 @@ html.app-sidebar-rail .app-nav-group {
 
     body.app-nav-open {
         overflow: hidden;
-    }
-
-    .app-shell .brain-map-layer,
-    html.app-sidebar-rail .app-shell .brain-map-layer {
-        inset: 72px 0 0 0;
     }
 }
 

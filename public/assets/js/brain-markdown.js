@@ -29,49 +29,46 @@
         return map;
     }
 
+    // Code, links, and pictures are set aside first, so bold and italic can wrap them
+    // and an underscore or a star inside an address stays as it is.
     function renderInline(text, known) {
-        const src = String(text);
-        const re = /(`[^`\n]+`)/g;
-        let html = '';
-        let last = 0;
-        let match;
-        while ((match = re.exec(src))) {
-            html += renderProse(src.slice(last, match.index), known);
-            html += '<code>' + esc(match[1].slice(1, -1)) + '</code>';
-            last = match.index + match[1].length;
-        }
-        return html + renderProse(src.slice(last), known);
+        const kept = [];
+        const keep = (html) => '\uE000' + (kept.push(html) - 1) + '\uE001';
+        const re = /`([^`\n]+)`|!\[([^\]]*)\]\(((?:https?:\/\/|\/(?!\/))[^)\s]+)\)|\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>"`*\uE000\uE001]+)/g;
+        let html = esc(String(text).replace(/[\uE000\uE001]/g, '').replace(re, (all, code, alt, src, wiki, label, name, href, bare) => {
+            if (code !== undefined) return keep('<code>' + esc(code) + '</code>');
+            if (src !== undefined) return keep(`<img class="km-img" alt="${esc(alt)}" src="${esc(src)}">`);
+            if (wiki !== undefined) return keep(wikiLink(wiki.trim(), (label || wiki).trim(), known));
+            if (href !== undefined) return keep(outside(href, emphasis(esc(name))));
+            const end = /[.,;:!?)\]'_]+$/.exec(bare);
+            const url = end ? bare.slice(0, -end[0].length) : bare;
+            return keep(outside(url, esc(url))) + (end ? end[0] : '');
+        }));
+        html = emphasis(html);
+        return html.replace(/\uE000(\d+)\uE001/g, (_, index) => kept[Number(index)]);
     }
 
-    function renderProse(text, known) {
-        const src = String(text);
-        const re = /\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g;
-        const chunks = [];
-        let last = 0;
-        let match;
-        while ((match = re.exec(src))) {
-            chunks.push(esc(src.slice(last, match.index)));
-            const target = match[1].trim();
-            const page = known.get(target.toLowerCase());
-            const label = esc((match[2] || target).trim());
-            chunks.push(page
-                ? `<a class="km-wiki" data-page="${Number(page.id)}" data-title="${esc(target)}" href="/brain?page=${Number(page.id)}">${label}</a>`
-                : `<span class="km-missing" data-title="${esc(target)}">${label}</span>`);
-            last = match.index + match[0].length;
-        }
-        chunks.push(esc(src.slice(last)));
-        let html = chunks.join('');
-        html = html.replace(/!\[([^\]]*)\]\(((?:https?:\/\/|\/(?!\/))[^)\s]+)\)/g, (_, alt, href) => {
-            return `<img class="km-img" alt="${alt}" src="${href}">`;
-        });
-        html = html.replace(/==([^=\n]+)==/g, '<mark>$1</mark>');
-        html = html.replace(/\$([^$\n]+)\$/g, '<span class="km-math">$1</span>');
-        html = html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-        html = html.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
-        html = html.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, href) => {
-            return `<a href="${href}" rel="noopener noreferrer" target="_blank">${label}</a>`;
-        });
-        return html;
+    function outside(href, label) {
+        return `<a href="${esc(href)}" rel="noopener noreferrer" target="_blank">${label}</a>`;
+    }
+
+    function wikiLink(target, label, known) {
+        const page = known.get(target.toLowerCase());
+        return page
+            ? `<a class="km-wiki" data-page="${Number(page.id)}" data-title="${esc(target)}" href="/brain?page=${Number(page.id)}">${esc(label)}</a>`
+            : `<span class="km-missing" data-title="${esc(target)}">${esc(label)}</span>`;
+    }
+
+    function emphasis(html) {
+        return html
+            .replace(/==([^=\n]+)==/g, '<mark>$1</mark>')
+            // A dollar amount is not math: "$5 and $10" stays text.
+            .replace(/\$(?![\s\d])([^$\n]*[^$\s])\$(?!\d)/g, '<span class="km-math">$1</span>')
+            .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+            .replace(/(^|[^\w])__([^_\n]+)__(?!\w)/g, '$1<strong>$2</strong>')
+            .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+            .replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>')
+            .replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
     }
 
     function isTableRow(line) {
@@ -86,7 +83,60 @@
         return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
     }
 
-    function render(raw, pages) {
+    const ITEM = /^(\s*)(?:([-*+])|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/;
+
+    function indentOf(line) {
+        return /^\s*/.exec(line)[0].replace(/\t/g, '    ').length;
+    }
+
+    function itemKind(match) {
+        if (match[3] !== undefined) return 'task';
+        return match[2] ? 'ul' : 'ol';
+    }
+
+    /** One list, with the lists indented under its items. */
+    function renderList(lines, start, known, options) {
+        const indent = indentOf(lines[start]);
+        const kind = itemKind(ITEM.exec(lines[start]));
+        const items = [];
+        let i = start;
+        while (i < lines.length) {
+            const match = ITEM.exec(lines[i]);
+            if (!match || indentOf(lines[i]) !== indent || itemKind(match) !== kind) break;
+            let inner = renderInline(match[4], known);
+            if (kind === 'task') {
+                const box = options && options.tick ? ` data-task-line="${i}"` : ' disabled';
+                inner = `<label><input type="checkbox"${box}${match[3] === ' ' ? '' : ' checked'}> <span>${inner}</span></label>`;
+            }
+            i += 1;
+            while (i < lines.length && lines[i].trim() !== '' && indentOf(lines[i]) > indent) {
+                if (ITEM.test(lines[i])) {
+                    const nested = renderList(lines, i, known, options);
+                    inner += nested.html;
+                    i = nested.next;
+                } else {
+                    inner += `<p>${renderInline(lines[i].trim(), known)}</p>`;
+                    i += 1;
+                }
+            }
+            items.push(kind === 'task' ? `<li class="km-task">${inner}</li>` : `<li>${inner}</li>`);
+        }
+        const first = /^\s*(\d+)/.exec(lines[start]);
+        const from = kind === 'ol' && first && Number(first[1]) !== 1 ? ` start="${Number(first[1])}"` : '';
+        const open = kind === 'task' ? '<ul class="km-tasks">' : `<${kind}${from}>`;
+        return { html: open + items.join('') + (kind === 'ol' ? '</ol>' : '</ul>'), next: i };
+    }
+
+    /** Tick or clear the checkbox on one line of the Markdown. Every other byte stays. */
+    function toggleTask(raw, line, checked) {
+        const lines = String(raw).split('\n');
+        if (lines[line] === undefined) return String(raw);
+        lines[line] = lines[line].replace(/^(\s*(?:[-*+]|\d+[.)])\s+\[)[ xX](\])/, '$1' + (checked ? 'x' : ' ') + '$2');
+        return lines.join('\n');
+    }
+
+    /** options.tick makes the checkboxes live. Each carries the line it came from. */
+    function render(raw, pages, options) {
         const known = knownPages(pages);
         const lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');
         const html = [];
@@ -153,33 +203,10 @@
                 i += 1;
                 continue;
             }
-            if (/^[-*]\s+\[[ xX]\]\s+/.test(line)) {
-                const items = [];
-                while (i < lines.length && /^[-*]\s+\[[ xX]\]\s+/.test(lines[i])) {
-                    const checked = /\[[xX]\]/.test(lines[i]);
-                    const label = renderInline(lines[i].replace(/^[-*]\s+\[[ xX]\]\s+/, ''), known);
-                    items.push(`<li class="km-task"><label><input type="checkbox" disabled${checked ? ' checked' : ''}> ${label}</label></li>`);
-                    i += 1;
-                }
-                html.push(`<ul class="km-tasks">${items.join('')}</ul>`);
-                continue;
-            }
-            if (/^[-*]\s+/.test(line)) {
-                const items = [];
-                while (i < lines.length && /^[-*]\s+/.test(lines[i]) && !/^[-*]\s+\[[ xX]\]\s+/.test(lines[i])) {
-                    items.push(`<li>${renderInline(lines[i].replace(/^[-*]\s+/, ''), known)}</li>`);
-                    i += 1;
-                }
-                html.push(`<ul>${items.join('')}</ul>`);
-                continue;
-            }
-            if (/^\d+\.\s+/.test(line)) {
-                const items = [];
-                while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
-                    items.push(`<li>${renderInline(lines[i].replace(/^\d+\.\s+/, ''), known)}</li>`);
-                    i += 1;
-                }
-                html.push(`<ol>${items.join('')}</ol>`);
+            if (ITEM.test(line) && indentOf(line) < 4) {
+                const list = renderList(lines, i, known, options);
+                html.push(list.html);
+                i = list.next;
                 continue;
             }
             if (line.trim() === '') {
@@ -192,5 +219,5 @@
         return html.join('') || '<p class="ld-meta">Nothing to preview.</p>';
     }
 
-    return { render, esc };
+    return { render, toggleTask, esc };
 });

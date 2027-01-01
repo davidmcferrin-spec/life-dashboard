@@ -12,6 +12,7 @@ use Dashboard\Auth\Auth;
 use Dashboard\Auth\BearerTokens;
 use Dashboard\Auth\OAuthRules;
 use Dashboard\Auth\OAuthService;
+use Dashboard\Knowledge\BrainActivity;
 use Dashboard\Support\PublicUrl;
 use Dashboard\Money\AccountNumberGuard;
 use Dashboard\Support\CapturedResponse;
@@ -384,6 +385,10 @@ final class ApiRunner
             if ($filter !== '') {
                 $extra['filter'] = $filter;
             }
+        }
+        // A page read by its title has no id in the address. The Brain page needs to know which one it was.
+        if (str_contains($path, '/api/v1/pages/') && BrainActivity::pageId($path) === null && is_int($payload['page']['id'] ?? null)) {
+            $extra['page_id'] = $payload['page']['id'];
         }
         $sector = self::sectorFromPath($path);
         if ($sector !== null) {

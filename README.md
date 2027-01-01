@@ -122,7 +122,7 @@ Set places such as Home on the same page. A room inside the house is too small f
 
 ### Vault, todos, and the rest
 
-The vault (`/brain`) is Markdown pages with folders, wikilinks, revisions, and search. Todos live at `/todos`, with a board that can filter or group by project. Project hubs at `/projects` point at GitHub repos, vault pages, Dropbox paths, links, and snippets.
+The vault (`/brain`) is Markdown pages with folders, wikilinks, revisions, and search. A checkbox in a note can be ticked while reading. Each saved version shows who wrote it and when. The Brain (`/brain/graph`) draws the vault as a 3D brain: a folder is a nebula, a page is a star, and a page and its links light up when you or an AI read it (blue) or change it (amber). Drag to turn, scroll to fly in, and click a page to read its start. Follow AI flies to each page an AI touches, and Replay today plays the day again. Todos live at `/todos`, with a board that can filter or group by project. Project hubs at `/projects` point at GitHub repos, vault pages, Dropbox paths, links, and snippets.
 
 Also shipped: habits and mood, metrics widgets, news and Reddit, Spotify, weather, bookmarks, clipboards and CloudPad, files, calls, investing, stocks (including a read-only Google Sheet), fitness coaching, handoffs, the morning brief, ping targets, Wake Hub, and the Agents page for OpenCode, Claude Code, Grok CLI, Ollama, and Hermes.
 
@@ -612,7 +612,7 @@ life-dashboard phases use an **L** prefix to avoid confusion with personal-dashb
 - [x] **L1 — Core platform:** metrics/datapoints, versioned widget grid (drag/resize/add/configure/rollback), native renderers, habits + mood, `/api/v1`, realtime push (LISTEN/NOTIFY → WebSocket), existing widgets ported onto the grid
 - [x] **L2 — MCP v1:** scoped bearer tokens, audit log, `/api/v1` for session or token, Python MCP server on `0.0.0.0:8765` (`/mcp`), generated agent prompt
 - [x] **L3 — Life tracking:** sleep, steps, exercise, weight, travel day; Health Connect ingest; Home Assistant webhook
-- [x] **L4 — Second brain:** Markdown vault (`/brain`), tree, revisions, backlinks, full-text and optional Ollama semantic search, 3D brain (`/brain/graph`) driven by the audit log
+- [x] **L4 — Second brain:** Markdown vault (`/brain`), tree, revisions, backlinks, full-text and optional Ollama semantic search, 3D brain of folder nebulas (`/brain/graph`) that fires from the audit log
 - [x] **L5 — Money visibility:** accounts, CSV import (Monarch-style), spending and net-worth widgets, weekly review page in the vault
 - [x] **L6 — Investing observer:** read-only positions and activity (Robinhood CSV), public Polymarket wallet refresh, scorecard widget. No order placement
 - [x] **L7 — Custom widgets:** sandboxed iframe (`sandbox="allow-scripts"`, no parent access), `window.__DATA__` for attached metrics

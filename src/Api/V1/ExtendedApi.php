@@ -269,7 +269,8 @@ final class ExtendedApi
                 $folderSet,
                 self::flag('include_archived'),
                 $since,
-                self::strParam('last_editor')
+                self::strParam('last_editor'),
+                self::flag('all')
             );
             $out = ['pages' => $pages];
             if ($folderSet) {
@@ -460,7 +461,11 @@ final class ExtendedApi
         }, 200, true));
         $r->get('/api/v1/pages/graph', fn () => $this->run(fn (int $u) => $this->svc->pages->graph($u)));
         $r->get('/api/v1/pages/graph/access', fn () => $this->run(fn (int $u) => [
-            'events'     => $this->svc->pages->graphAccess($u, (int) ($_GET['limit'] ?? 80)),
+            'events'     => $this->svc->pages->graphAccess(
+                $u,
+                (int) ($_GET['limit'] ?? 80),
+                self::flag('today') ? gmdate('Y-m-d H:i:s', (int) strtotime('today')) : null
+            ),
             'window_sec' => 10,
         ]));
         $r->get('/api/v1/pages/{id}', fn (array $p) => $this->run(fn (int $u) => [
