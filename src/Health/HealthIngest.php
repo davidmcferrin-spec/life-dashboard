@@ -130,7 +130,8 @@ final class HealthIngest
             $this->rollDays($userId, array_keys($days));
             $this->syncSessions($userId, $windows, $parsed);
             if ($this->exerciseTouched($windows, $parsed)) {
-                (new WorkoutDedupe($this->db, $this->clock, $this->health))->afterIngest($userId, array_keys($days));
+                (new WorkoutDedupe($this->db, $this->clock, $this->health, new \Dashboard\Audit\AuditLog($this->db)))
+                    ->afterIngest($userId, array_keys($days));
             }
             if (!$imported) {
                 $this->remember($userId, $counts, $warning);
@@ -973,23 +974,32 @@ final class HealthIngest
         foreach ($rows as $row) {
             $days[(int) $row['user_id']][(string) $row['day']][] = $row;
         }
-        $health = $this->health ?? new HealthService($this->db, $this->clock);
+        $dedupe = new WorkoutDedupe($this->db, $this->clock, $this->health);
         $fixed = 0;
         foreach ($days as $userId => $byDay) {
             foreach ($byDay as $day => $sessions) {
                 if (count($sessions) < 2) {
                     continue;
                 }
-                $minutes = self::exerciseMinutes($sessions);
+                $minutes = $dedupe->unionOn($userId, $day);
+                $fromWorkouts = $minutes > 0;
+                if (!$fromWorkouts) {
+                    $minutes = self::exerciseMinutes($sessions);
+                }
                 $stored = $this->db->fetchScalar('SELECT value FROM health_points WHERE user_id = ? AND dedupe_key = ?', [$userId, 'hc:health_connect:exercise_min:' . $day]);
                 if (!is_numeric($stored) || abs((float) $stored - $minutes) < 0.02) {
                     continue;
                 }
-                $health->store($userId, [$this->point('exercise_min', $day, round($minutes, 3), 'min', gmdate('Y-m-d H:i:s'))], []);
-                $this->db->execute(
-                    "UPDATE health_daily SET extras = jsonb_set(extras, '{exercise_min}', to_jsonb(?::numeric)) WHERE user_id = ? AND day = ? AND jsonb_exists(extras, 'exercise_min')",
-                    [round($minutes, 3), $userId, $day]
-                );
+                if ($fromWorkouts) {
+                    $dedupe->rewriteMinutes($userId, [$day]);
+                } else {
+                    $health = $this->health ?? new HealthService($this->db, $this->clock);
+                    $health->store($userId, [$this->point('exercise_min', $day, round($minutes, 3), 'min', gmdate('Y-m-d H:i:s'))], []);
+                    $this->db->execute(
+                        "UPDATE health_daily SET extras = jsonb_set(extras, '{exercise_min}', to_jsonb(?::numeric)) WHERE user_id = ? AND day = ? AND jsonb_exists(extras, 'exercise_min')",
+                        [round($minutes, 3), $userId, $day]
+                    );
+                }
                 $fixed++;
             }
         }
@@ -998,13 +1008,25 @@ final class HealthIngest
     }
 
     /**
+     * Fallback when a day has exercise samples and no workout rows yet.
+     *
      * @param list<array<string, mixed>> $rows the exercise samples of one day
      */
     private static function exerciseMinutes(array $rows): float
     {
-        $rows = array_map(static fn (array $row): array => ['authority' => 'health_connect', 'minutes' => $row['value']] + $row, $rows);
+        $spans = [];
+        foreach ($rows as $row) {
+            $span = WorkoutOverlap::span([
+                'started_at' => $row['started_at'],
+                'ended_at' => $row['ended_at'] ?? null,
+                'minutes' => $row['value'] ?? $row['minutes'] ?? 0,
+            ]);
+            if ($span !== null) {
+                $spans[] = $span;
+            }
+        }
 
-        return array_sum(array_map(static fn (array $row): float => (float) $row['value'], SameWorkout::once($rows)));
+        return WorkoutOverlap::unionMinutes($spans);
     }
 
     /**
@@ -1086,14 +1108,13 @@ final class HealthIngest
             }
         }
         ['total' => $sleep, 'stages' => $stages] = SleepSessions::day($sessions);
-        if ($exercise !== []) {
-            $sums['exercise_min'] = self::exerciseMinutes($exercise);
-        }
-        $steps = $stepsDay ?? ($stepsBuckets > 0 ? $stepsBuckets : null);
         $union = $this->workoutUnion($userId, $day);
         if ($union !== null) {
             $sums['exercise_min'] = $union;
+        } elseif ($exercise !== []) {
+            $sums['exercise_min'] = self::exerciseMinutes($exercise);
         }
+        $steps = $stepsDay ?? ($stepsBuckets > 0 ? $stepsBuckets : null);
         $points = [];
         $present = [];
         $now = gmdate('Y-m-d H:i:s');
@@ -1202,21 +1223,18 @@ final class HealthIngest
              FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL',
             [$userId]
         );
-        $spans = [];
+        $found = false;
         foreach ($rows as $row) {
-            if (WorkoutOverlap::localDay($row) !== $day) {
-                continue;
-            }
-            $span = WorkoutOverlap::span($row);
-            if ($span !== null) {
-                $spans[] = $span;
+            if (WorkoutOverlap::localDay($row) === $day) {
+                $found = true;
+                break;
             }
         }
-        if ($spans === []) {
+        if (!$found) {
             return null;
         }
 
-        return WorkoutOverlap::unionMinutes($spans);
+        return (new WorkoutDedupe($this->db, $this->clock, $this->health))->unionOn($userId, $day);
     }
 
     /**
@@ -1398,6 +1416,10 @@ final class HealthIngest
             }
             $dedupe = substr('hc:' . $row['source'] . ':exercise:' . ($row['external_id'] ?: $row['dedupe_key']), 0, 160);
             $keep[$dedupe] = true;
+            $before = $this->db->fetchOne(
+                'SELECT id, started_at, ended_at FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+                [$userId, $dedupe]
+            );
             $this->db->execute(
                 'INSERT INTO health_workouts (
                     user_id, title, started_at, ended_at, minutes, authority, provenance, dedupe_key,
@@ -1421,6 +1443,10 @@ final class HealthIngest
                     $origin,
                 ]
             );
+            if ($before !== null && self::timesMoved($before, (string) $row['started_at'], $row['ended_at'] !== null ? (string) $row['ended_at'] : null)) {
+                $tool = new WorkoutDedupe($this->db, $this->clock, $this->health);
+                $tool->clearLinksFor($userId, (int) $before['id']);
+            }
         }
         $existing = $this->db->fetchAll(
             'SELECT dedupe_key FROM health_workouts
@@ -1436,6 +1462,19 @@ final class HealthIngest
                 );
             }
         }
+    }
+
+    /**
+     * @param array<string, mixed> $before
+     */
+    private static function timesMoved(array $before, string $start, ?string $end): bool
+    {
+        $oldStart = strtotime((string) $before['started_at'] . ' UTC');
+        $newStart = strtotime($start . ' UTC');
+        $oldEnd = $before['ended_at'] !== null && $before['ended_at'] !== '' ? strtotime((string) $before['ended_at'] . ' UTC') : null;
+        $newEnd = $end !== null && $end !== '' ? strtotime($end . ' UTC') : null;
+
+        return $oldStart !== $newStart || $oldEnd !== $newEnd;
     }
 
     /**

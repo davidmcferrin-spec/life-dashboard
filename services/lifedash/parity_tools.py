@@ -431,6 +431,13 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("health_workouts_restore", "POST", "/api/v1/health/workouts/restore",
           "Clear superseded on one workout id, or on every workout marked in one dedupe run. The caller must be an admin. Requires health:write.",
           {"id": INT, "run": STR}, sample={"id": 1}),
+    Entry("health_workouts_dedupe_settings", "GET", "/api/v1/health/workouts/dedupe-settings",
+          "Whether a Health Connect sync may supersede overlapping workouts on its own. auto is false until it is turned on. "
+          "The caller must be an admin. Requires health:read."),
+    Entry("set_health_workouts_dedupe_settings", "POST", "/api/v1/health/workouts/dedupe-settings",
+          "Turn auto workout dedupe on or off. auto false is the default: a sync upserts by record id and stores origin_pkg, and supersedes nothing. "
+          "The caller must be an admin. Requires health:write.",
+          {"auto": BOOL}, ("auto",), sample={"auto": False}),
     Entry("health_history", "GET", "/api/v1/health/history",
           "One health metric over time, up to everything stored, with an average for each week or month, for each year, and for the same length of "
           "time before. days is 7, 30, 90, 365, or 0 for everything. metric is steps, sleep, workouts, body (weight), bp, heart_rate, resting_hr, hrv, "

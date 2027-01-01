@@ -231,6 +231,8 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "health_log_workout": {"title": "Walk", "minutes": 10},
     "health_workouts_dedupe": {"dry_run": True},
     "health_workouts_restore": {"id": 1},
+    "health_workouts_dedupe_settings": {},
+    "set_health_workouts_dedupe_settings": {"auto": False},
     "health_log_meal": {"note": "eggs"},
     "health_log_body": {"weight_lb": 180},
     "log_meal": {"meal_type": "lunch", "description": "Soup"},

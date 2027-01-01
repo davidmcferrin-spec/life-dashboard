@@ -11,6 +11,7 @@ use Dashboard\Support\ValidationException;
 
 /**
  * Marks duplicate workouts superseded and recomputes daily exercise_min from the kept intervals.
+ * A sync supersedes nothing unless the person turned auto-dedupe on.
  */
 final class WorkoutDedupe
 {
@@ -20,6 +21,38 @@ final class WorkoutDedupe
         private readonly ?HealthService $health = null,
         private readonly ?AuditLog $audit = null,
     ) {}
+
+    /**
+     * @return array{auto: bool}
+     */
+    public function settings(int $userId): array
+    {
+        return ['auto' => $this->autoOn($userId)];
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array{auto: bool}
+     */
+    public function saveSettings(int $userId, array $input, string $actor = 'user', ?string $tool = null): array
+    {
+        if (!array_key_exists('auto', $input)) {
+            throw ValidationException::withFields(['auto' => 'auto must be true or false.']);
+        }
+        $auto = self::flag($input['auto'], 'auto');
+        $this->db->execute(
+            'INSERT INTO health_display (user_id, workout_dedupe_auto) VALUES (?, ?)
+             ON CONFLICT (user_id) DO UPDATE SET workout_dedupe_auto = EXCLUDED.workout_dedupe_auto, updated_at = NOW()',
+            [$userId, $auto ? 't' : 'f']
+        );
+        if ($this->audit !== null) {
+            $this->audit->record($userId, $actor, $tool, 'health.workouts.dedupe_settings', 'health_workout', [
+                'auto' => $auto,
+            ]);
+        }
+
+        return $this->settings($userId);
+    }
 
     /**
      * @param array<string, mixed> $input
@@ -39,50 +72,86 @@ final class WorkoutDedupe
         if ($since !== null && $until !== null && $since > $until) {
             throw ValidationException::withFields(['since' => 'The start day is after the end day.']);
         }
-        $rows = $this->load($userId, $since, $until);
-        $offset = (int) ($this->clock->now()->getOffset() / 60);
-        $plan = WorkoutOverlap::plan($rows, $offset);
-        $report = $this->report($userId, $rows, $plan, $since, $until);
-        $report['dry_run'] = $dry;
-        $report['run'] = null;
-        if ($dry) {
-            return $report;
-        }
-        $run = bin2hex(random_bytes(16));
-        $this->apply($userId, $plan, $run);
-        $days = $this->daysOf($rows, $offset);
-        $this->rewriteMinutes($userId, $days);
-        $report['dry_run'] = false;
-        $report['run'] = $run;
-        if ($this->audit !== null) {
-            $this->audit->record($userId, $actor, $tool, 'health.workouts.dedupe', 'health_workout', [
-                'run' => $run,
-                'superseded' => $report['totals']['superseded_count'],
-                'since' => $since,
-                'until' => $until,
-            ]);
-        }
 
-        return $report;
+        return $this->db->transaction(function () use ($userId, $since, $until, $dry, $actor, $tool): array {
+            $rows = $this->load($userId, $since, $until);
+            $offset = (int) ($this->clock->now()->getOffset() / 60);
+            $days = $this->daysOf($rows, $offset);
+            $this->lockDays($userId, $days);
+            $rows = $this->load($userId, $since, $until);
+            $plan = WorkoutOverlap::plan($rows, $offset);
+            $report = $this->report($userId, $rows, $plan, $since, $until);
+            $report['dry_run'] = $dry;
+            $report['run'] = null;
+            if ($dry) {
+                return $report;
+            }
+            $run = $this->commit($userId, $plan, $days, $actor, $tool, $since, $until, $report['totals']['superseded_count']);
+            $report['dry_run'] = false;
+            $report['run'] = $run;
+
+            return $report;
+        });
     }
 
     /**
-     * Collapse copies that just landed, then rewrite exercise_min for those days.
+     * After a sync: upsert already happened. Supersede only when auto-dedupe is on.
      *
      * @param list<string> $days
      */
     public function afterIngest(int $userId, array $days): void
     {
+        $days = array_values(array_unique(array_filter($days, static fn (string $day): bool => $day !== '')));
         if ($days === []) {
             return;
         }
-        $since = min($days);
-        $until = max($days);
-        $rows = $this->load($userId, $since, $until);
-        $offset = (int) ($this->clock->now()->getOffset() / 60);
-        $plan = WorkoutOverlap::plan($rows, $offset);
-        $this->apply($userId, $plan, bin2hex(random_bytes(16)));
-        $this->rewriteMinutes($userId, $days);
+        $this->db->transaction(function () use ($userId, $days): void {
+            $this->lockDays($userId, $days);
+            if ($this->autoOn($userId)) {
+                $this->replan($userId, $days, 'system', 'ingest');
+            } else {
+                $this->rewriteMinutes($userId, $days);
+            }
+        });
+    }
+
+    /**
+     * A kept row was deleted, so copies that pointed at it are live again.
+     */
+    public function afterKeeperGone(int $userId, string $day): void
+    {
+        if ($day === '') {
+            return;
+        }
+        $this->db->transaction(function () use ($userId, $day): void {
+            $this->lockDays($userId, [$day]);
+            if ($this->autoOn($userId)) {
+                $this->replan($userId, [$day], 'system', 'strava');
+
+                return;
+            }
+            $this->rewriteMinutes($userId, [$day]);
+            if ($this->audit !== null) {
+                $this->audit->record($userId, 'system', 'strava', 'health.workouts.revive', 'health_workout', [
+                    'day' => $day,
+                    'auto' => false,
+                ]);
+            }
+        });
+    }
+
+    /**
+     * An upsert moved a record. Links that pointed at it are cleared, then the day is planned again.
+     *
+     * @param list<string> $days
+     */
+    public function afterTimesChanged(int $userId, array $days): void
+    {
+        $days = array_values(array_unique(array_filter($days, static fn (string $day): bool => $day !== '')));
+        if ($days === []) {
+            return;
+        }
+        $this->afterIngest($userId, $days);
     }
 
     /**
@@ -99,52 +168,61 @@ final class WorkoutDedupe
         if ($id > 0 && $run !== '') {
             throw ValidationException::withFields(['id' => 'Give a workout id or a run, not both.']);
         }
-        if ($id > 0) {
-            $row = $this->db->fetchOne(
-                'SELECT id, started_at, zone_offset_minutes, superseded_by FROM health_workouts WHERE user_id = ? AND id = ?',
-                [$userId, $id]
-            );
-            if ($row === null) {
-                throw ValidationException::withFields(['id' => 'No workout with that id.']);
-            }
-            $this->db->execute(
-                'UPDATE health_workouts SET superseded_by = NULL, superseded_reason = NULL, superseded_at = NULL, superseded_run = NULL
-                 WHERE user_id = ? AND id = ?',
-                [$userId, $id]
-            );
-            $days = [WorkoutOverlap::localDay($row, (int) ($this->clock->now()->getOffset() / 60))];
-            $cleared = [$id];
-        } else {
-            $rows = $this->db->fetchAll(
-                'SELECT id, started_at, zone_offset_minutes FROM health_workouts WHERE user_id = ? AND superseded_run = ?',
-                [$userId, $run]
-            );
-            $this->db->execute(
-                'UPDATE health_workouts SET superseded_by = NULL, superseded_reason = NULL, superseded_at = NULL, superseded_run = NULL
-                 WHERE user_id = ? AND superseded_run = ?',
-                [$userId, $run]
-            );
-            $offset = (int) ($this->clock->now()->getOffset() / 60);
-            $days = [];
-            $cleared = [];
-            foreach ($rows as $row) {
-                $cleared[] = (int) $row['id'];
-                $days[] = WorkoutOverlap::localDay($row, $offset);
-            }
-            $days = array_values(array_unique($days));
-        }
-        $this->rewriteMinutes($userId, $days);
-        if ($this->audit !== null) {
-            $this->audit->record($userId, $actor, $tool, 'health.workouts.restore', 'health_workout', [
-                'ids' => $cleared,
-                'run' => $run !== '' ? $run : null,
-            ]);
-        }
 
-        return ['restored' => $cleared, 'run' => $run !== '' ? $run : null];
+        return $this->db->transaction(function () use ($userId, $id, $run, $actor, $tool): array {
+            $offset = (int) ($this->clock->now()->getOffset() / 60);
+            if ($id > 0) {
+                $row = $this->db->fetchOne(
+                    'SELECT id, started_at, zone_offset_minutes, superseded_by, superseded_run FROM health_workouts WHERE user_id = ? AND id = ?',
+                    [$userId, $id]
+                );
+                if ($row === null) {
+                    throw ValidationException::withFields(['id' => 'No workout with that id.']);
+                }
+                $days = [WorkoutOverlap::localDay($row, $offset)];
+                $this->lockDays($userId, $days);
+                $this->db->execute(
+                    'UPDATE health_workouts SET superseded_by = NULL, superseded_reason = NULL, superseded_at = NULL, superseded_run = NULL, dedupe_keep = TRUE
+                     WHERE user_id = ? AND id = ?',
+                    [$userId, $id]
+                );
+                $cleared = [$id];
+                $priorRun = $row['superseded_run'] !== null ? (string) $row['superseded_run'] : '';
+            } else {
+                $rows = $this->db->fetchAll(
+                    'SELECT id, started_at, zone_offset_minutes FROM health_workouts WHERE user_id = ? AND superseded_run = ?',
+                    [$userId, $run]
+                );
+                $days = [];
+                $cleared = [];
+                foreach ($rows as $row) {
+                    $cleared[] = (int) $row['id'];
+                    $days[] = WorkoutOverlap::localDay($row, $offset);
+                }
+                $days = array_values(array_unique($days));
+                $this->lockDays($userId, $days);
+                $this->db->execute(
+                    'UPDATE health_workouts SET superseded_by = NULL, superseded_reason = NULL, superseded_at = NULL, superseded_run = NULL, dedupe_keep = TRUE
+                     WHERE user_id = ? AND superseded_run = ?',
+                    [$userId, $run]
+                );
+                $priorRun = $run;
+            }
+            $this->putBackMinutes($userId, $priorRun, $days);
+            if ($this->audit !== null) {
+                $this->audit->record($userId, $actor, $tool, 'health.workouts.restore', 'health_workout', [
+                    'ids' => $cleared,
+                    'run' => $run !== '' ? $run : null,
+                ]);
+            }
+
+            return ['restored' => $cleared, 'run' => $run !== '' ? $run : null];
+        });
     }
 
     /**
+     * The one writer of stored exercise_min from live workouts.
+     *
      * @param list<string> $days
      */
     public function rewriteMinutes(int $userId, array $days): void
@@ -159,23 +237,7 @@ final class WorkoutDedupe
                 'SELECT id FROM health_points WHERE user_id = ? AND metric = \'exercise_min\' AND day = ? AND authority = \'manual\' AND value IS NOT NULL',
                 [$userId, $day]
             );
-            $rows = $this->db->fetchAll(
-                'SELECT started_at, ended_at, minutes, zone_offset_minutes
-                 FROM health_workouts
-                 WHERE user_id = ? AND superseded_by IS NULL',
-                [$userId]
-            );
-            $spans = [];
-            foreach ($rows as $row) {
-                if (WorkoutOverlap::localDay($row, $offset) !== $day) {
-                    continue;
-                }
-                $span = WorkoutOverlap::span($row);
-                if ($span !== null) {
-                    $spans[] = $span;
-                }
-            }
-            $minutes = WorkoutOverlap::unionMinutes($spans);
+            $minutes = $this->unionOn($userId, $day, $offset);
             if ($manual !== null) {
                 continue;
             }
@@ -215,6 +277,164 @@ final class WorkoutDedupe
         $health->rebuildDays($userId, $days);
     }
 
+    public function unionOn(int $userId, string $day, ?int $offset = null): float
+    {
+        $offset ??= (int) ($this->clock->now()->getOffset() / 60);
+        $rows = $this->db->fetchAll(
+            'SELECT started_at, ended_at, minutes, zone_offset_minutes
+             FROM health_workouts
+             WHERE user_id = ? AND superseded_by IS NULL',
+            [$userId]
+        );
+        $spans = [];
+        foreach ($rows as $row) {
+            if (WorkoutOverlap::localDay($row, $offset) !== $day) {
+                continue;
+            }
+            $span = WorkoutOverlap::span($row);
+            if ($span !== null) {
+                $spans[] = $span;
+            }
+        }
+
+        return WorkoutOverlap::unionMinutes($spans);
+    }
+
+    /**
+     * Clear supersede links that point at this workout, and its own mark, so the day can be planned again.
+     *
+     * @return list<string> local days touched
+     */
+    public function clearLinksFor(int $userId, int $workoutId): array
+    {
+        $offset = (int) ($this->clock->now()->getOffset() / 60);
+        $rows = $this->db->fetchAll(
+            'SELECT id, started_at, zone_offset_minutes FROM health_workouts
+             WHERE user_id = ? AND (id = ? OR superseded_by = ?)',
+            [$userId, $workoutId, $workoutId]
+        );
+        $this->db->execute(
+            'UPDATE health_workouts SET superseded_by = NULL, superseded_reason = NULL, superseded_at = NULL, superseded_run = NULL
+             WHERE user_id = ? AND (id = ? OR superseded_by = ?)',
+            [$userId, $workoutId, $workoutId]
+        );
+        $days = [];
+        foreach ($rows as $row) {
+            $days[] = WorkoutOverlap::localDay($row, $offset);
+        }
+
+        return array_values(array_unique($days));
+    }
+
+    /**
+     * @param list<string> $days
+     */
+    private function replan(int $userId, array $days, string $actor, string $tool): void
+    {
+        $since = min($days);
+        $until = max($days);
+        $rows = $this->load($userId, $since, $until);
+        $offset = (int) ($this->clock->now()->getOffset() / 60);
+        $plan = WorkoutOverlap::plan($rows, $offset);
+        $report = $this->report($userId, $rows, $plan, $since, $until);
+        $this->commit($userId, $plan, $days, $actor, $tool, $since, $until, $report['totals']['superseded_count']);
+    }
+
+    /**
+     * @param array{keep: list<int>, drop: array<int, array{by: int, reason: string}>, clusters: list<array{kept: list<int>, superseded: list<int>}>} $plan
+     * @param list<string> $days
+     */
+    private function commit(int $userId, array $plan, array $days, string $actor, ?string $tool, ?string $since, ?string $until, int $superseded): string
+    {
+        $run = bin2hex(random_bytes(16));
+        $prior = [];
+        foreach ($days as $day) {
+            $prior[$day] = $this->storedExercise($userId, $day);
+            $this->db->execute(
+                'INSERT INTO health_workout_dedupe_prior (user_id, run, day, exercise_min) VALUES (?, ?, ?, ?)',
+                [$userId, $run, $day, $prior[$day]]
+            );
+        }
+        $this->apply($userId, $plan, $run);
+        $this->rewriteMinutes($userId, $days);
+        if ($this->audit !== null) {
+            $this->audit->record($userId, $actor, $tool, 'health.workouts.dedupe', 'health_workout', [
+                'run' => $run,
+                'superseded' => $superseded,
+                'since' => $since,
+                'until' => $until,
+                'prior_exercise' => $prior,
+            ]);
+        }
+
+        return $run;
+    }
+
+    /**
+     * @param list<string> $days
+     */
+    private function putBackMinutes(int $userId, string $run, array $days): void
+    {
+        if ($run === '' || $days === []) {
+            $this->rewriteMinutes($userId, $days);
+
+            return;
+        }
+        $restored = false;
+        foreach ($days as $day) {
+            if ($this->manualExercise($userId, $day)) {
+                continue;
+            }
+            $prior = $this->db->fetchOne(
+                'SELECT exercise_min FROM health_workout_dedupe_prior WHERE user_id = ? AND run = ? AND day = ?',
+                [$userId, $run, $day]
+            );
+            if ($prior === null) {
+                continue;
+            }
+            $restored = true;
+            $value = $prior['exercise_min'];
+            if ($value === null || !is_numeric($value) || (float) $value <= 0) {
+                $this->db->execute(
+                    'DELETE FROM health_points WHERE user_id = ? AND metric = \'exercise_min\' AND day = ? AND authority <> \'manual\'',
+                    [$userId, $day]
+                );
+                continue;
+            }
+            $this->db->execute(
+                'UPDATE health_points SET value = ? WHERE user_id = ? AND metric = \'exercise_min\' AND day = ? AND authority <> \'manual\'',
+                [(float) $value, $userId, $day]
+            );
+        }
+        if (!$restored) {
+            $this->rewriteMinutes($userId, $days);
+
+            return;
+        }
+        $health = $this->health ?? new HealthService($this->db, $this->clock);
+        $health->rebuildDays($userId, $days);
+    }
+
+    /**
+     * @param list<string> $days
+     */
+    private function lockDays(int $userId, array $days): void
+    {
+        $days = array_values(array_unique($days));
+        sort($days);
+        foreach ($days as $day) {
+            $key = (int) str_replace('-', '', $day);
+            $this->db->execute('SELECT pg_advisory_xact_lock(?, ?)', [$userId, $key]);
+        }
+    }
+
+    private function autoOn(int $userId): bool
+    {
+        $value = $this->db->fetchScalar('SELECT workout_dedupe_auto FROM health_display WHERE user_id = ?', [$userId]);
+
+        return $value === true || $value === 1 || $value === '1' || $value === 't' || $value === 'true';
+    }
+
     /**
      * @return list<array<string, mixed>>
      */
@@ -222,7 +442,7 @@ final class WorkoutDedupe
     {
         $rows = $this->db->fetchAll(
             'SELECT id, title, started_at, ended_at, minutes, authority, provenance, sport,
-                    distance_m, elevation_m, avg_hr, zone_offset_minutes, origin_pkg,
+                    distance_m, elevation_m, avg_hr, zone_offset_minutes, origin_pkg, dedupe_keep,
                     superseded_by, superseded_reason, superseded_at, superseded_run
              FROM health_workouts WHERE user_id = ? AND superseded_by IS NULL ORDER BY started_at, id',
             [$userId]
@@ -333,14 +553,14 @@ final class WorkoutDedupe
     }
 
     /**
-     * @param array{keep: list<int>, drop: array<int, array{by: int, reason: string}>, clusters: list<array{kept: list<int>, superseded: list<int}>}> $plan
+     * @param array{keep: list<int>, drop: array<int, array{by: int, reason: string}>, clusters: list<array{kept: list<int>, superseded: list<int>}>} $plan
      */
     private function apply(int $userId, array $plan, string $run): void
     {
         foreach ($plan['keep'] as $id) {
             $this->db->execute(
                 'UPDATE health_workouts SET superseded_by = NULL, superseded_reason = NULL, superseded_at = NULL, superseded_run = NULL
-                 WHERE user_id = ? AND id = ? AND superseded_by IS NOT NULL',
+                 WHERE user_id = ? AND id = ? AND superseded_by IS NOT NULL AND dedupe_keep = FALSE',
                 [$userId, $id]
             );
         }
@@ -349,7 +569,7 @@ final class WorkoutDedupe
             $this->db->execute(
                 'UPDATE health_workouts
                  SET superseded_by = ?, superseded_reason = ?, superseded_at = COALESCE(superseded_at, ?), superseded_run = COALESCE(superseded_run, ?)
-                 WHERE user_id = ? AND id = ?',
+                 WHERE user_id = ? AND id = ? AND dedupe_keep = FALSE',
                 [$info['by'], $info['reason'], $now, $run, $userId, $id]
             );
         }

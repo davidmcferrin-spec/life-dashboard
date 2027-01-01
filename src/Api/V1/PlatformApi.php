@@ -71,6 +71,17 @@ final class PlatformApi
             return (new \Dashboard\Health\WorkoutDedupe($this->svc->db, $this->svc->clock, $this->svc->health, $this->svc->audit))
                 ->restore($u, $this->runner->body(), $this->runner->actor()->kind, $this->runner->actor()->tool);
         }, 200, true));
+        $r->get('/api/v1/health/workouts/dedupe-settings', fn () => $this->run(function (int $u): array {
+            $this->requireAdmin($u, 'Workout dedupe settings require an admin.');
+
+            return (new \Dashboard\Health\WorkoutDedupe($this->svc->db, $this->svc->clock))->settings($u);
+        }));
+        $r->post('/api/v1/health/workouts/dedupe-settings', fn () => $this->run(function (int $u): array {
+            $this->requireAdmin($u, 'Workout dedupe settings require an admin.');
+
+            return (new \Dashboard\Health\WorkoutDedupe($this->svc->db, $this->svc->clock, $this->svc->health, $this->svc->audit))
+                ->saveSettings($u, $this->runner->body(), $this->runner->actor()->kind, $this->runner->actor()->tool);
+        }, 200, true));
         $r->get('/api/v1/health/metrics', fn () => $this->run(fn (int $u) => $this->svc->health->metrics(
             $u,
             self::str('metric') ?? '',

@@ -237,10 +237,7 @@ final class StravaService
         $id = (int) $event['object_id'];
         $aspect = (string) ($event['aspect_type'] ?? '');
         if ($aspect === 'delete') {
-            $this->db->execute(
-                'DELETE FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
-                [$owner, 'strava:' . $id]
-            );
+            $this->dropActivity($owner, $id);
 
             return ['deleted' => $id];
         }
@@ -251,10 +248,7 @@ final class StravaService
         $access = $this->access($owner, $connection);
         $row = $this->client()->activity($access, $id);
         if ($row === []) {
-            $this->db->execute(
-                'DELETE FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
-                [$owner, 'strava:' . $id]
-            );
+            $this->dropActivity($owner, $id);
 
             return ['deleted' => $id];
         }
@@ -459,6 +453,24 @@ final class StravaService
     private function client(): StravaClient
     {
         return $this->client ?? new StravaClient();
+    }
+
+    private function dropActivity(int $userId, int $id): void
+    {
+        $row = $this->db->fetchOne(
+            'SELECT started_at, zone_offset_minutes FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+            [$userId, 'strava:' . $id]
+        );
+        $this->db->execute(
+            'DELETE FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+            [$userId, 'strava:' . $id]
+        );
+        if ($row === null) {
+            return;
+        }
+        $day = WorkoutOverlap::localDay($row, (int) ($this->clock->now()->getOffset() / 60));
+        (new WorkoutDedupe($this->db, $this->clock, $this->health(), new \Dashboard\Audit\AuditLog($this->db)))
+            ->afterKeeperGone($userId, $day);
     }
 
     private function health(): HealthService

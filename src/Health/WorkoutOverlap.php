@@ -98,6 +98,16 @@ final class WorkoutOverlap
     }
 
     /**
+     * @param array<string, mixed> $row
+     */
+    public static function pinned(array $row): bool
+    {
+        $keep = $row['dedupe_keep'] ?? false;
+
+        return $keep === true || $keep === 1 || $keep === '1' || $keep === 't' || $keep === 'true';
+    }
+
+    /**
      * Minutes covered by the union of the given spans.
      *
      * @param list<array{0: int, 1: int}> $spans
@@ -223,7 +233,7 @@ final class WorkoutOverlap
         $protected = [];
         $open = [];
         foreach ($group as $row) {
-            if (in_array((string) $row['authority'], self::PROTECTED, true)) {
+            if (self::pinned($row) || in_array((string) $row['authority'], self::PROTECTED, true)) {
                 $protected[] = $row;
             } else {
                 $open[] = $row;
@@ -245,7 +255,7 @@ final class WorkoutOverlap
     {
         $ids = [];
         foreach ($alive as $id => $row) {
-            if (!in_array((string) $row['authority'], self::PROTECTED, true)) {
+            if (!self::pinned($row) && !in_array((string) $row['authority'], self::PROTECTED, true)) {
                 $ids[] = $id;
             }
         }

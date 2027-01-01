@@ -199,7 +199,7 @@ final class HealthDays
             [$userId, $day]
         );
         $out = [];
-        foreach (SameWorkout::once($rows) as $row) {
+        foreach (($includeSuperseded ? $rows : SameWorkout::once($rows)) as $row) {
             $out[] = [
                 'id' => (int) ($row['id'] ?? 0),
                 'title' => (string) ($row['title'] ?? ''),

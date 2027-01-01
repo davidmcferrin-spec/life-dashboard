@@ -20,6 +20,8 @@ final class ShellScopeTest extends TestCase
         self::assertTrue(Scope::allows(['health:write'], 'health:write'));
         self::assertSame('health:write', Scope::forPath('/api/v1/health/workouts/dedupe', true));
         self::assertSame('health:write', Scope::forPath('/api/v1/health/workouts/restore', true));
+        self::assertSame('health:read', Scope::forPath('/api/v1/health/workouts/dedupe-settings', false));
+        self::assertSame('health:write', Scope::forPath('/api/v1/health/workouts/dedupe-settings', true));
         self::assertFalse(Scope::allows(['health:read'], 'health:write'));
         self::assertSame('todos:read', Scope::forPath('/api/v1/settings/tool/todos', false));
         self::assertSame('fitness:read', Scope::forPath('/api/v1/settings/tool/fitness', false));
