@@ -5420,6 +5420,8 @@ def handle_message(
             failed["result"]["rate_limit"] = decision.payload()
             return failed
         status, payload = fetch(http_method, path, body, header, name)
+        if http_method == "GET" and status >= 500:
+            status, payload = fetch(http_method, path, body, header, name)
         if payload in ("", None) and status < 400:
             status = 502
             payload = {"error": "The dashboard returned an empty response."}

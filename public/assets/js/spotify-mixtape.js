@@ -53,6 +53,7 @@
         let plan = null;
         let busy = false;
         let promptId = null;
+        let draftId = null;
         let promptSent = '';
         let promptSaved = false;
         let saving = Promise.resolve();
@@ -682,6 +683,24 @@
             }
         }
 
+        async function persistDraft() {
+            try {
+                await savePrompt();
+                const body = {
+                    prompt_id: promptId,
+                    name: draft.theme.trim().slice(0, 120),
+                    theme: draft.theme.trim(),
+                    uris: ((plan && plan.order) || []).map((row) => row.uri),
+                    plan: plan || {},
+                };
+                if (draftId) body.id = draftId;
+                const res = await ctx.api.post('/spotify/mixtape/drafts', body);
+                if (res.draft && res.draft.id) draftId = Number(res.draft.id);
+            } catch (err) {
+                ctx.fail(err);
+            }
+        }
+
         async function loadLocks() {
             try {
                 const res = await ctx.api.get('/spotify/mixtape/locks');
@@ -770,6 +789,7 @@
             const match = PRESETS.find((item) => SECTIONS.every((section) => Number(draft.arc[section]) === item[2][section]));
             draft.preset = match ? match[0] : 'custom';
             promptId = Number(row.id);
+            draftId = null;
             promptSent = JSON.stringify(promptBody());
             promptSaved = true;
         }
@@ -791,6 +811,7 @@
             plan = res;
             rememberLockPositions();
             await persistLocks();
+            await persistDraft();
             step = 4;
         }
 
@@ -818,6 +839,7 @@
             if (!next || next.uri === uri) ctx.say('No other seed fits this slot.');
             rememberLockPositions();
             await persistLocks();
+            await persistDraft();
             step = 4;
         }
 

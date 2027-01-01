@@ -48,7 +48,9 @@ final class SpotifyLibrary
                     p.snapshot_id, p.track_count, p.image_url, p.last_synced_at, p.local_dirty, p.managed_by_ai,
                     p.source_prompt_id, p.origin, p.is_owned, p.sync_error, p.source, p.dedupe_key,
                     (SELECT COUNT(*) FROM spotify_playlist_changes c
-                      WHERE c.playlist_id = p.id AND c.status IN (\'pending\', \'failed\')) AS open_changes
+                      WHERE c.playlist_id = p.id AND c.status IN (\'pending\', \'failed\')) AS open_changes,
+                    (SELECT COUNT(*) FROM spotify_playlist_tracks pt
+                      WHERE pt.playlist_id = p.id AND pt.user_id = p.user_id) AS stored_tracks
              FROM spotify_playlists p
              WHERE p.user_id = ?
              ORDER BY p.name, p.id',
@@ -241,6 +243,47 @@ final class SpotifyLibrary
         return $this->playlist($userId, (int) $row['id']);
     }
 
+    public function resolvePlaylistId(int $userId, mixed $id): int
+    {
+        $raw = trim((string) $id);
+        if ($raw === '') {
+            throw ValidationException::withFields(['id' => 'Expected a playlist id.']);
+        }
+        // A Spotify playlist id is 22 base62 characters, and some of those are all digits.
+        $spotifyShaped = preg_match('/^[A-Za-z0-9]{22}$/', $raw) === 1;
+        if ($spotifyShaped) {
+            $found = $this->spotifyPlaylistId($userId, $raw);
+            if ($found !== null) {
+                return $found;
+            }
+        }
+        if (ctype_digit($raw) && (int) $raw > 0) {
+            try {
+                return $this->currentPlaylistId($userId, (int) $raw);
+            } catch (NotFoundException $e) {
+                if (!$spotifyShaped) {
+                    throw $e;
+                }
+            }
+        }
+        if (preg_match('/^[A-Za-z0-9]{1,64}$/', $raw) === 1) {
+            $found = $this->spotifyPlaylistId($userId, $raw);
+            if ($found !== null) {
+                return $found;
+            }
+        }
+        throw new NotFoundException('Playlist not found.');
+    }
+
+    private function spotifyPlaylistId(int $userId, string $spotifyId): ?int
+    {
+        $found = $this->db->fetchScalar(
+            'SELECT id FROM spotify_playlists WHERE user_id = ? AND spotify_id = ?',
+            [$userId, $spotifyId]
+        );
+        return $found !== null ? (int) $found : null;
+    }
+
     public function playlist(int $userId, int $id): array
     {
         $id = $this->currentPlaylistId($userId, $id);
@@ -328,14 +371,18 @@ final class SpotifyLibrary
         if ($promptText !== '') {
             $promptText = self::promptText($promptText);
         }
+        $savePrompt = !array_key_exists('save_prompt', $body) || self::flag($body['save_prompt']) === 1;
+        if (array_key_exists('skip_prompt', $body) && self::flag($body['skip_prompt']) === 1) {
+            $savePrompt = false;
+        }
         $schedule = array_key_exists('refresh_schedule', $body) ? self::schedule($body['refresh_schedule']) : null;
         if ($promptId !== null) {
             $this->prompt($userId, $promptId);
         }
         $ai = ($promptId !== null || $promptText !== '' || self::flag($body['ai'] ?? false) === 1) ? 1 : 0;
         $origin = $ai === 1 ? 'ai_created' : 'created';
-        $id = (int) $this->db->transaction(function (Database $db) use ($userId, $name, $description, $public, $source, $dedupe, $promptId, $promptText, $schedule, $ai, $origin, $by): int {
-            if ($promptText !== '' && $promptId === null) {
+        $id = (int) $this->db->transaction(function (Database $db) use ($userId, $name, $description, $public, $source, $dedupe, $promptId, $promptText, $schedule, $ai, $origin, $by, $savePrompt): int {
+            if ($savePrompt && $promptText !== '' && $promptId === null) {
                 $promptId = (int) $db->fetchScalar(
                     'INSERT INTO spotify_prompts (user_id, name, prompt, refresh_schedule, active)
                      VALUES (?, ?, ?, ?, 1) RETURNING id',
@@ -361,7 +408,9 @@ final class SpotifyLibrary
             ], $by);
             return $playlistId;
         });
-        return $this->playlist($userId, $id);
+        $detail = $this->playlist($userId, $id);
+        $detail['prompt_id'] = $detail['playlist']['source_prompt_id'];
+        return $detail;
     }
 
     /**
@@ -922,6 +971,101 @@ final class SpotifyLibrary
     }
 
     /**
+     * Drop failed staged edits. Pending edits stay. A followed playlist is read-only.
+     */
+    public function clearFailed(int $userId, ?int $playlistId): int
+    {
+        if ($playlistId !== null) {
+            $playlistId = $this->currentPlaylistId($userId, $playlistId);
+            $this->requireEditable($userId, $playlistId);
+        }
+        $sql = "UPDATE spotify_playlist_changes SET status = 'discarded', updated_at = (now() AT TIME ZONE 'UTC')
+                WHERE user_id = ? AND status = 'failed'";
+        $params = [$userId];
+        if ($playlistId !== null) {
+            $sql .= ' AND playlist_id = ?';
+            $params[] = $playlistId;
+        } else {
+            $sql .= ' AND playlist_id IN (
+                SELECT id FROM spotify_playlists
+                 WHERE user_id = ? AND (spotify_id IS NULL OR spotify_id = \'\' OR is_owned = 1)
+            )';
+            $params[] = $userId;
+        }
+        $count = $this->db->execute($sql, $params);
+        $dirty = 'UPDATE spotify_playlists SET local_dirty = 0, updated_at = (now() AT TIME ZONE \'UTC\')
+                  WHERE user_id = ? AND NOT EXISTS (
+                    SELECT 1 FROM spotify_playlist_changes c
+                    WHERE c.playlist_id = spotify_playlists.id AND c.status IN (\'pending\', \'failed\')
+                  )';
+        $dirtyParams = [$userId];
+        if ($playlistId !== null) {
+            $dirty .= ' AND id = ?';
+            $dirtyParams[] = $playlistId;
+        } else {
+            $dirty .= ' AND (spotify_id IS NULL OR spotify_id = \'\' OR is_owned = 1)';
+        }
+        $this->db->execute($dirty, $dirtyParams);
+        return $count;
+    }
+
+    /**
+     * A stored track by local id, Spotify id, or spotify:track URI.
+     *
+     * @return array<string, mixed>
+     */
+    public function storedTrack(int $userId, string $id): array
+    {
+        $raw = trim($id);
+        if (str_starts_with($raw, 'spotify:track:')) {
+            $raw = substr($raw, strlen('spotify:track:'));
+        }
+        if ($raw === '' || preg_match('/^[A-Za-z0-9]+$/', $raw) !== 1) {
+            throw ValidationException::withFields(['id' => 'Unknown Spotify track id.']);
+        }
+        $row = null;
+        // A Spotify track id is 22 base62 characters, and some of those are all digits.
+        $spotifyShaped = preg_match('/^[A-Za-z0-9]{22}$/', $raw) === 1;
+        if ($spotifyShaped) {
+            $row = $this->db->fetchOne(
+                'SELECT id, spotify_id, name, artists, album, duration_ms, explicit, image_url
+                 FROM spotify_tracks WHERE user_id = ? AND spotify_id = ?',
+                [$userId, $raw]
+            );
+        }
+        if ($row === null && ctype_digit($raw)) {
+            $row = $this->db->fetchOne(
+                'SELECT id, spotify_id, name, artists, album, duration_ms, explicit, image_url
+                 FROM spotify_tracks WHERE user_id = ? AND id = ?',
+                [$userId, (int) $raw]
+            );
+        }
+        if ($row === null) {
+            $row = $this->db->fetchOne(
+                'SELECT id, spotify_id, name, artists, album, duration_ms, explicit, image_url
+                 FROM spotify_tracks WHERE user_id = ? AND spotify_id = ?',
+                [$userId, $raw]
+            );
+        }
+        if ($row === null) {
+            throw new NotFoundException('Track not found.');
+        }
+        $artists = json_decode((string) ($row['artists'] ?? '[]'), true);
+
+        return [
+            'id' => (int) $row['id'],
+            'spotify_id' => (string) $row['spotify_id'],
+            'uri' => 'spotify:track:' . $row['spotify_id'],
+            'name' => (string) $row['name'],
+            'artists' => is_array($artists) ? $artists : [],
+            'album' => $row['album'] !== null ? (string) $row['album'] : null,
+            'duration_ms' => (int) $row['duration_ms'],
+            'explicit' => (int) $row['explicit'] === 1,
+            'image_url' => $row['image_url'] !== null ? (string) $row['image_url'] : null,
+        ];
+    }
+
+    /**
      * @return list<array<string, mixed>>
      */
     public function history(int $userId, ?string $from, ?string $to, int $limit, Clock $clock): array
@@ -1307,7 +1451,7 @@ final class SpotifyLibrary
             'owner_id' => $row['owner_id'] !== null ? (string) $row['owner_id'] : null,
             'owner_name' => $row['owner_name'] !== null ? (string) $row['owner_name'] : null,
             'snapshot_id' => $row['snapshot_id'] !== null ? (string) $row['snapshot_id'] : null,
-            'track_count' => (int) ($row['track_count'] ?? 0),
+            'track_count' => max((int) ($row['track_count'] ?? 0), (int) ($row['stored_tracks'] ?? 0)),
             'image_url' => $row['image_url'] !== null ? (string) $row['image_url'] : null,
             'last_synced_at' => $row['last_synced_at'] !== null ? (string) $row['last_synced_at'] : null,
             'local_dirty' => (int) ($row['local_dirty'] ?? 0) === 1,
@@ -1390,7 +1534,9 @@ final class SpotifyLibrary
                     p.snapshot_id, p.track_count, p.image_url, p.last_synced_at, p.local_dirty, p.managed_by_ai, p.source_prompt_id,
                     p.origin, p.is_owned, p.sync_error, p.source, p.dedupe_key,
                     (SELECT COUNT(*) FROM spotify_playlist_changes c
-                      WHERE c.playlist_id = p.id AND c.status IN (\'pending\', \'failed\')) AS open_changes
+                      WHERE c.playlist_id = p.id AND c.status IN (\'pending\', \'failed\')) AS open_changes,
+                    (SELECT COUNT(*) FROM spotify_playlist_tracks pt
+                      WHERE pt.playlist_id = p.id AND pt.user_id = p.user_id) AS stored_tracks
              FROM spotify_playlists p WHERE p.user_id = ? AND p.id = ?',
             [$userId, $id]
         );

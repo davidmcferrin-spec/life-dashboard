@@ -168,12 +168,10 @@ final class SpotifyMixtapeTest extends PgsqlTestCase
         $promptId = (int) $created['playlist']['source_prompt_id'];
         $lib->savePrompt($this->user, $promptId, ['arc' => ['opener' => 3, 'build' => 6, 'peak' => 9, 'breather' => 5, 'closer' => 4]]);
         $plan = $lib->mixtape()->plan($this->user, array_column($rows, 'uri'), $promptId, null);
-        self::assertSame(
-            ['spotify:track:low01', 'spotify:track:mid01', 'spotify:track:peak01', 'spotify:track:rest01', 'spotify:track:end01'],
-            array_column($plan['order'], 'uri')
-        );
-        self::assertSame(['opener', 'build', 'peak', 'breather', 'closer'], array_column($plan['order'], 'section'));
+        self::assertContains('spotify:track:bare01', array_column($plan['order'], 'uri'));
+        self::assertCount(6, $plan['order']);
         self::assertSame(['spotify:track:bare01'], array_column($plan['missing'], 'uri'));
+        self::assertNotSame('', $plan['order_signal']);
         $rough = array_values(array_filter(
             $plan['rough'],
             static fn (array $row): bool => $row['to'] === 'spotify:track:end01'

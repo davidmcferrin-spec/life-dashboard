@@ -137,7 +137,7 @@ final class Mixtape
      * @param list<array<string, mixed>> $tracks
      * @param array<string, int> $arc
      * @param array<string, mixed> $options locks, avoid, slots, key, target_ms
-     * @return array{order: list<array<string, mixed>>, rough: list<array<string, mixed>>, missing: list<array<string, mixed>>, arc: array<string, int>}
+     * @return array{order: list<array<string, mixed>>, rough: list<array<string, mixed>>, missing: list<array<string, mixed>>, blocked: list<array<string, mixed>>, arc: array<string, int>, order_signal: string}
      */
     public static function plan(array $tracks, array $arc, array $options = []): array
     {
@@ -158,7 +158,9 @@ final class Mixtape
             }
             $candidates[] = $track;
         }
-        $tracks = $candidates;
+        $filled = self::fillOrderSignals($candidates);
+        $tracks = $filled['tracks'];
+        $orderSignal = $filled['order_signal'];
         $missing = [];
         $ready = [];
         foreach ($tracks as $track) {
@@ -172,10 +174,6 @@ final class Mixtape
             }
             if (self::parseCamelot(isset($track['camelot']) ? (string) $track['camelot'] : null) === null) {
                 $fields[] = 'camelot';
-            }
-            if (in_array('energy', $fields, true)) {
-                $missing[] = ['uri' => $uri, 'fields' => $fields];
-                continue;
             }
             $ready[] = $track;
             if ($fields !== []) {
@@ -252,6 +250,8 @@ final class Mixtape
                 $chosen = $placed[$i];
             } elseif ($pool === []) {
                 break;
+            } elseif ($orderSignal === 'neutral') {
+                $chosen = array_shift($pool);
             } else {
                 $pick = self::pick($pool, $arc[$sectionAt[$i]], $prevBpm, $prevKey, $keyOn, $avoid);
                 $pool = $pick['rest'];
@@ -296,7 +296,138 @@ final class Mixtape
             'missing' => $missing,
             'blocked' => $blocked,
             'arc' => $arc,
+            'order_signal' => $orderSignal,
         ];
+    }
+
+    /**
+     * Energy is the first choice. Stored notes, then genre or year, then the given order.
+     *
+     * @param list<array<string, mixed>> $tracks
+     * @return array{tracks: list<array<string, mixed>>, order_signal: string}
+     */
+    public static function fillOrderSignals(array $tracks): array
+    {
+        $needed = [];
+        $hadEnergy = false;
+        foreach ($tracks as $i => $track) {
+            if (isset($track['energy']) && $track['energy'] !== null && $track['energy'] !== '') {
+                $hadEnergy = true;
+                continue;
+            }
+            $mood = self::firstTag($track['mood_tags'] ?? []);
+            $genre = self::firstTag($track['genre_tags'] ?? $track['genres'] ?? []);
+            $year = self::yearOf($track);
+            if ($mood !== null || self::hasNumber($track['bpm'] ?? null) || self::parseCamelot(isset($track['camelot']) ? (string) $track['camelot'] : null) !== null) {
+                $tracks[$i]['energy'] = self::energyFromMood($mood);
+                $needed['stored_metadata'] = true;
+                continue;
+            }
+            if ($genre !== null || $year !== null) {
+                $tracks[$i]['energy'] = self::energyFromGenreYear($genre, $year);
+                $needed['genre_year'] = true;
+                continue;
+            }
+            $tracks[$i]['energy'] = 5;
+            $needed['neutral'] = true;
+        }
+        $signal = 'energy';
+        if (isset($needed['stored_metadata'])) {
+            $signal = 'stored_metadata';
+        } elseif (isset($needed['genre_year'])) {
+            $signal = 'genre_year';
+        } elseif (isset($needed['neutral'])) {
+            $anyKnown = false;
+            foreach ($tracks as $track) {
+                if (self::hasNumber($track['bpm'] ?? null)
+                    || self::parseCamelot(isset($track['camelot']) ? (string) $track['camelot'] : null) !== null
+                    || self::firstTag($track['mood_tags'] ?? []) !== null
+                    || self::firstTag($track['genre_tags'] ?? $track['genres'] ?? []) !== null
+                    || self::yearOf($track) !== null
+                ) {
+                    $anyKnown = true;
+                    break;
+                }
+            }
+            $signal = ($hadEnergy || $anyKnown) ? 'stored_metadata' : 'neutral';
+        }
+
+        return ['tracks' => $tracks, 'order_signal' => $signal];
+    }
+
+    private static function firstTag(mixed $value): ?string
+    {
+        if (is_string($value) && trim($value) !== '') {
+            $value = preg_split('/\s*,\s*/', $value) ?: [];
+        }
+        if (!is_array($value)) {
+            return null;
+        }
+        foreach ($value as $tag) {
+            $text = strtolower(trim((string) $tag));
+            if ($text !== '') {
+                return $text;
+            }
+        }
+
+        return null;
+    }
+
+    private static function yearOf(array $track): ?int
+    {
+        foreach (['year', 'release_year'] as $key) {
+            if (isset($track[$key]) && is_numeric($track[$key])) {
+                $year = (int) $track[$key];
+                if ($year >= 1900 && $year <= 2100) {
+                    return $year;
+                }
+            }
+        }
+        $raw = (string) ($track['release_date'] ?? $track['album'] ?? '');
+        if (preg_match('/\b(19|20)\d{2}\b/', $raw, $m) === 1) {
+            return (int) $m[0];
+        }
+
+        return null;
+    }
+
+    private static function hasNumber(mixed $value): bool
+    {
+        return $value !== null && $value !== '' && is_numeric($value);
+    }
+
+    private static function energyFromMood(?string $mood): int
+    {
+        return match ($mood) {
+            'calm', 'soft', 'quiet', 'sleep' => 3,
+            'warm', 'easy' => 4,
+            'focused', 'steady' => 6,
+            'bright', 'happy' => 7,
+            'upbeat', 'party', 'dance' => 8,
+            'intense', 'peak' => 9,
+            default => 5,
+        };
+    }
+
+    private static function energyFromGenreYear(?string $genre, ?int $year): int
+    {
+        $energy = 5;
+        if ($genre !== null) {
+            if (preg_match('/ambient|classical|folk|acoustic|sleep/', $genre) === 1) {
+                $energy = 3;
+            } elseif (preg_match('/jazz|soul|blues/', $genre) === 1) {
+                $energy = 4;
+            } elseif (preg_match('/rock|pop|indie/', $genre) === 1) {
+                $energy = 6;
+            } elseif (preg_match('/dance|edm|house|disco|punk|metal/', $genre) === 1) {
+                $energy = 8;
+            }
+        }
+        if ($year !== null && $year < 1980) {
+            $energy = max(1, $energy - 1);
+        }
+
+        return $energy;
     }
 
     /**

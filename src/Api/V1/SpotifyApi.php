@@ -35,9 +35,9 @@ final class SpotifyApi
             'stale' => $this->svc()->library()->catalogStale($u)['stale'],
         ]));
         $r->get('/api/v1/spotify/playlists/by-spotify/{spotify_id}', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->playlistBySpotifyId($u, (string) ($p['spotify_id'] ?? ''))));
-        $r->get('/api/v1/spotify/playlists/{id}', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->playlist($u, $this->id($p))));
+        $r->get('/api/v1/spotify/playlists/{id}', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->playlist($u, $this->playlistRef($u, $p))));
         $r->get('/api/v1/spotify/playlists/{id}/changes', fn (array $p) => $this->run(fn (int $u) => [
-            'changes' => $this->svc()->library()->changes($u, $this->id($p)),
+            'changes' => $this->svc()->library()->changes($u, $this->playlistRef($u, $p)),
         ]));
         $r->get('/api/v1/spotify/tracks/meta', fn () => $this->run(fn (int $u) => $this->svc()->library()->mixtape()->get(
             $u,
@@ -53,7 +53,28 @@ final class SpotifyApi
             (string) ($_GET['q'] ?? ''),
             (string) ($_GET['type'] ?? 'track'),
         )));
-        $r->get('/api/v1/spotify/tracks/{id}', fn (array $p) => $this->run(fn (int $u) => $this->svc()->playback()->track($u, (string) ($p['id'] ?? ''))));
+        $r->get('/api/v1/spotify/tracks/local/{id}', fn (array $p) => $this->run(fn (int $u) => [
+            'track' => $this->svc()->library()->storedTrack($u, (string) ($p['id'] ?? '')),
+        ]));
+        $r->get('/api/v1/spotify/tracks/{id}', fn (array $p) => $this->run(function (int $u) use ($p): array {
+            $id = (string) ($p['id'] ?? '');
+            $spotifyId = $this->spotifyTrackId($u, $id);
+            try {
+                $live = $this->svc()->playback()->track($u, $spotifyId);
+            } catch (SpotifyException $e) {
+                try {
+                    return ['track' => $this->svc()->library()->storedTrack($u, $id), 'source' => 'local'];
+                } catch (\Dashboard\Support\NotFoundException) {
+                    throw $e;
+                }
+            }
+            try {
+                $live['local'] = $this->svc()->library()->storedTrack($u, $spotifyId);
+            } catch (\Dashboard\Support\NotFoundException) {
+                $live['local'] = null;
+            }
+            return $live;
+        }));
         $r->get('/api/v1/spotify/history', fn () => $this->run(fn (int $u) => [
             'plays' => $this->svc()->library()->history(
                 $u,
@@ -100,14 +121,14 @@ final class SpotifyApi
         }, 200, false, 'spotify:playback'));
 
         $r->post('/api/v1/spotify/playlists', fn () => $this->run(fn (int $u) => $this->svc()->library()->createPlaylist($u, $this->runner->body(), $this->by()), 201, true));
-        $r->post('/api/v1/spotify/playlists/{id}/update', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->updatePlaylist($u, $this->id($p), $this->runner->body(), $this->by()), 200, true));
-        $r->post('/api/v1/spotify/playlists/{id}/season', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->setPlaylistSeason($u, $this->id($p), $this->runner->body()['season'] ?? null), 200, true));
+        $r->post('/api/v1/spotify/playlists/{id}/update', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->updatePlaylist($u, $this->playlistRef($u, $p), $this->runner->body(), $this->by()), 200, true));
+        $r->post('/api/v1/spotify/playlists/{id}/season', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->setPlaylistSeason($u, $this->playlistRef($u, $p), $this->runner->body()['season'] ?? null), 200, true));
         $r->post('/api/v1/spotify/playlists/{id}/privacy', fn (array $p) => $this->run(function (int $u) use ($p): array {
             $body = $this->runner->body();
             if (!array_key_exists('public', $body) || !is_bool($body['public'])) {
                 throw ValidationException::withFields(['public' => 'public must be true or false.']);
             }
-            $id = $this->id($p);
+            $id = $this->playlistRef($u, $p);
             $wanted = $body['public'];
             $this->svc()->library()->setPrivacy($u, $id, $wanted, $this->by());
             try {
@@ -145,9 +166,9 @@ final class SpotifyApi
         }, 200, true));
         $r->post('/api/v1/spotify/playlists/{id}/tracks', fn (array $p) => $this->run(function (int $u) use ($p): array {
             $body = $this->runner->body();
-            return $this->svc()->library()->addTracks($u, $this->id($p), $body['uris'] ?? null, $body['position'] ?? null, $this->by(), $this->trackMeta($body));
+            return $this->svc()->library()->addTracks($u, $this->playlistRef($u, $p), $body['uris'] ?? null, $body['position'] ?? null, $this->by(), $this->trackMeta($body));
         }, 200, true));
-        $r->post('/api/v1/spotify/playlists/{id}/tracks/remove', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->removeTracks($u, $this->id($p), $this->runner->body()['uris'] ?? null, $this->by()), 200, true));
+        $r->post('/api/v1/spotify/playlists/{id}/tracks/remove', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->removeTracks($u, $this->playlistRef($u, $p), $this->runner->body()['uris'] ?? null, $this->by()), 200, true));
         $r->post('/api/v1/spotify/rate', fn () => $this->run(function (int $u): array {
             $id = $this->runner->body()['playlist_id'] ?? null;
             if ($id !== null && (!is_int($id) || $id < 1)) {
@@ -155,7 +176,7 @@ final class SpotifyApi
             }
             return $this->rate($u, $id);
         }, 200, true));
-        $r->post('/api/v1/spotify/playlists/{id}/rate', fn (array $p) => $this->run(fn (int $u) => $this->rate($u, $this->id($p)), 200, true));
+        $r->post('/api/v1/spotify/playlists/{id}/rate', fn (array $p) => $this->run(fn (int $u) => $this->rate($u, $this->playlistRef($u, $p)), 200, true));
         $r->get('/api/v1/spotify/ratings', fn () => $this->run(function (int $u): array {
             $playlistId = null;
             $playlist = $this->query('playlist_id');
@@ -194,15 +215,21 @@ final class SpotifyApi
             $this->svc()->setLikeOnThumbsUp($u, $enabled);
             return ['enabled' => $enabled];
         }, 200, true));
-        $r->post('/api/v1/spotify/playlists/{id}/tracks/reorder', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->reorderTracks($u, $this->id($p), $this->runner->body(), $this->by()), 200, true));
-        $r->post('/api/v1/spotify/playlists/{id}/tracks/replace', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->replaceTracks($u, $this->id($p), $this->runner->body()['uris'] ?? null, $this->by()), 200, true));
+        $r->post('/api/v1/spotify/playlists/{id}/tracks/reorder', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->reorderTracks($u, $this->playlistRef($u, $p), $this->runner->body(), $this->by()), 200, true));
+        $r->post('/api/v1/spotify/playlists/{id}/tracks/replace', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->replaceTracks($u, $this->playlistRef($u, $p), $this->runner->body()['uris'] ?? null, $this->by()), 200, true));
         $r->post('/api/v1/spotify/discard', fn () => $this->run(fn (int $u) => [
             'discarded' => $this->svc()->library()->discard($u, null),
         ], 200, true));
         $r->post('/api/v1/spotify/playlists/{id}/discard', fn (array $p) => $this->run(fn (int $u) => [
-            'discarded' => $this->svc()->library()->discard($u, $this->id($p)),
+            'discarded' => $this->svc()->library()->discard($u, $this->playlistRef($u, $p)),
         ], 200, true));
-        $r->post('/api/v1/spotify/playlists/{id}/delete', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->deletePlaylist($u, $this->id($p), $this->by()), 200, true));
+        $r->post('/api/v1/spotify/playlists/{id}/clear-failed', fn (array $p) => $this->run(fn (int $u) => [
+            'cleared' => $this->svc()->library()->clearFailed($u, $this->playlistRef($u, $p)),
+        ], 200, true));
+        $r->post('/api/v1/spotify/clear-failed', fn () => $this->run(fn (int $u) => [
+            'cleared' => $this->svc()->library()->clearFailed($u, $this->playlistId($u)),
+        ], 200, true));
+        $r->post('/api/v1/spotify/playlists/{id}/delete', fn (array $p) => $this->run(fn (int $u) => $this->svc()->library()->deletePlaylist($u, $this->playlistRef($u, $p), $this->by()), 200, true));
         $r->post('/api/v1/spotify/saved/remove', fn () => $this->run(function (int $u): array {
             $changed = $this->svc()->playback()->library($u, $this->trackList(), false);
             $this->svc()->library()->forgetSaved($u, $changed['ids']);
@@ -214,7 +241,7 @@ final class SpotifyApi
             return ['saved' => $changed['ids']];
         }, 200, true));
         $r->post('/api/v1/spotify/push', fn () => $this->run(function (int $u): array {
-            $playlistId = $this->playlistId();
+            $playlistId = $this->playlistId($u);
             if ($playlistId !== null) {
                 $this->svc()->library()->assertEditable($u, $playlistId);
             }
@@ -286,12 +313,19 @@ final class SpotifyApi
             }
             return $this->svc()->library()->mixtape()->plan($u, $body['uris'] ?? [], $prompt, $arc, $options);
         }, 200, false));
+        $r->get('/api/v1/spotify/mixtape/drafts', fn () => $this->run(fn (int $u) => $this->svc()->library()->mixtape()->drafts($u)));
+        $r->get('/api/v1/spotify/mixtape/drafts/{id}', fn (array $p) => $this->run(fn (int $u) => [
+            'draft' => $this->svc()->library()->mixtape()->draft($u, $this->id($p)),
+        ]));
+        $r->post('/api/v1/spotify/mixtape/drafts', fn () => $this->run(fn (int $u) => [
+            'draft' => $this->svc()->library()->mixtape()->saveDraft($u, $this->runner->body()),
+        ], 201, true));
         $r->get('/api/v1/spotify/mixtape/locks', fn () => $this->run(fn (int $u) => $this->svc()->library()->mixtape()->locks($u)));
         $r->post('/api/v1/spotify/mixtape/locks', fn () => $this->run(function (int $u): array {
             $locks = $this->runner->body()['locks'] ?? [];
             return $this->svc()->library()->mixtape()->saveLocks($u, is_array($locks) ? $locks : []);
         }, 200, true));
-        $r->post('/api/v1/spotify/sync', fn () => $this->run(fn (int $u) => $this->svc()->sync()->pull($u, $this->playlistId()), 200, true));
+        $r->post('/api/v1/spotify/sync', fn () => $this->run(fn (int $u) => $this->svc()->sync()->pull($u, $this->playlistId($u)), 200, true));
         $r->post('/api/v1/spotify/taste', fn () => $this->run(function (int $u): array {
             $body = $this->runner->body();
             $replace = !empty($body['replace']);
@@ -449,6 +483,30 @@ final class SpotifyApi
     }
 
     /**
+     * @param array<string, string> $params
+     */
+    private function playlistRef(int $userId, array $params): int
+    {
+        return $this->svc()->library()->resolvePlaylistId($userId, $params['id'] ?? '');
+    }
+
+    private function spotifyTrackId(int $userId, string $id): string
+    {
+        $raw = trim($id);
+        if (str_starts_with($raw, 'spotify:track:')) {
+            $raw = substr($raw, strlen('spotify:track:'));
+        }
+        if (ctype_digit($raw)) {
+            try {
+                return (string) $this->svc()->library()->storedTrack($userId, $raw)['spotify_id'];
+            } catch (\Dashboard\Support\NotFoundException) {
+                return $raw;
+            }
+        }
+        return $raw;
+    }
+
+    /**
      * @return list<string>
      */
     private static function metaUris(mixed $raw): array
@@ -497,11 +555,14 @@ final class SpotifyApi
         return $out;
     }
 
-    private function playlistId(): ?int
+    private function playlistId(?int $userId = null): ?int
     {
         $body = $this->runner->body();
         if (!isset($body['playlist_id']) || $body['playlist_id'] === null || $body['playlist_id'] === '') {
             return null;
+        }
+        if ($userId !== null) {
+            return $this->svc()->library()->resolvePlaylistId($userId, $body['playlist_id']);
         }
         if (!is_numeric($body['playlist_id']) || (int) $body['playlist_id'] < 1) {
             throw ValidationException::withFields(['playlist_id' => 'Expected a playlist id.']);

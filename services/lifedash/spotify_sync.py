@@ -190,6 +190,9 @@ class Worker:
         by_id = {item.get("id"): item for item in remote if item.get("id")}
         for sid in part["refresh"]:
             self._save_remote_playlist(user_id, by_id[sid])
+        # An empty library page while rows are stored is treated as a bad read, not a wipe.
+        if part["removed"] and not remote and local:
+            part["removed"] = []
         for sid in part["removed"]:
             self._drop_remote(user_id, sid)
         saved = self._liked(user_id)
@@ -205,7 +208,30 @@ class Worker:
             "item_errors": self._item_errors,
         }
 
+    def _resolve_playlist_id(self, user_id: int, playlist_id: int) -> int:
+        seen: set[int] = set()
+        current = playlist_id
+        for _hop in range(8):
+            if current in seen:
+                raise SpotifyHttpError("Playlist not found.", 404)
+            seen.add(current)
+            row = self.conn.execute(
+                "SELECT id FROM spotify_playlists WHERE user_id = %s AND id = %s",
+                (user_id, current),
+            ).fetchone()
+            if row is not None:
+                return int(row["id"])
+            alias = self.conn.execute(
+                "SELECT playlist_id FROM spotify_playlist_aliases WHERE user_id = %s AND old_id = %s",
+                (user_id, current),
+            ).fetchone()
+            if alias is None:
+                raise SpotifyHttpError("Playlist not found.", 404)
+            current = int(alias["playlist_id"])
+        raise SpotifyHttpError("Playlist not found.", 404)
+
     def _pull_one(self, user_id: int, playlist_id: int) -> dict:
+        playlist_id = self._resolve_playlist_id(user_id, playlist_id)
         row = self.conn.execute(
             "SELECT id, spotify_id, snapshot_id, track_count FROM spotify_playlists WHERE user_id = %s AND id = %s",
             (user_id, playlist_id),
@@ -369,6 +395,16 @@ class Worker:
                 (GONE, row["id"]),
             )
             return
+        try:
+            remote = self._api(user_id, "GET", f"/playlists/{spotify_id}")
+        except SpotifyHttpError as exc:
+            if exc.status != 404:
+                self._note(f"playlist {spotify_id} was missing from the library list and was kept: {exc}")
+                return
+        else:
+            # Still on Spotify, so keep the local id and refresh instead of replacing the row.
+            self._save_remote_playlist(user_id, remote)
+            return
         self._retire_playlist(user_id, int(row["id"]), spotify_id)
         self.conn.execute("DELETE FROM spotify_playlists WHERE id = %s", (row["id"],))
 
@@ -484,6 +520,7 @@ class Worker:
                  WHERE p.user_id = %s AND c.status IN ('pending', 'failed')"""
         params: list = [user_id]
         if playlist_id is not None:
+            playlist_id = self._resolve_playlist_id(user_id, playlist_id)
             sql += " AND p.id = %s"
             params.append(playlist_id)
         sql += " ORDER BY p.id"
@@ -613,6 +650,8 @@ class Worker:
         if row is None or not row["spotify_id"]:
             return self._pushed(user_id, playlist_id, pushed, failed)
         verdict = self._confirm_privacy(user_id, playlist_id, row["spotify_id"], wanted, change_id, op_name)
+        if verdict["ok"]:
+            self._mark_privacy_pushed(playlist_id)
         self._reload_tracks(user_id, playlist_id)
         flag = 1 if wanted else 0
         self.conn.execute(
@@ -767,7 +806,8 @@ class Worker:
             return "failed"
         requests = [action for action in group if action["kind"] == "request"]
         if not requests:
-            self._set_change(first, "pushed", None)
+            if not self._holds_privacy(first):
+                self._set_change(first, "pushed", None)
             return "pushed"
         last: dict = {}
         try:
@@ -795,7 +835,8 @@ class Worker:
                    WHERE id = %s""",
                 (last["id"], last.get("snapshot_id"), owner.get("id"), owner.get("display_name"), playlist_id),
             )
-            self._set_change(first, "pushed", None)
+            if not self._holds_privacy(first):
+                self._set_change(first, "pushed", None)
             return "created"
         if is_playlist_delete(requests[0]["method"], requests[0]["path"]):
             self.conn.execute(
@@ -810,7 +851,8 @@ class Worker:
             self._retire_playlist(user_id, playlist_id, spotify_id)
             self.conn.execute("DELETE FROM spotify_playlists WHERE id = %s", (playlist_id,))
             return "stop"
-        self._set_change(first, "pushed", None)
+        if not self._holds_privacy(first):
+            self._set_change(first, "pushed", None)
         remaining = [action for action in actions if action["change_id"] != first]
         if not remaining:
             return "pushed"
@@ -935,6 +977,24 @@ class Worker:
             ),
         ).fetchone()
         return int(row["id"])
+
+    def _holds_privacy(self, change_id: int) -> bool:
+        row = self.conn.execute(
+            "SELECT op, payload FROM spotify_playlist_changes WHERE id = %s",
+            (change_id,),
+        ).fetchone()
+        if row is None or row["op"] not in ("create", "rename"):
+            return False
+        payload = row["payload"]
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        return isinstance(payload, dict) and "public" in payload
+
+    def _mark_privacy_pushed(self, playlist_id: int) -> None:
+        for op in self._ops(playlist_id):
+            payload = op.get("payload") or {}
+            if op.get("op") in ("create", "rename") and isinstance(payload, dict) and "public" in payload:
+                self._set_change(int(op["id"]), "pushed", None)
 
     def _set_change(self, change_id: int, status: str, error: str | None) -> None:
         self.conn.execute(
