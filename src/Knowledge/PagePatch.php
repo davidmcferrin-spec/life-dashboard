@@ -900,12 +900,15 @@ final class PagePatch
     public static function sliceBytes(string $body, int $offset, int $maxBytes): array
     {
         $bytes = strlen($body);
-        $offset = max(0, min($offset, $bytes));
+        $offset = self::utf8Floor($body, max(0, min($offset, $bytes)));
         $maxBytes = max(1, $maxBytes);
         if ($offset === 0 && $bytes <= $maxBytes) {
             return ['body' => $body, 'offset' => 0, 'next_offset' => null, 'truncated' => false, 'bytes' => $bytes];
         }
-        $chunk = substr($body, $offset, $maxBytes);
+        $chunk = self::utf8TrimEnd(substr($body, $offset, $maxBytes));
+        if ($chunk === '' && $offset < $bytes) {
+            $chunk = substr($body, $offset, min(self::utf8CharLen($body, $offset), $bytes - $offset));
+        }
         if ($offset + strlen($chunk) < $bytes) {
             $break = strrpos($chunk, "\n");
             if ($break !== false && $break > 0) {
@@ -953,33 +956,103 @@ final class PagePatch
         if ($reverseH2 || $order === null) {
             $wanted = array_reverse($picked);
         } else {
-            $byName = [];
+            $counts = [];
             foreach ($picked as $section) {
-                $byName[mb_strtolower($section['text'])] = $section;
+                $key = mb_strtolower($section['text']);
+                $counts[$key] = ($counts[$key] ?? 0) + 1;
+            }
+            foreach ($picked as $section) {
+                $key = mb_strtolower($section['text']);
+                if (($counts[$key] ?? 0) > 1) {
+                    throw ValidationException::withFields([
+                        'order' => 'Heading "' . $section['text'] . '" appears more than once. Reorder needs unique level-2 names.',
+                    ]);
+                }
+            }
+            $byName = [];
+            foreach ($picked as $index => $section) {
+                $byName[mb_strtolower($section['text'])] = $index;
             }
             $wanted = [];
+            $used = [];
             foreach ($order as $name) {
                 $key = mb_strtolower(self::cleanHeading((string) $name));
                 if (!isset($byName[$key])) {
                     throw ValidationException::withFields(['order' => 'Heading "' . $name . '" was not found.']);
                 }
-                $wanted[] = $byName[$key];
-                unset($byName[$key]);
+                if (isset($used[$key])) {
+                    throw ValidationException::withFields(['order' => 'Heading "' . $name . '" is listed more than once.']);
+                }
+                $used[$key] = true;
+                $wanted[] = $picked[$byName[$key]];
             }
             foreach ($picked as $section) {
-                if (isset($byName[mb_strtolower($section['text'])])) {
+                $key = mb_strtolower($section['text']);
+                if (!isset($used[$key])) {
                     $wanted[] = $section;
                 }
             }
         }
-        $first = $picked[0]['start'];
-        $last = $picked[count($picked) - 1]['end'];
-        $blocks = [];
-        foreach ($wanted as $section) {
-            $blocks[] = rtrim(substr($body, $section['start'], $section['end'] - $section['start']), "\n");
+        $count = count($picked);
+        $out = substr($body, 0, $picked[0]['start']);
+        for ($i = 0; $i < $count; $i++) {
+            $block = $wanted[$i];
+            $out .= substr($body, $block['start'], $block['end'] - $block['start']);
+            $gapStart = $picked[$i]['end'];
+            $gapEnd = $i + 1 < $count ? $picked[$i + 1]['start'] : $picked[$count - 1]['end'];
+            if ($gapEnd > $gapStart) {
+                $out .= substr($body, $gapStart, $gapEnd - $gapStart);
+            }
         }
-        $middle = implode("\n\n", $blocks) . "\n";
-        return self::joinGap(substr($body, 0, $first), $middle . substr($body, $last));
+        $out .= substr($body, $picked[$count - 1]['end']);
+        return $out;
+    }
+
+    private static function utf8Floor(string $body, int $at): int
+    {
+        $at = max(0, min($at, strlen($body)));
+        while ($at > 0 && $at < strlen($body) && (ord($body[$at]) & 0xC0) === 0x80) {
+            $at--;
+        }
+        return $at;
+    }
+
+    private static function utf8CharLen(string $body, int $at): int
+    {
+        $bytes = strlen($body);
+        if ($at < 0 || $at >= $bytes) {
+            return 0;
+        }
+        $lead = ord($body[$at]);
+        $len = 1;
+        if (($lead & 0xE0) === 0xC0) {
+            $len = 2;
+        } elseif (($lead & 0xF0) === 0xE0) {
+            $len = 3;
+        } elseif (($lead & 0xF8) === 0xF0) {
+            $len = 4;
+        }
+        return $len;
+    }
+
+    private static function utf8TrimEnd(string $chunk): string
+    {
+        $len = strlen($chunk);
+        if ($len === 0) {
+            return $chunk;
+        }
+        $at = $len;
+        while ($at > 0 && (ord($chunk[$at - 1]) & 0xC0) === 0x80) {
+            $at--;
+        }
+        if ($at === 0) {
+            return '';
+        }
+        $need = self::utf8CharLen($chunk, $at - 1);
+        if ($at - 1 + $need > $len) {
+            return substr($chunk, 0, $at - 1);
+        }
+        return $chunk;
     }
 
     public static function snippetAround(string $title, string $body, string $query, int $width = 180): string

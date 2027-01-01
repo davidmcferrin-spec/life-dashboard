@@ -25,6 +25,7 @@ use Dashboard\Settings\PreferenceService;
 use Dashboard\Pantry\MealBuilder;
 use Dashboard\Knowledge\PageImageService;
 use Dashboard\Knowledge\PageReplace;
+use Dashboard\Knowledge\VaultSettings;
 use Dashboard\Mcp\AgentPrompt;
 use Dashboard\Router\Router;
 use Dashboard\Support\Clock;
@@ -220,10 +221,20 @@ final class ExtendedApi
             self::csv($_GET['include'] ?? null),
             self::csv($_GET['exclude'] ?? null),
         )));
-        $r->get('/api/v1/agent-prompt', fn () => $this->run(fn (int $u) => [
-            'prompt'  => AgentPrompt::text(),
-            'scopes'  => Scope::AREAS,
-        ]));
+        $r->get('/api/v1/agent-prompt', fn () => $this->run(function (int $u): array {
+            $limits = (new VaultSettings($this->svc->db))->read($u);
+
+            return [
+                'prompt'   => AgentPrompt::text(),
+                'scopes'   => Scope::AREAS,
+                'token_id' => $this->runner->tokenId(),
+                'mcp'      => [
+                    'caller_limit' => $limits['mcp_caller_limit'],
+                    'token_limit'  => $limits['mcp_token_limit'],
+                    'window'       => $limits['mcp_window'],
+                ],
+            ];
+        }));
 
         $r->get('/api/v1/life/today', fn () => $this->run(fn (int $u) => [
             'today' => $this->svc->clock->today(),

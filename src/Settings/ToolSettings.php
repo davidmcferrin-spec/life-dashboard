@@ -25,6 +25,9 @@ use Dashboard\WakeHub\WakeHubSettings;
  */
 final class ToolSettings
 {
+    /** @var list<string> */
+    private const VAULT_ADMIN = ['append_only_pages', 'mcp_caller_limit', 'mcp_token_limit', 'mcp_window'];
+
     public function __construct(private readonly Database $db) {}
 
     /**
@@ -44,6 +47,15 @@ final class ToolSettings
             [$fields, $values] = $this->visibleHomelab($fields, $values, $scopes, false);
             if ($fields === []) {
                 throw new ForbiddenException('Token is missing a homelab read scope.');
+            }
+        }
+        if ($tool === 'vault' && !$this->userIsAdmin($userId)) {
+            $fields = array_values(array_filter(
+                $fields,
+                static fn (array $field): bool => !in_array((string) $field['name'], self::VAULT_ADMIN, true)
+            ));
+            foreach (self::VAULT_ADMIN as $name) {
+                unset($values[$name]);
             }
         }
 
@@ -74,6 +86,9 @@ final class ToolSettings
         }
         if ($scopes !== null && $tool === 'homelab') {
             $this->assertHomelabWrite($input, $scopes);
+        }
+        if ($tool === 'vault') {
+            $this->assertVaultAdminFields($userId, $input);
         }
         match ($tool) {
             'health' => (new HealthDisplay($this->db))->save($userId, $input),
@@ -716,6 +731,23 @@ final class ToolSettings
     {
         if ((int) $this->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]) !== 1) {
             throw new ForbiddenException('Only an admin can use Home Assistant.');
+        }
+    }
+
+    private function userIsAdmin(int $userId): bool
+    {
+        return (int) $this->db->fetchScalar('SELECT is_admin FROM users WHERE id = ?', [$userId]) === 1;
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    private function assertVaultAdminFields(int $userId, array $input): void
+    {
+        foreach (self::VAULT_ADMIN as $name) {
+            if (array_key_exists($name, $input) && !$this->userIsAdmin($userId)) {
+                throw new ForbiddenException('Only an admin can change append-only pages and MCP rate limits.');
+            }
         }
     }
 

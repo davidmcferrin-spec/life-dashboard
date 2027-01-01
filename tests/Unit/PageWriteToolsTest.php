@@ -232,4 +232,42 @@ final class PageWriteToolsTest extends TestCase
         $fenced = PageLint::flags("```\n202 ind6-11-30\n```\n", []);
         self::assertSame([], $fenced);
     }
+
+    public function testSliceBytesKeepsUtf8CharactersWhole(): void
+    {
+        $body = "aa\u{1F600}bb";
+        $cut = PagePatch::sliceBytes($body, 0, 3);
+        self::assertSame('aa', $cut['body']);
+        self::assertTrue(mb_check_encoding($cut['body'], 'UTF-8'));
+        self::assertSame(2, $cut['next_offset']);
+        $mid = PagePatch::sliceBytes($body, 3, 4);
+        self::assertSame("\u{1F600}", $mid['body']);
+        self::assertSame(2, $mid['offset']);
+        self::assertTrue(mb_check_encoding($mid['body'], 'UTF-8'));
+        $tiny = PagePatch::sliceBytes($body, 2, 1);
+        self::assertSame("\u{1F600}", $tiny['body']);
+        self::assertSame(6, $tiny['next_offset']);
+    }
+
+    public function testReorderKeepsDuplicateHeadingsAndLevelOneText(): void
+    {
+        $body = "# Page\n\nIntro.\n\n## Alpha\n\na\n\n# Between\n\nkeep\n\n## Beta\n\nb\n\n## Alpha\n\nagain\n";
+        $reversed = PagePatch::reorderSections($body, null, true);
+        self::assertSame(strlen($body), strlen($reversed));
+        self::assertSame(2, substr_count($reversed, '## Alpha'));
+        self::assertStringContainsString("# Between\n\nkeep\n", $reversed);
+        self::assertStringContainsString("again\n", $reversed);
+        self::assertLessThan(strpos($reversed, '## Beta'), strpos($reversed, "## Alpha\n\nagain"));
+        try {
+            PagePatch::reorderSections($body, ['Beta', 'Alpha']);
+            self::fail('an explicit order with duplicate headings is refused');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('more than once', $e->getMessage());
+        }
+        $unique = "# Page\n\n## Alpha\n\na\n\n# Between\n\nkeep\n\n## Beta\n\nb\n";
+        $ordered = PagePatch::reorderSections($unique, ['Beta', 'Alpha']);
+        self::assertSame(strlen($unique), strlen($ordered));
+        self::assertStringContainsString("# Between\n\nkeep\n", $ordered);
+        self::assertLessThan(strpos($ordered, '## Alpha'), strpos($ordered, '## Beta'));
+    }
 }

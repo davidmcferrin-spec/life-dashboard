@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Dashboard\Tests\Integration;
 
 use Dashboard\Audit\AuditLog;
+use Dashboard\Config;
 use Dashboard\Knowledge\PageService;
 use Dashboard\Settings\ToolPrefs;
+use Dashboard\Settings\ToolSettings;
 use Dashboard\Support\ConflictException;
+use Dashboard\Support\ForbiddenException;
 use Dashboard\Support\ValidationException;
 
 final class VaultReliabilityTest extends PgsqlTestCase
@@ -238,5 +241,139 @@ final class VaultReliabilityTest extends PgsqlTestCase
         self::assertStringContainsString('truncated', (string) $cut['notice']);
         $full = $this->pages->get($this->user, (int) $page['id']);
         self::assertGreaterThan(strlen((string) $cut['body']), strlen((string) $full['body']));
+    }
+
+    public function testAppendOnlyRefusesAiRewriteAndHidePaths(): void
+    {
+        $this->db->execute(
+            'INSERT INTO pages (id, user_id, title, slug, kind, body) VALUES (91, ?, ?, ?, ?, ?)',
+            [$this->user, 'Vault Changelog', 'vault-changelog', 'note', "# Vault Changelog\n\n## Alpha\n\nalpha keep\n\n## Beta\n\nbeta keep\n"]
+        );
+        $this->db->execute("SELECT setval(pg_get_serial_sequence('pages', 'id'), 91)");
+        $this->pages->append($this->user, ['page_id' => 91, 'text' => '- seeded'], 'user', null, 'Ada');
+        $refused = [
+            'write_page' => fn () => $this->pages->update($this->user, 91, ['body' => 'whole'], 'ai', 'write_page', 'Ada'),
+            'patch replace' => fn () => $this->pages->patch($this->user, [
+                'page_id' => 91,
+                'mode'    => 'replace',
+                'find'    => 'alpha keep',
+                'replace' => 'gone',
+            ], 'ai', 'patch_page', 'Ada'),
+            'find-replace' => fn () => $this->pages->findReplace($this->user, [
+                'scope'   => 'page',
+                'page_id' => 91,
+                'find'    => 'alpha keep',
+                'replace' => 'gone',
+                'dry_run' => false,
+            ], 'ai', 'vault_find_replace', 'Ada'),
+            'replace_section' => fn () => $this->pages->patch($this->user, [
+                'page_id' => 91,
+                'mode'    => 'replace_section',
+                'heading' => 'Alpha',
+                'text'    => 'gone',
+            ], 'ai', 'patch_page', 'Ada'),
+            'move_section' => fn () => $this->pages->moveSection($this->user, [
+                'page_id' => 91,
+                'heading' => 'Beta',
+                'before_heading' => 'Alpha',
+            ], 'ai', 'move_section', 'Ada'),
+            'reorder_sections' => fn () => $this->pages->reorderSections($this->user, [
+                'page_id' => 91,
+                'reverse' => true,
+            ], 'ai', 'reorder_sections', 'Ada'),
+            'archive' => fn () => $this->pages->archive($this->user, 91, 'ai', 'archive_page', 'Ada'),
+            'restore' => fn () => $this->pages->restore($this->user, 91, (int) $this->pages->get($this->user, 91)['version'], 'ai', 'restore_page', 'Ada'),
+        ];
+        foreach ($refused as $path => $call) {
+            try {
+                $call();
+                self::fail($path . ' must refuse an append-only page for an ai actor');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('append-only', $e->getMessage(), $path);
+            }
+        }
+        $kept = $this->pages->get($this->user, 91);
+        self::assertStringContainsString('alpha keep', (string) $kept['body']);
+        self::assertFalse($kept['archived']);
+        $userArchive = $this->pages->archive($this->user, 91, 'user', null, 'Ada');
+        self::assertTrue($userArchive['archived']);
+        $this->pages->unarchive($this->user, 91, 'user', null, 'Ada');
+        $appended = $this->pages->append($this->user, [
+            'page_id' => 91,
+            'text'    => '- still allowed',
+        ], 'ai', 'append_page', 'Ada');
+        self::assertStringContainsString('- still allowed', (string) $appended['body']);
+    }
+
+    public function testVaultAdminFieldsRefuseANonAdminSave(): void
+    {
+        $this->db->execute(
+            'INSERT INTO users (username, email, password_hash, is_admin) VALUES (?, ?, ?, ?)',
+            ['admin', 'admin@x', 'h', 1]
+        );
+        $admin = (int) $this->db->lastInsertId();
+        $settings = new ToolSettings($this->db);
+        $guest = $settings->get($this->user, 'vault');
+        self::assertNotContains('append_only_pages', array_column($guest['fields'], 'name'));
+        self::assertNotContains('mcp_caller_limit', array_column($guest['fields'], 'name'));
+        self::assertContains('page_read_bytes', array_column($guest['fields'], 'name'));
+        try {
+            $settings->save($this->user, 'vault', ['append_only_pages' => '']);
+            self::fail('a non-admin must not clear append_only_pages');
+        } catch (ForbiddenException $e) {
+            self::assertStringContainsString('admin', $e->getMessage());
+        }
+        try {
+            $settings->save($this->user, 'vault', ['mcp_caller_limit' => 12]);
+            self::fail('a non-admin must not change mcp_caller_limit');
+        } catch (ForbiddenException $e) {
+            self::assertStringContainsString('admin', $e->getMessage());
+        }
+        $saved = $settings->save($admin, 'vault', [
+            'append_only_pages' => '91',
+            'mcp_caller_limit'  => 30,
+            'mcp_token_limit'   => 90,
+            'mcp_window'        => 45,
+        ]);
+        self::assertSame('91', $saved['values']['append_only_pages']);
+        self::assertSame(30, $saved['values']['mcp_caller_limit']);
+        $guestSave = $settings->save($this->user, 'vault', ['page_read_bytes' => 4000]);
+        self::assertSame(4000, $guestSave['values']['page_read_bytes']);
+    }
+
+    public function testChangelogArchiveKeepsAConcurrentMonthlyEdit(): void
+    {
+        Config::overlay('APP_SECRET', 'test-archive-plan-secret');
+        try {
+            $source = $this->pages->create($this->user, [
+                'title' => 'Week log',
+                'body'  => "# Week log\n\n## 2026-12-20\n\n- new\n\n## 2026-12-10\n\n- old\n",
+            ]);
+            $month = $this->pages->create($this->user, [
+                'title' => 'Vault Changelog 2026-12',
+                'body'  => "# Vault Changelog 2026-12\n\nDays that left the changelog.\n\n- kept-before\n",
+            ]);
+            $preview = $this->pages->changelogArchive($this->user, [
+                'page_id' => (int) $source['id'],
+                'before'  => '2026-12-15',
+            ], 'ai', 'changelog_archive', 'Ada');
+            $this->pages->append($this->user, [
+                'page_id' => (int) $month['id'],
+                'text'    => '- concurrent edit',
+            ], 'user', null, 'Ada');
+            $moved = $this->pages->changelogArchive($this->user, [
+                'page_id'    => (int) $source['id'],
+                'before'     => '2026-12-15',
+                'confirm'    => true,
+                'plan_token' => $preview['plan_token'],
+            ], 'ai', 'changelog_archive', 'Ada');
+            self::assertTrue($moved['applied']);
+            $archive = $this->pages->get($this->user, (int) $month['id']);
+            self::assertStringContainsString('- kept-before', (string) $archive['body']);
+            self::assertStringContainsString('- concurrent edit', (string) $archive['body']);
+            self::assertStringContainsString('- old', (string) $archive['body']);
+        } finally {
+            Config::overlay('APP_SECRET', null);
+        }
     }
 }

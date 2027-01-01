@@ -23,6 +23,7 @@ import math
 import re
 import threading
 import time
+from collections import OrderedDict
 from contextvars import ContextVar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
@@ -4736,6 +4737,36 @@ class RateDecision:
         }
 
 
+# Same clamps as ToolPrefs vault fields.
+_CALLER_LIMIT = (10, 600, 60)
+_TOKEN_LIMIT = (20, 2000, 240)
+_WINDOW = (10, 3600, 60)
+_LIMITER_KEYS = 4096
+
+
+def _clamp_limit(value: Any, bounds: tuple[int, int, int]) -> int:
+    low, high, default = bounds
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, number))
+
+
+def limiter_identity(authorization: str, token_id: Any = None) -> str:
+    """Stable bucket key: PHP token id when known, else the parsed bearer."""
+    if isinstance(token_id, bool):
+        token_id = None
+    if isinstance(token_id, int) and token_id > 0:
+        return "id:" + str(token_id)
+    if isinstance(token_id, str) and token_id.isdigit() and int(token_id) > 0:
+        return "id:" + token_id
+    bearer = presented_bearer(authorization)
+    if bearer:
+        return "b:" + bearer
+    return "raw:" + (authorization or "").strip()
+
+
 class RequestLimiter:
     """Sliding window of tool calls, keyed by caller and by bearer token.
 
@@ -4744,18 +4775,49 @@ class RequestLimiter:
     each have their own budget, and the token still has a ceiling.
     """
 
-    def __init__(self, limit: int = 60, window: float = 60.0, token_limit: int | None = None) -> None:
+    def __init__(
+        self,
+        limit: int = 60,
+        window: float = 60.0,
+        token_limit: int | None = None,
+        max_keys: int = _LIMITER_KEYS,
+    ) -> None:
         self.limit = limit
         self.window = window
         self.token_limit = token_limit if token_limit is not None else max(limit * 4, limit)
+        self.max_keys = max(2, max_keys)
         self._lock = threading.Lock()
-        self._hits: dict[str, list[float]] = {}
+        self._hits: OrderedDict[str, list[float]] = OrderedDict()
 
-    def allow(self, authorization: str, now: float | None = None, caller: str = "") -> RateDecision:
-        token_key = "t:" + hashlib.sha256(authorization.encode("utf-8")).hexdigest()
-        caller_key = "c:" + hashlib.sha256((authorization + "\n" + (caller or "")).encode("utf-8")).hexdigest()
+    def configure(self, caller_limit: Any = None, token_limit: Any = None, window: Any = None) -> None:
+        if caller_limit is not None:
+            self.limit = _clamp_limit(caller_limit, _CALLER_LIMIT)
+        if token_limit is not None:
+            self.token_limit = _clamp_limit(token_limit, _TOKEN_LIMIT)
+        if window is not None:
+            self.window = float(_clamp_limit(window, _WINDOW))
+
+    def configure_from_payload(self, payload: Any) -> None:
+        if not isinstance(payload, dict):
+            return
+        mcp = payload.get("mcp")
+        if not isinstance(mcp, dict):
+            return
+        self.configure(mcp.get("caller_limit"), mcp.get("token_limit"), mcp.get("window"))
+
+    def allow(
+        self,
+        authorization: str,
+        now: float | None = None,
+        caller: str = "",
+        token_id: Any = None,
+    ) -> RateDecision:
+        identity = limiter_identity(authorization, token_id)
+        token_key = "t:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        caller_key = "c:" + hashlib.sha256((identity + "\n" + (caller or "")).encode("utf-8")).hexdigest()
         moment = time.monotonic() if now is None else now
         with self._lock:
+            self._prune(moment)
             caller_hits = [stamp for stamp in self._hits.get(caller_key, []) if moment - stamp < self.window]
             token_hits = [stamp for stamp in self._hits.get(token_key, []) if moment - stamp < self.window]
             blocked = None
@@ -4765,16 +4827,16 @@ class RequestLimiter:
                 blocked = (token_hits, self.token_limit)
             if blocked is not None:
                 hits, limit = blocked
-                self._hits[caller_key] = caller_hits
-                self._hits[token_key] = token_hits
+                self._remember(caller_key, caller_hits)
+                self._remember(token_key, token_hits)
                 oldest = hits[0] if hits else moment
                 retry_after = max(1, math.ceil(self.window - (moment - oldest)))
                 reset_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + retry_after))
                 return RateDecision(False, int(retry_after), 0, self.limit, reset_at, 0, self.token_limit)
             caller_hits.append(moment)
             token_hits.append(moment)
-            self._hits[caller_key] = caller_hits
-            self._hits[token_key] = token_hits
+            self._remember(caller_key, caller_hits)
+            self._remember(token_key, token_hits)
             oldest = caller_hits[0]
             reset_in = max(1, math.ceil(self.window - (moment - oldest)))
             reset_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + reset_in))
@@ -4787,6 +4849,25 @@ class RequestLimiter:
                 self.token_limit - len(token_hits),
                 self.token_limit,
             )
+
+    def _prune(self, moment: float) -> None:
+        dead = []
+        for key, stamps in self._hits.items():
+            kept = [stamp for stamp in stamps if moment - stamp < self.window]
+            if kept:
+                self._hits[key] = kept
+            else:
+                dead.append(key)
+        for key in dead:
+            del self._hits[key]
+        while len(self._hits) > self.max_keys:
+            self._hits.popitem(last=False)
+
+    def _remember(self, key: str, hits: list[float]) -> None:
+        self._hits[key] = hits
+        self._hits.move_to_end(key)
+        while len(self._hits) > self.max_keys:
+            self._hits.popitem(last=False)
 
 
 # Same areas as PHP Scope::AREAS. The discovery document is served here so a
@@ -5127,21 +5208,31 @@ def presented_bearer(authorization: str | None) -> str | None:
     return match.group(1)
 
 
-def reject_unless_accepted(authorization: str | None, fetch: Fetch, reply: Callable[..., RpcReply]) -> RpcReply | None:
-    """None when PHP would accept this bearer. The reply is a refusal otherwise."""
+def check_bearer(
+    authorization: str | None,
+    fetch: Fetch,
+    reply: Callable[..., RpcReply],
+) -> tuple[RpcReply | None, Any]:
+    """(None, payload) when PHP would accept this bearer. The reply is a refusal otherwise."""
     if not isinstance(authorization, str) or presented_bearer(authorization) is None:
-        return reply(error={"code": -32001, "message": "Authorization: Bearer is required."}, http_status=401)
-    status, _payload = fetch("GET", _TOKEN_CHECK_PATH, None, authorization, "auth")
+        return reply(error={"code": -32001, "message": "Authorization: Bearer is required."}, http_status=401), None
+    status, payload = fetch("GET", _TOKEN_CHECK_PATH, None, authorization, "auth")
     if status == 401:
-        return reply(error={"code": -32001, "message": "Invalid or expired token."}, http_status=401)
+        return reply(error={"code": -32001, "message": "Invalid or expired token."}, http_status=401), None
     if 200 <= status < 300:
-        return None
+        return None, payload
     # Anything else is not an accept. A 403 on this path is not a tool-scope
     # refusal, so it must not unlock the tool list.
     return reply(
         error={"code": -32002, "message": "Token check failed."},
         http_status=502 if status >= 500 else status,
-    )
+    ), None
+
+
+def reject_unless_accepted(authorization: str | None, fetch: Fetch, reply: Callable[..., RpcReply]) -> RpcReply | None:
+    """None when PHP would accept this bearer. The reply is a refusal otherwise."""
+    denied, _payload = check_bearer(authorization, fetch, reply)
+    return denied
 
 
 def handle_message(
@@ -5168,8 +5259,13 @@ def handle_message(
         header = authorization if isinstance(authorization, str) else None
         if presented_bearer(header) is None or header is None:
             return reply(error={"code": -32001, "message": "Authorization: Bearer is required."}, http_status=401)
+        denied, checked = check_bearer(header, fetch, reply)
+        if denied is not None:
+            return denied
         gate = limiter if limiter is not None else _PROCESS_LIMITER
-        decision = gate.allow(header, caller=caller)
+        gate.configure_from_payload(checked)
+        token_id = checked.get("token_id") if isinstance(checked, dict) else None
+        decision = gate.allow(header, caller=caller, token_id=token_id)
         if not decision.allowed:
             blocked = reply(error={
                 "code": -32029,
@@ -5188,9 +5284,6 @@ def handle_message(
             })
             blocked.retry_after = decision.retry_after
             return blocked
-        denied = reject_unless_accepted(header, fetch, reply)
-        if denied is not None:
-            return denied
         params = message.get("params") or {}
         name = str(params.get("name") or "")
         if name == "search_tools":

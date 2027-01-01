@@ -530,6 +530,7 @@ final class PageService
 
     public function archive(int $userId, int $id, string $actor = 'user', ?string $tool = null, ?string $editor = null): array
     {
+        $this->guardAppendOnlyChangeFor($userId, $id, $actor);
         $page = $this->get($userId, $id);
         if ($page['archived'] === true) {
             return $page;
@@ -722,6 +723,9 @@ final class PageService
         $id = (int) $page['id'];
         $allow = self::inputFlag($input, 'allow_escaped_newlines', false);
         $mode = (string) ($input['mode'] ?? '');
+        if (strtolower(trim($mode)) === 'replace_section') {
+            $this->guardAppendOnlyChangeFor($userId, $id, $actor);
+        }
         $text = (string) ($input['text'] ?? '');
         $heading = isset($input['heading']) ? (string) $input['heading'] : null;
         $position = isset($input['position']) ? (string) $input['position'] : 'end';
@@ -928,8 +932,8 @@ final class PageService
                     $archiveBody = (string) $created['body'];
                 } else {
                     $archiveId = (int) $row['id'];
-                    $this->lockPage($userId, $archiveId);
-                    $archiveBody = (string) $row['body'];
+                    $lockedArchive = $this->lockPage($userId, $archiveId);
+                    $archiveBody = (string) $lockedArchive['body'];
                 }
                 $archiveBody = PagePatch::insertMovedDates($archiveBody, $sections);
                 $archived = $this->commitUpdate($userId, $archiveId, ['body' => $archiveBody], $actor, $tool, $editor, false, false);
@@ -1166,6 +1170,7 @@ final class PageService
             $this->optionalString($input, 'slug')
         );
         $id = (int) $page['id'];
+        $this->guardAppendOnlyChangeFor($userId, $id, $actor);
         $checked = $this->expectation($input);
         $saved = $this->db->transaction(function () use ($userId, $id, $rewrite, $checked, $actor, $tool, $editor): array {
             $locked = $this->lockPage($userId, $id);
@@ -1212,6 +1217,7 @@ final class PageService
             throw ValidationException::withFields(['page_id' => 'Archived pages are not changed.']);
         }
         $id = (int) $page['id'];
+        $this->guardAppendOnlyChangeFor($userId, $id, $actor);
         $checked = $this->expectation($input);
         $saved = $this->db->transaction(function () use ($userId, $id, $spec, $checked, $actor, $tool, $editor, $summaryAudit): array {
             $locked = $this->lockPage($userId, $id);
@@ -1432,6 +1438,9 @@ final class PageService
                     }
                     if ($locked['archived_at'] !== null && $locked['archived_at'] !== '') {
                         return ['skip' => 'archived'];
+                    }
+                    if ($actor !== 'user' && (new VaultSettings($this->db))->isAppendOnly($userId, $id)) {
+                        return ['skip' => 'append_only'];
                     }
                     $version = $this->currentVersion($id);
                     if ($version !== $item['version']) {
@@ -2759,6 +2768,25 @@ final class PageService
     private function guardFullReplaceFor(int $userId, int $id, ?string $tool, array $input, string $actor): void
     {
         self::guardFullReplace($id, $tool, $input, $actor, (new VaultSettings($this->db))->appendOnlyIds($userId));
+    }
+
+    /**
+     * AI and tool actors cannot rewrite or hide an append-only page.
+     * The browser session stays actor user.
+     */
+    public static function guardAppendOnlyChange(int $id, string $actor, array $appendOnly = [self::CHANGELOG_PAGE_ID]): void
+    {
+        if (!in_array($id, $appendOnly, true) || $actor === 'user') {
+            return;
+        }
+        throw ValidationException::withFields([
+            'body' => 'Page ' . $id . ' is append-only. Use append_page, patch_page append, or changelog_add.',
+        ]);
+    }
+
+    private function guardAppendOnlyChangeFor(int $userId, int $id, string $actor): void
+    {
+        self::guardAppendOnlyChange($id, $actor, (new VaultSettings($this->db))->appendOnlyIds($userId));
     }
 
     /**
