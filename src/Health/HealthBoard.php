@@ -22,6 +22,7 @@ final class HealthBoard
     private const DAY_ORDER = [
         'steps', 'exercise_min', 'distance', 'active_kcal', 'total_kcal', 'speed',
         'body', 'bmr', 'sleep', 'resting_hr', 'hydration', 'bp', 'glucose', 'body_fat',
+        'snore_min', 'apnea_ahi',
     ];
 
     public function __construct(
@@ -219,7 +220,16 @@ final class HealthBoard
             ]];
         }
         $activity = $workouts[0]['title'] ?? ($payload['exercise'][0]['exercise_type'] ?? ($payload['exercise'][0]['title'] ?? null));
+        $glucoseContext = null;
+        foreach ($payload['readings'] ?? [] as $reading) {
+            if (($reading['kind'] ?? '') === 'glucose' && empty($reading['hidden']) && !empty($reading['context'])) {
+                $glucoseContext = (string) $reading['context'];
+            }
+        }
         foreach ($cards as &$card) {
+            if (($card['metric'] ?? '') === 'glucose' && is_string($glucoseContext) && $glucoseContext !== '') {
+                $card['note'] = trim(($card['note'] ?? '') . ' · ' . str_replace('_', ' ', $glucoseContext));
+            }
             if (($card['metric'] ?? '') !== 'exercise_min' || ($card['note'] ?? '') !== 'Recorded this day') {
                 continue;
             }
@@ -242,6 +252,7 @@ final class HealthBoard
             'workouts' => $workouts,
             'exercise' => $exercise,
             'mindfulness' => $payload['mindfulness'],
+            'readings' => $payload['readings'] ?? [],
             'recorded_metrics' => array_keys($recorded),
             'last_known_metrics' => array_values(array_map(
                 static fn (array $row): string => (string) $row['metric'],
@@ -1065,6 +1076,8 @@ final class HealthBoard
             'total_kcal' => 'Total calories',
             'speed' => 'Speed',
             'hydration' => 'Hydration',
+            'snore_min' => 'Snoring',
+            'apnea_ahi' => 'Apnea',
             default => $metric,
         };
     }
@@ -1085,6 +1098,8 @@ final class HealthBoard
             'total_kcal' => 'flame',
             'speed' => 'gauge',
             'hydration' => 'glass-water',
+            'snore_min' => 'moon',
+            'apnea_ahi' => 'wind',
             default => 'activity',
         };
     }

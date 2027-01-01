@@ -53,6 +53,7 @@ final class HealthHide
             throw new NotFoundException('Reading not found.');
         }
         $days = [];
+        $exerciseStarts = [];
         foreach ($ids as $id) {
             $row = $this->db->fetchOne(
                 'SELECT id, kind, started_at, ended_at, zone_offset_minutes, hidden_at FROM health_samples WHERE id = ? AND user_id = ?',
@@ -76,8 +77,14 @@ final class HealthHide
                 ? (string) $row['ended_at']
                 : (string) $row['started_at'];
             $days[HealthIngest::localDay($stamp, (int) $row['zone_offset_minutes'])] = true;
+            if ((string) $row['kind'] === 'exercise') {
+                $exerciseStarts[] = (string) $row['started_at'];
+            }
         }
         $ingest = $this->ingest ?? new HealthIngest($this->db, $this->clock);
+        foreach ($exerciseStarts as $started) {
+            $ingest->syncExerciseSessions($userId, $started);
+        }
         $ingest->reroll($userId, array_keys($days));
         $shown = [];
         foreach ($ids as $id) {

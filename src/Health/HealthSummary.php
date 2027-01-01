@@ -148,12 +148,12 @@ final class HealthSummary
     {
         $page = HealthPage::parse($limit, $offset, $cursor, 50, 50);
         $rows = $this->db->fetchAll(
-            'SELECT started_at, ended_at, value, detail, zone_offset_minutes, source, external_id, dedupe_key
+            'SELECT id, started_at, ended_at, value, detail, zone_offset_minutes, source, external_id, dedupe_key
              FROM health_samples
              WHERE user_id = ? AND kind = ? AND hidden_at IS NULL
                AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date >= ?::date
                AND (started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date <= ?::date
-             ORDER BY started_at DESC
+             ORDER BY started_at DESC, id DESC
              LIMIT ? OFFSET ?',
             [$userId, $kind, $from, $to, $page['limit'] + 1, $page['offset']]
         );
@@ -298,7 +298,7 @@ final class HealthSummary
             'SELECT id, title, sport, started_at, minutes, distance_m, elevation_m, avg_hr, zone_offset_minutes
              FROM health_workouts
              WHERE user_id = ? AND authority = \'strava\' AND superseded_by IS NULL AND CAST(started_at AS date) >= ?
-             ORDER BY started_at DESC
+             ORDER BY started_at DESC, id DESC
              LIMIT ? OFFSET ?',
             [$userId, $from, $page['limit'] + 1, $page['offset']]
         );

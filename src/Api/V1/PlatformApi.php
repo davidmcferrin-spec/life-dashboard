@@ -125,6 +125,9 @@ final class PlatformApi
             if (!isset($body['source']) || trim((string) $body['source']) === '') {
                 throw \Dashboard\Support\ValidationException::withFields(['source' => 'Source is required.']);
             }
+            if (strtolower(trim((string) $body['source'])) === 'manual') {
+                throw \Dashboard\Support\ValidationException::withFields(['source' => 'Bulk import is for device data. Log a manual reading on its own write.']);
+            }
 
             return (new \Dashboard\Health\HealthIngest($this->svc->db, $this->svc->clock, $this->svc->health))->ingest($u, $body);
         }, 200, true));

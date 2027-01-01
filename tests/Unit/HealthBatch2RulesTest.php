@@ -27,6 +27,25 @@ final class HealthBatch2RulesTest extends TestCase
         HealthPage::parse(0, null, null, 100, 100);
     }
 
+    public function testOffsetIsCapped(): void
+    {
+        $page = HealthPage::parse(10, 100000, null, 100, 100);
+        self::assertSame(100000, $page['offset']);
+        $this->expectException(ValidationException::class);
+        HealthPage::parse(10, 100001, null, 100, 100);
+    }
+
+    public function testDedupeUsesTheExternalIdThenTheExactSecond(): void
+    {
+        self::assertSame('withings:weight:w-1', HealthIngest::dedupeKey('withings', 'weight', '2026-12-18 08:00:00', 'w-1'));
+        self::assertSame('withings:weight:20261218080000', HealthIngest::dedupeKey('withings', 'weight', '2026-12-18 08:00:00', null));
+        self::assertSame(
+            HealthIngest::dedupeKey('withings', 'weight', '2026-12-18 08:00:00', null),
+            HealthIngest::dedupeKey('withings', 'weight', '2026-12-18 08:00:00', '')
+        );
+        self::assertSame('import:withings:weight:w-1', HealthIngest::importKey('withings:weight:w-1'));
+    }
+
     public function testGlucoseContextAcceptsTheMealFlags(): void
     {
         self::assertSame('fasting', HealthReadings::context('fasting'));

@@ -500,10 +500,10 @@ ENTRIES: tuple[Entry, ...] = (
           {"base_url": STR, "chat_model": STR, "embed_model": STR}, ("base_url", "chat_model"), sample={"base_url": "http://127.0.0.1:11434", "chat_model": "x"}),
     Entry("ollama_test", "POST", "/api/v1/ollama/test", "Check that Ollama answers. Needs an admin's key. Requires ollama:read."),
     Entry("health_import", "POST", "/api/v1/health/import",
-          "Import a batch of health records from a named source. source is required. Records dedupe by source plus external id, or by source plus start time when there is no id, so a re-import updates instead of duplicating. "
+          "Import a batch of health records from a named device source. source is required and cannot be manual. Records dedupe by source plus external id, or by source plus start time when there is no id, so a re-import updates instead of duplicating. Import keys are namespaced so they cannot revise a manual row. "
           "The batch uses the same record shape as Health Connect ingest and does not change the phone last-sync. Requires health:write.",
           {"source": STR, "records": OBJS, "zone_offset_minutes": INT, "replace": OBJS}, ("source", "records"),
-          sample={"source": "manual", "records": [{"type": "weight", "id": "w1", "start": "2026-12-18T08:00:00Z", "kg": 80}]}),
+          sample={"source": "withings", "records": [{"type": "weight", "id": "w1", "start": "2026-12-18T08:00:00Z", "kg": 80}]}),
     Entry("health_samples", "GET", "/api/v1/health/samples",
           "Stored health samples, including origin_pkg, previous values, and hidden readings when include_hidden is true. "
           "kind, from, to, limit, offset, and cursor narrow the list. Requires health:read.",

@@ -257,7 +257,20 @@ final class HealthService
         }
         $external = trim((string) ($input['external_id'] ?? $input['id'] ?? ''));
         $sampleKey = substr($source . ':exercise:' . ($external !== '' ? $external : hash('sha256', $started . '|' . mb_strtolower($title) . '|' . $minutes)), 0, 160);
-        $dedupe = substr('hc:' . $source . ':exercise:' . ($external !== '' ? $external : $sampleKey), 0, 160);
+        // Manual logs without an id keep the pre-batch key so a re-log updates the stored row.
+        $legacyManual = $source === 'manual' && $external === '';
+        $dedupe = $legacyManual
+            ? 'manual:workout:' . hash('sha256', $day . '|' . mb_strtolower($title) . '|' . $minutes)
+            : substr('hc:' . $source . ':exercise:' . ($external !== '' ? $external : $sampleKey), 0, 160);
+        $existing = $this->db->fetchOne(
+            'SELECT id FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
+            [$userId, $dedupe]
+        );
+        $hadSample = $this->db->fetchScalar(
+            'SELECT id FROM health_samples WHERE user_id = ? AND dedupe_key = ?',
+            [$userId, $sampleKey]
+        );
+        $skipSample = $legacyManual && $existing !== null && $hadSample === null;
         $provenance = $authority === 'manual' ? $this->manualProvenance($notes) : [
             'provider' => $source,
             'source' => $source,
@@ -293,17 +306,19 @@ final class HealthService
         if ($origin !== null) {
             $detail['origin_pkg'] = $origin;
         }
-        $this->db->execute(
-            'INSERT INTO health_samples (user_id, kind, source, external_id, started_at, ended_at, zone_offset_minutes, value, detail, dedupe_key, origin_pkg)
-             VALUES (?, \'exercise\', ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
-             ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
-                previous_value = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value THEN health_samples.value ELSE health_samples.previous_value END,
-                revised_at = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value THEN (now() AT TIME ZONE \'UTC\') ELSE health_samples.revised_at END,
-                started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at, value = EXCLUDED.value,
-                detail = EXCLUDED.detail, origin_pkg = EXCLUDED.origin_pkg, updated_at = (now() AT TIME ZONE \'UTC\')',
-            [$userId, $source, $external !== '' ? $external : null, $started, $ended, (int) round($this->clock->timezone()->getOffset(new \DateTimeImmutable($started, new \DateTimeZone('UTC'))) / 60), round((float) $minutes, 2), json_encode($detail, JSON_THROW_ON_ERROR), $sampleKey, $origin]
-        );
-        (new HealthIngest($this->db, $this->clock, $this))->reroll($userId, [$day]);
+        if (!$skipSample) {
+            $this->db->execute(
+                'INSERT INTO health_samples (user_id, kind, source, external_id, started_at, ended_at, zone_offset_minutes, value, detail, dedupe_key, origin_pkg)
+                 VALUES (?, \'exercise\', ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+                 ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
+                    previous_value = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value THEN health_samples.value ELSE health_samples.previous_value END,
+                    revised_at = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value THEN (now() AT TIME ZONE \'UTC\') ELSE health_samples.revised_at END,
+                    started_at = EXCLUDED.started_at, ended_at = EXCLUDED.ended_at, value = EXCLUDED.value,
+                    detail = EXCLUDED.detail, origin_pkg = EXCLUDED.origin_pkg, updated_at = (now() AT TIME ZONE \'UTC\')',
+                [$userId, $source, $external !== '' ? $external : null, $started, $ended, (int) round($this->clock->timezone()->getOffset(new \DateTimeImmutable($started, new \DateTimeZone('UTC'))) / 60), round((float) $minutes, 2), json_encode($detail, JSON_THROW_ON_ERROR), $sampleKey, $origin]
+            );
+            (new HealthIngest($this->db, $this->clock, $this))->reroll($userId, [$day]);
+        }
         $row = $this->db->fetchOne(
             'SELECT id, title, started_at, ended_at, minutes, authority, provenance, sport, distance_m, origin_pkg FROM health_workouts WHERE user_id = ? AND dedupe_key = ?',
             [$userId, $dedupe]

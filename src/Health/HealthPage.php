@@ -32,6 +32,9 @@ final class HealthPage
             }
             $start = (int) $offset;
         }
+        if ($start > 100000) {
+            throw ValidationException::withFields(['offset' => 'Offset must be 100000 or less.']);
+        }
 
         return ['limit' => $size, 'offset' => $start];
     }

@@ -90,6 +90,17 @@
         if (btn) btn.addEventListener('click', load);
     }
 
+    function showLogError(err) {
+        const message = err && err.message ? err.message : String(err || '');
+        const line = document.getElementById('health-log-error');
+        if (window.GlassShell && typeof window.GlassShell.fail === 'function') {
+            window.GlassShell.fail(line, err && err.message ? err : { message: message });
+        } else if (line) {
+            line.textContent = message;
+        }
+        showBanner(message, false);
+    }
+
     function showModal(message) {
         const modal = document.getElementById('health-error-modal');
         const copy = document.getElementById('health-error-copy');
@@ -461,16 +472,48 @@
         });
     }
 
+    function hideButton(row) {
+        if (!row || !row.id) return '';
+        if (row.hidden) {
+            return '<button type="button" class="g-iconbtn" data-restore="' + esc(row.id) + '" aria-label="Restore">' + icon('rotate-ccw') + '</button>';
+        }
+        return '<button type="button" class="g-iconbtn" data-hide="' + esc(row.id) + '" aria-label="Hide">' + icon('eye-off') + '</button>';
+    }
+
+    function readingLabel(row) {
+        const kind = row.kind || '';
+        if (kind === 'glucose') {
+            return (row.value != null ? row.value + ' mg/dL' : 'Glucose') + (row.context ? ' · ' + String(row.context).replace(/_/g, ' ') : '');
+        }
+        if (kind === 'snore') return (row.value != null ? row.value + ' min snoring' : 'Snoring');
+        if (kind === 'apnea') return (row.value != null ? row.value + ' events/h' : 'Apnea');
+        if (kind === 'exercise') return (row.value != null ? row.value + ' min' : 'Exercise');
+        if (kind === 'mindfulness') return (row.value != null ? row.value + ' min' : 'Mindfulness');
+        return (row.value != null ? String(row.value) : kind);
+    }
+
     function paintDay(payload) {
         const cards = (payload.cards || []).map(metricCard).join('');
+        const exerciseByStart = {};
+        (payload.exercise || []).forEach(function (row) {
+            if (row.started_at) exerciseByStart[row.started_at] = row;
+        });
         const workouts = (payload.workouts || []).map(function (row) {
-            return '<div class="g-row">' + icon('timer') + '<span>' + esc(row.title || row.exercise_type || 'Workout') + '</span><span>' + esc(row.minutes || row.duration_min || '') + ' min</span></div>';
+            const sample = exerciseByStart[row.started_at] || {};
+            return '<div class="g-row">' + icon('timer') + '<span>' + esc(row.title || row.exercise_type || 'Workout') + '</span><span>' + esc(row.minutes || row.duration_min || '') + ' min</span>' + hideButton(sample) + '</div>';
         }).join('') || '<p class="mc-note">No workouts stored.</p>';
         const mind = (payload.mindfulness || []).map(function (row) {
-            return '<div class="g-row">' + icon('moon') + '<span>' + esc(row.title || 'Mindfulness') + '</span><span>' + esc(row.duration_min || '') + '</span></div>';
+            return '<div class="g-row">' + icon('moon') + '<span>' + esc(row.title || 'Mindfulness') + '</span><span>' + esc(row.duration_min || '') + '</span>' + hideButton(row) + '</div>';
         }).join('') || '<p class="mc-note">No mindfulness sessions</p>';
+        const extras = (payload.readings || []).filter(function (row) {
+            return row.kind === 'glucose' || row.kind === 'snore' || row.kind === 'apnea';
+        }).map(function (row) {
+            const ic = row.kind === 'glucose' ? 'droplet' : 'moon';
+            return '<div class="g-row">' + icon(ic) + '<span>' + esc(readingLabel(row)) + (row.hidden ? ' · hidden' : '') + '</span>' + hideButton(row) + '</div>';
+        }).join('');
         document.getElementById('health-day-body').innerHTML =
             '<div class="health-metrics">' + cards + '</div>'
+            + extras
             + '<div class="modal-split"><div class="g-panel">' + panelHead('timer', 'Workouts') + '<div class="g-panel-body">' + workouts + '</div></div>'
             + '<div class="g-panel">' + panelHead('brain', 'Mindfulness') + '<div class="g-panel-body">' + mind + '</div></div></div>';
     }
@@ -562,6 +605,18 @@
             });
             refreshDay();
         }
+        const hide = event.target.closest('[data-hide]');
+        if (hide) {
+            window.LD.api.post('/health/readings/hide', { id: Number(hide.getAttribute('data-hide')) }).then(function () {
+                return refreshDay();
+            }).catch(function (err) { showLogError(err); });
+        }
+        const restore = event.target.closest('[data-restore]');
+        if (restore) {
+            window.LD.api.post('/health/readings/restore', { id: Number(restore.getAttribute('data-restore')) }).then(function () {
+                return refreshDay();
+            }).catch(function (err) { showLogError(err); });
+        }
     });
 
     document.addEventListener('keydown', function (event) {
@@ -600,7 +655,7 @@
             window.LD.api.post(build.path, build.body(new FormData(event.target))).then(function () {
                 event.target.reset();
                 return load();
-            }).catch(function (err) { showBanner(err.message, false); });
+            }).catch(function (err) { showLogError(err); });
         });
     }
 
@@ -625,6 +680,26 @@
         body: function (data) {
             const body = { title: data.get('title'), minutes: Number(data.get('minutes')) };
             if (data.get('note')) body.note = data.get('note');
+            if (data.get('start')) body.start = data.get('start');
+            if (data.get('end')) body.end = data.get('end');
+            if (data.get('type')) body.type = data.get('type');
+            if (data.get('distance_m')) body.distance_m = Number(data.get('distance_m'));
+            if (data.get('calories')) body.calories = Number(data.get('calories'));
+            return body;
+        },
+    });
+    bindForm('health-glucose-form', {
+        path: '/health/glucose',
+        body: function (data) {
+            return { mg_dl: Number(data.get('mg_dl')), context: data.get('context') || 'random' };
+        },
+    });
+    bindForm('health-sleep-night-form', {
+        path: '/health/sleep-nights',
+        body: function (data) {
+            const body = { day: data.get('day') };
+            if (data.get('snore_min')) body.snore_min = Number(data.get('snore_min'));
+            if (data.get('apnea_ahi')) body.apnea_ahi = Number(data.get('apnea_ahi'));
             return body;
         },
     });

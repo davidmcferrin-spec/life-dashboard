@@ -39,6 +39,16 @@ final class HealthIngest
         $batch = self::parseBatch($body);
         $parsed = $batch['records'];
         $rejected = $batch['rejected'];
+        if (!empty($body['import'])) {
+            $source = strtolower(trim((string) ($body['source'] ?? '')));
+            if ($source === 'manual') {
+                throw ValidationException::withFields(['source' => 'Bulk import is for device data. Log a manual reading on its own write.']);
+            }
+            foreach ($parsed as &$record) {
+                $record['dedupe_key'] = self::importKey((string) $record['dedupe_key']);
+            }
+            unset($record);
+        }
         $windows = self::windows($body);
         $counts = ['deleted' => 0];
         foreach (HealthKinds::KINDS as $kind) {
@@ -127,7 +137,8 @@ final class HealthIngest
                         value_max = EXCLUDED.value_max,
                         detail = EXCLUDED.detail,
                         origin_pkg = COALESCE(EXCLUDED.origin_pkg, health_samples.origin_pkg),
-                        updated_at = (now() AT TIME ZONE \'UTC\')',
+                        updated_at = (now() AT TIME ZONE \'UTC\')
+                     WHERE health_samples.source <> \'manual\' OR EXCLUDED.source = \'manual\'',
                     [
                         $userId,
                         $record['kind'],
@@ -390,9 +401,15 @@ final class HealthIngest
         if ($id !== null) {
             return $source . ':' . $kind . ':' . $id;
         }
+        // No id: collapse records of one kind and source that share the same UTC second.
         $stamp = preg_replace('/[^0-9]/', '', $startedAt) ?? '';
 
         return $source . ':' . $kind . ':' . substr($stamp, 0, 14);
+    }
+
+    public static function importKey(string $dedupeKey): string
+    {
+        return str_starts_with($dedupeKey, 'import:') ? $dedupeKey : 'import:' . $dedupeKey;
     }
 
     /**
@@ -925,6 +942,15 @@ final class HealthIngest
         $this->rollDays($userId, $days);
     }
 
+    public function syncExerciseSessions(int $userId, string $startedAt): void
+    {
+        $this->writeSessions($userId, [], [[
+            'kind' => 'exercise',
+            'op' => 'upsert',
+            'started_at' => $startedAt,
+        ]]);
+    }
+
     /**
      * @param list<string> $days
      */
@@ -1272,8 +1298,7 @@ final class HealthIngest
     }
 
     /**
-     * When a preferred origin is set for a metric, that day's samples of the matching kind keep only that origin
-     * if it wrote anything. Otherwise every visible sample still counts.
+     * Manual samples always stay and win the day. Device samples keep a preferred origin when that origin wrote.
      *
      * @param list<array<string, mixed>> $rows
      * @return list<array<string, mixed>>
@@ -1281,20 +1306,35 @@ final class HealthIngest
     private function preferOrigins(int $userId, array $rows): array
     {
         $preferred = (new HealthDisplay($this->db))->get($userId)['preferred_sources'] ?? [];
-        if ($preferred === []) {
-            return $rows;
+        $manual = [];
+        foreach ($rows as $row) {
+            if (($row['source'] ?? '') === 'manual') {
+                $manual[self::metricOfKind((string) $row['kind'])] = true;
+            }
         }
         $have = [];
-        foreach ($rows as $row) {
-            $metric = self::metricOfKind((string) $row['kind']);
-            $want = $preferred[$metric] ?? ($metric === 'bp_sys' || $metric === 'bp_dia' ? ($preferred['bp'] ?? null) : null);
-            if ($want !== null && ($row['origin_pkg'] ?? null) === $want) {
-                $have[$metric] = true;
+        if ($preferred !== []) {
+            foreach ($rows as $row) {
+                if (($row['source'] ?? '') === 'manual') {
+                    continue;
+                }
+                $metric = self::metricOfKind((string) $row['kind']);
+                $want = $preferred[$metric] ?? ($metric === 'bp_sys' || $metric === 'bp_dia' ? ($preferred['bp'] ?? null) : null);
+                if ($want !== null && ($row['origin_pkg'] ?? null) === $want) {
+                    $have[$metric] = true;
+                }
             }
         }
         $out = [];
         foreach ($rows as $row) {
             $metric = self::metricOfKind((string) $row['kind']);
+            if (($row['source'] ?? '') === 'manual') {
+                $out[] = $row;
+                continue;
+            }
+            if (isset($manual[$metric])) {
+                continue;
+            }
             $want = $preferred[$metric] ?? (in_array($metric, ['bp_sys', 'bp_dia'], true) ? ($preferred['bp'] ?? null) : null);
             if ($want !== null && isset($have[$metric]) && ($row['origin_pkg'] ?? null) !== $want) {
                 continue;
