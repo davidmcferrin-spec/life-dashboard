@@ -18,11 +18,11 @@ use Dashboard\WakeHub\WakeHubService;
  * known, and never that it is false. Each source is asked once per check.
  *
  * A reading is source|subject|field: wake, ping, and host as in AlertReadings, ha|entity|state or an
- * attribute's name, and health|metric|today.
+ * attribute's name, health|metric|today, trip|next|days_until, and stay|next|check_in.
  */
 final class Facts
 {
-    public const SOURCES = ['wake', 'ping', 'host', 'ha', 'health'];
+    public const SOURCES = ['wake', 'ping', 'host', 'ha', 'health', 'trip', 'stay'];
 
     /** health field => [label, unit, column] */
     public const HEALTH = [
@@ -104,6 +104,12 @@ final class Facts
         }
         if ($source === 'health') {
             return $this->health($userId, $subject);
+        }
+        if ($source === 'trip' || $source === 'stay') {
+            $this->readings[$userId] ??= new AlertReadings($this->db, WakeHubService::fromDatabase($this->db), $userId, $this->admin($userId));
+            $now = $this->readings[$userId]->now($key);
+
+            return $now === null ? null : $now + ['raw' => $now['text'] ?? self::plain((float) $now['value'])];
         }
         if (!in_array($source, ['wake', 'ping', 'host'], true)) {
             return null;

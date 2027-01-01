@@ -21,6 +21,8 @@ final class PantryService
 {
     private const MAX_BATCH = 40;
 
+    private const MAX_ADD = 200;
+
     private const SOON_DAYS = 3;
 
     public function __construct(
@@ -493,8 +495,8 @@ final class PantryService
         if ($items === []) {
             throw ValidationException::withFields(['items' => 'Add at least one item.']);
         }
-        if (count($items) > self::MAX_BATCH) {
-            throw ValidationException::withFields(['items' => 'Add up to ' . self::MAX_BATCH . ' items at a time.']);
+        if (count($items) > self::MAX_ADD) {
+            throw ValidationException::withFields(['items' => 'Add up to ' . self::MAX_ADD . ' items at a time.']);
         }
         return $this->db->transaction(function () use ($userId, $items, $by): array {
             $lots = [];
@@ -754,12 +756,20 @@ final class PantryService
 
     /**
      * @param array<string, mixed> $body
-     * @return array{lots: list<array<string, mixed>>, unmatched: list<array<string, mixed>>}
+     * @return array{lots: list<array<string, mixed>>, unmatched: list<array<string, mixed>>, order_ref: ?string, updated: bool, substitutions: list<array<string, mixed>>}
      */
     public function importOrder(int $userId, array $body, string $by): array
     {
         $this->ensureDefaults($userId);
-        $store = $this->optionalText($body['store'] ?? null, 80, 'store');
+        $this->capImport($body);
+        $parsed = WalmartOrder::fromBody($body);
+        if ($parsed !== null) {
+            $body['store'] = $body['store'] ?? $parsed['store'];
+            $body['order_ref'] = $body['order_ref'] ?? $parsed['order_ref'];
+            $body['purchased_at'] = $body['purchased_at'] ?? $parsed['purchased_at'];
+            $body['items'] = $parsed['items'];
+        }
+        $store = mb_strtolower($this->optionalText($body['store'] ?? null, 80, 'store') ?? '');
         $orderRef = $this->optionalText($body['order_ref'] ?? null, 80, 'order_ref');
         $purchased = isset($body['purchased_at']) && $body['purchased_at'] !== ''
             ? $this->date((string) $body['purchased_at'], 'purchased_at')
@@ -768,12 +778,44 @@ final class PantryService
         if (!is_array($lines) || $lines === []) {
             throw ValidationException::withFields(['items' => 'Add at least one line.']);
         }
-        if (count($lines) > self::MAX_BATCH) {
-            throw ValidationException::withFields(['items' => 'Import up to ' . self::MAX_BATCH . ' lines at a time.']);
+        if (count($lines) > self::MAX_ADD) {
+            throw ValidationException::withFields(['items' => 'Import up to ' . self::MAX_ADD . ' lines at a time.']);
         }
         return $this->db->transaction(function () use ($userId, $lines, $store, $orderRef, $purchased, $by): array {
+            $orderId = null;
+            $again = false;
+            $oldLines = [];
+            if ($orderRef !== null && $orderRef !== '') {
+                $existing = $this->db->fetchOne(
+                    'SELECT id FROM pantry_orders WHERE user_id = ? AND lower(store) = ? AND order_ref = ?',
+                    [$userId, $store, $orderRef]
+                );
+                if ($existing !== null) {
+                    $orderId = (int) $existing['id'];
+                    $again = true;
+                    $oldLines = $this->db->fetchAll(
+                        'SELECT l.id, l.name, l.quantity, l.unit, l.lot_id, lots.product_id
+                         FROM pantry_order_lines l
+                         LEFT JOIN pantry_lots lots ON lots.id = l.lot_id
+                         WHERE l.order_id = ? ORDER BY l.id',
+                        [$orderId]
+                    );
+                    $this->db->execute(
+                        'UPDATE pantry_orders SET store = ?, purchased_at = ?, updated_at = (now() AT TIME ZONE \'UTC\') WHERE id = ?',
+                        [$store, $purchased, $orderId]
+                    );
+                    $this->db->execute('DELETE FROM pantry_order_lines WHERE order_id = ?', [$orderId]);
+                } else {
+                    $orderId = (int) $this->db->fetchScalar(
+                        'INSERT INTO pantry_orders (user_id, store, order_ref, purchased_at) VALUES (?, ?, ?, ?) RETURNING id',
+                        [$userId, $store, $orderRef, $purchased]
+                    );
+                }
+            }
             $lots = [];
             $unmatched = [];
+            $substitutions = [];
+            $usedOld = [];
             foreach ($lines as $i => $line) {
                 if (!is_array($line)) {
                     $unmatched[] = ['index' => $i, 'reason' => 'Each line must be an object.'];
@@ -781,6 +823,7 @@ final class PantryService
                 }
                 $matched = $this->matchOrderLine($userId, $line);
                 $product = $matched['product'];
+                $lot = null;
                 if ($product === null) {
                     $unmatched[] = [
                         'index' => $i,
@@ -788,22 +831,127 @@ final class PantryService
                         'upc' => isset($line['upc']) ? mb_substr(trim((string) $line['upc']), 0, 32) : null,
                         'reason' => $matched['reason'],
                     ];
-                    continue;
+                } else {
+                    $lineUnit = $line['unit'] ?? null;
+                    $prior = $again ? $this->takeOldLine($oldLines, $usedOld, (int) $product['id'], (string) ($line['name'] ?? '')) : null;
+                    if ($prior !== null && $prior['lot_id'] !== null) {
+                        $lot = $this->applyOrderDelta(
+                            $userId,
+                            (int) $prior['lot_id'],
+                            $this->scaledOrderQty($product, $prior['quantity'], $prior['unit'] ?? null),
+                            $this->scaledOrderQty($product, $line['quantity'] ?? $line['qty'] ?? 1, $lineUnit),
+                            $by
+                        );
+                    } else {
+                        $lot = $this->addOne($userId, [
+                            'product_id' => (int) $product['id'],
+                            'quantity' => $line['quantity'] ?? $line['qty'] ?? 1,
+                            'unit' => $lineUnit === '' ? null : $lineUnit,
+                            'location' => $line['location'] ?? 'pantry',
+                            'purchased_at' => $purchased,
+                            'store' => $line['store'] ?? $store,
+                            'order_ref' => $orderRef,
+                            'unit_price' => $line['unit_price'] ?? $line['price'] ?? null,
+                        ], $by);
+                    }
+                    if ($lot !== null) {
+                        $lots[] = $lot;
+                    }
                 }
-                $lineUnit = $line['unit'] ?? null;
-                $lots[] = $this->addOne($userId, [
-                    'product_id' => (int) $product['id'],
-                    'quantity' => $line['quantity'] ?? $line['qty'] ?? 1,
-                    'unit' => $lineUnit === '' ? null : $lineUnit,
-                    'location' => $line['location'] ?? 'pantry',
-                    'purchased_at' => $purchased,
-                    'store' => $line['store'] ?? $store,
-                    'order_ref' => $orderRef,
-                    'unit_price' => $line['unit_price'] ?? $line['price'] ?? null,
-                ], $by);
+                $original = isset($line['original_name']) ? mb_substr(trim((string) $line['original_name']), 0, 200) : '';
+                $substituted = !empty($line['substituted']) || ($original !== '' && strcasecmp($original, (string) ($line['name'] ?? '')) !== 0);
+                $approved = array_key_exists('approved', $line) ? $line['approved'] : null;
+                if ($approved === '') {
+                    $approved = null;
+                }
+                if ($substituted) {
+                    $substitutions[] = [
+                        'original' => $original,
+                        'item' => isset($line['name']) ? (string) $line['name'] : '',
+                        'approved' => $approved === null ? null : (bool) $approved,
+                    ];
+                }
+                if ($orderId !== null) {
+                    $this->db->execute(
+                        'INSERT INTO pantry_order_lines (
+                            order_id, user_id, name, quantity, unit, unit_price, original_name, substituted, approved, lot_id, unmatched_reason
+                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        [
+                            $orderId, $userId,
+                            mb_substr(trim((string) ($line['name'] ?? 'Item')), 0, 200) ?: 'Item',
+                            $line['quantity'] ?? $line['qty'] ?? 1,
+                            mb_substr((string) ($line['unit'] ?? ''), 0, 16),
+                            $line['unit_price'] ?? $line['price'] ?? null,
+                            $original,
+                            $substituted ? 1 : 0,
+                            $approved === null ? null : ((bool) $approved ? 1 : 0),
+                            $lot['id'] ?? null,
+                            $product === null ? mb_substr((string) ($matched['reason'] ?? ''), 0, 200) : '',
+                        ]
+                    );
+                }
             }
-            return ['lots' => $lots, 'unmatched' => $unmatched];
+            if ($again) {
+                foreach ($oldLines as $old) {
+                    if (isset($usedOld[(int) $old['id']]) || $old['lot_id'] === null) {
+                        continue;
+                    }
+                    $productId = $old['product_id'] !== null ? (int) $old['product_id'] : 0;
+                    $oldScaled = $productId > 0
+                        ? $this->scaledOrderQty($this->requireProduct($userId, $productId), $old['quantity'], $old['unit'] ?? null)
+                        : (float) $old['quantity'];
+                    $this->applyOrderDelta($userId, (int) $old['lot_id'], $oldScaled, 0.0, $by);
+                }
+            }
+            return [
+                'lots' => $lots,
+                'unmatched' => $unmatched,
+                'order_ref' => $orderRef,
+                'updated' => $again,
+                'substitutions' => $substitutions,
+            ];
         });
+    }
+
+    /**
+     * @return array{orders: list<array<string, mixed>>}
+     */
+    public function listOrders(int $userId, ?string $store = null): array
+    {
+        $store = $store !== null ? trim($store) : '';
+        $rows = $this->db->fetchAll(
+            "SELECT * FROM pantry_orders WHERE user_id = ? AND (? = '' OR lower(store) = lower(?)) ORDER BY purchased_at DESC, id DESC LIMIT 100",
+            [$userId, $store, $store]
+        );
+        $orders = [];
+        foreach ($rows as $row) {
+            $lines = $this->db->fetchAll(
+                'SELECT name, quantity, unit, unit_price, original_name, substituted, approved, lot_id, unmatched_reason
+                 FROM pantry_order_lines WHERE order_id = ? ORDER BY id',
+                [(int) $row['id']]
+            );
+            $orders[] = [
+                'id' => (int) $row['id'],
+                'store' => (string) $row['store'],
+                'order_ref' => (string) $row['order_ref'],
+                'purchased_at' => (string) $row['purchased_at'],
+                'lines' => array_map(static function (array $line): array {
+                    return [
+                        'name' => (string) $line['name'],
+                        'quantity' => (float) $line['quantity'],
+                        'unit' => (string) $line['unit'],
+                        'unit_price' => $line['unit_price'] !== null ? (float) $line['unit_price'] : null,
+                        'original_name' => (string) $line['original_name'],
+                        'substituted' => (bool) $line['substituted'],
+                        'approved' => $line['approved'] === null ? null : (bool) $line['approved'],
+                        'lot_id' => $line['lot_id'] !== null ? (int) $line['lot_id'] : null,
+                        'unmatched_reason' => (string) $line['unmatched_reason'],
+                    ];
+                }, $lines),
+            ];
+        }
+
+        return ['orders' => $orders];
     }
 
     /**
@@ -1321,6 +1469,89 @@ final class PantryService
                 $upc !== null ? 'lookup' : 'manual',
             ]
         ));
+    }
+
+    /** @param array<string, mixed> $body */
+    private function capImport(array $body): void
+    {
+        foreach (['text', 'csv', 'json', 'raw', 'walmart', 'items', 'lines'] as $key) {
+            if (!array_key_exists($key, $body)) {
+                continue;
+            }
+            $value = $body[$key];
+            $bytes = is_string($value) ? strlen($value) : (is_array($value) ? strlen((string) json_encode($value)) : 0);
+            if ($bytes > WalmartOrder::MAX_BYTES) {
+                throw ValidationException::withFields([$key => 'Keep the import under ' . WalmartOrder::MAX_BYTES . ' bytes.']);
+            }
+        }
+    }
+
+    /**
+     * @param list<array<string, mixed>> $oldLines
+     * @param array<int, true> $usedOld
+     * @return array<string, mixed>|null
+     */
+    private function takeOldLine(array $oldLines, array &$usedOld, int $productId, string $name): ?array
+    {
+        $want = $this->nameKey($name);
+        foreach ($oldLines as $old) {
+            $id = (int) $old['id'];
+            if (isset($usedOld[$id])) {
+                continue;
+            }
+            $sameProduct = $old['product_id'] !== null && (int) $old['product_id'] === $productId;
+            $sameName = $this->nameKey((string) $old['name']) === $want;
+            if ($sameProduct || ($old['product_id'] === null && $sameName)) {
+                $usedOld[$id] = true;
+
+                return $old;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $product
+     */
+    private function scaledOrderQty(array $product, mixed $quantity, mixed $unit): float
+    {
+        $rawUnit = is_string($unit) && trim($unit) !== '' ? trim($unit) : null;
+
+        return (float) $this->scaledQuantity($product, $quantity, $rawUnit)[0];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function applyOrderDelta(int $userId, int $lotId, float $oldQty, float $newQty, string $by): ?array
+    {
+        $lot = $this->db->fetchOne('SELECT * FROM pantry_lots WHERE id = ? AND user_id = ? FOR UPDATE', [$lotId, $userId]);
+        if ($lot === null) {
+            return null;
+        }
+        $status = (string) $lot['status'];
+        if ($status === 'tossed' || $status === 'expired') {
+            return $this->lot($userId, $lotId);
+        }
+        $current = $status === 'on_hand' ? (float) $lot['quantity'] : 0.0;
+        $delta = $newQty - $oldQty;
+        if ($status === 'used' && $delta >= -0.0005) {
+            return $this->lot($userId, $lotId);
+        }
+        $next = $current + $delta;
+        if ($next < 0) {
+            $next = 0.0;
+        }
+        if (abs($next - $current) <= 0.0005 && !($status === 'on_hand' && $next <= 0.0005 && $current > 0.0005)) {
+            return $this->lot($userId, $lotId);
+        }
+        $nextStatus = $next <= 0.0005 ? 'used' : 'on_hand';
+        $this->db->execute(
+            'UPDATE pantry_lots SET quantity = ?, status = ?, updated_at = (now() AT TIME ZONE \'UTC\') WHERE id = ? AND user_id = ?',
+            [$this->trimNum($next), $nextStatus, $lotId, $userId]
+        );
+        $this->event($userId, $lotId, 'adjust', $this->trimNum(abs($next - $current)), $by, 'Order import');
+
+        return $this->lot($userId, $lotId);
     }
 
     /**

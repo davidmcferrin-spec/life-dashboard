@@ -261,7 +261,7 @@ const TravelMapView = (function () {
         $('stay-modal-title').textContent = one ? 'Edit hotel' : 'Add hotel';
         $('stay-delete').hidden = !one;
         if (one) {
-            ['name', 'city', 'airport', 'check_in', 'check_out', 'notes'].forEach((key) => { stay.elements[key].value = one[key]; });
+            ['name', 'city', 'airport', 'check_in', 'check_out', 'notes', 'chain', 'confirmation', 'address', 'paid_amount', 'points_used', 'trip_id'].forEach((key) => { stay.elements[key].value = one[key] == null ? '' : one[key]; });
             stay.elements.where.value = one.placed_by === 'typed' ? one.latitude + ', ' + one.longitude : '';
         }
         GlassShell.openModal('stay-modal');
@@ -290,7 +290,7 @@ const TravelMapView = (function () {
     stay.addEventListener('submit', function (event) {
         event.preventDefault();
         const body = {};
-        ['name', 'city', 'check_in', 'check_out', 'where', 'notes'].forEach((key) => { body[key] = stay.elements[key].value; });
+        ['name', 'city', 'check_in', 'check_out', 'where', 'notes', 'chain', 'confirmation', 'address', 'paid_amount', 'points_used', 'trip_id'].forEach((key) => { body[key] = stay.elements[key].value; });
         body.airport = V.code(stay.elements.airport.value);
         send(stay, 'stay-modal', '/location/stays' + (editing ? '/' + editing.id : ''), body);
     });

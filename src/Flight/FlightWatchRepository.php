@@ -125,6 +125,38 @@ final class FlightWatchRepository
         );
     }
 
+    /** @return array<string, mixed>|null */
+    public function findByConfirmation(int $userId, string $confirmation, string $ident, string $departureAt): ?array
+    {
+        if ($confirmation === '') {
+            return null;
+        }
+
+        return $this->db->fetchOne(
+            'SELECT * FROM user_flight_watches
+             WHERE user_id = ? AND lower(confirmation) = lower(?) AND ident = ? AND departure_at = ?
+             ORDER BY is_active DESC, id ASC',
+            [$userId, $confirmation, $ident, $departureAt]
+        );
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function withConfirmation(int $userId): array
+    {
+        return $this->db->fetchAll(
+            "SELECT * FROM user_flight_watches WHERE user_id = ? AND confirmation <> '' AND is_active = 1 ORDER BY id ASC",
+            [$userId]
+        );
+    }
+
+    public function hide(int $id, int $userId): bool
+    {
+        return $this->db->execute(
+            'UPDATE user_flight_watches SET is_active = 0 WHERE id = ? AND user_id = ?',
+            [$id, $userId]
+        ) > 0;
+    }
+
     public function countForUser(int $userId): int
     {
         return (int) $this->db->fetchScalar(
@@ -150,8 +182,9 @@ final class FlightWatchRepository
     {
         $this->db->execute(
             'INSERT INTO user_flight_watches
-                (user_id, ident, departure_at, arrival_at, origin_icao, dest_icao, is_active, sort_order)
-             VALUES (?, ?, ?, ?, ?, ?, 1, ?)',
+                (user_id, ident, departure_at, arrival_at, origin_icao, dest_icao, is_active, sort_order,
+                 confirmation, departure_offset, arrival_offset)
+             VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)',
             [
                 $data['user_id'],
                 $data['ident'],
@@ -160,6 +193,9 @@ final class FlightWatchRepository
                 $data['origin_icao'] ?? null,
                 $data['dest_icao'] ?? null,
                 $data['sort_order'],
+                $data['confirmation'] ?? '',
+                $data['departure_offset'] ?? null,
+                $data['arrival_offset'] ?? null,
             ]
         );
 
@@ -215,6 +251,7 @@ final class FlightWatchRepository
         foreach ([
             'ident', 'departure_at', 'arrival_at', 'origin_icao', 'dest_icao',
             'is_active', 'is_complete', 'completed_at', 'sort_order',
+            'confirmation', 'departure_offset', 'arrival_offset',
         ] as $key) {
             if (!array_key_exists($key, $fields)) {
                 continue;

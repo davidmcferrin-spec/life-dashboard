@@ -41,24 +41,49 @@ final class FlightTimes
      * An airport that is not known leaves its zone null, and its time is the dashboard's.
      *
      * @param array<string, mixed> $row a user_flight_watches row
-     * @return array{departs_at: string, departs_zone: ?string, departs_text: string, arrives_at: ?string, arrives_zone: ?string, arrives_text: ?string}
+     * @return array{departs_at: string, departs_zone: ?string, departs_offset: string, departs_text: string, arrives_at: ?string, arrives_zone: ?string, arrives_offset: ?string, arrives_text: ?string}
      */
     public static function of(array $row): array
     {
         $home = self::home();
         $from = self::zone($row['origin_icao'] ?? null, $row['origin_display'] ?? null);
         $to = self::zone($row['dest_icao'] ?? null, $row['dest_display'] ?? null);
-        $departs = (new \DateTimeImmutable((string) $row['departure_at'], $home))->setTimezone($from ?? $home);
-        $arrives = empty($row['arrival_at']) ? null : (new \DateTimeImmutable((string) $row['arrival_at'], $home))->setTimezone($to ?? $home);
+        $departZone = $from ?? self::storedZone($row['departure_offset'] ?? null) ?? $home;
+        $arriveZone = $to ?? self::storedZone($row['arrival_offset'] ?? null) ?? $home;
+        $departs = (new \DateTimeImmutable((string) $row['departure_at'], $home))->setTimezone($departZone);
+        $arrives = empty($row['arrival_at']) ? null : (new \DateTimeImmutable((string) $row['arrival_at'], $home))->setTimezone($arriveZone);
 
         return [
             'departs_at' => $departs->format(DATE_ATOM),
             'departs_zone' => $from?->getName(),
+            'departs_offset' => $departs->format('P'),
             'departs_text' => self::text($departs),
             'arrives_at' => $arrives?->format(DATE_ATOM),
             'arrives_zone' => $to?->getName(),
+            'arrives_offset' => $arrives?->format('P'),
             'arrives_text' => $arrives === null ? null : self::text($arrives, $departs->format('Y-m-d')),
         ];
+    }
+
+    public static function offsetAt(string $stored, ?\DateTimeZone $zone): ?string
+    {
+        if ($zone === null || $stored === '') {
+            return null;
+        }
+
+        return (new \DateTimeImmutable($stored, self::home()))->setTimezone($zone)->format('P');
+    }
+
+    private static function storedZone(mixed $offset): ?\DateTimeZone
+    {
+        if (!is_string($offset) || preg_match('/^[+-]\d{2}:\d{2}$/', $offset) !== 1) {
+            return null;
+        }
+        try {
+            return new \DateTimeZone($offset);
+        } catch (\Exception) {
+            return null;
+        }
     }
 
     /** "3:10 PM PST (5:10 PM CST)". The second time is the dashboard's, and is left out when both clocks agree. */

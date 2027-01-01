@@ -689,7 +689,7 @@ final class ShoppingService
         if ($tripId === null) {
             return null;
         }
-        $row = $this->db->fetchOne('SELECT id FROM trips WHERE id = ? AND user_id = ?', [$tripId, $userId]);
+        $row = $this->db->fetchOne('SELECT id FROM trips WHERE id = ? AND user_id = ? AND hidden_at IS NULL', [$tripId, $userId]);
         if ($row === null) {
             throw ValidationException::withFields(['trip_id' => 'That trip was not found.']);
         }

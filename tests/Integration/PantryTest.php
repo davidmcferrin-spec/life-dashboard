@@ -330,7 +330,7 @@ final class PantryTest extends PgsqlTestCase
         self::assertCount(2, $result['lots']);
         self::assertSame($beans['id'], $result['lots'][0]['product_id']);
         self::assertEquals(2.0, $result['lots'][0]['quantity']);
-        self::assertSame('Costco', $result['lots'][0]['store']);
+        self::assertSame('costco', $result['lots'][0]['store']);
         self::assertSame('A1', $result['lots'][0]['order_ref']);
         self::assertEquals(3.5, $result['lots'][0]['unit_price']);
         self::assertSame('Canned tomatoes', $result['lots'][1]['name']);

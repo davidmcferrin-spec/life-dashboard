@@ -2724,7 +2724,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "add_pantry_items",
-        "description": "Add lots. Each item needs upc, product_id, or name. use_by is filled from the location shelf life unless you set it. Freezer life starts today. Fridge and pantry life starts on the purchase date. location is pantry, fridge, or freezer. When the product has a pack size, a missing unit or a package unit (pkg, box, bag, each) is packages times units_per_package, stored in the piece unit. Passing the piece unit keeps that quantity." + PANTRY_UNIT_NOTE,
+        "description": "Add lots. Each item needs upc, product_id, or name. At most 200 items per call; more is refused. use_by is filled from the location shelf life unless you set it. Freezer life starts today. Fridge and pantry life starts on the purchase date. location is pantry, fridge, or freezer. When the product has a pack size, a missing unit or a package unit (pkg, box, bag, each) is packages times units_per_package, stored in the piece unit. Passing the piece unit keeps that quantity." + PANTRY_UNIT_NOTE,
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2879,7 +2879,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "import_order",
-        "description": "Create lots from an order. Each line needs a name, a known UPC, or both. Lines that cannot be matched exactly are returned as unmatched and are not guessed. A product with a pack size expands a line that omits unit, or uses pkg, box, bag, or each, into piece units. A line that already uses the piece unit is not expanded." + PANTRY_UNIT_NOTE,
+        "description": "Create lots from an order. Each line needs a name, a known UPC, or both. Lines that cannot be matched exactly are returned as unmatched and are not guessed. At most 200 lines per call. text, csv, or json may be a Walmart order from the order page or email; substitutions are kept as original item, substituted item, and approved. The same store and order_ref updates that order instead of adding a second copy. A product with a pack size expands a line that omits unit, or uses pkg, box, bag, or each, into piece units. A line that already uses the piece unit is not expanded." + PANTRY_UNIT_NOTE,
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2887,8 +2887,10 @@ TOOLS: list[dict[str, Any]] = [
                 "order_ref": {"type": "string"},
                 "purchased_at": {"type": "string"},
                 "items": {"type": "array", "items": {"type": "object"}},
+                "text": {"type": "string"},
+                "csv": {"type": "string"},
+                "json": {},
             },
-            "required": ["items"],
             "additionalProperties": False,
         },
     },
@@ -4566,7 +4568,7 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if name == "pantry_stats":
         return "GET", "/api/v1/pantry/stats" + _query(args, ("from", "to")), None
     if name == "import_order":
-        return "POST", "/api/v1/pantry/import-order", _pick(args, ("store", "order_ref", "purchased_at", "items"))
+        return "POST", "/api/v1/pantry/import-order", _pick(args, ("store", "order_ref", "purchased_at", "items", "text", "csv", "json"))
     if name == "list_recipes":
         unknown = set(args) - {"meal_prep"}
         if unknown:

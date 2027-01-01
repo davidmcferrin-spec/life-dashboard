@@ -121,6 +121,8 @@ final class Known
             'ha' => $this->allow('homeassistant:read', true, 'reads Home Assistant'),
             'wake' => $this->allow('wakehub:read', false, 'reads Wake Hub'),
             'health' => $this->allow('health:read', false, 'reads health'),
+            'trip' => $this->allow('trips:read', false, 'reads trips'),
+            'stay' => $this->allow('location:read', false, 'reads hotel stays'),
             'host' => $this->allow('system:read', true, 'reads this server'),
             default => null,
         };

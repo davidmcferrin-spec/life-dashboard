@@ -197,7 +197,7 @@
         el('trip-modal-title').textContent = trip ? 'Edit trip' : 'New trip';
         el('trip-template').hidden = !!(trip && trip.page_id);
         if (trip) {
-            ['name', 'destination', 'start_date', 'end_date', 'status', 'notes'].forEach(function (key) { form.elements[key].value = trip[key] || ''; });
+            ['name', 'destination', 'start_date', 'end_date', 'status', 'notes', 'address', 'check_in', 'check_out', 'confirmation'].forEach(function (key) { form.elements[key].value = trip[key] || ''; });
             form.elements.tags.value = (trip.tags || []).join(', ');
         }
     }
@@ -269,6 +269,10 @@
             end_date: field.end_date.value || null,
             tags: field.tags.value.split(',').map(function (tag) { return tag.trim(); }).filter(Boolean),
             notes: field.notes.value,
+            confirmation: field.confirmation.value,
+            address: field.address.value,
+            check_in: field.check_in.value || null,
+            check_out: field.check_out.value || null,
         };
         if (!el('trip-template').hidden && field.template.checked) body.template = true;
         try {

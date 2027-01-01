@@ -74,7 +74,7 @@ The Android app in `android/health-bridge/` posts Health Connect samples, logs w
 
 Money has accounts, transactions, budget, debt snowball, recurring bills, envelopes, payday, sinking funds, Baby Step, food week, bills due, retirement, and credit score. Bank balances use Plaid. Keys are entered on Money. A one-time CSV import is in `docs/money-import.md`.
 
-`/shopping` groups what to buy by aisle. `/pantry` holds lots, products, recipes, and meal prep. Weekly limits for Groceries and Eating out live in `money.options`.
+`/shopping` groups what to buy by aisle. `/pantry` holds lots, products, recipes, and meal prep. Adding lots takes up to 200 items in one call. A grocery order, including a Walmart order pasted as text, CSV, or JSON, is imported once by store and order number, and substitutions are kept. Weekly limits for Groceries and Eating out live in `money.options`.
 
 ### Clock, timers, alerts
 
@@ -116,9 +116,9 @@ Set places such as Home on the same page. A room inside the house is too small f
 
 ### Travel
 
-`/trips` is the travel board: the next trip, its flights, and a packing list. The list is the `# Packing` section of the trip's vault page. Flight watches poll from 24 hours before departure. A flight shows the local time at each airport, and your own time beside it when that differs. Enter times as they are on the ticket. Package tracking uses UPS, FedEx, and DHL when those keys are saved, and link-only carriers otherwise.
+`/trips` is the travel board: the next trip, its flights, and a packing list. The list is the `# Packing` section of the trip's vault page. A trip can hold a lodging address and check-in and check-out, filled from its hotel stays when those are empty. The same confirmation number updates that trip or flight instead of adding another. Flight watches poll from 24 hours before departure. A flight shows the local time at each airport, with the stored offset, and your own time beside it when that differs. Enter times as they are on the ticket. Package tracking uses UPS, FedEx, and DHL when those keys are saved, and link-only carriers otherwise.
 
-`/trips/map` draws the places you flew to, the hotels you stayed at, and where the phone was, by year. A tracked flight is added about 12 hours after it lands, and older ones are added by hand from an airport code or city. The map and the airport list are files in this repo, so no position is sent to a map service. Where the phone was is kept 730 days by default, and can be deleted.
+`/trips/map` draws the places you flew to, the hotels you stayed at, and where the phone was, by year. A stay keeps the chain, property, confirmation, nights, and whether it was paid or on points, and can belong to a trip. Loyalty nights per chain per year are on the stays loyalty read. A tracked flight is added about 12 hours after it lands, and older ones are added by hand from an airport code or city. The map and the airport list are files in this repo, so no position is sent to a map service. Where the phone was is kept 730 days by default, and can be deleted.
 
 ### Vault, todos, and the rest
 
@@ -134,7 +134,7 @@ Ollama, Hermes, and OpenCode run on the same machine and are reached through the
 
 ### MCP
 
-`lifedash-mcp` registers 735 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
+`lifedash-mcp` registers 740 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
 
 ### Other features
 
@@ -627,7 +627,7 @@ Samsung Health stays on the phone. The Android app in `android/health-bridge/` r
 
 ## MCP
 
-`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 735 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
+`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 740 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
 
 Scopes are `{area}:read` or `{area}:write`. `read`, `write`, and `*` cover the core areas. They do not grant `health:write`, `fitness:write`, `strava:read`, `strava:write`, homelab scopes, `agents:*`, `fs:*`, `repos:*`, `pages:bulk`, `system:read`, or `system:deploy`. Homelab scopes are `sonarr`, `radarr`, `prowlarr`, `qbittorrent`, `unraid`, `jellyfin`, and `plex`. Write includes read for that same service.
 

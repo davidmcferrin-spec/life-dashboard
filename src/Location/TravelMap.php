@@ -118,15 +118,47 @@ final class TravelMap
         $old = $id === null ? null : ($this->db->fetchOne('SELECT * FROM travel_stays WHERE id = ? AND user_id = ?', [$id, $userId]) ?? throw new NotFoundException('That is not here.'));
         $errors = [];
         $set = [];
-        foreach (['name' => 160, 'city' => 120, 'airport' => 4, 'notes' => 4000] as $key => $max) {
-            $value = $input[$key] ?? $old[$key] ?? '';
-            $set[$key] = is_string($value) ? trim($value) : '';
-            if (!is_string($value) || mb_strlen($set[$key]) > $max) {
+        foreach (['name' => 160, 'city' => 120, 'airport' => 4, 'notes' => 4000, 'chain' => 80, 'confirmation' => 80, 'address' => 240] as $key => $max) {
+            $raw = $input[$key] ?? ($key === 'name' && isset($input['property']) ? $input['property'] : null);
+            $value = $raw ?? ($old !== null ? ($old[$key] ?? '') : '');
+            $set[$key] = is_string($value) || is_numeric($value) ? trim((string) $value) : '';
+            if ((!is_string($value) && !is_numeric($value) && $value !== null) || mb_strlen($set[$key]) > $max) {
                 $errors[$key] = 'Keep this to ' . $max . ' characters.';
             }
         }
         if ($set['name'] === '') {
             $errors['name'] = 'Enter the hotel\'s name.';
+        }
+        $brand = $set['chain'] !== '' ? $set['chain'] : $set['name'];
+        if ($id === null && $set['confirmation'] !== '') {
+            $same = $this->db->fetchOne(
+                'SELECT id FROM travel_stays
+                 WHERE user_id = ? AND lower(confirmation) = lower(?)
+                   AND lower(CASE WHEN chain <> \'\' THEN chain ELSE name END) = lower(?)
+                 ORDER BY id ASC',
+                [$userId, $set['confirmation'], $brand]
+            );
+            if ($same !== null) {
+                return $this->saveStay($userId, (int) $same['id'], $input);
+            }
+        }
+        $paid = array_key_exists('paid_amount', $input) ? $input['paid_amount'] : ($old !== null ? ($old['paid_amount'] ?? null) : null);
+        $points = array_key_exists('points_used', $input) ? $input['points_used'] : ($old !== null ? ($old['points_used'] ?? null) : null);
+        $set['paid_amount'] = $paid === null || $paid === '' ? null : (is_numeric($paid) && (float) $paid >= 0 ? round((float) $paid, 2) : null);
+        if ($paid !== null && $paid !== '' && $set['paid_amount'] === null) {
+            $errors['paid_amount'] = 'paid_amount must be zero or more.';
+        }
+        $set['points_used'] = $points === null || $points === '' ? null : (filter_var($points, FILTER_VALIDATE_INT) !== false && (int) $points >= 0 ? (int) $points : null);
+        if ($points !== null && $points !== '' && $set['points_used'] === null) {
+            $errors['points_used'] = 'points_used must be a whole number, zero or more.';
+        }
+        $tripId = array_key_exists('trip_id', $input) ? $input['trip_id'] : ($old !== null ? ($old['trip_id'] ?? null) : null);
+        $set['trip_id'] = $tripId === null || $tripId === '' ? null : (filter_var($tripId, FILTER_VALIDATE_INT) ?: null);
+        if ($tripId !== null && $tripId !== '' && $set['trip_id'] === null) {
+            $errors['trip_id'] = 'trip_id must be a trip.';
+        }
+        if ($set['trip_id'] !== null && $this->db->fetchOne('SELECT id FROM trips WHERE id = ? AND user_id = ? AND hidden_at IS NULL', [$set['trip_id'], $userId]) === null) {
+            $errors['trip_id'] = 'That trip was not found.';
         }
         if ($set['airport'] !== '' && !isset($errors['airport'])) {
             $airport = Airports::find($set['airport']);
@@ -139,6 +171,18 @@ final class TravelMap
         $set['check_out'] = self::day($input['check_out'] ?? $old['check_out'] ?? null, 'check_out', $errors);
         if ($errors === [] && ($set['check_out'] < $set['check_in'] || self::days($set['check_in'], $set['check_out']) > 366)) {
             $errors['check_out'] = 'Check out must be 0 to 366 days after check in.';
+        }
+        if ($errors === [] && $set['confirmation'] !== '') {
+            $clash = $this->db->fetchOne(
+                'SELECT id FROM travel_stays
+                 WHERE user_id = ? AND lower(confirmation) = lower(?)
+                   AND lower(CASE WHEN chain <> \'\' THEN chain ELSE name END) = lower(?)
+                   AND (?::bigint IS NULL OR id <> ?)',
+                [$userId, $set['confirmation'], $brand, $id, $id]
+            );
+            if ($clash !== null) {
+                $errors['confirmation'] = 'That confirmation is already on another stay at this hotel.';
+            }
         }
         if ($errors !== []) {
             throw ValidationException::withFields($errors);
@@ -206,10 +250,75 @@ final class TravelMap
         }
 
         return [
-            'id' => (int) $row['id'], 'name' => (string) $row['name'], 'city' => (string) $row['city'], 'airport' => (string) $row['airport'],
+            'id' => (int) $row['id'], 'name' => (string) $row['name'], 'property' => (string) $row['name'],
+            'chain' => (string) ($row['chain'] ?? ''), 'confirmation' => (string) ($row['confirmation'] ?? ''),
+            'address' => (string) ($row['address'] ?? ''), 'city' => (string) $row['city'], 'airport' => (string) $row['airport'],
             'check_in' => (string) $row['check_in'], 'check_out' => (string) $row['check_out'], 'nights' => self::days((string) $row['check_in'], (string) $row['check_out']),
+            'paid_amount' => isset($row['paid_amount']) && $row['paid_amount'] !== null && $row['paid_amount'] !== '' ? (float) $row['paid_amount'] : null,
+            'points_used' => isset($row['points_used']) && $row['points_used'] !== null && $row['points_used'] !== '' ? (int) $row['points_used'] : null,
+            'trip_id' => isset($row['trip_id']) && $row['trip_id'] !== null && $row['trip_id'] !== '' ? (int) $row['trip_id'] : null,
             'notes' => (string) $row['notes'], 'latitude' => $latitude === null ? null : (float) $latitude, 'longitude' => $longitude === null ? null : (float) $longitude, 'placed_by' => $placed,
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $filters
+     * @return array{stays: list<array<string, mixed>>}
+     */
+    public function listStays(int $userId, array $filters): array
+    {
+        $trip = isset($filters['trip_id']) && $filters['trip_id'] !== '' && $filters['trip_id'] !== null
+            ? (int) $filters['trip_id'] : 0;
+        $chain = is_string($filters['chain'] ?? null) ? trim($filters['chain']) : '';
+        $rows = $this->db->fetchAll(
+            "SELECT * FROM travel_stays
+             WHERE user_id = ?
+               AND (? = 0 OR trip_id = ?)
+               AND (? = '' OR lower(chain) = lower(?))
+             ORDER BY check_in DESC, id DESC",
+            [$userId, $trip, $trip, $chain, $chain]
+        );
+        $stays = [];
+        foreach ($rows as $row) {
+            $stays[] = $this->stay($userId, $row);
+        }
+
+        return ['stays' => $stays];
+    }
+
+    /**
+     * Nights per chain per year. A stay over New Year counts each night in the year it fell.
+     *
+     * @return array{year: int|null, chains: list<array{chain: string, year: int, nights: int, stays: int}>}
+     */
+    public function loyalty(int $userId, ?int $year): array
+    {
+        $rows = $this->db->fetchAll('SELECT * FROM travel_stays WHERE user_id = ? ORDER BY check_in, id', [$userId]);
+        $tally = [];
+        foreach ($rows as $row) {
+            $chain = trim((string) ($row['chain'] ?? '')) !== '' ? (string) $row['chain'] : (string) $row['name'];
+            $day = new DateTimeImmutable((string) $row['check_in']);
+            $end = new DateTimeImmutable((string) $row['check_out']);
+            $seen = [];
+            while ($day < $end) {
+                $y = (int) $day->format('Y');
+                if ($year === null || $y === $year) {
+                    $key = mb_strtolower($chain) . '|' . $y;
+                    $tally[$key] ??= ['chain' => $chain, 'year' => $y, 'nights' => 0, 'stays' => 0];
+                    $tally[$key]['nights']++;
+                    $seen[$y] = true;
+                }
+                $day = $day->modify('+1 day');
+            }
+            foreach (array_keys($seen) as $y) {
+                $key = mb_strtolower($chain) . '|' . $y;
+                $tally[$key]['stays']++;
+            }
+        }
+        $chains = array_values($tally);
+        usort($chains, static fn (array $a, array $b): int => [$b['year'], $a['chain']] <=> [$a['year'], $b['chain']]);
+
+        return ['year' => $year, 'chains' => $chains];
     }
 
     /**

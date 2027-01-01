@@ -447,7 +447,7 @@ final class HandoffService
         if (is_bool($value) || !is_int($value) || $value < 1) {
             throw ValidationException::withFields(['trip_id' => 'trip_id must be a trip.']);
         }
-        $row = $this->db->fetchOne('SELECT id FROM trips WHERE id = ? AND user_id = ?', [$value, $userId]);
+        $row = $this->db->fetchOne('SELECT id FROM trips WHERE id = ? AND user_id = ? AND hidden_at IS NULL', [$value, $userId]);
         if ($row === null) {
             throw ValidationException::withFields(['trip_id' => 'That trip was not found.']);
         }
