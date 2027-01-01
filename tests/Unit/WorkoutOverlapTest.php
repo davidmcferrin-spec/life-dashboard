@@ -73,6 +73,20 @@ final class WorkoutOverlapTest extends TestCase
         self::assertArrayNotHasKey(6, $plan['drop']);
     }
 
+    public function testAHealthConnectCopyInsideAManualLogIsHiddenAndTheLogStays(): void
+    {
+        $plan = WorkoutOverlap::plan([
+            $this->row(1, 'manual', 'ride', '2026-03-21 12:12:00', '2026-03-21 13:04:00', 52),
+            $this->row(2, 'health_connect', 'ride', '2026-03-21 12:13:00', '2026-03-21 13:03:00', 50),
+            $this->row(3, 'samsung', 'ride', '2026-03-21 12:12:00', '2026-03-21 13:05:00', 53),
+        ]);
+        self::assertContains(1, $plan['keep']);
+        self::assertContains(3, $plan['keep']);
+        self::assertArrayHasKey(2, $plan['drop']);
+        self::assertArrayNotHasKey(1, $plan['drop']);
+        self::assertArrayNotHasKey(3, $plan['drop']);
+    }
+
     public function testPlanningTwiceGivesTheSameKeepers(): void
     {
         $rows = [

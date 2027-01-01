@@ -202,12 +202,19 @@ final class TripService
      *
      * @return array{dry_run: bool, trips: list<array<string, mixed>>, flights: list<array<string, mixed>>}
      */
-    public function dedupe(int $userId, bool $dryRun, bool $confirm, bool $flightsWrite = true): array
+    public function dedupe(int $userId, bool $dryRun, bool $confirm, bool $flightsWrite = true, array $skip = []): array
     {
+        $skipKeys = [];
+        foreach ($skip as $one) {
+            $key = mb_strtolower(trim((string) $one));
+            if ($key !== '') {
+                $skipKeys[$key] = true;
+            }
+        }
         $tripGroups = [];
         $byConfirm = [];
         foreach ($this->db->fetchAll(
-            "SELECT id, name, confirmation FROM trips WHERE user_id = ? AND confirmation <> '' AND hidden_at IS NULL ORDER BY id ASC",
+            "SELECT * FROM trips WHERE user_id = ? AND confirmation <> '' AND hidden_at IS NULL ORDER BY id ASC",
             [$userId]
         ) as $row) {
             $byConfirm[mb_strtolower((string) $row['confirmation'])][] = $row;
@@ -218,16 +225,31 @@ final class TripService
             }
             $keep = $rows[0];
             $drop = array_slice($rows, 1);
+            $keepCard = $this->previewCard($keep);
+            $dropCards = [];
+            $diffs = [];
+            foreach ($drop as $row) {
+                $card = $this->previewCard($row);
+                $dropCards[] = $card;
+                $diffs[] = $this->tripDiff($keepCard, $card);
+            }
+            $confirmation = (string) $keep['confirmation'];
+            $skipped = isset($skipKeys[mb_strtolower($confirmation)]);
             $tripGroups[] = [
-                'confirmation' => (string) $keep['confirmation'],
+                'confirmation' => $confirmation,
                 'keep_id' => (int) $keep['id'],
                 'drop_ids' => array_map(static fn (array $row): int => (int) $row['id'], $drop),
+                'keep' => $keepCard,
+                'drop' => $dropCards,
+                'differs' => $diffs,
+                'skipped' => $skipped,
             ];
-            if (!$dryRun) {
+            if (!$dryRun && !$skipped) {
                 if (!$confirm) {
                     throw ValidationException::withFields(['confirm' => 'Applying this needs confirm set to true.']);
                 }
                 foreach ($drop as $row) {
+                    $this->mergeInto($userId, (int) $keep['id'], (int) $row['id']);
                     $this->db->execute(
                         'UPDATE trips SET hidden_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND hidden_at IS NULL',
                         [$this->stamp(), $this->stamp(), (int) $row['id'], $userId]
@@ -488,6 +510,10 @@ final class TripService
         $card['pages'] = $this->linkedPages($userId, $id);
         $card['shopping_items'] = $this->linkedItems($userId, $id, $name, $tags);
         $card['handoffs'] = $this->linkedHandoffs($userId, $id, $tags);
+        $card['stay_count'] = (int) $this->db->fetchScalar(
+            'SELECT COUNT(*) FROM travel_stays WHERE user_id = ? AND trip_id = ?',
+            [$userId, $id]
+        );
         if ($card['page_id'] !== null) {
             $card['url'] = PageUrl::forId((int) $card['page_id']);
         }
@@ -526,6 +552,42 @@ final class TripService
             'created_at'  => (string) $row['created_at'],
             'updated_at'  => (string) $row['updated_at'],
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private function previewCard(array $row): array
+    {
+        $card = $this->card($row);
+        $userId = (int) $row['user_id'];
+        $id = (int) $row['id'];
+        $stays = $this->db->fetchAll(
+            'SELECT check_in, check_out FROM travel_stays WHERE user_id = ? AND trip_id = ?',
+            [$userId, $id]
+        );
+        $nights = 0;
+        foreach ($stays as $stay) {
+            $in = (string) ($stay['check_in'] ?? '');
+            $out = (string) ($stay['check_out'] ?? '');
+            if ($in !== '' && $out !== '') {
+                $nights += max(0, (int) ((strtotime($out) - strtotime($in)) / 86400));
+            }
+        }
+        $card['stay_count'] = count($stays);
+        $card['stay_nights'] = $nights;
+        $card['flight_count'] = (int) $this->db->fetchScalar(
+            "SELECT COUNT(*) FROM user_flight_watches WHERE user_id = ? AND is_active = 1 AND lower(confirmation) = lower(?)",
+            [$userId, (string) ($row['confirmation'] ?? '')]
+        );
+        $pageId = $card['page_id'];
+        $card['page_title'] = $pageId === null ? null : $this->db->fetchScalar(
+            'SELECT title FROM pages WHERE id = ? AND user_id = ?',
+            [$pageId, $userId]
+        );
+
+        return $card;
     }
 
     /**
@@ -672,6 +734,69 @@ final class TripService
         }
 
         return $row;
+    }
+
+    /**
+     * @param array<string, mixed> $keep
+     * @param array<string, mixed> $drop
+     * @return list<string>
+     */
+    private function tripDiff(array $keep, array $drop): array
+    {
+        $fields = [];
+        foreach (['destination', 'start_date', 'end_date', 'status', 'address', 'check_in', 'check_out', 'page_id', 'stay_count', 'flight_count'] as $key) {
+            $a = $keep[$key] ?? null;
+            $b = $drop[$key] ?? null;
+            if ((string) ($a ?? '') !== (string) ($b ?? '')) {
+                $fields[] = $key;
+            }
+        }
+        $keepTags = $keep['tags'] ?? [];
+        $dropTags = $drop['tags'] ?? [];
+        sort($keepTags);
+        sort($dropTags);
+        if ($keepTags !== $dropTags) {
+            $fields[] = 'tags';
+        }
+
+        return $fields;
+    }
+
+    private function mergeInto(int $userId, int $keepId, int $dropId): void
+    {
+        $keep = $this->raw($userId, $keepId);
+        $drop = $this->raw($userId, $dropId);
+        $address = (string) ($keep['address'] ?? '');
+        $checkIn = $keep['check_in'] ?? null;
+        $checkOut = $keep['check_out'] ?? null;
+        if ($address === '' && trim((string) ($drop['address'] ?? '')) !== '') {
+            $address = (string) $drop['address'];
+        }
+        if (($checkIn === null || $checkIn === '') && ($drop['check_in'] ?? null)) {
+            $checkIn = $drop['check_in'];
+        }
+        if (($checkOut === null || $checkOut === '') && ($drop['check_out'] ?? null)) {
+            $checkOut = $drop['check_out'];
+        }
+        $keepTags = PgArray::readText($keep['tags'] ?? '{}');
+        $dropTags = PgArray::readText($drop['tags'] ?? '{}');
+        $tags = $keepTags === [] ? $dropTags : $keepTags;
+        $pageId = $keep['page_id'];
+        if ($pageId === null && $drop['page_id'] !== null) {
+            $pageId = $drop['page_id'];
+            $this->db->execute(
+                'UPDATE pages SET trip_id = ? WHERE id = ? AND user_id = ?',
+                [$keepId, (int) $pageId, $userId]
+            );
+        }
+        $this->db->execute(
+            'UPDATE trips SET address = ?, check_in = ?, check_out = ?, tags = ?::text[], page_id = ?, updated_at = ? WHERE id = ? AND user_id = ?',
+            [$address, $checkIn, $checkOut, PgArray::text($tags), $pageId, $this->stamp(), $keepId, $userId]
+        );
+        $this->db->execute(
+            'UPDATE travel_stays SET trip_id = ? WHERE user_id = ? AND trip_id = ?',
+            [$keepId, $userId, $dropId]
+        );
     }
 
     private function stamp(): string

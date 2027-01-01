@@ -257,6 +257,10 @@
         document.getElementById('health-set-water-name').textContent = window.LD.water.label(goalUnit);
         document.getElementById('health-set-water-unit').value = goalUnit;
         document.getElementById('health-set-stale').checked = !!display.show_stale;
+        window.LD.api.get('/health/workouts/dedupe-settings').then(function (row) {
+            const box = document.getElementById('health-set-dedupe');
+            if (box) box.checked = !!row.auto;
+        }).catch(function () {});
         const box = document.getElementById('health-bridge-status');
         const connected = bridge && bridge.connected;
         box.innerHTML = '<span class="dot" style="background:' + (connected ? 'var(--ok)' : 'var(--warn)') + '"></span><div>'
@@ -651,16 +655,20 @@
 
     document.getElementById('health-settings-form').addEventListener('submit', function (event) {
         event.preventDefault();
-        window.LD.api.post('/health/display', {
-            units: document.getElementById('health-set-units').value,
-            ranges_source: document.getElementById('health-set-ranges').value,
-            goal_steps: Number(document.getElementById('health-set-steps').value),
-            goal_sleep_hours: Number(document.getElementById('health-set-sleep').value),
-            water_unit: document.getElementById('health-set-water-unit').value,
-            goal_water: Number(document.getElementById('health-set-water').value),
-            goal_water_unit: document.getElementById('health-set-water').dataset.unit,
-            show_stale: document.getElementById('health-set-stale').checked,
-        }).then(function () {
+        const dedupe = document.getElementById('health-set-dedupe');
+        Promise.all([
+            window.LD.api.post('/health/display', {
+                units: document.getElementById('health-set-units').value,
+                ranges_source: document.getElementById('health-set-ranges').value,
+                goal_steps: Number(document.getElementById('health-set-steps').value),
+                goal_sleep_hours: Number(document.getElementById('health-set-sleep').value),
+                water_unit: document.getElementById('health-set-water-unit').value,
+                goal_water: Number(document.getElementById('health-set-water').value),
+                goal_water_unit: document.getElementById('health-set-water').dataset.unit,
+                show_stale: document.getElementById('health-set-stale').checked,
+            }),
+            dedupe ? window.LD.api.post('/health/workouts/dedupe-settings', { auto: dedupe.checked }) : Promise.resolve(),
+        ]).then(function () {
             document.getElementById('health-settings').hidden = true;
             load();
         }).catch(function (err) { showBanner(err.message, false); });

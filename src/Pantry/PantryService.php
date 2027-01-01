@@ -781,6 +781,10 @@ final class PantryService
         if (count($lines) > self::MAX_ADD) {
             throw ValidationException::withFields(['items' => 'Import up to ' . self::MAX_ADD . ' lines at a time.']);
         }
+        $dry = $this->flag($body['dry_run'] ?? false);
+        if ($dry) {
+            return $this->previewOrder($userId, $lines, $store, $orderRef, $purchased);
+        }
         return $this->db->transaction(function () use ($userId, $lines, $store, $orderRef, $purchased, $by): array {
             $orderId = null;
             $again = false;
@@ -830,7 +834,16 @@ final class PantryService
                 $matched = $this->matchOrderLine($userId, $line);
                 $product = $matched['product'];
                 $lot = null;
-                if ($product === null) {
+                $original = isset($line['original_name']) ? mb_substr(trim((string) $line['original_name']), 0, 200) : '';
+                $substituted = !empty($line['substituted']) || ($original !== '' && strcasecmp($original, (string) ($line['name'] ?? '')) !== 0);
+                $approved = array_key_exists('approved', $line) ? $line['approved'] : null;
+                if ($approved === '') {
+                    $approved = null;
+                }
+                $declined = $substituted && $approved === false;
+                if ($declined) {
+                    $product = null;
+                } elseif ($product === null) {
                     $unmatched[] = [
                         'index' => $i,
                         'name' => isset($line['name']) ? mb_substr(trim((string) $line['name']), 0, 200) : null,
@@ -864,17 +877,13 @@ final class PantryService
                         $lots[] = $lot;
                     }
                 }
-                $original = isset($line['original_name']) ? mb_substr(trim((string) $line['original_name']), 0, 200) : '';
-                $substituted = !empty($line['substituted']) || ($original !== '' && strcasecmp($original, (string) ($line['name'] ?? '')) !== 0);
-                $approved = array_key_exists('approved', $line) ? $line['approved'] : null;
-                if ($approved === '') {
-                    $approved = null;
-                }
                 if ($substituted) {
                     $substitutions[] = [
                         'original' => $original,
                         'item' => isset($line['name']) ? (string) $line['name'] : '',
                         'approved' => $approved === null ? null : (bool) $approved,
+                        'salt_differs' => OrderSalt::differs($original, (string) ($line['name'] ?? '')),
+                        'added' => !$declined,
                     ];
                 }
                 if ($orderId !== null) {
@@ -894,7 +903,7 @@ final class PantryService
                             $substituted ? 1 : 0,
                             $approved === null ? null : ((bool) $approved ? 1 : 0),
                             $lot['id'] ?? null,
-                            $product === null ? mb_substr((string) ($matched['reason'] ?? ''), 0, 200) : '',
+                            $declined ? 'Not added' : ($product === null ? mb_substr((string) ($matched['reason'] ?? ''), 0, 200) : ''),
                             $product === null ? null : (int) $product['id'],
                             is_numeric($pack) ? $pack : null,
                             $scaled,
@@ -916,6 +925,7 @@ final class PantryService
                 'order_ref' => $orderRef,
                 'updated' => $again,
                 'substitutions' => $substitutions,
+                'dry_run' => false,
             ];
         });
     }
@@ -923,12 +933,18 @@ final class PantryService
     /**
      * @return array{orders: list<array<string, mixed>>}
      */
-    public function listOrders(int $userId, ?string $store = null): array
+    public function listOrders(int $userId, ?string $store = null, mixed $days = null): array
     {
         $store = $store !== null ? trim($store) : '';
+        $window = is_numeric($days) ? (int) $days : 0;
+        $since = $window > 0
+            ? (new \DateTimeImmutable($this->clock->today()))->modify('-' . ($window - 1) . ' days')->format('Y-m-d')
+            : null;
         $rows = $this->db->fetchAll(
-            "SELECT * FROM pantry_orders WHERE user_id = ? AND (? = '' OR lower(store) = lower(?)) ORDER BY purchased_at DESC, id DESC LIMIT 100",
-            [$userId, $store, $store]
+            "SELECT * FROM pantry_orders WHERE user_id = ? AND (? = '' OR lower(store) = lower(?))
+             AND (?::date IS NULL OR purchased_at >= ?::date)
+             ORDER BY purchased_at DESC, id DESC LIMIT 100",
+            [$userId, $store, $store, $since, $since]
         );
         $orders = [];
         foreach ($rows as $row) {
@@ -937,28 +953,185 @@ final class PantryService
                  FROM pantry_order_lines WHERE order_id = ? ORDER BY id',
                 [(int) $row['id']]
             );
+            $presented = array_map(static function (array $line): array {
+                $original = (string) $line['original_name'];
+                $name = (string) $line['name'];
+                $substituted = (bool) $line['substituted'];
+                $approved = $line['approved'] === null ? null : (bool) $line['approved'];
+                $declined = $substituted && $approved === false;
+
+                return [
+                    'name' => $name,
+                    'quantity' => (float) $line['quantity'],
+                    'unit' => (string) $line['unit'],
+                    'unit_price' => $line['unit_price'] !== null ? (float) $line['unit_price'] : null,
+                    'original_name' => $original,
+                    'substituted' => $substituted,
+                    'approved' => $approved,
+                    'lot_id' => $line['lot_id'] !== null ? (int) $line['lot_id'] : null,
+                    'unmatched_reason' => (string) $line['unmatched_reason'],
+                    'salt_differs' => $substituted && OrderSalt::differs($original, $name),
+                    'added' => !$declined && $line['lot_id'] !== null,
+                    'declined' => $declined,
+                ];
+            }, $lines);
             $orders[] = [
                 'id' => (int) $row['id'],
                 'store' => (string) $row['store'],
                 'order_ref' => (string) $row['order_ref'],
                 'purchased_at' => (string) $row['purchased_at'],
-                'lines' => array_map(static function (array $line): array {
-                    return [
-                        'name' => (string) $line['name'],
-                        'quantity' => (float) $line['quantity'],
-                        'unit' => (string) $line['unit'],
-                        'unit_price' => $line['unit_price'] !== null ? (float) $line['unit_price'] : null,
-                        'original_name' => (string) $line['original_name'],
-                        'substituted' => (bool) $line['substituted'],
-                        'approved' => $line['approved'] === null ? null : (bool) $line['approved'],
-                        'lot_id' => $line['lot_id'] !== null ? (int) $line['lot_id'] : null,
-                        'unmatched_reason' => (string) $line['unmatched_reason'],
-                    ];
-                }, $lines),
+                'created_at' => (string) $row['created_at'],
+                'updated_at' => (string) $row['updated_at'],
+                'lines' => $presented,
             ];
         }
 
         return ['orders' => $orders];
+    }
+
+    /**
+     * @param list<mixed> $lines
+     * @return array<string, mixed>
+     */
+    private function previewOrder(int $userId, array $lines, string $store, ?string $orderRef, string $purchased): array
+    {
+        $existing = null;
+        $old = [];
+        if ($orderRef !== null && $orderRef !== '') {
+            $existing = $this->db->fetchOne(
+                'SELECT id, created_at, updated_at FROM pantry_orders WHERE user_id = ? AND lower(store) = ? AND order_ref = ?',
+                [$userId, $store, $orderRef]
+            );
+            if ($existing !== null) {
+                $old = $this->db->fetchAll(
+                    'SELECT name, quantity FROM pantry_order_lines WHERE order_id = ? ORDER BY id',
+                    [(int) $existing['id']]
+                );
+            }
+        }
+        $used = [];
+        $preview = [];
+        $substitutions = [];
+        $unmatched = [];
+        $salt = [];
+        $total = 0.0;
+        $unknown = 0;
+        $declinedCount = 0;
+        $new = 0;
+        $changed = 0;
+        $same = 0;
+        foreach ($lines as $i => $line) {
+            if (!is_array($line)) {
+                $unmatched[] = ['index' => $i, 'reason' => 'Each line must be an object.'];
+                continue;
+            }
+            $name = isset($line['name']) ? trim((string) $line['name']) : '';
+            $qty = (float) ($line['quantity'] ?? $line['qty'] ?? 1);
+            $price = isset($line['unit_price']) || isset($line['price']) ? (float) ($line['unit_price'] ?? $line['price']) : null;
+            if ($price !== null) {
+                $total += $price * $qty;
+            }
+            $original = isset($line['original_name']) ? trim((string) $line['original_name']) : '';
+            $substituted = !empty($line['substituted']) || ($original !== '' && strcasecmp($original, $name) !== 0);
+            $approved = array_key_exists('approved', $line) ? $line['approved'] : null;
+            if ($approved === '') {
+                $approved = null;
+            }
+            $approved = $approved === null ? null : (bool) $approved;
+            $declined = $substituted && $approved === false;
+            $saltDiffers = $substituted && OrderSalt::differs($original, $name);
+            $matched = $declined ? ['product' => null, 'reason' => 'Not added'] : $this->matchOrderLine($userId, $line);
+            if (!$declined && $matched['product'] === null) {
+                $unmatched[] = ['index' => $i, 'name' => $name !== '' ? $name : null, 'reason' => $matched['reason']];
+            }
+            $change = 'new';
+            foreach ($old as $oi => $prior) {
+                if (isset($used[$oi])) {
+                    continue;
+                }
+                if (strcasecmp((string) $prior['name'], $name) === 0) {
+                    $used[$oi] = true;
+                    $change = abs((float) $prior['quantity'] - $qty) < 0.001 ? 'same' : 'changed';
+                    break;
+                }
+            }
+            if ($existing === null) {
+                $change = 'new';
+            }
+            if ($change === 'new') {
+                $new++;
+            } elseif ($change === 'changed') {
+                $changed++;
+            } else {
+                $same++;
+            }
+            if ($substituted) {
+                if ($approved === null) {
+                    $unknown++;
+                }
+                if ($declined) {
+                    $declinedCount++;
+                }
+                $substitutions[] = [
+                    'original' => $original,
+                    'item' => $name,
+                    'approved' => $approved,
+                    'salt_differs' => $saltDiffers,
+                    'added' => !$declined,
+                ];
+            }
+            if ($saltDiffers) {
+                $salt[] = ['original' => $original, 'item' => $name, 'approved' => $approved];
+            }
+            $preview[] = [
+                'name' => $name,
+                'quantity' => $qty,
+                'unit_price' => $price,
+                'original_name' => $original,
+                'substituted' => $substituted,
+                'approved' => $approved,
+                'salt_differs' => $saltDiffers,
+                'declined' => $declined,
+                'added' => !$declined,
+                'change' => $change,
+                'matched' => $matched['product'] !== null,
+            ];
+        }
+        $dropped = [];
+        foreach ($old as $oi => $prior) {
+            if (!isset($used[$oi])) {
+                $dropped[] = (string) $prior['name'];
+            }
+        }
+
+        return [
+            'dry_run' => true,
+            'store' => $store,
+            'order_ref' => $orderRef,
+            'purchased_at' => $purchased,
+            'updated' => $existing !== null,
+            'imported_at' => $existing['created_at'] ?? null,
+            'updated_at' => $existing['updated_at'] ?? null,
+            'lines' => $preview,
+            'substitutions' => $substitutions,
+            'unmatched' => $unmatched,
+            'salt_changes' => $salt,
+            'changes' => [
+                'new' => $existing === null ? count($preview) : $new,
+                'changed' => $existing === null ? 0 : $changed,
+                'dropped' => count($dropped),
+                'unchanged' => $existing === null ? 0 : $same,
+                'dropped_names' => $dropped,
+            ],
+            'totals' => [
+                'lines' => count($preview),
+                'substitutions' => count($substitutions),
+                'unknown' => $unknown,
+                'declined' => $declinedCount,
+                'salt' => count($salt),
+                'total' => round($total, 2),
+            ],
+        ];
     }
 
     /**

@@ -192,6 +192,85 @@ final class TravelPantryBatchTest extends PgsqlTestCase
         self::assertCount(1, $orders);
         self::assertSame('walmart', $orders[0]['store']);
         self::assertTrue($orders[0]['lines'][1]['substituted']);
+
+        $preview = $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'WM-1001',
+            'dry_run' => true,
+            'items' => [
+                ['name' => 'Great Value Milk', 'quantity' => 2, 'unit_price' => 3.48],
+            ],
+        ], 'ada');
+        self::assertTrue($preview['dry_run']);
+        self::assertSame(1, $preview['changes']['dropped']);
+        self::assertCount(2, $this->svc->pantry->listOrders($this->user, 'Walmart')['orders'][0]['lines']);
+
+        $this->svc->pantry->upsertProduct($this->user, ['name' => 'Salted Nuts', 'category' => 'Snacks']);
+        $declined = $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'WM-DECLINE',
+            'items' => [
+                ['name' => 'Salted Nuts', 'quantity' => 1, 'original_name' => 'Unsalted Nuts', 'substituted' => true, 'approved' => false],
+            ],
+        ], 'ada');
+        self::assertSame([], $declined['lots']);
+        $line = $this->svc->pantry->listOrders($this->user, 'Walmart')['orders'];
+        $found = null;
+        foreach ($line as $order) {
+            if ($order['order_ref'] === 'WM-DECLINE') {
+                $found = $order;
+            }
+        }
+        self::assertNotNull($found);
+        self::assertTrue($found['lines'][0]['declined']);
+        self::assertTrue($found['lines'][0]['salt_differs']);
+        self::assertFalse($found['lines'][0]['added']);
+    }
+
+    public function testSharedConfirmationMergesEmptyLodgingAndKeepsDifferingTripsTogether(): void
+    {
+        $this->db->execute('DROP INDEX uq_trips_confirmation');
+        $keep = $this->svc->trips->create($this->user, [
+            'name' => 'Denver ski trip',
+            'destination' => 'Denver, CO',
+            'start_date' => '2027-03-12',
+            'end_date' => '2027-03-16',
+            'confirmation' => 'QZ20LM',
+            'tags' => ['family'],
+        ], 'ada', false)['trip'];
+        $this->db->execute(
+            "INSERT INTO trips (user_id, name, destination, start_date, end_date, confirmation, address, tags)
+             VALUES (?, 'Denver, March', 'Breckenridge, CO', '2027-03-12', '2027-03-16', 'QZ20LM', 'Ski lodge', '{family}')",
+            [$this->user]
+        );
+        $dropId = (int) $this->db->lastInsertId();
+        $map = new TravelMap($this->db, new Clock('America/Chicago'));
+        $map->saveStay($this->user, null, [
+            'name' => 'Lodge',
+            'check_in' => '2027-03-12',
+            'check_out' => '2027-03-16',
+            'trip_id' => $dropId,
+        ]);
+        $dry = $this->svc->trips->dedupe($this->user, true, false);
+        $group = null;
+        foreach ($dry['trips'] as $row) {
+            if ($row['confirmation'] === 'QZ20LM') {
+                $group = $row;
+            }
+        }
+        self::assertNotNull($group);
+        self::assertFalse($group['skipped']);
+        self::assertContains('destination', $group['differs'][0]);
+        self::assertSame('', $this->svc->trips->get($this->user, (int) $keep['id'])['trip']['address']);
+        $this->svc->trips->dedupe($this->user, false, true, true, ['OTHER']);
+        $kept = $this->svc->trips->get($this->user, (int) $keep['id'])['trip'];
+        self::assertSame('Ski lodge', $kept['address']);
+        self::assertSame('Denver, CO', $kept['destination']);
+        self::assertSame(['family'], $kept['tags']);
+        self::assertSame($dropId, (int) $this->db->fetchScalar('SELECT id FROM trips WHERE id = ? AND hidden_at IS NOT NULL', [$dropId]));
+        self::assertSame((int) $keep['id'], (int) $this->db->fetchScalar('SELECT trip_id FROM travel_stays WHERE user_id = ? AND name = ?', [$this->user, 'Lodge']));
+        $actions = new \Dashboard\Automation\Actions($this->db, new Clock('America/Chicago'));
+        $actions->run($this->user, ['do' => 'trip_dedupe', 'dry_run' => true], 'test');
     }
 
     public function testHiddenTripStaysHiddenAndDedupeKeepsTheVisibleRow(): void
