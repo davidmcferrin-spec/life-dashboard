@@ -53,6 +53,18 @@ def test_append_page_options_and_changelog_resolve():
     assert method == "GET"
     assert path == "/api/v1/pages/meta?page_id=91"
     assert body is None
+    method, path, body = resolve("get_page", {"page_id": 91, "full": True})
+    assert path == "/api/v1/pages/91"
+    method, path, body = resolve("get_page", {"page_id": 91})
+    assert "truncate=true" in path
+    method, path, body = resolve("pages_changed_since", {"timestamp": "2026-12-17T19:32:00"})
+    assert path.startswith("/api/v1/pages/changed?")
+    assert "timestamp=2026-12-17" in path
+    method, path, body = resolve("get_section", {"page_id": 91, "heading": "2026-12-17"})
+    assert path.startswith("/api/v1/pages/section?")
+    method, path, body = resolve("append_page", {"page_id": 91, "text": "- x", "expected_version": 4, "return_body": True})
+    assert body["expected_version"] == 4
+    assert body["return_body"] is True
     method, path, body = resolve("get_page", {"page_id": 91, "heading": "2026-12-17", "tail_lines": 20, "revisions": False, "links": False, "backlinks": False})
     assert path.startswith("/api/v1/pages/91?")
     assert "heading=2026-12-17" in path

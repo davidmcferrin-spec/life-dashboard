@@ -25,6 +25,7 @@ use Dashboard\Settings\PreferenceService;
 use Dashboard\Pantry\MealBuilder;
 use Dashboard\Knowledge\PageImageService;
 use Dashboard\Knowledge\PageReplace;
+use Dashboard\Knowledge\VaultSettings;
 use Dashboard\Mcp\AgentPrompt;
 use Dashboard\Router\Router;
 use Dashboard\Support\Clock;
@@ -220,10 +221,20 @@ final class ExtendedApi
             self::csv($_GET['include'] ?? null),
             self::csv($_GET['exclude'] ?? null),
         )));
-        $r->get('/api/v1/agent-prompt', fn () => $this->run(fn (int $u) => [
-            'prompt'  => AgentPrompt::text(),
-            'scopes'  => Scope::AREAS,
-        ]));
+        $r->get('/api/v1/agent-prompt', fn () => $this->run(function (int $u): array {
+            $limits = (new VaultSettings($this->svc->db))->read($u);
+
+            return [
+                'prompt'   => AgentPrompt::text(),
+                'scopes'   => Scope::AREAS,
+                'token_id' => $this->runner->tokenId(),
+                'mcp'      => [
+                    'caller_limit' => $limits['mcp_caller_limit'],
+                    'token_limit'  => $limits['mcp_token_limit'],
+                    'window'       => $limits['mcp_window'],
+                ],
+            ];
+        }));
 
         $r->get('/api/v1/life/today', fn () => $this->run(fn (int $u) => [
             'today' => $this->svc->clock->today(),
@@ -248,10 +259,12 @@ final class ExtendedApi
         $r->get('/api/v1/pages', fn () => $this->run(function (int $u): array {
             [$folderId, $folderSet] = $this->folderFilter($u);
             $since = self::strParam('updated_since') ?? self::strParam('since');
+            $q = self::strParam('q');
+            $defaultLimit = ($q !== null && trim($q) !== '') ? 20 : 100;
             $pages = $this->svc->pages->list(
                 $u,
-                self::strParam('q'),
-                (int) ($_GET['limit'] ?? 100),
+                $q,
+                (int) ($_GET['limit'] ?? $defaultLimit),
                 $folderId,
                 $folderSet,
                 self::flag('include_archived'),
@@ -341,6 +354,30 @@ final class ExtendedApi
         $r->get('/api/v1/pages/meta', fn () => $this->run(function (int $u): array {
             return ['page' => $this->svc->pages->meta($u, self::optionalPageId(), self::strParam('title'), self::strParam('slug'))];
         }));
+        $r->get('/api/v1/pages/changed', fn () => $this->run(function (int $u): array {
+            [$folderId, $folderSet] = $this->folderFilter($u);
+            $timestamp = self::strParam('timestamp') ?? self::strParam('since') ?? self::strParam('updated_since') ?? '';
+            return ['pages' => $this->svc->pages->changedSince(
+                $u,
+                $timestamp,
+                (int) ($_GET['limit'] ?? 100),
+                $folderId,
+                $folderSet,
+                self::flag('include_archived'),
+                self::strParam('last_editor')
+            )];
+        }));
+        $r->get('/api/v1/pages/section', fn () => $this->run(function (int $u): array {
+            return ['section' => $this->svc->pages->getSection($u, [
+                'page_id' => self::optionalPageId(),
+                'title'   => self::strParam('title'),
+                'slug'    => self::strParam('slug'),
+                'heading' => self::strParam('heading'),
+            ])];
+        }));
+        $r->get('/api/v1/pages/broken-links', fn () => $this->run(function (int $u): array {
+            return $this->svc->pages->brokenLinks($u, self::optionalPageId());
+        }));
         $r->get('/api/v1/pages/folders/contents', fn () => $this->run(function (int $u): array {
             [$folderId, $folderSet] = $this->folderFilter($u);
             return $this->svc->pages->folderContents($u, $folderSet ? $folderId : null, self::flag('include_archived'));
@@ -388,6 +425,30 @@ final class ExtendedApi
         $r->post('/api/v1/pages/changelog-archive', fn () => $this->run(function (int $u): array {
             $actor = $this->runner->actor();
             return $this->svc->pages->changelogArchive($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName());
+        }, 200, true));
+        $r->post('/api/v1/pages/append-batch', fn () => $this->run(function (int $u): array {
+            $actor = $this->runner->actor();
+            return $this->svc->pages->batchAppend($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName());
+        }, 200, true));
+        $r->post('/api/v1/pages/log-changelog', fn () => $this->run(function (int $u): array {
+            $actor = $this->runner->actor();
+            return $this->svc->pages->logAndChangelog($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName());
+        }, 200, true));
+        $r->post('/api/v1/pages/move-section', fn () => $this->run(function (int $u): array {
+            $actor = $this->runner->actor();
+            $saved = $this->svc->pages->moveSection($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName());
+            if (!array_key_exists('title', $saved)) {
+                return $saved;
+            }
+            return ['page' => $saved];
+        }, 200, true));
+        $r->post('/api/v1/pages/reorder-sections', fn () => $this->run(function (int $u): array {
+            $actor = $this->runner->actor();
+            $saved = $this->svc->pages->reorderSections($u, $this->runner->body(), $actor->kind, $actor->tool, $this->runner->editorName());
+            if (!array_key_exists('title', $saved)) {
+                return $saved;
+            }
+            return ['page' => $saved];
         }, 200, true));
         $r->post('/api/v1/pages/archive', fn () => $this->run(function (int $u): array {
             $actor = $this->runner->actor();
@@ -1863,6 +1924,30 @@ final class ExtendedApi
         $heading = self::strParam('heading');
         if ($heading !== null) {
             $view['heading'] = $heading;
+        }
+        if (isset($_GET['newest_sections']) && $_GET['newest_sections'] !== '' && $_GET['newest_sections'] !== null) {
+            $n = filter_var($_GET['newest_sections'], FILTER_VALIDATE_INT);
+            if ($n === false || $n < 1 || $n > 50) {
+                throw ValidationException::withFields(['newest_sections' => 'newest_sections must be from 1 to 50.']);
+            }
+            $view['newest_sections'] = (int) $n;
+        }
+        if (isset($_GET['max_bytes']) && $_GET['max_bytes'] !== '' && $_GET['max_bytes'] !== null) {
+            $n = filter_var($_GET['max_bytes'], FILTER_VALIDATE_INT);
+            if ($n === false || $n < 1) {
+                throw ValidationException::withFields(['max_bytes' => 'max_bytes must be a positive byte count.']);
+            }
+            $view['max_bytes'] = (int) $n;
+        }
+        if (isset($_GET['offset']) && $_GET['offset'] !== '' && $_GET['offset'] !== null) {
+            $n = filter_var($_GET['offset'], FILTER_VALIDATE_INT);
+            if ($n === false || $n < 0) {
+                throw ValidationException::withFields(['offset' => 'offset must be a byte offset.']);
+            }
+            $view['offset'] = (int) $n;
+        }
+        if (self::flag('truncate')) {
+            $view['truncate'] = true;
         }
         if (isset($_GET['tail']) && $_GET['tail'] !== '' && $_GET['tail'] !== null) {
             $n = filter_var($_GET['tail'], FILTER_VALIDATE_INT);

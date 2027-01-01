@@ -600,7 +600,9 @@ def test_rate_limit_stops_the_next_call_without_fetching():
 
     first = call(1, auth)
     assert first["result"]["isError"] is False
-    assert first["result"]["rate_limit"] == {"limit": 2, "remaining": 1}
+    assert first["result"]["rate_limit"]["limit"] == 2
+    assert first["result"]["rate_limit"]["remaining"] == 1
+    assert first["result"]["rate_limit"]["reset_at"]
     second = call(2, auth)
     assert second["result"]["isError"] is False
     assert second["result"]["rate_limit"]["remaining"] == 0
@@ -609,10 +611,10 @@ def test_rate_limit_stops_the_next_call_without_fetching():
     assert blocked["error"]["data"]["retry_after"] >= 1
     assert "Retry after" in blocked["error"]["message"]
     assert_no_tool_names(blocked)
-    # Each allowed call checks the token, then performs the tool. The blocked call does neither.
-    assert calls["n"] == 4
+    # Each allowed call checks the token, then performs the tool. The blocked call still checks the token.
+    assert calls["n"] == 5
     assert call(4, "Bearer other-token")["result"]["isError"] is False
-    assert calls["n"] == 6
+    assert calls["n"] == 7
     for i in range(5):
         listed = handle_message(
             {"jsonrpc": "2.0", "id": 10 + i, "method": "tools/list"},
@@ -622,7 +624,7 @@ def test_rate_limit_stops_the_next_call_without_fetching():
         )
         assert "tools" in listed["result"]
     # Listing checks the token and is not part of the tool-call limit.
-    assert calls["n"] == 11
+    assert calls["n"] == 12
 
 
 def test_initialize_and_tool_call_forward_the_bearer_token():

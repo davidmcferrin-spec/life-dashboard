@@ -61,7 +61,7 @@ final class Actions
         'timer' => ['label' => 'Start a timer', 'scope' => 'timers:write', 'fields' => [['name', 'Name', 'text', true], ['minutes', 'Minutes', 'number', true]]],
         'todo' => ['label' => 'Add a todo', 'scope' => 'todos:write', 'fields' => [['title', 'What to do', 'text', true]]],
         'shopping' => ['label' => 'Add to shopping', 'scope' => 'shopping:write', 'fields' => [['title', 'What to buy', 'text', true]]],
-        'note' => ['label' => 'Write in the vault', 'scope' => 'pages:write', 'fields' => [['page', 'Page', 'text', true], ['text', 'Text to add', 'long', true]]],
+        'note' => ['label' => 'Write in the vault', 'scope' => 'pages:write', 'fields' => [['page', 'Page', 'text', true], ['text', 'Text to add', 'long', true], ['changelog', 'Also add a changelog line', 'off', false]]],
         'water' => ['label' => 'Log water', 'scope' => 'health:write', 'fields' => [['ml', 'Milliliters', 'number', true]]],
         'ai' => ['label' => 'Ask the assistant', 'scope' => 'assist:write', 'fields' => [['ask', 'Question', 'long', true], ['save_as', 'Name for the answer', 'name', false]]],
         'docker' => ['label' => 'Unraid container', 'scope' => 'unraid:write', 'admin' => true, 'fields' => [['id', 'Container', 'container', true], ['action', 'Do', ['start' => 'Start', 'stop' => 'Stop', 'restart' => 'Restart'], true]]],
@@ -474,7 +474,7 @@ final class Actions
 
                 return null;
             case 'note':
-                $this->note($userId, $step['page'], $step['text']);
+                $this->note($userId, $step['page'], $step['text'], !empty($step['changelog']));
 
                 return null;
             case 'water':
@@ -517,7 +517,7 @@ final class Actions
         $player->command($userId, $step['command'], $body);
     }
 
-    private function note(int $userId, string $title, string $text): void
+    private function note(int $userId, string $title, string $text, bool $changelog = false): void
     {
         $pages = $this->services()->pages;
         try {
@@ -526,6 +526,13 @@ final class Actions
             $page = (int) $pages->create($userId, ['title' => $title, 'body' => ''], 'system', null)['id'];
         }
         $pages->append($userId, ['page_id' => $page, 'text' => $text, 'allow_escaped_newlines' => true, 'return_body' => false], 'system', null);
+        if ($changelog) {
+            $pages->changelogAdd($userId, [
+                'bot'    => 'Automation',
+                'folder' => $title,
+                'text'   => trim(str_replace(["\r", "\n"], ' ', $text)),
+            ], 'system', null);
+        }
     }
 
     /**

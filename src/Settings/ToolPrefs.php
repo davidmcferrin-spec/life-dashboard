@@ -56,6 +56,13 @@ final class ToolPrefs
         'handoffs' => [
             ['name' => 'show_finished', 'label' => 'Show done and cancelled columns', 'type' => 'checkbox', 'default' => false],
         ],
+        'vault' => [
+            ['name' => 'append_only_pages', 'label' => 'Append-only page ids, separated by commas', 'type' => 'text', 'default' => '91'],
+            ['name' => 'mcp_caller_limit', 'label' => 'MCP calls per minute for one caller', 'type' => 'number', 'default' => 60, 'min' => 10, 'max' => 600],
+            ['name' => 'mcp_token_limit', 'label' => 'MCP calls per minute for one token', 'type' => 'number', 'default' => 240, 'min' => 20, 'max' => 2000],
+            ['name' => 'mcp_window', 'label' => 'MCP rate-limit window, seconds', 'type' => 'number', 'default' => 60, 'min' => 10, 'max' => 3600],
+            ['name' => 'page_read_bytes', 'label' => 'Bytes of a page body returned before a read is truncated', 'type' => 'number', 'default' => 12000, 'min' => 2000, 'max' => 200000],
+        ],
     ];
 
     public static function has(string $tool): bool

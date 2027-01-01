@@ -69,7 +69,8 @@ final class ShellScopeTest extends TestCase
         self::assertContains('days_per_week', array_column(ToolSettings::fields('fitness'), 'name'));
         self::assertContains('like_on_thumbs_up', array_column(ToolSettings::fields('spotify'), 'name'));
         self::assertContains('clock_format', array_column(ToolSettings::fields('home'), 'name'));
-        self::assertSame([], ToolSettings::fields('vault'));
+        self::assertContains('append_only_pages', array_column(ToolSettings::fields('vault'), 'name'));
+        self::assertContains('mcp_caller_limit', array_column(ToolSettings::fields('vault'), 'name'));
         $js = (string) file_get_contents(ROOT_DIR . '/public/assets/js/glass-shell.js');
         self::assertStringContainsString("escapeHtml(field.name)", $js);
         self::assertStringContainsString('tool-settings-save', $js);
