@@ -73,6 +73,8 @@ final class Actions
         'pantry_order' => ['label' => 'Import a grocery order', 'scope' => 'pantry:write', 'fields' => [['text', 'Order text, CSV, or JSON', 'long', true], ['order_ref', 'Order number', 'text', false], ['store', 'Store', 'text', false]]],
         'mark_bills_paid' => ['label' => 'Mark bills paid', 'scope' => 'money:write', 'fields' => [['items', 'Bills as JSON', 'long', true], ['dry_run', 'Dry run only', 'on', false]]],
         'set_account_balances' => ['label' => 'Set account balances', 'scope' => 'money:write', 'fields' => [['items', 'Balances as JSON', 'long', true], ['dry_run', 'Dry run only', 'on', false]]],
+        'trip_dedupe' => ['label' => 'Merge duplicate trips', 'scope' => 'trips:write', 'fields' => [['dry_run', 'Preview only', 'on', false], ['skip', 'Confirmations to leave', 'text', false]]],
+        'trip_hide' => ['label' => 'Hide a trip', 'scope' => 'trips:write', 'fields' => [['trip_id', 'Trip id', 'text', true]]],
         'ai' => ['label' => 'Ask the assistant', 'scope' => 'assist:write', 'fields' => [['ask', 'Question', 'long', true], ['save_as', 'Name for the answer', 'name', false]]],
         'docker' => ['label' => 'Unraid container', 'scope' => 'unraid:write', 'admin' => true, 'fields' => [['id', 'Container', 'container', true], ['action', 'Do', ['start' => 'Start', 'stop' => 'Stop', 'restart' => 'Restart'], true]]],
         'vm' => ['label' => 'Unraid VM', 'scope' => 'unraid:write', 'admin' => true, 'fields' => [['id', 'VM', 'vm', true], ['action', 'Do', ['start' => 'Start', 'stop' => 'Stop'], true]]],
@@ -367,6 +369,8 @@ final class Actions
             'pantry_order' => 'import a grocery order',
             'mark_bills_paid' => self::bulkDryRun($step) ? 'preview marking bills paid' : 'mark bills paid',
             'set_account_balances' => self::bulkDryRun($step) ? 'preview account balances' : 'set account balances',
+            'trip_dedupe' => (($step['dry_run'] ?? true) ? 'preview duplicate trips' : 'merge duplicate trips'),
+            'trip_hide' => 'hide trip ' . $step['trip_id'],
             'ai' => 'ask the assistant "' . mb_strimwidth($step['ask'], 0, 80, '…') . '"',
             'api' => ($step['method'] === 'GET' ? 'read ' : 'call ') . strtok($step['path'], '?'),
             default => 'unknown step "' . $do . '"',
@@ -580,6 +584,21 @@ final class Actions
                     'items' => $items,
                     'dry_run' => self::bulkDryRun($step),
                 ], 'ai', 'automation');
+            case 'trip_dedupe':
+                $dry = ($step['dry_run'] ?? true) !== false;
+                $skip = [];
+                if (isset($step['skip']) && is_string($step['skip']) && trim($step['skip']) !== '') {
+                    $skip = array_map('trim', explode(',', $step['skip']));
+                } elseif (isset($step['skip']) && is_array($step['skip'])) {
+                    $skip = $step['skip'];
+                }
+                $this->services()->trips->dedupe($userId, $dry, !$dry, false, $skip);
+
+                return null;
+            case 'trip_hide':
+                $this->services()->trips->delete($userId, (int) $step['trip_id'], ['confirm' => true]);
+
+                return null;
             case 'ai':
                 // It gets no facts of its own. What it may know is what the question says.
                 $answer = (new AssistService($this->db))->ask($userId, $step['ask'], 'command', FactAccess::token(['assist:write']), false);

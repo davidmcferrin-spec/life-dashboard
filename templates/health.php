@@ -182,6 +182,11 @@ $glassIcon = static function (string $name, string $class = '') : void {
             <label class="g-goal-row"><span>Water, <span id="health-set-water-name">oz</span></span> <input name="goal_water" id="health-set-water" type="number" min="0" step="any"></label>
         </div>
         <label class="g-check"><input type="checkbox" name="show_stale" id="health-set-stale"> Show stale readings</label>
+        <div class="rv-set-row">
+            <div><b>Auto-dedupe workouts after sync</b><small>Off by default. When off, a sync never hides duplicates. You review them on Workout duplicates and apply.</small></div>
+            <label class="g-check"><input type="checkbox" id="health-set-dedupe"> On</label>
+        </div>
+        <div class="rv-note"><span>Manual workouts are always kept, even when auto-dedupe is on.</span></div>
         <div class="g-drawer-actions">
             <button class="g-btn primary" type="submit">Save</button>
             <a class="g-link" href="/settings/health">All settings</a>

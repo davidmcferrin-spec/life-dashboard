@@ -87,6 +87,32 @@ final class WorkoutOverlap
             }
         }
 
+        // A manual log or a Samsung export stays, and a Health Connect copy it fully covers is the duplicate.
+        foreach ($alive as $id => $row) {
+            if (self::pinned($row) || in_array((string) $row['authority'], self::PROTECTED, true)) {
+                continue;
+            }
+            $cover = null;
+            foreach ($byId as $otherId => $other) {
+                if ($otherId === $id || !isset($alive[$otherId])) {
+                    continue;
+                }
+                if (!self::pinned($other) && !in_array((string) $other['authority'], self::PROTECTED, true)) {
+                    continue;
+                }
+                if ($other['_type'] !== $row['_type'] || $other['_day'] !== $row['_day'] || !self::contains($other, $row)) {
+                    continue;
+                }
+                if ($cover === null || self::better($other, $byId[$cover]) < 0) {
+                    $cover = $otherId;
+                }
+            }
+            if ($cover !== null) {
+                $drop[$id] = ['by' => $cover, 'reason' => 'contains'];
+                unset($alive[$id]);
+            }
+        }
+
         $keep = array_map('intval', array_keys($alive));
         sort($keep);
 

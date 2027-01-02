@@ -6,11 +6,12 @@
  */
 
 $view = (string) ($_GET['view'] ?? 'inventory');
-if (!in_array($view, ['inventory', 'scan', 'purge', 'products', 'recipes', 'meals'], true)) {
+if (!in_array($view, ['inventory', 'scan', 'purge', 'products', 'recipes', 'meals', 'orders', 'import'], true)) {
     $view = 'inventory';
 }
 $isMeals = $view === 'meals';
-$pageTitle = $isMeals ? 'Meal prep' : 'Pantry';
+$isReview = $view === 'orders' || $view === 'import';
+$pageTitle = $isMeals ? 'Meal prep' : ($view === 'orders' ? 'Grocery orders' : ($view === 'import' ? 'Import grocery order' : 'Pantry'));
 $extraStyles = ['/assets/css/lifedash.css'];
 $lede = match ($view) {
     'meals' => 'A practical plan built around what you already have.',
@@ -18,6 +19,8 @@ $lede = match ($view) {
     'purge' => 'Lots that need to be used or tossed.',
     'products' => 'The catalog behind what is on the shelf.',
     'recipes' => 'Meals you can make from what is on hand.',
+    'orders' => 'Imported orders by store and date, with substitutions and approval status.',
+    'import' => 'Paste an order email or receipt, or upload a CSV or JSON export. Nothing is saved until you import.',
     default => 'Know what you have, what is fresh, and what to use next.',
 };
 $pantryIcon = static function (string $name): void {
@@ -33,6 +36,8 @@ $pantryNav = [
     ['products', '/pantry?view=products', 'Products', ''],
     ['recipes', '/pantry?view=recipes', 'Recipes', ''],
     ['meals', '/pantry?view=meals', 'Meals', 'cooking-pot'],
+    ['orders', '/pantry?view=orders', 'Orders', 'history'],
+    ['import', '/pantry?view=import', 'Import order', 'upload'],
 ];
 ?>
 <?php require __DIR__ . '/partials/head.php'; ?>
@@ -40,7 +45,8 @@ $pantryNav = [
 
 <?php require __DIR__ . '/partials/app-shell-open.php'; ?>
 
-<main class="mx-auto px-4 py-6 space-y-4<?= $isMeals ? ' is-meals' : '' ?>" id="pantry-app">
+<main class="mx-auto px-4 py-6 space-y-4<?= $isMeals ? ' is-meals' : '' ?><?= $isReview ? ' is-review' : '' ?>" id="pantry-app">
+    <?php if (!$isReview): ?>
     <header class="ld-pantry-head">
         <div class="ld-pantry-head-copy">
             <?php $pageEyebrow = 'Kitchen intelligence'; $pageHeading = $isMeals ? 'Meal prep' : 'Pantry'; require __DIR__ . '/partials/page-heading.php'; ?>
@@ -52,7 +58,8 @@ $pantryNav = [
         <button type="button" class="btn-primary" id="pantry-add-meal"><span aria-hidden="true"><?php $pantryIcon('plus'); ?></span>Add meal</button>
         <?php endif; ?>
     </header>
-    <nav class="ld-pantry-nav" id="pantry-nav" aria-label="Pantry">
+    <?php endif; ?>
+    <nav class="ld-pantry-nav<?= $isReview ? ' rv-tabs' : '' ?>" id="pantry-nav" aria-label="Pantry">
         <?php foreach ($pantryNav as [$id, $href, $label, $icon]): ?>
         <a href="<?= e($href) ?>" data-view="<?= e($id) ?>"<?= $view === $id ? ' class="is-on" aria-current="page"' : '' ?>>
             <?php if ($icon !== ''): ?><span class="ld-pantry-nav-icon" aria-hidden="true"><?php $pantryIcon($icon); ?></span><?php endif; ?>
@@ -75,6 +82,11 @@ $pantryNav = [
 <?php require __DIR__ . '/partials/appearance-scripts.php'; ?>
 <script src="/assets/js/lifedash-api.js?v=<?= e($assetVer) ?>"></script>
 <script src="/assets/js/lifedash-realtime.js?v=<?= e($assetVer) ?>"></script>
+<?php if ($isReview): ?>
+<script src="/assets/js/review.js?v=<?= e($assetVer) ?>"></script>
+<script src="/assets/js/pantry-orders.js?v=<?= e($assetVer) ?>"></script>
+<?php else: ?>
 <script src="/assets/js/pantry.js?v=<?= e($assetVer) ?>"></script>
+<?php endif; ?>
 </body>
 </html>

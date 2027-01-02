@@ -2904,7 +2904,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "import_order",
-        "description": "Create lots from an order. Each line needs a name, a known UPC, or both. Lines that cannot be matched exactly are returned as unmatched and are not guessed. At most 200 lines per call. text, csv, or json may be a Walmart order from the order page or email; substitutions are kept as original item, substituted item, and approved. The same store and order_ref updates that order instead of adding a second copy. A product with a pack size expands a line that omits unit, or uses pkg, box, bag, or each, into piece units. A line that already uses the piece unit is not expanded." + PANTRY_UNIT_NOTE,
+        "description": "Create lots from an order. Each line needs a name, a known UPC, or both. Lines that cannot be matched exactly are returned as unmatched and are not guessed. At most 200 lines per call. text, csv, or json may be a Walmart order from the order page or email; substitutions are kept as original item, substituted item, and approved. dry_run true parses and compares with the stored order and writes nothing. A declined substitution is recorded and not added to the pantry. The same store and order_ref updates that order instead of adding a second copy. A product with a pack size expands a line that omits unit, or uses pkg, box, bag, or each, into piece units. A line that already uses the piece unit is not expanded." + PANTRY_UNIT_NOTE,
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2915,6 +2915,7 @@ TOOLS: list[dict[str, Any]] = [
                 "text": {"type": "string"},
                 "csv": {"type": "string"},
                 "json": {},
+                "dry_run": {"type": "boolean"},
             },
             "additionalProperties": False,
         },
@@ -4610,7 +4611,7 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if name == "pantry_stats":
         return "GET", "/api/v1/pantry/stats" + _query(args, ("from", "to")), None
     if name == "import_order":
-        return "POST", "/api/v1/pantry/import-order", _pick(args, ("store", "order_ref", "purchased_at", "items", "text", "csv", "json"))
+        return "POST", "/api/v1/pantry/import-order", _pick(args, ("store", "order_ref", "purchased_at", "items", "text", "csv", "json", "dry_run"))
     if name == "list_recipes":
         unknown = set(args) - {"meal_prep"}
         if unknown:

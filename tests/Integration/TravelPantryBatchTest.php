@@ -130,7 +130,21 @@ final class TravelPantryBatchTest extends PgsqlTestCase
         } catch (NotFoundException) {
         }
         self::assertNotNull($this->db->fetchOne('SELECT id FROM trips WHERE id = ?', [(int) $first['id']]));
-        $purged = $this->svc->trips->delete($this->user, (int) $first['id'], ['confirm' => true, 'purge' => true]);
+        try {
+            $this->svc->trips->delete($this->user, (int) $first['id'], ['confirm' => true, 'purge' => true]);
+            self::fail('purge needs the trip name');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('confirm_name', $e->fields());
+        }
+        try {
+            $this->svc->trips->delete($this->user, (int) $first['id'], ['confirm' => true, 'purge' => true, 'confirm_name' => 'Wrong name']);
+            self::fail('purge needs the exact trip name');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('confirm_name', $e->fields());
+        }
+        self::assertNotNull($this->db->fetchOne('SELECT id FROM trips WHERE id = ?', [(int) $first['id']]));
+        $tripName = (string) $this->db->fetchScalar('SELECT name FROM trips WHERE id = ?', [(int) $first['id']]);
+        $purged = $this->svc->trips->delete($this->user, (int) $first['id'], ['confirm' => true, 'purge' => true, 'confirm_name' => $tripName]);
         self::assertTrue($purged['purged']);
         self::assertNull($this->db->fetchOne('SELECT id FROM trips WHERE id = ?', [(int) $first['id']]));
     }
@@ -192,6 +206,122 @@ final class TravelPantryBatchTest extends PgsqlTestCase
         self::assertCount(1, $orders);
         self::assertSame('walmart', $orders[0]['store']);
         self::assertTrue($orders[0]['lines'][1]['substituted']);
+
+        $preview = $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'WM-1001',
+            'dry_run' => true,
+            'items' => [
+                ['name' => 'Great Value Milk', 'quantity' => 2, 'unit_price' => 3.48],
+            ],
+        ], 'ada');
+        self::assertTrue($preview['dry_run']);
+        self::assertSame(1, $preview['changes']['dropped']);
+        self::assertCount(2, $this->svc->pantry->listOrders($this->user, 'Walmart')['orders'][0]['lines']);
+
+        $this->svc->pantry->upsertProduct($this->user, ['name' => 'Salted Nuts', 'category' => 'Snacks']);
+        $declined = $this->svc->pantry->importOrder($this->user, [
+            'store' => 'Walmart',
+            'order_ref' => 'WM-DECLINE',
+            'items' => [
+                ['name' => 'Salted Nuts', 'quantity' => 1, 'original_name' => 'Unsalted Nuts', 'substituted' => true, 'approved' => false],
+            ],
+        ], 'ada');
+        self::assertSame([], $declined['lots']);
+        $line = $this->svc->pantry->listOrders($this->user, 'Walmart')['orders'];
+        $found = null;
+        foreach ($line as $order) {
+            if ($order['order_ref'] === 'WM-DECLINE') {
+                $found = $order;
+            }
+        }
+        self::assertNotNull($found);
+        self::assertTrue($found['lines'][0]['declined']);
+        self::assertTrue($found['lines'][0]['salt_differs']);
+        self::assertFalse($found['lines'][0]['added']);
+    }
+
+    public function testSharedConfirmationMergesEmptyLodgingAndKeepsDifferingTripsTogether(): void
+    {
+        $this->db->execute('DROP INDEX uq_trips_confirmation');
+        $keep = $this->svc->trips->create($this->user, [
+            'name' => 'Denver ski trip',
+            'destination' => 'Denver, CO',
+            'start_date' => '2027-03-12',
+            'end_date' => '2027-03-16',
+            'confirmation' => 'QZ20LM',
+            'tags' => ['family'],
+        ], 'ada', false)['trip'];
+        $this->db->execute(
+            "INSERT INTO trips (user_id, name, destination, start_date, end_date, confirmation, address, tags)
+             VALUES (?, 'Denver, March', 'Breckenridge, CO', '2027-03-12', '2027-03-16', 'QZ20LM', 'Ski lodge', '{family}')",
+            [$this->user]
+        );
+        $dropId = (int) $this->db->lastInsertId();
+        $map = new TravelMap($this->db, new Clock('America/Chicago'));
+        $map->saveStay($this->user, null, [
+            'name' => 'Lodge',
+            'check_in' => '2027-03-12',
+            'check_out' => '2027-03-16',
+            'trip_id' => $dropId,
+        ]);
+        $dry = $this->svc->trips->dedupe($this->user, true, false);
+        $group = null;
+        foreach ($dry['trips'] as $row) {
+            if ($row['confirmation'] === 'QZ20LM') {
+                $group = $row;
+            }
+        }
+        self::assertNotNull($group);
+        self::assertFalse($group['skipped']);
+        self::assertContains('destination', $group['differs'][0]);
+        self::assertSame('', $this->svc->trips->get($this->user, (int) $keep['id'])['trip']['address']);
+        $this->svc->trips->dedupe($this->user, false, true, true, ['OTHER']);
+        $kept = $this->svc->trips->get($this->user, (int) $keep['id'])['trip'];
+        self::assertSame('Ski lodge', $kept['address']);
+        self::assertSame('Denver, CO', $kept['destination']);
+        self::assertSame(['family'], $kept['tags']);
+        self::assertSame($dropId, (int) $this->db->fetchScalar('SELECT id FROM trips WHERE id = ? AND hidden_at IS NOT NULL', [$dropId]));
+        self::assertSame((int) $keep['id'], (int) $this->db->fetchScalar('SELECT trip_id FROM travel_stays WHERE user_id = ? AND name = ?', [$this->user, 'Lodge']));
+        $actions = new \Dashboard\Automation\Actions($this->db, new Clock('America/Chicago'));
+        $actions->run($this->user, ['do' => 'trip_dedupe', 'dry_run' => true], 'test');
+    }
+
+    public function testAutomationTripDedupeDoesNotHideFlightsWithoutFlightsWrite(): void
+    {
+        $flights = FlightWatchService::fromDatabase($this->db);
+        $one = $flights->create($this->user, 'UA8', '', null, 'SFO', 'ORD', '2035-03-04 15:10', '2035-03-04 21:05', 'AUTO1');
+        $this->db->execute('DROP INDEX uq_flight_watches_confirmation');
+        $row = $this->db->fetchOne('SELECT departure_at FROM user_flight_watches WHERE id = ?', [(int) $one['id']]);
+        $this->db->execute(
+            "INSERT INTO user_flight_watches (user_id, ident, departure_at, origin_icao, dest_icao, is_active, confirmation)
+             VALUES (?, 'UA8', ?, 'SFO', 'ORD', 1, 'AUTO1')",
+            [$this->user, $row['departure_at']]
+        );
+        $actions = new \Dashboard\Automation\Actions($this->db, new Clock('America/Chicago'));
+        $actions->run($this->user, ['do' => 'trip_dedupe', 'dry_run' => false], 'test');
+        self::assertSame(2, (int) $this->db->fetchScalar(
+            "SELECT COUNT(*) FROM user_flight_watches WHERE user_id = ? AND confirmation = 'AUTO1' AND is_active = 1",
+            [$this->user]
+        ));
+    }
+
+    public function testReviewTablesAnnounceChangesToOpenPages(): void
+    {
+        foreach ([
+            'trips' => 'trg_trips_notify',
+            'travel_stays' => 'trg_travel_stays_notify',
+            'user_flight_watches' => 'trg_user_flight_watches_notify',
+            'health_workouts' => 'trg_health_workouts_notify',
+            'health_points' => 'trg_health_points_notify',
+            'pantry_orders' => 'trg_pantry_orders_notify',
+            'pantry_order_lines' => 'trg_pantry_order_lines_notify',
+        ] as $table => $trigger) {
+            self::assertSame(1, (int) $this->db->fetchScalar(
+                'SELECT COUNT(*) FROM pg_trigger WHERE tgname = ? AND tgrelid = ?::regclass',
+                [$trigger, $table]
+            ), $trigger);
+        }
     }
 
     public function testHiddenTripStaysHiddenAndDedupeKeepsTheVisibleRow(): void
@@ -314,11 +444,13 @@ final class TravelPantryBatchTest extends PgsqlTestCase
              VALUES (?, 'UA9', ?, 'SFO', 'ORD', 1, 'FD1')",
             [$this->user, $row['departure_at']]
         );
-        try {
-            $this->svc->trips->dedupe($this->user, false, true, false);
-            self::fail('applying flight extras needs flights:write');
-        } catch (\Dashboard\Support\ForbiddenException) {
-        }
+        $skipped = $this->svc->trips->dedupe($this->user, false, true, false);
+        self::assertTrue($skipped['flights_skipped']);
+        self::assertSame([], $skipped['flights']);
+        self::assertSame(2, (int) $this->db->fetchScalar(
+            "SELECT COUNT(*) FROM user_flight_watches WHERE user_id = ? AND confirmation = 'FD1' AND is_active = 1",
+            [$this->user]
+        ));
         $applied = $flights->dedupe($this->user, false, true);
         self::assertSame(1, $applied['hidden']);
         self::assertSame(1, (int) $this->db->fetchScalar(

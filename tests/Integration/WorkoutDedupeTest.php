@@ -388,6 +388,48 @@ final class WorkoutDedupeTest extends PgsqlTestCase
         }
     }
 
+    public function testHiddenListRestoreSelectedAndManualStayVisible(): void
+    {
+        $this->insert(1, 'manual', 'ride', '2026-03-21 12:00:00', '2026-03-21 13:00:00', 60);
+        $this->insert(2, 'health_connect', 'ride', '2026-03-21 12:05:00', '2026-03-21 12:55:00', 50);
+        $this->insert(3, 'health_connect', 'walk', '2026-03-21 15:00:00', '2026-03-21 15:30:00', 30);
+        $this->insert(4, 'health_connect', 'walk', '2026-03-21 15:00:00', '2026-03-21 15:30:00', 30);
+        $dedupe = new WorkoutDedupe($this->db, $this->clock, new HealthService($this->db, $this->clock), $this->svc->audit);
+        $preview = $dedupe->run($this->admin, ['dry_run' => true], false);
+        self::assertGreaterThanOrEqual(1, $preview['manual_kept']);
+        $manualId = (int) $this->db->fetchScalar('SELECT id FROM health_workouts WHERE user_id = ? AND authority = ?', [$this->admin, 'manual']);
+        self::assertNull($this->db->fetchScalar('SELECT superseded_by FROM health_workouts WHERE id = ?', [$manualId]));
+        $rideHide = 0;
+        foreach ($preview['clusters'] as $cluster) {
+            foreach ($cluster['kept'] as $kept) {
+                if (!empty($kept['manual'])) {
+                    self::assertSame('Manual, always kept', $kept['reason']);
+                }
+            }
+            foreach ($cluster['hide'] as $hidden) {
+                if (($hidden['authority'] ?? '') === 'health_connect' && ($hidden['title'] ?? '') === 'ride') {
+                    $rideHide++;
+                }
+            }
+        }
+        self::assertSame(1, $rideHide);
+        $done = $dedupe->run($this->admin, ['dry_run' => false, 'confirm' => true], false);
+        self::assertNotNull($done['run']);
+        $hidden = $dedupe->hidden($this->admin);
+        self::assertGreaterThanOrEqual(1, $hidden['hidden']);
+        $ids = array_map(static fn (array $row): int => $row['id'], $hidden['workouts']);
+        $one = $ids[0];
+        $dedupe->restore($this->admin, ['ids' => [$one]]);
+        self::assertNull($this->db->fetchScalar('SELECT superseded_by FROM health_workouts WHERE id = ?', [$one]));
+        $left = $dedupe->hidden($this->admin);
+        if ($left['hidden'] > 0) {
+            $dedupe->restore($this->admin, ['run' => (string) $done['run']]);
+        }
+        self::assertSame(0, $dedupe->hidden($this->admin)['hidden']);
+        self::assertNull($this->db->fetchScalar('SELECT superseded_by FROM health_workouts WHERE id = ?', [$manualId]));
+        self::assertFalse($dedupe->settings($this->admin)['auto']);
+    }
+
     private function insert(int $n, string $authority, string $sport, string $start, string $end, float $minutes): void
     {
         $this->db->execute(
