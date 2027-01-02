@@ -32,7 +32,53 @@ final class MoneyFreshness
         ];
     }
 
-    private static function normalize(mixed $syncedAt): ?string
+    /**
+     * The combined read: whether anything is stale, the newest balance time,
+     * and which accounts are stale.
+     *
+     * @param list<array<string, mixed>> $accounts
+     * @param list<array<string, mixed>> $debts
+     * @param list<array<string, mixed>> $pots
+     * @param list<array<string, mixed>> $syncErrors
+     * @return array<string, mixed>
+     */
+    public static function summary(array $accounts, array $debts, array $pots, array $syncErrors, int $thresholdHours): array
+    {
+        $staleAccounts = [];
+        $lastBalance = null;
+        $stale = $syncErrors !== [];
+        foreach ($accounts as $account) {
+            $at = isset($account['last_synced_at']) && is_string($account['last_synced_at']) ? $account['last_synced_at'] : null;
+            if ($at !== null && ($lastBalance === null || $at > $lastBalance)) {
+                $lastBalance = $at;
+            }
+            if (!empty($account['stale'])) {
+                $stale = true;
+                $staleAccounts[] = [
+                    'id' => (int) $account['id'],
+                    'name' => (string) $account['name'],
+                    'last_synced_at' => $at,
+                ];
+            }
+        }
+        foreach ([$debts, $pots] as $rows) {
+            foreach ($rows as $row) {
+                if (!empty($row['stale'])) {
+                    $stale = true;
+                }
+            }
+        }
+
+        return [
+            'threshold_hours' => $thresholdHours,
+            'stale' => $stale,
+            'last_balance_at' => $lastBalance,
+            'stale_accounts' => $staleAccounts,
+            'sync_errors' => $syncErrors,
+        ];
+    }
+
+    public static function normalize(mixed $syncedAt): ?string
     {
         if ($syncedAt === null) {
             return null;

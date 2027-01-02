@@ -134,7 +134,7 @@ Ollama, Hermes, and OpenCode run on the same machine and are reached through the
 
 ### MCP
 
-`lifedash-mcp` registers 750 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
+`lifedash-mcp` registers 752 tools and keeps 25 old names as aliases. `tools/list` with no cursor returns every registered tool. A call still needs a valid key, that key's scopes, and the user id on the key. Settings → AI connections sets scopes and revokes keys. See [MCP](#mcp).
 
 ### Other features
 
@@ -627,7 +627,7 @@ Samsung Health stays on the phone. The Android app in `android/health-bridge/` r
 
 ## MCP
 
-`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 750 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
+`lifedash-mcp` listens on `0.0.0.0:8765` unless MCP bind is Loopback only. The registry has 752 tools. Twenty-five old names stay as aliases (`read_page` → `get_page`, `brief_me` → `get_daily_briefing`, and the rest in `services/lifedash/tool_aliases.py`). A call needs a valid key, that key's scopes, and the user id on the key.
 
 Scopes are `{area}:read` or `{area}:write`. `read`, `write`, and `*` cover the core areas. They do not grant `health:write`, `fitness:write`, `strava:read`, `strava:write`, homelab scopes, `agents:*`, `fs:*`, `repos:*`, `pages:bulk`, `system:read`, or `system:deploy`. Homelab scopes are `sonarr`, `radarr`, `prowlarr`, `qbittorrent`, `unraid`, `jellyfin`, and `plex`. Write includes read for that same service.
 

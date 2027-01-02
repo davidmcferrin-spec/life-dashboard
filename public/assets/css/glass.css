@@ -423,6 +423,7 @@ body.glass-shell .g-drawer {
   border: 1px solid rgb(var(--tint) / .10); box-shadow: 0 24px 60px rgba(0, 0, 0, .45); overflow: hidden;
   backdrop-filter: blur(22px) saturate(140%);
 }
+body.glass-shell:has(.g-banner-slot:not([hidden])) .g-drawer { top: 148px; }
 body.glass-shell .g-drawer-head {
   height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 14px;
   border-bottom: 1px solid rgb(var(--tint) / .07); font-size: 14px; font-weight: 500;
@@ -572,6 +573,7 @@ body.glass-shell .g-notify { position: absolute; right: 22px; top: 52px; }
   }
   body.glass-shell .g-tab.active { color: var(--text-strong); }
   body.glass-shell .g-drawer { top: 56px; right: 10px; left: 10px; width: auto; }
+  body.glass-shell:has(.g-banner-slot:not([hidden])) .g-drawer { top: 196px; }
   body.glass-shell .g-banner-slot { padding: 8px 14px; }
   body.glass-shell .g-overlay { padding: 12px 10px; }
   body.glass-shell:has(.g-banner-slot:not([hidden])) .g-overlay { padding-top: 196px; }

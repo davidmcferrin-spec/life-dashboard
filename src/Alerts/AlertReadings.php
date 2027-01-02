@@ -104,6 +104,9 @@ final class AlertReadings
         $rows[] = self::row('spotify|drafts|count', 'Spotify', 'Mixtape drafts', 'Count', '');
         $rows[] = self::row('spotify|playlists|count', 'Spotify', 'Playlists', 'Count', '');
         $rows[] = self::row('spotify|prompts|count', 'Spotify', 'Prompts', 'Count', '');
+        $rows[] = self::row('money|balances|stale', 'Money', 'Balances', 'Stale', '', ['Yes', 'No']);
+        $rows[] = self::row('money|safe_to_spend|amount', 'Money', 'Safe to spend', 'Amount', '');
+        $rows[] = self::row('money|bills|past_due_count', 'Money', 'Bills', 'Past due', '');
         try {
             foreach ($this->db->fetchAll('SELECT id, name FROM spotify_playlists WHERE user_id = ? ORDER BY name, id LIMIT 80', [$this->userId]) as $playlist) {
                 $label = (string) $playlist['name'];
@@ -149,6 +152,7 @@ final class AlertReadings
             'trip' => $this->tripNow($subject, $field),
             'stay' => $this->stayNow($subject, $field),
             'spotify' => $this->spotifyNow($subject, $field),
+            'money' => $this->moneyNow($subject, $field),
             default => null,
         };
     }
@@ -476,6 +480,35 @@ final class AlertReadings
                 "SELECT COUNT(*) FROM spotify_playlist_changes WHERE user_id = ? AND playlist_id = ? AND status = 'failed'",
                 [$this->userId, $id]
             );
+
+            return ['value' => (float) $n, 'text' => null, 'unit' => ''];
+        }
+
+        return null;
+    }
+
+    /** @return array{value: ?float, text: ?string, unit: string}|null */
+    private function moneyNow(string $subject, string $field): ?array
+    {
+        $svc = \Dashboard\Tracking\Services::fromDatabase($this->db);
+        if ($subject === 'balances' && $field === 'stale') {
+            $summary = $svc->ledger->summary($this->userId);
+            $yes = !empty($summary['stale']);
+
+            return ['value' => $yes ? 1.0 : 0.0, 'text' => $yes ? 'Yes' : 'No', 'unit' => ''];
+        }
+        if ($subject === 'safe_to_spend' && $field === 'amount') {
+            $summary = $svc->ledger->summary($this->userId);
+            $amount = (float) ($summary['safe_to_spend']['result'] ?? 0);
+
+            return ['value' => $amount, 'text' => null, 'unit' => ''];
+        }
+        if ($subject === 'bills' && $field === 'past_due_count') {
+            $bills = $svc->bills->bills($this->userId);
+            $n = 0;
+            foreach ($bills['bills'] as $bill) {
+                $n += (int) ($bill['past_due_count'] ?? 0);
+            }
 
             return ['value' => (float) $n, 'text' => null, 'unit' => ''];
         }

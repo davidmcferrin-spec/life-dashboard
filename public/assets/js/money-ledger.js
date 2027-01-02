@@ -34,7 +34,7 @@
         const pots = summary.benefit_pots || [];
         const inflows = summary.expected_inflows || [];
         const payments = summary.upcoming_payments || [];
-        const stale = fresh.stale ? ' · some balances are stale' : '';
+        const stale = (summary.stale || fresh.stale) ? ' · some balances are stale' : '';
         const utilText = util.utilization_percent == null ? '—' : util.utilization_percent + '%';
         const foodText = food.total
             ? fmt.money(food.total.spent) + ' of ' + fmt.money(food.total.target)

@@ -56,6 +56,9 @@ final class MoneyLedgerRulesTest extends TestCase
         self::assertSame($start, FoodWeek::weekContaining('2026-11-25')[0]);
         self::assertSame('groceries', FoodWeek::bucket('Groceries'));
         self::assertSame('groceries', FoodWeek::bucket('Food And Drink Groceries'));
+        self::assertSame('groceries', FoodWeek::bucket('FOOD_AND_DRINK_GROCERIES'));
+        self::assertSame('groceries', FoodWeek::bucketFromNames('Uncategorized', 'Groceries'));
+        self::assertSame('eating_out', FoodWeek::bucketFromNames('Food And Drink', 'Eating out'));
         self::assertSame('eating_out', FoodWeek::bucket('Eating out'));
         self::assertSame('eating_out', FoodWeek::bucket('Food And Drink Restaurant'));
         self::assertSame('food', FoodWeek::bucket('Food'));
@@ -102,6 +105,10 @@ final class MoneyLedgerRulesTest extends TestCase
         self::assertSame('benefit_pot', ApiRunner::entityFromPath('/api/v1/money/benefit-pots'));
         self::assertSame('money_options', ApiRunner::entityFromPath('/api/v1/money/options'));
         self::assertSame('account', ApiRunner::entityFromPath('/api/v1/money/accounts/3/refresh'));
+        self::assertSame('account', ApiRunner::entityFromPath('/api/v1/money/accounts/balances'));
+        self::assertSame('bill', ApiRunner::entityFromPath('/api/v1/money/bills/paid-bulk'));
+        self::assertSame('money:write', Scope::forPath('/api/v1/money/bills/paid-bulk', true));
+        self::assertSame('money:write', Scope::forPath('/api/v1/money/accounts/balances', true));
         self::assertSame('transaction', ApiRunner::entityFromPath('/api/v1/money/transactions/9/category'));
         self::assertSame(4, ApiRunner::entityIdFromPath('/api/v1/money/payments/4'));
         self::assertSame(8, ApiRunner::entityIdFromPath('/api/v1/money/inflows/8/received'));

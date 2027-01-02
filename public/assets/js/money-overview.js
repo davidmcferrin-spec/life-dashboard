@@ -33,8 +33,38 @@
         return '<div class="g-row"><div>' + esc(label) + '</div><span class="end">' + sign + ' ' + esc(fmt.money(amount)) + '</span></div>';
     }
 
+    function paintStale(summary) {
+        const slot = document.getElementById('glass-banner');
+        if (!slot) return;
+        const fresh = (summary && summary.freshness) || {};
+        const stale = summary && (summary.stale || fresh.stale);
+        if (!stale) {
+            slot.hidden = true;
+            slot.innerHTML = '';
+            return;
+        }
+        const names = (summary.stale_accounts || fresh.stale_accounts || []).map(function (row) { return row.name; }).filter(Boolean);
+        const when = summary.last_balance_at || fresh.last_balance_at || 'never';
+        const which = names.length ? names.join(', ') : 'one or more balances';
+        slot.hidden = false;
+        slot.setAttribute('role', 'alert');
+        slot.innerHTML = '<div class="g-alert"><span class="g-ic" style="--g-icon:url(/assets/vendor/lucide/triangle-alert.svg)" aria-hidden="true"></span><div class="msg">Balances are stale, so safe to spend may be wrong. Last balance update: '
+            + esc(String(when)) + '. Stale: ' + esc(which) + '.</div></div>';
+    }
+
     function paintPressure(p) {
-        if (p.unassigned == null) {
+        const s = p.safe_to_spend;
+        if (s && s.result != null) {
+            const left = Number(s.result);
+            safe.innerHTML = '<p class="g-big' + (left < 0 ? ' neg' : '') + '">' + esc(fmt.money(left)) + '</p>'
+                + '<p class="g-cap">' + (left < 0 ? 'short before payday ' : 'after bills and the floor, until payday ') + esc(dayLabel(p.next_payday, p.today)) + '</p>'
+                + '<details class="g-sum"><summary>See the sum</summary>'
+                + sumRow('Balance', s.balance, '')
+                + sumRow('Bills before payday', s.bills_before_payday || 0, '−')
+                + sumRow('Floor', s.floor || 0, '−')
+                + '<p class="g-cap">Weekly food is not taken out here. It has its own limit.</p></details>'
+                + '<div class="g-actions"><button type="button" class="g-btn" data-open-payday>Payday settings</button></div>';
+        } else if (p.unassigned == null) {
             const missing = p.next_payday ? 'Add your paycheck amount to see what is safe to spend.' : 'Set your payday and paycheck to see what is safe to spend.';
             safe.innerHTML = empty(missing, '<br><button type="button" class="g-btn primary" data-open-payday>Set payday</button>');
         } else {
@@ -82,7 +112,11 @@
     }
 
     document.addEventListener('money:pressure', function (event) { paintPressure(event.detail || {}); });
-    document.addEventListener('money:ledger', function (event) { paintLimits((event.detail && event.detail.weekly_limits) || []); });
+    document.addEventListener('money:ledger', function (event) {
+        const summary = event.detail || {};
+        paintLimits(summary.weekly_limits || []);
+        paintStale(summary);
+    });
     document.addEventListener('money:transactions', function (event) { paintLatest(event.detail || []); });
 
     function show(view, push) {

@@ -22,7 +22,7 @@ final class FoodWeek
     public static function bucket(string $category): ?string
     {
         $name = strtolower(trim($category));
-        $name = str_replace('&', ' and ', $name);
+        $name = str_replace(['&', '_'], [' and ', ' '], $name);
         $name = trim(preg_replace('/\s+/', ' ', $name) ?? $name);
         if ($name === '') {
             return null;
@@ -50,6 +50,24 @@ final class FoodWeek
         }
 
         return null;
+    }
+
+    /**
+     * Prefer a groceries or eating-out name. The category id is the split
+     * the rest of money uses when the stored text is a parent or blank.
+     */
+    public static function bucketFromNames(string $category, ?string $named): ?string
+    {
+        $fromText = self::bucket($category);
+        $fromName = $named !== null && $named !== '' ? self::bucket($named) : null;
+        if ($fromText === 'groceries' || $fromText === 'eating_out') {
+            return $fromText;
+        }
+        if ($fromName === 'groceries' || $fromName === 'eating_out') {
+            return $fromName;
+        }
+
+        return $fromText ?? $fromName;
     }
 
     /**

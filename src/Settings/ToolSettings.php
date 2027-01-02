@@ -159,7 +159,16 @@ final class ToolSettings
             ];
         }
         if ($tool === 'money') {
-            return MoneyOptions::read($this->db, $userId);
+            $values = Services::fromDatabase($this->db)->ledger->options($userId);
+            // An unset floor must stay None in the form. A null select value would show the first account.
+            if ($values['floor_amount'] === null) {
+                $values['floor_amount'] = '';
+            }
+            if ($values['floor_account_id'] === null) {
+                $values['floor_account_id'] = '';
+            }
+
+            return $values;
         }
         if ($tool === 'fitness') {
             $profile = $this->fitness()->profile($userId)['profile'];
@@ -325,6 +334,8 @@ final class ToolSettings
                 ['name' => 'stale_hours', 'label' => 'Stale after, hours', 'type' => 'number'],
                 ['name' => 'groceries_weekly', 'label' => 'Groceries each week', 'type' => 'number'],
                 ['name' => 'eating_out_weekly', 'label' => 'Eating out each week', 'type' => 'number'],
+                ['name' => 'floor_amount', 'label' => 'Keep at least this much', 'type' => 'number'],
+                ['name' => 'floor_account_id', 'label' => 'Account that keeps the floor', 'type' => 'number'],
             ],
             'fitness' => [
                 ['name' => 'experience', 'label' => 'Experience', 'type' => 'select', 'options' => ['' => 'Not set', 'new' => 'New', 'returning' => 'Returning', 'intermediate' => 'Intermediate']],
@@ -398,6 +409,25 @@ final class ToolSettings
             return $fields;
         }
         $fields = self::fields($tool);
+        if ($tool === 'money') {
+            $options = ['' => 'None'];
+            try {
+                foreach (Services::fromDatabase($this->db)->money->accounts($userId) as $account) {
+                    $options[(string) $account['id']] = (string) $account['name'];
+                }
+            } catch (\Throwable) {
+                $options = ['' => 'None'];
+            }
+            foreach ($fields as &$field) {
+                if (($field['name'] ?? '') === 'floor_account_id') {
+                    $field['type'] = 'select';
+                    $field['options'] = $options;
+                }
+            }
+            unset($field);
+
+            return $fields;
+        }
         if ($tool !== 'todos') {
             return $fields;
         }
