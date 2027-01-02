@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dashboard\Health;
 
+use Dashboard\Audit\AuditLog;
 use Dashboard\DB\Database;
 use Dashboard\Support\Clock;
 use Dashboard\Support\NotFoundException;
@@ -20,6 +21,15 @@ final class HealthLogService
     private const POSITIONS = ['sitting', 'standing', 'lying'];
 
     private const APPOINTMENT_STATUS = ['scheduled', 'completed', 'cancelled', 'missed'];
+
+    /** Pulse is detail.pulse, or value_max when that is a real pulse rather than a copied systolic. */
+    private const PULSE_SQL = 'CASE
+        WHEN jsonb_typeof(detail->\'pulse\') = \'number\' THEN (detail->>\'pulse\')::double precision
+        WHEN jsonb_typeof(detail->\'pulse\') = \'string\' AND (detail->>\'pulse\') ~ \'^[0-9]+$\' THEN (detail->>\'pulse\')::double precision
+        WHEN source = \'manual\' AND value_max IS NOT NULL THEN value_max
+        WHEN value_max IS NOT NULL AND value IS NOT NULL AND value_max <> value THEN value_max
+        ELSE NULL
+    END';
 
     public function __construct(
         private readonly Database $db,
@@ -49,13 +59,25 @@ final class HealthLogService
         $dedupe = $external !== ''
             ? HealthIngest::dedupeKey($source, 'blood_pressure', $taken, $external)
             : $source . ':bp:' . $userId . ':' . $taken . ':' . ($source === 'manual' ? bin2hex(random_bytes(4)) : '');
+        $detail = [
+            'systolic' => $systolic,
+            'diastolic' => $diastolic,
+            'pulse' => $pulse,
+            'arm' => $arm,
+            'position' => $position,
+            'notes' => $notes,
+            'created_at' => $created,
+        ];
+        [$pulse, $detail] = $this->keepBloodPressureEdits($userId, $dedupe, $pulse, $detail);
         $id = $this->db->fetchScalar(
             'INSERT INTO health_samples (user_id, kind, source, started_at, zone_offset_minutes, value, value_min, value_max, detail, dedupe_key, origin_pkg)
              VALUES (?, \'blood_pressure\', ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
              ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
                 previous_value = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value THEN health_samples.value ELSE health_samples.previous_value END,
                 previous_value_min = CASE WHEN health_samples.value_min IS DISTINCT FROM EXCLUDED.value_min THEN health_samples.value_min ELSE health_samples.previous_value_min END,
+                previous_value_max = CASE WHEN health_samples.value_max IS DISTINCT FROM EXCLUDED.value_max THEN health_samples.value_max ELSE health_samples.previous_value_max END,
                 revised_at = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value OR health_samples.value_min IS DISTINCT FROM EXCLUDED.value_min
+                    OR health_samples.value_max IS DISTINCT FROM EXCLUDED.value_max
                     THEN (now() AT TIME ZONE \'UTC\') ELSE health_samples.revised_at END,
                 value = EXCLUDED.value, value_min = EXCLUDED.value_min, value_max = EXCLUDED.value_max,
                 detail = EXCLUDED.detail, origin_pkg = COALESCE(EXCLUDED.origin_pkg, health_samples.origin_pkg),
@@ -69,15 +91,7 @@ final class HealthLogService
                 $systolic,
                 $diastolic,
                 $pulse,
-                json_encode([
-                    'systolic' => $systolic,
-                    'diastolic' => $diastolic,
-                    'pulse' => $pulse,
-                    'arm' => $arm,
-                    'position' => $position,
-                    'notes' => $notes,
-                    'created_at' => $created,
-                ], JSON_THROW_ON_ERROR),
+                json_encode($detail, JSON_THROW_ON_ERROR),
                 $dedupe,
                 $origin,
             ]
@@ -96,6 +110,243 @@ final class HealthLogService
     }
 
     /**
+     * Set or clear pulse, and optionally arm, position, and notes, on one reading.
+     * dry_run defaults to true and writes nothing.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function updateBloodPressure(int $userId, int $id, array $input, string $actor = 'user', ?string $tool = 'update_blood_pressure'): array
+    {
+        $dry = !array_key_exists('dry_run', $input) || !in_array($input['dry_run'], [false, 0, '0', 'false'], true);
+        if ($dry) {
+            $row = $this->mustReading($userId, $id);
+            $current = $this->reading($row);
+
+            return [
+                'dry_run' => true,
+                'reading' => $current,
+                'proposed' => $this->proposedBloodPressure($current, $input),
+            ];
+        }
+
+        return $this->db->transaction(function () use ($userId, $id, $input, $actor, $tool): array {
+            $row = $this->mustReading($userId, $id, true);
+            $current = $this->reading($row);
+            $next = $this->proposedBloodPressure($current, $input);
+            $detail = $this->detail($row);
+            $detail['systolic'] = $current['systolic'];
+            $detail['diastolic'] = $current['diastolic'];
+            $detail['pulse'] = $next['pulse'];
+            $detail['arm'] = $next['arm'];
+            $detail['position'] = $next['position'];
+            $detail['notes'] = $next['notes'];
+            $detail['previous'] = [
+                'pulse' => $current['pulse'],
+                'arm' => $current['arm'],
+                'position' => $current['position'],
+                'notes' => $current['notes'],
+            ];
+            $corrected = [];
+            foreach (is_array($detail['corrected'] ?? null) ? $detail['corrected'] : [] as $field) {
+                if (is_string($field) && in_array($field, ['pulse', 'arm', 'position', 'notes'], true)) {
+                    $corrected[$field] = true;
+                }
+            }
+            foreach (['pulse', 'arm', 'position', 'notes'] as $field) {
+                if (array_key_exists($field, $input)) {
+                    $corrected[$field] = true;
+                }
+            }
+            $detail['corrected'] = array_keys($corrected);
+            $pulseChanged = $current['pulse'] !== $next['pulse'];
+            // previous_value_max keeps the last pulse a person saw. The migration backup stays in its own table.
+            $this->db->execute(
+                'UPDATE health_samples
+                 SET previous_value_max = CASE WHEN ?::boolean THEN ? ELSE previous_value_max END,
+                     revised_at = (now() AT TIME ZONE \'UTC\'),
+                     value_max = ?,
+                     detail = ?::jsonb,
+                     updated_at = (now() AT TIME ZONE \'UTC\')
+                 WHERE id = ? AND user_id = ? AND kind = \'blood_pressure\'',
+                [$pulseChanged ? 'true' : 'false', $current['pulse'], $next['pulse'], json_encode($detail, JSON_THROW_ON_ERROR), $id, $userId]
+            );
+            $this->storeBloodPressureEdits($userId, (string) ($row['dedupe_key'] ?? ''), $next, $detail['corrected'], $detail['previous']);
+            (new AuditLog($this->db))->record(
+                $userId,
+                $actor,
+                $tool,
+                'POST',
+                '/api/v1/health/blood-pressure/' . $id . '/update',
+                ['entity' => 'blood_pressure', 'entity_id' => $id, 'dry_run' => false]
+            );
+
+            return [
+                'dry_run' => false,
+                'reading' => $this->reading($this->mustReading($userId, $id)),
+                'previous' => $detail['previous'],
+            ];
+        });
+    }
+
+    /**
+     * @param array<string, mixed> $current
+     * @param array<string, mixed> $input
+     * @return array{pulse: ?int, arm: ?string, position: ?string, notes: ?string}
+     */
+    private function proposedBloodPressure(array $current, array $input): array
+    {
+        $next = [
+            'pulse' => $current['pulse'],
+            'arm' => $current['arm'],
+            'position' => $current['position'],
+            'notes' => $current['notes'],
+        ];
+        if (array_key_exists('pulse', $input)) {
+            $next['pulse'] = $this->optionalWhole($input['pulse'] === '' ? null : $input['pulse'], 20, 250, 'pulse');
+        }
+        if (array_key_exists('arm', $input)) {
+            $next['arm'] = $this->choice($input['arm'], self::ARMS, 'arm');
+        }
+        if (array_key_exists('position', $input)) {
+            $next['position'] = $this->choice($input['position'], self::POSITIONS, 'position');
+        }
+        if (array_key_exists('notes', $input)) {
+            $next['notes'] = $this->optionalText($input['notes'], 500, 'notes');
+        }
+
+        return $next;
+    }
+
+    /**
+     * Keep pulse, arm, position, and notes a person already corrected, and the previous values stored with them.
+     *
+     * @param array<string, mixed> $incoming
+     * @return array{0: mixed, 1: array<string, mixed>}
+     */
+    public function keepBloodPressureEdits(int $userId, string $dedupeKey, mixed $incomingPulse, array $incoming): array
+    {
+        $existing = $this->db->fetchOne(
+            'SELECT value_max, detail FROM health_samples WHERE user_id = ? AND dedupe_key = ? AND kind = \'blood_pressure\'',
+            [$userId, $dedupeKey]
+        );
+        $saved = $this->db->fetchOne(
+            'SELECT pulse, arm, position, notes, corrected, previous FROM health_bp_user_edits WHERE user_id = ? AND dedupe_key = ?',
+            [$userId, $dedupeKey]
+        );
+        $detail = $existing !== null ? $this->detail($existing) : [];
+        $corrected = [];
+        foreach (is_array($detail['corrected'] ?? null) ? $detail['corrected'] : [] as $field) {
+            if (is_string($field)) {
+                $corrected[$field] = true;
+            }
+        }
+        if ($saved !== null) {
+            $savedCorrected = $saved['corrected'] ?? [];
+            if (is_string($savedCorrected)) {
+                $savedCorrected = json_decode($savedCorrected, true);
+            }
+            foreach (is_array($savedCorrected) ? $savedCorrected : [] as $field) {
+                if (is_string($field)) {
+                    $corrected[$field] = true;
+                }
+            }
+        }
+        $out = $incoming;
+        $pulse = $incomingPulse;
+        $source = $detail !== [] ? $detail : [];
+        if ($saved !== null) {
+            foreach (['pulse', 'arm', 'position', 'notes'] as $field) {
+                if (!array_key_exists($field, $source) || $source[$field] === null) {
+                    $source[$field] = $saved[$field] ?? null;
+                }
+            }
+            if (!isset($source['previous']) && isset($saved['previous'])) {
+                $source['previous'] = is_string($saved['previous']) ? json_decode($saved['previous'], true) : $saved['previous'];
+            }
+        }
+        foreach (['pulse', 'arm', 'position', 'notes'] as $field) {
+            if (!isset($corrected[$field])) {
+                continue;
+            }
+            $out[$field] = array_key_exists($field, $source) ? $source[$field] : null;
+            if ($field === 'pulse') {
+                $pulse = $out['pulse'] !== null && $out['pulse'] !== '' ? $out['pulse'] : null;
+            }
+        }
+        if ($corrected !== []) {
+            $out['corrected'] = array_keys($corrected);
+        }
+        if (isset($source['previous']) && is_array($source['previous'])) {
+            $out['previous'] = $source['previous'];
+        }
+
+        return [$pulse, $out];
+    }
+
+    public function stashBloodPressureEdits(int $userId, string $dedupeKey): void
+    {
+        $row = $this->db->fetchOne(
+            'SELECT value_max, detail FROM health_samples WHERE user_id = ? AND dedupe_key = ? AND kind = \'blood_pressure\'',
+            [$userId, $dedupeKey]
+        );
+        if ($row === null) {
+            return;
+        }
+        $detail = $this->detail($row);
+        $corrected = is_array($detail['corrected'] ?? null) ? $detail['corrected'] : [];
+        if ($corrected === []) {
+            return;
+        }
+        $this->storeBloodPressureEdits(
+            $userId,
+            $dedupeKey,
+            [
+                'pulse' => $detail['pulse'] ?? $row['value_max'] ?? null,
+                'arm' => $detail['arm'] ?? null,
+                'position' => $detail['position'] ?? null,
+                'notes' => $detail['notes'] ?? null,
+            ],
+            $corrected,
+            is_array($detail['previous'] ?? null) ? $detail['previous'] : null
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $next
+     * @param list<mixed> $corrected
+     * @param array<string, mixed>|null $previous
+     */
+    private function storeBloodPressureEdits(int $userId, string $dedupeKey, array $next, array $corrected, ?array $previous): void
+    {
+        if ($dedupeKey === '') {
+            return;
+        }
+        $this->db->execute(
+            'INSERT INTO health_bp_user_edits (user_id, dedupe_key, pulse, arm, position, notes, corrected, previous, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, (now() AT TIME ZONE \'UTC\'))
+             ON CONFLICT (user_id, dedupe_key) DO UPDATE SET
+                pulse = EXCLUDED.pulse,
+                arm = EXCLUDED.arm,
+                position = EXCLUDED.position,
+                notes = EXCLUDED.notes,
+                corrected = EXCLUDED.corrected,
+                previous = EXCLUDED.previous,
+                updated_at = EXCLUDED.updated_at',
+            [
+                $userId,
+                $dedupeKey,
+                $next['pulse'] ?? null,
+                $next['arm'] ?? null,
+                $next['position'] ?? null,
+                $next['notes'] ?? null,
+                json_encode(array_values($corrected), JSON_THROW_ON_ERROR),
+                $previous === null ? null : json_encode($previous, JSON_THROW_ON_ERROR),
+            ]
+        );
+    }
+
+    /**
      * @return array{from: string, to: string, readings: list<array<string, mixed>>, average: array<string, mixed>}
      */
     public function listBloodPressure(int $userId, ?string $from, ?string $to, mixed $limit = null, mixed $offset = null, mixed $cursor = null, bool $includeHidden = false): array
@@ -105,7 +356,7 @@ final class HealthLogService
         $hidden = $includeHidden ? '' : ' AND hidden_at IS NULL';
         $daySql = '(started_at + (zone_offset_minutes * INTERVAL \'1 minute\'))::date';
         $rows = $this->db->fetchAll(
-            'SELECT id, started_at, value, value_min, value_max, detail, source, origin_pkg, hidden_at, hidden_reason, revised_at, previous_value, previous_value_min
+            'SELECT id, started_at, value, value_min, value_max, detail, source, origin_pkg, hidden_at, hidden_reason, revised_at, previous_value, previous_value_min, previous_value_max
              FROM health_samples
              WHERE user_id = ? AND kind = \'blood_pressure\'' . $hidden . '
                AND ' . $daySql . ' >= ?::date AND ' . $daySql . ' <= ?::date
@@ -116,7 +367,7 @@ final class HealthLogService
         $avg = $this->db->fetchOne(
             'SELECT AVG(value)::double precision AS systolic,
                     AVG(value_min)::double precision AS diastolic,
-                    AVG(value_max)::double precision AS pulse,
+                    AVG(' . self::PULSE_SQL . ')::double precision AS pulse,
                     COUNT(*) AS n
              FROM health_samples
              WHERE user_id = ? AND kind = \'blood_pressure\'' . $hidden . '
@@ -450,7 +701,7 @@ final class HealthLogService
             'id'         => (int) $row['id'],
             'systolic'   => (int) ($detail['systolic'] ?? $row['value'] ?? 0),
             'diastolic'  => (int) ($detail['diastolic'] ?? $row['value_min'] ?? 0),
-            'pulse'      => isset($detail['pulse']) && $detail['pulse'] !== null ? (int) $detail['pulse'] : (isset($row['value_max']) && $row['value_max'] !== null ? (int) $row['value_max'] : null),
+            'pulse'      => self::pulseOf($row),
             'taken_at'   => (string) ($row['started_at'] ?? $row['taken_at'] ?? ''),
             'arm'        => isset($detail['arm']) && $detail['arm'] !== null ? (string) $detail['arm'] : null,
             'position'   => isset($detail['position']) && $detail['position'] !== null ? (string) $detail['position'] : null,
@@ -463,7 +714,38 @@ final class HealthLogService
             'revised_at' => isset($row['revised_at']) && $row['revised_at'] !== null ? (string) $row['revised_at'] : null,
             'previous_systolic' => isset($row['previous_value']) && $row['previous_value'] !== null ? (float) $row['previous_value'] : null,
             'previous_diastolic' => isset($row['previous_value_min']) && $row['previous_value_min'] !== null ? (float) $row['previous_value_min'] : null,
+            'previous_pulse' => isset($detail['previous']['pulse']) && $detail['previous']['pulse'] !== null
+                ? (float) $detail['previous']['pulse']
+                : (isset($row['previous_value_max']) && $row['previous_value_max'] !== null ? (float) $row['previous_value_max'] : null),
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    public static function pulseOf(array $row): ?int
+    {
+        $detail = $row['detail'] ?? [];
+        if (is_string($detail)) {
+            $detail = json_decode($detail, true);
+        }
+        $detail = is_array($detail) ? $detail : [];
+        if (array_key_exists('pulse', $detail) && $detail['pulse'] !== null && $detail['pulse'] !== '') {
+            return (int) $detail['pulse'];
+        }
+        if (!isset($row['value_max']) || $row['value_max'] === null || $row['value_max'] === '') {
+            return null;
+        }
+        $pulse = (int) $row['value_max'];
+        $systolic = isset($row['value']) && $row['value'] !== null
+            ? (int) $row['value']
+            : (isset($detail['systolic']) ? (int) $detail['systolic'] : null);
+        $source = (string) ($row['source'] ?? '');
+        if ($source !== 'manual' && $systolic !== null && $pulse === $systolic) {
+            return null;
+        }
+
+        return $pulse;
     }
 
     /**
@@ -524,11 +806,11 @@ final class HealthLogService
     /**
      * @return array<string, mixed>
      */
-    private function mustReading(int $userId, int $id): array
+    private function mustReading(int $userId, int $id, bool $lock = false): array
     {
         $row = $this->db->fetchOne(
-            'SELECT id, started_at, value, value_min, value_max, detail, source, origin_pkg, hidden_at, hidden_reason, revised_at, previous_value, previous_value_min
-             FROM health_samples WHERE id = ? AND user_id = ? AND kind = \'blood_pressure\'',
+            'SELECT id, started_at, value, value_min, value_max, detail, source, origin_pkg, hidden_at, hidden_reason, revised_at, previous_value, previous_value_min, previous_value_max, dedupe_key
+             FROM health_samples WHERE id = ? AND user_id = ? AND kind = \'blood_pressure\'' . ($lock ? ' FOR UPDATE' : ''),
             [$id, $userId]
         );
         if ($row === null) {

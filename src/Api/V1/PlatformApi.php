@@ -120,6 +120,17 @@ final class PlatformApi
         $r->post('/api/v1/health/meal-log/{id}/delete', fn (array $p) => $this->run(fn (int $u) => $this->svc->mealLog->delete($u, self::id($p)), 200, true));
         $r->get('/api/v1/health/meal-log', fn () => $this->run(fn (int $u) => $this->svc->mealLog->list($u, self::str('from'), self::str('to'), self::str('limit'), self::str('offset'), self::str('cursor'))));
         $r->post('/api/v1/health/blood-pressure', fn () => $this->run(fn (int $u) => $this->svc->healthLog->logBloodPressure($u, $this->runner->body()), 201, true));
+        $r->post('/api/v1/health/blood-pressure/{id}/update', fn (array $p) => $this->run(function (int $u) use ($p): array {
+            $actor = $this->runner->actor();
+
+            return $this->svc->healthLog->updateBloodPressure(
+                $u,
+                self::id($p),
+                $this->runner->body(),
+                $actor->kind === 'ai' ? 'ai' : 'user',
+                $actor->tool ?? 'update_blood_pressure'
+            );
+        }, 200, true));
         $r->get('/api/v1/health/blood-pressure', fn () => $this->run(fn (int $u) => $this->svc->healthLog->listBloodPressure(
             $u,
             self::str('from'),

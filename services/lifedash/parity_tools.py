@@ -562,6 +562,12 @@ ENTRIES: tuple[Entry, ...] = (
           "The batch uses the same record shape as Health Connect ingest and does not change the phone last-sync. Requires health:write.",
           {"source": STR, "records": OBJS, "zone_offset_minutes": INT, "replace": OBJS}, ("source", "records"),
           sample={"source": "withings", "records": [{"type": "weight", "id": "w1", "start": "2026-12-18T08:00:00Z", "kg": 80}]}),
+    Entry("update_blood_pressure", "POST", "/api/v1/health/blood-pressure/{id}/update",
+          "Set or clear the pulse on one blood pressure reading, and optionally arm, position, and notes. "
+          "pulse null clears it. Fields left out stay. dry_run defaults to true and writes nothing. "
+          "A live apply needs dry_run false. Previous pulse, arm, position, and notes are kept. Requires health:write.",
+          {"id": INT, "pulse": {"type": ["integer", "null"]}, "arm": {"type": ["string", "null"]}, "position": {"type": ["string", "null"]}, "notes": {"type": ["string", "null"]}, "dry_run": BOOL},
+          ("id",), sample={"id": 1, "pulse": 74, "dry_run": True}),
     Entry("health_samples", "GET", "/api/v1/health/samples",
           "Stored health samples, including origin_pkg, previous values, and hidden readings when include_hidden is true. "
           "kind, from, to, limit, offset, and cursor narrow the list. Requires health:read.",

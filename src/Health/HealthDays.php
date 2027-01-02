@@ -180,7 +180,7 @@ final class HealthDays
         $wakeSql = $this->localDaySql('COALESCE(ended_at, started_at)', 'zone_offset_minutes');
         $hidden = $includeHidden ? '' : ' AND hidden_at IS NULL';
         $rows = $this->db->fetchAll(
-            'SELECT id, kind, source, origin_pkg, started_at, ended_at, zone_offset_minutes, value, value_min, detail, hidden_at, hidden_reason
+            'SELECT id, kind, source, origin_pkg, started_at, ended_at, zone_offset_minutes, value, value_min, value_max, detail, hidden_at, hidden_reason
              FROM health_samples
              WHERE user_id = ?' . $hidden . '
                AND (
@@ -204,6 +204,7 @@ final class HealthDays
                 'zone_offset_minutes' => (int) $row['zone_offset_minutes'],
                 'value' => $row['value'] !== null ? (float) $row['value'] : null,
                 'value_min' => $row['value_min'] !== null ? (float) $row['value_min'] : null,
+                'pulse' => ($row['kind'] ?? '') === 'blood_pressure' ? HealthLogService::pulseOf($row) : null,
                 'context' => isset($detail['context']) ? (string) $detail['context'] : null,
                 'hidden' => $row['hidden_at'] !== null,
                 'hidden_reason' => isset($row['hidden_reason']) && $row['hidden_reason'] !== null ? (string) $row['hidden_reason'] : null,

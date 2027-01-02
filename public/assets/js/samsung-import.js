@@ -257,7 +257,12 @@ const SamsungImport = (function () {
         'com.samsung.health.skin_temperature': (all) => [...all].filter((row) => number(row.baseline) > 0)
             .map((row) => reading('skin_temperature', row, time(row.end_time || row.start_time), { delta_c: round(number(row.temperature) - number(row.baseline)), baseline_c: round(number(row.baseline)) })),
         'com.samsung.shealth.blood_pressure': (all) => [...all].filter((row) => number(row.systolic) > number(row.diastolic))
-            .map((row) => reading('blood_pressure', row, time(row.start_time), { systolic: number(row.systolic), diastolic: number(row.diastolic) })),
+            .map((row) => {
+                const extra = { systolic: number(row.systolic), diastolic: number(row.diastolic) };
+                const pulse = number(row.pulse) || number(row.heart_rate);
+                if (pulse >= 20 && pulse <= 250) extra.pulse = pulse;
+                return reading('blood_pressure', row, time(row.start_time), extra);
+            }),
         'com.samsung.shealth.blood_glucose': (all) => [...all].filter((row) => number(row.glucose) > 0)
             .map((row) => reading('blood_glucose', row, time(row.start_time), { mmol: number(row.glucose) })),
         'com.samsung.health.water_intake': (all) => [...all].filter((row) => number(row.amount) > 0)

@@ -86,6 +86,9 @@ final class HealthIngest
                         continue;
                     }
                     // Hidden readings stay so a replace cannot erase an exclusion.
+                    if ((string) $row['kind'] === 'blood_pressure') {
+                        (new HealthLogService($this->db, $this->clock))->stashBloodPressureEdits($userId, (string) $row['dedupe_key']);
+                    }
                     $this->db->execute(
                         'DELETE FROM health_samples
                          WHERE user_id = ? AND dedupe_key = ? AND hidden_at IS NULL',
@@ -106,12 +109,19 @@ final class HealthIngest
                             : (string) $existing['started_at'];
                         $days[self::localDay($stamp, (int) $existing['zone_offset_minutes'])] = true;
                     }
+                    if ($existing !== null && (string) $existing['kind'] === 'blood_pressure') {
+                        (new HealthLogService($this->db, $this->clock))->stashBloodPressureEdits($userId, (string) $record['dedupe_key']);
+                    }
                     $this->db->execute(
                         'DELETE FROM health_samples WHERE user_id = ? AND dedupe_key = ? AND hidden_at IS NULL',
                         [$userId, $record['dedupe_key']]
                     );
                     $counts['deleted']++;
                     continue;
+                }
+                if (($record['kind'] ?? '') === 'blood_pressure') {
+                    [$record['value_max'], $record['detail']] = (new HealthLogService($this->db, $this->clock))
+                        ->keepBloodPressureEdits($userId, (string) $record['dedupe_key'], $record['value_max'], is_array($record['detail']) ? $record['detail'] : []);
                 }
                 $this->db->execute(
                     'INSERT INTO health_samples (
@@ -130,7 +140,7 @@ final class HealthIngest
                         previous_value_max = CASE WHEN health_samples.value_max IS DISTINCT FROM EXCLUDED.value_max THEN health_samples.value_max ELSE health_samples.previous_value_max END,
                         revised_at = CASE WHEN health_samples.value IS DISTINCT FROM EXCLUDED.value
                             OR health_samples.value_min IS DISTINCT FROM EXCLUDED.value_min
-                            OR health_samples.value_max IS DISTINCT FROM EXCLUDED.value_max
+                            OR (health_samples.kind = \'blood_pressure\' AND health_samples.value_max IS DISTINCT FROM EXCLUDED.value_max)
                             THEN (now() AT TIME ZONE \'UTC\') ELSE health_samples.revised_at END,
                         value = EXCLUDED.value,
                         value_min = EXCLUDED.value_min,
@@ -200,6 +210,20 @@ final class HealthIngest
         $near = static fn (string $t): string => "{$t}.started_at >= ?::date - INTERVAL '3 days' AND {$t}.started_at < ?::date + INTERVAL '3 days'";
         $from = min($days);
         $to = max($days);
+        $coveredBp = $this->db->fetchAll(
+            'SELECT s.dedupe_key FROM health_samples s
+             WHERE s.user_id = ? AND s.source = ? AND s.kind = \'blood_pressure\' AND ' . $near('s') . ' AND ' . $day('s') . ' IN (' . implode(',', array_fill(0, count($days), '?')) . ')
+               AND EXISTS (
+                    SELECT 1 FROM health_samples h
+                    WHERE h.user_id = s.user_id AND h.source = \'health_connect\' AND ' . $near('h') . '
+                      AND ' . $family('h') . ' = ' . $family('s') . ' AND ' . $day('h') . ' = ' . $day('s') . '
+               )',
+            [$userId, self::IMPORTED, $from, $to, ...$days, $from, $to]
+        );
+        $log = new HealthLogService($this->db, $this->clock);
+        foreach ($coveredBp as $row) {
+            $log->stashBloodPressureEdits($userId, (string) $row['dedupe_key']);
+        }
 
         return $this->db->execute(
             'DELETE FROM health_samples s
@@ -707,11 +731,28 @@ final class HealthIngest
         if ($dia >= $sys) {
             throw ValidationException::withFields(['records' => 'Record ' . $index . ' diastolic must be below systolic.']);
         }
+        $pulse = self::bloodPressurePulse($record, $index);
 
-        return self::row($source, 'blood_pressure', $externalId, $when, null, $offset, $sys, $dia, $sys, [
+        return self::row($source, 'blood_pressure', $externalId, $when, null, $offset, $sys, $dia, $pulse, [
             'systolic' => $sys,
             'diastolic' => $dia,
+            'pulse' => $pulse,
         ], 'upsert');
+    }
+
+    /**
+     * Pulse comes only from the source pulse or heart-rate field. Systolic is never a stand-in.
+     *
+     * @param array<string, mixed> $record
+     */
+    private static function bloodPressurePulse(array $record, int $index): ?float
+    {
+        $raw = $record['pulse'] ?? $record['heart_rate'] ?? $record['hr'] ?? $record['bpm'] ?? null;
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+
+        return self::number($raw, 20, 250, $index, 'pulse');
     }
 
     /**

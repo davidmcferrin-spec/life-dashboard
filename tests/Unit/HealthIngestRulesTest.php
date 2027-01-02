@@ -375,6 +375,8 @@ final class HealthIngestRulesTest extends TestCase
         self::assertEqualsWithDelta(99.1, $byKind['glucose']['value'], 0.05);
         self::assertSame(118.0, $byKind['blood_pressure']['value']);
         self::assertSame(76.0, $byKind['blood_pressure']['value_min']);
+        self::assertNull($byKind['blood_pressure']['value_max']);
+        self::assertNull($byKind['blood_pressure']['detail']['pulse']);
         self::assertSame(-0.2, $byKind['skin_temp']['value']);
         self::assertSame(-0.2, $byKind['skin_temp']['detail']['delta_c']);
         self::assertSame(33.4, $byKind['skin_temp']['detail']['baseline_c']);
@@ -425,6 +427,30 @@ final class HealthIngestRulesTest extends TestCase
         ]]]);
         self::assertSame([], $pressure['records']);
         self::assertSame(1, $pressure['rejected']);
+        $withPulse = HealthIngest::parse([
+            'source' => 'health_connect',
+            'records' => [[
+                'type' => 'blood_pressure',
+                'id' => 'bp-pulse',
+                'start' => '2026-12-08T07:00:00Z',
+                'systolic' => 156,
+                'diastolic' => 108,
+                'pulse' => 74,
+            ]],
+        ]);
+        self::assertSame(74.0, $withPulse[0]['value_max']);
+        self::assertSame(74.0, $withPulse[0]['detail']['pulse']);
+        $heart = HealthIngest::parse([
+            'source' => 'samsung_health',
+            'records' => [[
+                'type' => 'blood_pressure',
+                'start' => '2026-12-08T07:00:00Z',
+                'systolic' => 156,
+                'diastolic' => 108,
+                'heart_rate' => 74,
+            ]],
+        ]);
+        self::assertSame(74.0, $heart[0]['detail']['pulse']);
     }
 
     public function testUnknownRecordTypesStayAHardError(): void
