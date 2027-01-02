@@ -82,6 +82,35 @@ final class WalmartOrderTest extends TestCase
         self::assertFalse($text['items'][0]['approved']);
     }
 
+    public function testAReceiptWithWrappedSubstitutionsKeepsApprovalAndSaltWords(): void
+    {
+        $text = WalmartOrder::fromBody([
+            'text' => "Walmart order #2000142-88351706\nDelivered Dec 30, 2026\n"
+                . "Dry Roasted Peanuts, Unsalted  1  \$4.98\n"
+                . "  sub: Planters Dry Roasted\n"
+                . "  Peanuts, Lightly Salted (approved)\n"
+                . "Dave's Killer Bread 21 Grains  1  \$5.96\n"
+                . "  sub: Nature's Own Honey\n"
+                . "  Wheat 20 oz (declined)\n",
+        ]);
+        self::assertSame('2000142-88351706', $text['order_ref']);
+        self::assertSame('2026-12-30', $text['purchased_at']);
+        self::assertCount(2, $text['items']);
+        self::assertSame('Planters Dry Roasted Peanuts, Lightly Salted', $text['items'][0]['name']);
+        self::assertTrue($text['items'][0]['approved']);
+        self::assertTrue(\Dashboard\Pantry\OrderSalt::differs($text['items'][0]['original_name'], $text['items'][0]['name']));
+        self::assertFalse($text['items'][1]['approved']);
+        self::assertFalse(\Dashboard\Pantry\OrderSalt::differs('Late July Sea Salt Tortilla Chips', 'Siete Grain Free Tortilla Chips 5 oz'));
+
+        $inline = WalmartOrder::fromBody([
+            'text' => "Order #2000142\nDry Roasted Peanuts, Unsalted 1 \$4.98\nsubstituted with Planters Dry Roasted Peanuts, Lightly Salted Approved\n",
+        ]);
+        self::assertCount(1, $inline['items']);
+        self::assertSame('Planters Dry Roasted Peanuts, Lightly Salted', $inline['items'][0]['name']);
+        self::assertSame('Dry Roasted Peanuts, Unsalted', $inline['items'][0]['original_name']);
+        self::assertTrue($inline['items'][0]['approved']);
+    }
+
     public function testAnOversizedImportIsRefusedBeforeParsing(): void
     {
         $this->expectException(ValidationException::class);

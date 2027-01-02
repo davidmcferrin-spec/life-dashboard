@@ -1728,7 +1728,11 @@ final class ExtendedApi
         $r->post('/api/v1/pantry/lots/{id}/open', fn (array $p) => $this->run(fn (int $u) => $this->svc->pantry->openLot($u, self::id($p), $this->actorLabel()), 200, true));
         $r->post('/api/v1/pantry/lots/{id}/toss', fn (array $p) => $this->run(fn (int $u) => $this->svc->pantry->toss($u, [self::id($p)], $this->actorLabel()), 200, true));
         $r->post('/api/v1/pantry/import-order', fn () => $this->run(fn (int $u) => $this->svc->pantry->importOrder($u, $this->runner->body(), $this->actorLabel()), 200, true));
-        $r->get('/api/v1/pantry/orders', fn () => $this->run(fn (int $u) => $this->svc->pantry->listOrders($u, isset($_GET['store']) && is_string($_GET['store']) ? $_GET['store'] : null)));
+        $r->get('/api/v1/pantry/orders', fn () => $this->run(fn (int $u) => $this->svc->pantry->listOrders(
+            $u,
+            isset($_GET['store']) && is_string($_GET['store']) ? $_GET['store'] : null,
+            $_GET['days'] ?? null
+        )));
         $r->get('/api/v1/pantry/categories', fn () => $this->run(fn (int $u) => ['categories' => $this->svc->pantry->categories($u)]));
         $r->post('/api/v1/pantry/categories', fn () => $this->run(function (int $u): array {
             $body = $this->runner->body();
