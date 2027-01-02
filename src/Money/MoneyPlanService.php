@@ -582,16 +582,20 @@ final class MoneyPlanService
     {
         [$from, $to] = $this->week($this->clock->today());
         $rows = $this->db->fetchAll(
-            'SELECT COALESCE(o.category, t.category) AS category, t.amount
+            'SELECT COALESCE(o.category, t.category) AS category, c.name AS category_name, t.amount
              FROM money_transactions t
              LEFT JOIN money_category_overrides o ON o.transaction_id = t.id AND o.user_id = t.user_id
+             LEFT JOIN money_categories c ON c.id = COALESCE(o.category_id, t.category_id) AND c.user_id = t.user_id
              WHERE t.user_id = ? AND t.posted_on >= ? AND t.posted_on <= ? AND t.amount < 0
                AND t.replaced_by_id IS NULL AND t.dropped_at IS NULL',
             [$userId, $from, $to]
         );
         $spent = 0.0;
         foreach ($rows as $row) {
-            if (FoodWeek::bucket((string) $row['category']) === null) {
+            $named = isset($row['category_name']) && $row['category_name'] !== null && $row['category_name'] !== ''
+                ? (string) $row['category_name']
+                : null;
+            if (FoodWeek::bucketFromNames((string) $row['category'], $named) === null) {
                 continue;
             }
             $spent += -1 * (float) $row['amount'];

@@ -108,17 +108,23 @@ final class BillsService
                 ]
             );
         } else {
+            $scheduleChanged = (string) $existing['cadence'] !== $cadence
+                || (int) ($existing['due_day'] ?? 0) !== (int) ($dueDay ?? 0)
+                || (int) ($existing['due_month'] ?? 0) !== (int) ($dueMonth ?? 0)
+                || $this->dateOrNull($existing['anchor_on'] ?? null) !== $anchor;
             $this->db->execute(
                 'UPDATE money_bills SET
                     name = ?, amount = ?, estimated = ?, cadence = ?, due_day = ?, due_month = ?, anchor_on = ?,
                     pay_from_account_id = ?, pay_from_label = ?, autopay = ?, debt_id = ?, category_id = ?,
                     statement_min = ?, default_notice = ?, cancelled_charging = ?, notes = ?,
+                    schedule_as_of = CASE WHEN ? = 1 THEN ? ELSE schedule_as_of END,
                     updated_at = (now() AT TIME ZONE \'UTC\')
                  WHERE id = ? AND user_id = ?',
                 [
                     $name, $amount, $estimated, $cadence, $dueDay, $dueMonth, $anchor,
                     $accountId, $label, $autopay, $debtId, $categoryId,
                     $statementMin, $defaultNotice, $cancelled, $notes,
+                    $scheduleChanged ? 1 : 0, $this->clock->today(),
                     $id, $userId,
                 ]
             );
@@ -203,6 +209,86 @@ final class BillsService
             [$userId, $id, $due, $status, $paidOn, $amount, $note, $txnId]
         );
         return $this->bill($userId, $id);
+    }
+
+    /**
+     * Mark several bill cycles. dry_run defaults to true and writes nothing.
+     * Applying a row records an audit event. Nothing is deleted and no money moves.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function markPaidBulk(int $userId, array $input, string $actor, ?string $tool): array
+    {
+        $items = $input['items'] ?? $input['bills'] ?? null;
+        if (!is_array($items) || $items === [] || !array_is_list($items)) {
+            throw ValidationException::withFields(['items' => 'Give a list of bills to mark.']);
+        }
+        if (count($items) > 100) {
+            throw ValidationException::withFields(['items' => 'Mark at most 100 bills in one call.']);
+        }
+        $dry = !array_key_exists('dry_run', $input) || $input['dry_run'] !== false && $input['dry_run'] !== 0 && $input['dry_run'] !== '0' && $input['dry_run'] !== 'false';
+        $results = [];
+        $audit = new \Dashboard\Audit\AuditLog($this->db);
+        foreach ($items as $index => $item) {
+            if (!is_array($item)) {
+                $results[] = ['index' => $index, 'ok' => false, 'error' => 'Each item must be a bill.'];
+                continue;
+            }
+            try {
+                $billId = (int) ($item['bill_id'] ?? $item['id'] ?? 0);
+                if ($billId < 1) {
+                    throw ValidationException::withFields(['bill_id' => 'bill_id is required.']);
+                }
+                $row = $this->billRow($userId, $billId);
+                $ctx = $this->context($userId);
+                $schedule = $this->scheduleOf($row, $ctx);
+                $dueRaw = $item['cycle_due_on'] ?? $schedule['cycle_due_on'] ?? $this->clock->today();
+                $due = $this->money->cleanDate($dueRaw);
+                $status = strtolower(trim((string) ($item['status'] ?? 'paid')));
+                if ($status === '') {
+                    $status = 'paid';
+                }
+                if (!in_array($status, ['paid', 'skipped'], true)) {
+                    throw ValidationException::withFields(['status' => 'Status must be paid or skipped.']);
+                }
+                $already = $this->db->fetchOne(
+                    'SELECT status FROM money_bill_cycles WHERE user_id = ? AND bill_id = ? AND cycle_due_on = ?',
+                    [$userId, $billId, $due]
+                );
+                $same = $already !== null && (string) $already['status'] === $status;
+                if (!$dry && !$same) {
+                    $this->markCycle($userId, $billId, $item + ['status' => $status, 'cycle_due_on' => $due]);
+                    $audit->record($userId, $actor, $tool, 'POST', '/api/v1/money/bills/' . $billId . '/paid', [
+                        'entity' => 'bill',
+                        'entity_id' => $billId,
+                        'cycle_due_on' => $due,
+                        'status' => $status,
+                        'bulk' => true,
+                    ]);
+                }
+                $results[] = [
+                    'index' => $index,
+                    'ok' => true,
+                    'bill_id' => $billId,
+                    'name' => (string) $row['name'],
+                    'cycle_due_on' => $due,
+                    'status' => $status,
+                    'unchanged' => $same,
+                    'applied' => !$dry && !$same,
+                ];
+            } catch (NotFoundException $e) {
+                $results[] = ['index' => $index, 'ok' => false, 'error' => $e->getMessage()];
+            } catch (ValidationException $e) {
+                $results[] = ['index' => $index, 'ok' => false, 'error' => $e->getMessage(), 'fields' => $e->fields()];
+            }
+        }
+
+        return [
+            'dry_run' => $dry,
+            'moves_money' => false,
+            'results' => $results,
+        ];
     }
 
     /**
@@ -482,6 +568,12 @@ final class BillsService
         $paycheck = $ctx['paycheck_amount'];
         $ready = $ctx['next_payday'] !== null && $paycheck !== null;
         $unassigned = $ready ? round((float) $paycheck - $pulls - $debtTotal - (float) $float, 2) : null;
+        $accounts = $this->money->accounts($userId);
+        $safe = SafeToSpend::describe($this->db, $userId, $accounts, [
+            'pulls_total' => $pulls,
+            'debt_total' => $debtTotal,
+            'next_payday' => $ctx['next_payday'],
+        ]);
 
         return [
             'today'             => $ctx['today'],
@@ -501,7 +593,8 @@ final class BillsService
             'debt_minimums'     => $minimums,
             'debt_total'        => $debtTotal,
             'unassigned'        => $unassigned,
-            'formula'           => 'paycheck - bills due by payday (including one past-due payment) - debt minimums that are not already a bill - living float. Weekly food is not included. Nothing is moved.',
+            'safe_to_spend'     => $safe,
+            'formula'           => 'balance - bills due before payday - floor. Weekly food is not included. Nothing is moved.',
         ] + $this->paydayPayload($ctx);
     }
 
@@ -664,6 +757,11 @@ final class BillsService
         };
         $yesterday = (new \DateTimeImmutable($today))->modify('-1 day')->format('Y-m-d');
         $pastFrom = BillSchedule::pastWindowStart($today, $cadence);
+        $asOf = $this->dateOrNull($row['schedule_as_of'] ?? null);
+        // A due-day change must not invent unpaid cycles from before that change.
+        if ($asOf !== null && $asOf > $pastFrom) {
+            $pastFrom = $asOf;
+        }
         $past = $yesterday >= $pastFrom
             ? BillSchedule::occurrences($pastFrom, $yesterday, $cadence, $dueDay, $dueMonth, $anchor)
             : [];
@@ -678,6 +776,12 @@ final class BillsService
             }
         }
         $inWindow = BillSchedule::occurrences($ctx['cycle_from'], $ctx['cycle_to'], $cadence, $dueDay, $dueMonth, $anchor);
+        if ($asOf !== null) {
+            $inWindow = array_values(array_filter(
+                $inWindow,
+                static fn (string $date): bool => $date >= $asOf || $date >= $today,
+            ));
+        }
         $cycleDue = $openPast !== [] ? $openPast[count($openPast) - 1] : ($inWindow[0] ?? $nextDue);
         $paid = $cycleDue !== null && isset($settled[$cycleDue]) && (string) $settled[$cycleDue]['status'] === 'paid';
         $skipped = $cycleDue !== null && isset($settled[$cycleDue]) && (string) $settled[$cycleDue]['status'] === 'skipped';

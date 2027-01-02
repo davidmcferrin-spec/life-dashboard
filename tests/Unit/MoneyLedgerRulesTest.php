@@ -35,6 +35,30 @@ final class MoneyLedgerRulesTest extends TestCase
 
         $tight = MoneyFreshness::describe('2026-11-22 16:00:00', 1, $now);
         self::assertTrue($tight['stale']);
+
+        self::assertSame('2026-11-22 18:00:00', MoneyFreshness::normalize('2026-11-22 18:00:00'));
+        self::assertSame('2026-11-22 18:00:00', MoneyFreshness::normalize('2026-11-22T18:00:00Z'));
+        self::assertSame('2026-11-22 18:00:00', MoneyFreshness::normalize('2026-11-22T18:00:00.123+00:00'));
+        self::assertNull(MoneyFreshness::normalize('2027-01-01T18:00:00-06:00'));
+    }
+
+    public function testCitiFloorMatchesOneCheckingAccountAndIgnoresCitizens(): void
+    {
+        self::assertSame(4, MoneyOptions::citiChecking([
+            ['id' => 4, 'name' => 'Citi Checking', 'kind' => 'checking', 'institution' => 'Citibank'],
+            ['id' => 5, 'name' => 'Citizens Checking', 'kind' => 'checking', 'institution' => 'Citizens Bank'],
+            ['id' => 6, 'name' => 'First Citizens', 'kind' => 'checking', 'institution' => 'First Citizens'],
+        ]));
+        self::assertNull(MoneyOptions::citiChecking([
+            ['id' => 7, 'name' => 'Citizens Checking', 'kind' => 'checking', 'institution' => 'Citizens Bank'],
+        ]));
+        self::assertNull(MoneyOptions::citiChecking([
+            ['id' => 8, 'name' => 'Citi Checking', 'kind' => 'checking'],
+            ['id' => 9, 'name' => 'Citi Savings companion', 'kind' => 'checking', 'institution' => 'Citi'],
+        ]));
+        self::assertNull(MoneyOptions::citiChecking([
+            ['id' => 10, 'name' => 'Citi Checking', 'kind' => 'checking', 'archived' => true],
+        ]));
     }
 
     public function testComponentSumsSubtractUnappliedFundsAndFlagAMismatch(): void
@@ -56,6 +80,9 @@ final class MoneyLedgerRulesTest extends TestCase
         self::assertSame($start, FoodWeek::weekContaining('2026-11-25')[0]);
         self::assertSame('groceries', FoodWeek::bucket('Groceries'));
         self::assertSame('groceries', FoodWeek::bucket('Food And Drink Groceries'));
+        self::assertSame('groceries', FoodWeek::bucket('FOOD_AND_DRINK_GROCERIES'));
+        self::assertSame('groceries', FoodWeek::bucketFromNames('Uncategorized', 'Groceries'));
+        self::assertSame('eating_out', FoodWeek::bucketFromNames('Food And Drink', 'Eating out'));
         self::assertSame('eating_out', FoodWeek::bucket('Eating out'));
         self::assertSame('eating_out', FoodWeek::bucket('Food And Drink Restaurant'));
         self::assertSame('food', FoodWeek::bucket('Food'));
@@ -102,6 +129,10 @@ final class MoneyLedgerRulesTest extends TestCase
         self::assertSame('benefit_pot', ApiRunner::entityFromPath('/api/v1/money/benefit-pots'));
         self::assertSame('money_options', ApiRunner::entityFromPath('/api/v1/money/options'));
         self::assertSame('account', ApiRunner::entityFromPath('/api/v1/money/accounts/3/refresh'));
+        self::assertSame('account', ApiRunner::entityFromPath('/api/v1/money/accounts/balances'));
+        self::assertSame('bill', ApiRunner::entityFromPath('/api/v1/money/bills/paid-bulk'));
+        self::assertSame('money:write', Scope::forPath('/api/v1/money/bills/paid-bulk', true));
+        self::assertSame('money:write', Scope::forPath('/api/v1/money/accounts/balances', true));
         self::assertSame('transaction', ApiRunner::entityFromPath('/api/v1/money/transactions/9/category'));
         self::assertSame(4, ApiRunner::entityIdFromPath('/api/v1/money/payments/4'));
         self::assertSame(8, ApiRunner::entityIdFromPath('/api/v1/money/inflows/8/received'));

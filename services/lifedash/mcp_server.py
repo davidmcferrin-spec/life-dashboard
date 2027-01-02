@@ -1216,7 +1216,9 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "One money read: net worth from account balances (credit balances subtract), cash, debts, "
             "credit utilization, upcoming scheduled or pending payments, expected inflows, benefit pots, "
-            "and the Sunday–Saturday food week. Accounts, debts, pots, and cards include last_synced_at and stale. "
+            "and the Sunday–Saturday food week. stale, last_balance_at, and stale_accounts say whether balances are fresh. "
+            "safe_to_spend is balance minus bills before payday minus the floor, with that breakdown. "
+            "Accounts, debts, pots, and cards include last_synced_at and stale. "
             "range true, or from and to, returns spending and net worth for that date range. "
             "Requires money:read."
         ),
@@ -1519,7 +1521,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "save_money_options",
         "description": (
-            "Set stale_hours (default 24), groceries_weekly (default 150), and eating_out_weekly (default 125). "
+            "Set stale_hours (default 24), groceries_weekly (default 150), eating_out_weekly (default 125), "
+            "floor_amount, and floor_account_id. Until the floor is saved, it is 250 on a Citi checking account when one matches. "
             "These are per-user settings, not environment variables. Requires money:write."
         ),
         "inputSchema": {
@@ -1528,6 +1531,8 @@ TOOLS: list[dict[str, Any]] = [
                 "stale_hours": {"type": "integer"},
                 "groceries_weekly": {"type": "number"},
                 "eating_out_weekly": {"type": "number"},
+                "floor_amount": {"type": ["number", "null"]},
+                "floor_account_id": {"type": ["integer", "null"]},
             },
             "additionalProperties": False,
         },
@@ -4272,7 +4277,7 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if name == "get_money_options":
         return "GET", "/api/v1/money/options", None
     if name == "save_money_options":
-        return "POST", "/api/v1/money/options", _pick(args, ("stale_hours", "groceries_weekly", "eating_out_weekly"))
+        return "POST", "/api/v1/money/options", _pick(args, ("stale_hours", "groceries_weekly", "eating_out_weekly", "floor_amount", "floor_account_id"))
     if name == "list_accounts":
         return "GET", "/api/v1/money/accounts", None
     if name == "save_account":

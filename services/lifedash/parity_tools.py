@@ -555,6 +555,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("health_sleep_nights", "GET", "/api/v1/health/sleep-nights",
           "Snoring and sleep-apnea readings per night, with source. Hidden readings stay out unless include_hidden is true. Requires health:read.",
           {"from": STR, "to": STR, "limit": INT, "offset": INT, "cursor": STR, "include_hidden": BOOL}),
+    Entry("mark_bills_paid", "POST", "/api/v1/money/bills/paid-bulk",
+          "Mark several bill cycles paid or skipped. dry_run defaults to true and writes nothing. Each item needs bill_id, and may set cycle_due_on, status, paid_on, amount, note, and transaction_id. Does not move money. Applying a row is audited. Requires money:write.",
+          {"items": OBJS, "dry_run": BOOL}, ("items",), sample={"items": [{"bill_id": 1}], "dry_run": True}),
+    Entry("set_account_balances", "POST", "/api/v1/money/accounts/balances",
+          "Set several account balances with as-of times. dry_run defaults to true. The same account, balance, and as-of is a no-op. An older as-of does not replace a newer confirmation. A fresh as-of clears stale on that account. Applying a row is audited. Requires money:write.",
+          {"items": OBJS, "dry_run": BOOL}, ("items",), sample={"items": [{"account_id": 1, "balance": 100, "as_of": "2026-11-22 18:00:00"}], "dry_run": True}),
 )
 
 _BY_NAME = {entry.name: entry for entry in ENTRIES}
