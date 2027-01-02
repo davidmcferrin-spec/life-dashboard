@@ -238,7 +238,7 @@ final class ConsolidationMigrationTest extends PgsqlTestCase
         $svc = new Services($this->db, $clock);
         $logs = $svc->healthLog;
 
-        $meal = $logs->logMeal($user, [
+        $meal = $svc->mealLog->add($user, [
             'date' => '2026-12-08',
             'meal_type' => 'dinner',
             'description' => 'Rice',
@@ -313,7 +313,7 @@ final class ConsolidationMigrationTest extends PgsqlTestCase
         );
 
         $clock = new Clock('America/Chicago');
-        $meal = (new Services($this->db, $clock))->healthLog->logMeal($user, [
+        $meal = (new Services($this->db, $clock))->mealLog->add($user, [
             'date' => '2026-12-09',
             'meal_type' => 'dinner',
             'description' => 'Rice',

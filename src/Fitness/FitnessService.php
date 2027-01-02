@@ -6,6 +6,7 @@ namespace Dashboard\Fitness;
 
 use Dashboard\DB\Database;
 use Dashboard\Health\HealthCanonical;
+use Dashboard\Health\HealthSources;
 use Dashboard\Health\SameWorkout;
 use Dashboard\Settings\SettingsRegistry;
 use Dashboard\Support\Clock;
@@ -14,6 +15,19 @@ use Dashboard\Support\ValidationException;
 
 final class FitnessService
 {
+    /** The numbers on a fitness day that Health keeps, and what Health calls them. */
+    private const HEALTH_FIELDS = [
+        'steps' => 'steps', 'sleep_hours' => 'sleep', 'hrv_ms' => 'hrv', 'rhr_bpm' => 'resting_hr', 'weight' => 'body', 'protein_g' => 'protein_g',
+    ];
+
+    private const DAILY_AUTHORITY = [
+        'steps' => 'steps_authority', 'sleep_hours' => 'sleep_authority', 'hrv_ms' => 'hrv_authority', 'rhr_bpm' => 'resting_authority', 'weight' => 'weight_authority',
+    ];
+
+    private const TREND_FIELDS = [
+        'steps' => 'steps', 'sleep' => 'sleep_hours', 'hrv' => 'hrv_ms', 'resting_hr' => 'rhr_bpm', 'weight' => 'weight', 'protein' => 'protein_g',
+    ];
+
     private const SESSION_TYPES = ['strength', 'zone2', 'walk', 'mobility', 'benchmark', 'easy', 'results'];
 
     public function __construct(
@@ -546,7 +560,7 @@ final class FitnessService
             }
         }
 
-        return [
+        $trends = [
             'today' => $today,
             'sleep' => FitnessRules::trend($sleep, $today),
             'hrv' => FitnessRules::trend($hrv, $today),
@@ -558,6 +572,12 @@ final class FitnessService
             'sessions' => FitnessRules::trend($sessions, $today),
             'zone2_min' => FitnessRules::trend($zone2, $today),
         ];
+        $sources = $this->trendSources($userId, $today);
+        foreach (self::TREND_FIELDS as $key => $field) {
+            $trends[$key]['from'] = $sources[$field] ?? [];
+        }
+
+        return $trends;
     }
 
     /**
@@ -598,6 +618,8 @@ final class FitnessService
                 'square' => $logged['square'],
             ],
             'log' => $logged,
+            'units' => (string) $profile['units'],
+            'protein_target_g' => $profile['food']['protein_target_g'] ?? null,
             'readiness' => $health['readiness_score'] ?? null,
             'milestone' => FitnessRules::milestone($challenge !== null && $challenge <= 30 ? $challenge : null),
             'safety_screen' => $profile['safety_screen'],
@@ -1167,7 +1189,8 @@ final class FitnessService
     private function healthDaily(int $userId, string $day): ?array
     {
         return $this->db->fetchOne(
-            'SELECT day, sleep_minutes, hrv_ms, resting_hr, steps, readiness_score, weight_kg, extras
+            'SELECT day, sleep_minutes, hrv_ms, resting_hr, steps, readiness_score, weight_kg, extras,
+                    steps_authority, sleep_authority, hrv_authority, resting_authority, weight_authority
              FROM health_daily WHERE user_id = ? AND day = ?',
             [$userId, $day]
         );
@@ -1302,12 +1325,17 @@ final class FitnessService
     {
         $day = (string) $log['date'];
         $canonical = new HealthCanonical($this->db, $this->clock);
-        $steps = $canonical->value($userId, 'steps', $day);
-        $sleep = $canonical->value($userId, 'sleep', $day);
-        $hrv = $canonical->value($userId, 'hrv', $day);
-        $rhr = $canonical->value($userId, 'resting_hr', $day);
-        $body = $canonical->winner($userId, 'body', $day);
-        $protein = $canonical->value($userId, 'protein_g', $day);
+        $won = [];
+        foreach (self::HEALTH_FIELDS as $field => $metric) {
+            $won[$field] = $canonical->winner($userId, $metric, $day);
+        }
+        $value = static fn (string $field): ?float => $won[$field] === null ? null : (float) $won[$field]['value'];
+        $steps = $value('steps');
+        $sleep = $value('sleep_hours');
+        $hrv = $value('hrv_ms');
+        $rhr = $value('rhr_bpm');
+        $body = $won['weight'];
+        $protein = $value('protein_g');
         $health = $this->healthDaily($userId, $day);
         if ($steps === null && $health !== null && $health['steps'] !== null) {
             $steps = (float) $health['steps'];
@@ -1364,8 +1392,44 @@ final class FitnessService
             $provenance['protein_g'] = 'health_daily.extras.protein_g';
         }
         $log['provenance'] = $provenance;
+        $log['sources'] = [];
+        foreach (array_keys(self::HEALTH_FIELDS) as $field) {
+            $name = $log[$field] === null ? null : HealthSources::name(
+                $won[$field]['authority'] ?? ($health[self::DAILY_AUTHORITY[$field] ?? ''] ?? null),
+                $won[$field]['origin_pkg'] ?? null
+            );
+            if ($name !== null) {
+                $log['sources'][$field] = $name;
+            }
+        }
 
         return $log;
+    }
+
+    /**
+     * The apps behind the last 28 days of each average, the most used first.
+     *
+     * @return array<string, list<string>>
+     */
+    private function trendSources(int $userId, string $today): array
+    {
+        $names = array_flip(self::HEALTH_FIELDS);
+        $marks = implode(',', array_fill(0, count($names), '?'));
+        $rows = $this->db->fetchAll(
+            "SELECT metric, authority, origin_pkg, COUNT(*) AS n FROM health_points
+             WHERE user_id = ? AND metric IN ({$marks}) AND day > ?::date - 28 AND day <= ? AND value IS NOT NULL AND hidden_at IS NULL
+             GROUP BY metric, authority, origin_pkg ORDER BY n DESC, origin_pkg",
+            [$userId, ...array_keys($names), $today, $today]
+        );
+        $out = [];
+        foreach ($rows as $row) {
+            $name = HealthSources::name((string) $row['authority'], $row['origin_pkg']);
+            if ($name !== null) {
+                $out[$names[(string) $row['metric']]][$name] = true;
+            }
+        }
+
+        return array_map('array_keys', $out);
     }
 
     /**

@@ -7,3 +7,4 @@
 .fitness-day-pick { width: 100%; background: transparent; border: 0; text-align: left; cursor: pointer; }
 .fitness-provenance { margin-top: var(--sp-3); }
 #fitness-error-dialog.hidden { display: none; }
+body.glass-shell #fitness-trends td small, body.glass-shell #fitness-trends th small { display: block; color: var(--text-3); }

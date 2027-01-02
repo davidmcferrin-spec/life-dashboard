@@ -103,9 +103,22 @@
         skipFill(keepForms, dirty) {
             return Boolean(keepForms && dirty);
         },
-        provenanceLines(provenance) {
-            const src = provenance || {};
-            return Object.keys(src).map((key) => key + ': ' + src[key]);
+        names: { sleep_hours: 'Sleep', hrv_ms: 'HRV', rhr_bpm: 'Resting heart rate', steps: 'Steps', weight: 'Weight', protein_g: 'Protein' },
+        /** The day's numbers Health holds, each with the app it came from. */
+        numbers(day, units, proteinTarget) {
+            const log = day || {};
+            const from = log.sources || {};
+            const end = { sleep_hours: ' h', hrv_ms: ' ms', rhr_bpm: ' bpm', steps: '', weight: ' ' + (units || 'lb'), protein_g: ' g' };
+            return Object.keys(this.names).filter((key) => log[key] !== null && log[key] !== undefined && log[key] !== '').map((key) => ({
+                label: this.names[key],
+                value: Number(log[key]).toLocaleString('en-US', { maximumFractionDigits: 1 })
+                    + (key === 'protein_g' && proteinTarget ? ' of ' + proteinTarget : '') + end[key],
+                from: from[key] || '',
+            }));
+        },
+        sourceLines(day) {
+            const from = (day && day.sources) || {};
+            return Object.keys(this.names).filter((key) => from[key]).map((key) => this.names[key] + ': ' + from[key]);
         },
     };
     window.FitnessPage = FitnessPage;
@@ -157,8 +170,11 @@
         const session = today.session || {};
         const daily = today.daily3 || {};
         const tone = { yes: ' ok', no: ' bad' };
+        const numbers = FitnessPage.numbers(today.log, today.units, today.protein_target_g);
+        const list = !numbers.length ? '' : '<h3 class="g-sub">Numbers</h3><div class="g-home-list">' + numbers.map((one) =>
+            '<div class="g-row"><div>' + LD.esc(one.label) + (one.from ? '<small>' + LD.esc(one.from) + '</small>' : '') + '</div><span class="end">' + LD.esc(one.value) + '</span></div>').join('') + '</div>';
         if (!today.challenge_day) {
-            el.innerHTML = '<div class="g-empty">No cycle is running. Pick a start date to get a 30-day plan.<br><button type="button" class="g-btn" data-modal-open="fitness-cycle-modal">Start a cycle</button></div>';
+            el.innerHTML = '<div class="g-empty">No cycle is running. Pick a start date to get a 30-day plan.<br><button type="button" class="g-btn" data-modal-open="fitness-cycle-modal">Start a cycle</button></div>' + list;
             return;
         }
         el.innerHTML = '<p class="g-big">Day ' + LD.esc(today.challenge_day) + '</p>'
@@ -167,7 +183,7 @@
             + '<div class="g-actions">' + ['move', 'fuel', 'recover'].map((key) => '<span class="g-chip' + (tone[daily[key]] || '') + '">' + word(key) + ': '
                 + LD.esc({ yes: 'done', no: 'missed' }[daily[key]] || 'not logged') + '</span>').join('')
             + (today.readiness == null ? '' : '<span class="g-chip info">Readiness ' + LD.esc(today.readiness) + '</span>')
-            + (today.milestone ? '<span class="g-chip info">Milestone day</span>' : '') + '</div>';
+            + (today.milestone ? '<span class="g-chip info">Milestone day</span>' : '') + '</div>' + list;
     }
 
     function renderGrid(grid) {
@@ -261,7 +277,7 @@
         const html = !known.length ? '<p class="g-empty">Averages show here once a few days are logged.</p>' : '<div class="g-table-wrap"><table class="g-table"><thead><tr><th>Average</th><th>7 days</th><th>28 days</th><th>Trend</th></tr></thead><tbody>'
             + known.map((key) => {
                 const item = trends[key];
-                return '<tr><td>' + names[key] + '</td><td>' + LD.esc(LD.fmt.number(item.avg_7)) + '</td><td>' + (item.avg_7_only || item.avg_28 == null ? '—' : LD.esc(LD.fmt.number(item.avg_28))) + '</td><td>' + LD.esc(word(item.direction) || '—') + '</td></tr>';
+                return '<tr><td>' + names[key] + ((item.from || []).length ? '<small>' + LD.esc(item.from.slice(0, 2).join(', ')) + '</small>' : '') + '</td><td>' + LD.esc(LD.fmt.number(item.avg_7)) + '</td><td>' + (item.avg_7_only || item.avg_28 == null ? '—' : LD.esc(LD.fmt.number(item.avg_28))) + '</td><td>' + LD.esc(word(item.direction) || '—') + '</td></tr>';
             }).join('') + '</tbody></table></div>';
         el.innerHTML = html;
     }
@@ -275,11 +291,11 @@
 
     function renderProvenance(day) {
         const el = document.getElementById('fitness-provenance');
-        const lines = FitnessPage.provenanceLines(day && day.provenance);
+        const lines = FitnessPage.sourceLines(day);
         el.innerHTML = '<h3 class="g-sub">Where the filled-in values came from</h3>'
             + (lines.length
                 ? lines.map((line) => '<p class="platform-meta">' + LD.esc(line) + '</p>').join('')
-                : '<p class="platform-meta">No prefilled values yet.</p>');
+                : '<p class="platform-meta">Nothing is filled in for this day yet.</p>');
     }
 
     function fillProfile(profile) {

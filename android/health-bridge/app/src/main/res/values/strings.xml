@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Life dashboard</string>
     <string name="privacy_title">Why this app reads Health Connect</string>
-    <string name="privacy_body">This app reads Health Connect records on this phone, including activity, body measurements, vitals, nutrition, and sessions. Cycle records are not read. It sends those readings, the water, drinks, and bowel movements you log, the timers you start, the automations you run, and what you add or share only to the dashboard address you type in the app, with the token you paste there. It does not include a built-in server address. Location is off until you turn it on in this app\'s settings. It then sends where this phone is to the same address, and to nobody else. Nothing is shown to anyone else on the phone. You can revoke the Health Connect permission in the system settings.</string>
+    <string name="privacy_body">This app reads Health Connect records on this phone, including activity, body measurements, vitals, nutrition, and sessions. Cycle records are not read. It sends those readings, the water, drinks, meals, pee, and bowel movements you log, the timers you start, the automations you run, and what you add or share only to the dashboard address you type in the app, with the token you paste there. It does not include a built-in server address. Location is off until you turn it on in this app\'s settings. It then sends where this phone is to the same address, and to nobody else. Nothing is shown to anyone else on the phone. You can revoke the Health Connect permission in the system settings.</string>
     <string name="settings">Settings</string>
     <string name="back">Back</string>
     <string name="water">Water</string>
@@ -119,6 +119,19 @@
     <string name="bowel_now">Now</string>
     <string name="bowel_today">Today at %1$s</string>
     <string name="bowel_yesterday">Yesterday at %1$s</string>
+    <string name="bathroom">Bathroom</string>
+    <string name="pee">Pee log</string>
+    <string name="pee_add">I peed</string>
+    <string name="pee_log">Log pee</string>
+    <string name="pee_widget">Log pee with one tap, and see when the last one was</string>
+    <string name="meals">Meals</string>
+    <string name="meal_add">Log a meal</string>
+    <string name="meal_title">What did you eat?</string>
+    <string name="meal_hint">Two eggs and toast</string>
+    <string name="meal_empty">Say what you ate</string>
+    <string name="meal_again">Or have it again</string>
+    <string name="meal_logged">%1$s, %2$s</string>
+    <string name="meal_none">Saved with the time now</string>
     <string name="bowel_widget">Log a bowel movement with one tap, Bristol type 1 to 7</string>
     <string name="notes">Notes</string>
     <string name="tag_strained">Strained</string>

@@ -695,6 +695,7 @@ final class ApiRunner
             '/health/blood-pressure' => 'blood_pressure',
             '/health/medications'   => 'medication',
             '/health/bowel'         => 'bowel_movement',
+            '/health/pee'           => 'pee',
             '/health/water/drinks'  => 'drink',
             '/health/appointments'  => 'appointment',
             '/strava'               => 'strava',

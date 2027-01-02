@@ -1171,11 +1171,13 @@ final class HealthIngest
         $bpSys = null;
         $bpDia = null;
         $nutrition = ['nutrition_kcal' => 0.0, 'protein_g' => 0.0, 'carb_g' => 0.0, 'fat_g' => 0.0, 'fiber_g' => 0.0, 'sugar_g' => 0.0, 'sodium_g' => 0.0];
-        $nutritionSeen = false;
+        $nutritionSeen = [];
         foreach ($rows as $row) {
             $kind = (string) $row['kind'];
             $value = $row['value'] !== null ? (float) $row['value'] : null;
             $origin = isset($row['origin_pkg']) && is_string($row['origin_pkg']) && $row['origin_pkg'] !== '' ? $row['origin_pkg'] : null;
+            // A day's value has one authority, so what was typed is kept in its origin. Without this it would be called Health Connect's.
+            $origin = ($row['source'] ?? '') === 'manual' ? 'manual' : $origin;
             if ($kind === 'steps_day' && $value !== null) {
                 $stepsDay = $value;
                 $origins['steps'] = $origin;
@@ -1198,8 +1200,15 @@ final class HealthIngest
                 $bpDia = $row['value_min'] !== null ? (float) $row['value_min'] : $bpDia;
                 $origins['bp_sys'] = $origin;
                 $origins['bp_dia'] = $origin;
+            } elseif ($kind === 'meal') {
+                foreach (MealLog::counted($row, $rows) as $metric => $amount) {
+                    $nutrition[$metric] += $amount;
+                    $nutritionSeen[$metric] = true;
+                    $origins[$metric] ??= $origin;
+                }
             } elseif ($kind === 'nutrition') {
-                $nutritionSeen = true;
+                $nutritionSeen = array_fill_keys(array_keys($nutrition), true);
+                $origins = array_fill_keys(array_keys($nutrition), $origin) + $origins;
                 $nutrition['nutrition_kcal'] += $value ?? 0.0;
                 $detail = is_string($row['detail']) ? json_decode($row['detail'], true) : $row['detail'];
                 if (is_array($detail)) {
@@ -1289,9 +1298,9 @@ final class HealthIngest
                 $extras['bp_dia'] = round($bpDia, 1);
             }
         }
-        if ($nutritionSeen) {
-            foreach ($nutrition as $metric => $value) {
-                $points[] = $this->point($metric, $day, round($value, 3), HealthKinds::unitForMetric($metric), $now);
+        if ($nutritionSeen !== []) {
+            foreach (array_intersect_key($nutrition, $nutritionSeen) as $metric => $value) {
+                $points[] = $this->point($metric, $day, round($value, 3), HealthKinds::unitForMetric($metric), $now, $origins[$metric] ?? null);
                 $present[$metric] = true;
                 $extras[$metric] = round($value, 3);
             }
@@ -1395,7 +1404,7 @@ final class HealthIngest
         return $out;
     }
 
-    private static function metricOfKind(string $kind): string
+    public static function metricOfKind(string $kind): string
     {
         return match ($kind) {
             'weight' => 'body',

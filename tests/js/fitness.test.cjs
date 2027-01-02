@@ -162,3 +162,14 @@ test('benchmark payload sends only changed fields', () => {
     assert.equal(Object.hasOwn(payload, 'plank_sec'), false);
     assert.equal(Object.hasOwn(payload, 'pushup_version'), false);
 });
+
+test('each number names the app it came from, and one with no value is left out', () => {
+    const sandbox = { window: {}, document: { getElementById() { return null; } } };
+    vm.runInNewContext(script, sandbox);
+    const page = sandbox.window.FitnessPage;
+    const day = { weight: 176.37, protein_g: 42, steps: null, sources: { weight: 'Withings', protein_g: 'Typed in' } };
+    const rows = page.numbers(day, 'lb', 150).map((one) => [one.value, one.from].join('|'));
+    assert.equal(rows.sort().join(';'), '176.4 lb|Withings;42 of 150 g|Typed in');
+    assert.equal(page.sourceLines(day).length, 2);
+    assert.equal(page.numbers(null).length, 0);
+});

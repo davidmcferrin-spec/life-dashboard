@@ -144,6 +144,26 @@ class DashTest {
     }
 
     @Test
+    fun peeIsWhatTheDashboardSaidPlusTheTapsItHasNotSeen() {
+        val now = java.time.Instant.parse("2026-01-02T18:00:00Z").toEpochMilli()
+        val day = "2026-01-02"
+        val answer = JSONObject().put("today", day).put("pee", JSONObject().put("today", 3).put("last", "2026-01-02T10:00:00-06:00"))
+        val saved = Pee.fromAnswer(answer)
+        assertEquals("3 today, last 2 h ago", Pee.of(saved, emptyList(), day).said(now))
+        assertEquals("0 today, last 14 h ago", Pee.of(saved, emptyList(), "2026-01-03").said(now + 12 * 3_600_000L))
+        val tap = Tap.pee(now, day).put("uid", "a")
+        assertEquals("4 today, last just now", Pee.of(saved, listOf(tap), day).said(now))
+        // Once the dashboard has taken the tap, the saved answer holds it until the next read.
+        val lists = JSONObject().put(Pee.KIND, saved).put(Lists.MEALS, JSONArray())
+        val taken = Lists.taken(lists, tap)!!
+        assertEquals(Pee(4, now), Pee.of(taken.getJSONObject(Pee.KIND), emptyList(), day))
+        assertTrue(taken.has(Lists.MEALS))
+        assertEquals(3, Pee.of(taken.getJSONObject(Pee.KIND), listOf(Tap.undo(tap, false)), day).today)
+        assertEquals(4, Pee.of(taken.getJSONObject(Pee.KIND), listOf(Tap.undo(tap, true)), day).today)
+        assertEquals(Pee(0, null), Pee.of(Pee.fromAnswer(JSONObject().put("today", day)), emptyList(), day))
+    }
+
+    @Test
     fun theLastBowelMovementIsTheNewestByItsOwnTime() {
         val told = JSONObject().put("bristol_type", 4).put("logged_at", "2026-01-02T12:00:00+00:00")
         val noon = java.time.Instant.parse("2026-01-02T12:00:00Z").toEpochMilli()

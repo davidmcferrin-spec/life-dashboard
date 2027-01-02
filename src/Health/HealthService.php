@@ -758,6 +758,7 @@ final class HealthService
             'unit'       => (string) ($row['unit'] ?? ''),
             'authority'  => (string) ($row['authority'] ?? ''),
             'provenance' => is_array($provenance) ? $provenance : [],
+            'from'       => self::from($row, $provenance),
             'note'       => isset($row['note']) && $row['note'] !== null ? (string) $row['note'] : null,
             'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : (is_array($provenance) ? ($provenance['origin_pkg'] ?? null) : null),
             'previous_value' => isset($row['previous_value']) && $row['previous_value'] !== null ? (float) $row['previous_value'] : null,
@@ -786,9 +787,19 @@ final class HealthService
             'elevation_m'=> isset($row['elevation_m']) && $row['elevation_m'] !== null ? (float) $row['elevation_m'] : null,
             'avg_hr'     => isset($row['avg_hr']) && $row['avg_hr'] !== null ? (float) $row['avg_hr'] : null,
             'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
+            'from' => self::from($row, $provenance),
             'superseded_by' => isset($row['superseded_by']) && $row['superseded_by'] !== null ? (int) $row['superseded_by'] : null,
             'provenance' => is_array($provenance) ? $provenance : [],
         ];
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function from(array $row, mixed $provenance): ?string
+    {
+        $provenance = is_array($provenance) ? $provenance : [];
+
+        return HealthSources::name($row['authority'] ?? null, $row['origin_pkg'] ?? $provenance['origin_pkg'] ?? null)
+            ?? HealthSources::name(is_string($provenance['provider'] ?? null) ? $provenance['provider'] : null);
     }
 
     /**

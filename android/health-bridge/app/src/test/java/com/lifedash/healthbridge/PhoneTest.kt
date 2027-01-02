@@ -69,6 +69,7 @@ class PhoneTest {
     private var phoneStatus = 200
     private val open = linkedMapOf(1 to "Call", 2 to "Post")
     private var autos: JSONArray? = null
+    private val pee = JSONObject().put("today", 2).put("last", "2030-01-01T09:00:00-06:00")
     private var ran = JSONObject().put("status", "done").put("ok", true).put("results", JSONArray())
     private var runFails = 0
     private val runs = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
@@ -98,7 +99,8 @@ class PhoneTest {
                     }
                     path == "/phone" -> JSONObject().put("today", "2030-01-01").put("shopping", JSONArray())
                         .put("todos", JSONArray(open.map { JSONObject().put("id", it.key).put("title", it.value).put("due", JSONObject.NULL) }))
-                        .put("automations", autos)
+                        .put("automations", autos).put("pee", pee)
+                        .put("meals", JSONArray().put(JSONObject().put("id", 7).put("title", "Chicken bowl")))
                     path == "/phone/run" -> {
                         runs += JSONObject(request.body.readUtf8())
                         if (runs.size <= runFails) return MockResponse().setResponseCode(502).setBody("bad gateway")
@@ -365,6 +367,43 @@ class PhoneTest {
         Dash.refresh(app)
         val entry = sent.single()
         assertEquals(listOf("2", "[\"strained\"]", "After lunch"), listOf("bristol_type", "tags", "notes").map { entry.get(it).toString() })
+    }
+
+    @Test
+    fun thePeeWidgetLogsInOneTapAndUndoes() = runBlocking {
+        PeeWidget().onReceive(app, Intent(Widgets.ADD_PEE))
+        val logged = Widgets.pee(app).apply(app, FrameLayout(app))
+        assertEquals("1 today, last just now", logged.findViewById<TextView>(R.id.pee_last).text.toString())
+        assertEquals(View.VISIBLE, logged.findViewById<View>(R.id.pee_undo).visibility)
+        Dash.refresh(app)
+        val tap = taps.single()
+        assertEquals("pee", tap.getString("kind"))
+        assertTrue(java.time.Instant.parse(tap.getString("logged_at")).toEpochMilli() <= System.currentTimeMillis())
+        PeeWidget().onReceive(app, Intent(Widgets.UNDO))
+        Dash.refresh(app)
+        assertEquals(listOf("undo", tap.getString("client_id")), listOf(taps.last().getString("kind"), taps.last().getString("tap")))
+        assertEquals(0, state.outbox.size)
+    }
+
+    @Test
+    fun aMealIsAFewWordsOrOneEatenBefore() = runBlocking {
+        Dash.refresh(app)
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        fun dialog(): androidx.appcompat.app.AlertDialog {
+            activity.findViewById<View>(R.id.meal_add).performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            return org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        }
+        (dialog().findViewById<android.widget.LinearLayout>(R.id.meal_again)!!.getChildAt(0)).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(activity.findViewById<TextView>(R.id.meal_last).text.startsWith("Chicken bowl, "))
+        val typed = dialog()
+        typed.findViewById<TextView>(R.id.meal_text)!!.text = "Two eggs"
+        typed.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        Dash.refresh(app)
+        assertEquals(listOf(7, "Two eggs"), listOf(taps[0].getInt("id"), taps[1].getString("text")))
+        assertEquals(listOf("meal", "meal"), taps.map { it.getString("kind") })
     }
 
     @Test

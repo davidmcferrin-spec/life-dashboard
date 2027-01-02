@@ -200,7 +200,11 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     {
         "name": "log_meal",
         "description": (
-            "Store what was eaten. meal_type is breakfast, lunch, dinner, snack, or other. "
+            "Store what was eaten. eaten_at is when (now by default, and a time with no offset is the person's local time). date alone is for a day whose time is not known. "
+            "meal_type is breakfast, lunch, dinner, snack, or other, and comes from the time when it is left out. "
+            "nutrition is kcal, protein_g, carb_g, fat_g, and fiber_g for what was eaten. Your numbers are an estimate and count toward the day only after the person agrees "
+            "(update_meal with confirmed). Set nutrition.estimated to false only for numbers the person gave you or read from a label. "
+            "repeat_id logs an earlier meal again. recipe_id with servings takes the name and protein of a Pantry recipe. "
             "items is an optional list of names or {name, quantity}. eaten_out defaults to false. "
             "place and cost are optional. A matching meal habit is checked, and an eat-at-home habit "
             "is checked only when eaten_out is false. Does not change the pantry. Uses health:write. "
@@ -212,6 +216,12 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "kind": {"type": "string"},
                 "date": _DAY,
+                "eaten_at": {"type": "string"},
+                "nutrition": {
+                    "type": "object",
+                    "properties": {**{key: {"type": "number"} for key in ("kcal", "protein_g", "carb_g", "fat_g", "fiber_g")}, "estimated": {"type": "boolean"}},
+                },
+                "repeat_id": {"type": "integer"},
                 "meal_type": {"type": "string"},
                 "description": {"type": "string"},
                 "items": {"type": "array"},
@@ -231,7 +241,7 @@ PLATFORM_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "list_meals",
-        "description": "Meals logged between from and to (YYYY-MM-DD). Omit both for the last 14 days. limit, offset, and cursor page the list. Uses health:read.",
+        "description": "Meals logged between from and to (YYYY-MM-DD), each with its time, nutrition, and the glucose readings of the 4 hours after it, and days, what each day adds up to beside the protein target. estimated in a day is what still waits for the person to agree. Omit both for the last 14 days. limit, offset, and cursor page the list. Uses health:read.",
         "inputSchema": {
             "type": "object",
             "properties": {"from": _DAY, "to": _DAY, "limit": {"type": "integer"}, "offset": {"type": "integer"}, "cursor": {"type": "string"}},
@@ -972,14 +982,31 @@ def _positive(value: Any, field: str) -> int:
 
 
 def _meal_log_body(args: dict[str, Any]) -> dict[str, Any]:
-    _only("log_meal", args, {"date", "meal_type", "description", "items", "eaten_out", "place", "cost"})
+    _only("log_meal", args, {"date", "meal_type", "description", "items", "eaten_out", "place", "cost", "eaten_at", "nutrition", "repeat_id", "recipe_id", "servings"})
+    body: dict[str, Any] = {}
+    for key in ("repeat_id", "recipe_id"):
+        if args.get(key) not in (None, ""):
+            body[key] = _positive(args[key], key)
     meal_type = args.get("meal_type")
-    if not isinstance(meal_type, str) or meal_type.strip().lower() not in ("breakfast", "lunch", "dinner", "snack", "other"):
-        raise ValueError("meal_type must be breakfast, lunch, dinner, snack, or other.")
+    if meal_type not in (None, ""):
+        if not isinstance(meal_type, str) or meal_type.strip().lower() not in ("breakfast", "lunch", "dinner", "snack", "other"):
+            raise ValueError("meal_type must be breakfast, lunch, dinner, snack, or other.")
+        body["meal_type"] = meal_type.strip().lower()
     description = args.get("description")
-    if not isinstance(description, str) or description.strip() == "":
+    if isinstance(description, str) and description.strip() != "":
+        body["description"] = description
+    elif not body.get("repeat_id") and not body.get("recipe_id"):
         raise ValueError("description is required.")
-    body: dict[str, Any] = {"meal_type": meal_type.strip().lower(), "description": description}
+    if args.get("eaten_at") not in (None, ""):
+        if not isinstance(args["eaten_at"], str):
+            raise ValueError("eaten_at must be a time.")
+        body["eaten_at"] = args["eaten_at"]
+    if args.get("nutrition") not in (None, {}):
+        if not isinstance(args["nutrition"], dict):
+            raise ValueError("nutrition must be an object.")
+        body["nutrition"] = args["nutrition"]
+    if args.get("servings") not in (None, ""):
+        body["servings"] = args["servings"]
     if args.get("date") not in (None, ""):
         body["date"] = _day(args["date"], "date")
     if "items" in args and args["items"] is not None:

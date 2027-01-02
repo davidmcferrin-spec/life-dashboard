@@ -4,17 +4,13 @@ declare(strict_types=1);
 
 namespace Dashboard\Health;
 
-use Dashboard\DB\Database;
 use Dashboard\Support\Clock;
-use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
-use DateTimeImmutable;
-use DateTimeZone;
 
 /**
  * Bowel movements by Bristol type, to spot constipation and changes.
  */
-final class BowelLog
+final class BowelLog extends BodyLog
 {
     /** Hard to loose. 3 to 5 is the usual range. */
     public const TYPES = [
@@ -32,94 +28,15 @@ final class BowelLog
     /** This many whole days in a row with nothing logged is a gap. */
     public const GAP_DAYS = 3;
 
-    private const NOTES_MAX = 1000;
+    protected const TABLE = 'bowel_movements';
 
-    private const COLUMNS = 'id, logged_at, bristol_type, tags, notes, source';
+    protected const OWN = ['bristol_type'];
 
-    public function __construct(private readonly Database $db, private readonly Clock $clock) {}
+    protected const MISSING = 'Bowel movement not found.';
 
-    /**
-     * @param array<string, mixed> $input bristol_type, and optional logged_at, tags, notes, and client_id
-     * @return array{entry: array<string, mixed>, repeated: bool}
-     */
-    public function add(int $userId, array $input, string $source = 'manual'): array
+    protected static function value(string $field, mixed $value): int
     {
-        $client = DrinkLog::clientId($input['client_id'] ?? null);
-        $id = $this->db->fetchScalar(
-            'INSERT INTO bowel_movements (user_id, logged_at, bristol_type, tags, notes, source, client_id) VALUES (?, ?, ?, ?::jsonb, ?, ?, ?)
-             ON CONFLICT DO NOTHING RETURNING id',
-            [
-                $userId, self::moment($this->clock, $input['logged_at'] ?? null), self::type($input['bristol_type'] ?? null),
-                self::tags($input['tags'] ?? []), self::notes($input['notes'] ?? null), $source, $client,
-            ]
-        );
-        if (!is_numeric($id)) {
-            $id = $this->db->fetchScalar('SELECT id FROM bowel_movements WHERE user_id = ? AND client_id = ?', [$userId, $client]);
-
-            return ['entry' => $this->get($userId, (int) $id), 'repeated' => true];
-        }
-
-        return ['entry' => $this->get($userId, (int) $id), 'repeated' => false];
-    }
-
-    /**
-     * Fields that are left out stay as they are.
-     *
-     * @param array<string, mixed> $input
-     * @return array{entry: array<string, mixed>}
-     */
-    public function update(int $userId, int $id, array $input): array
-    {
-        $this->get($userId, $id);
-        $set = [];
-        $values = [];
-        if (array_key_exists('logged_at', $input)) {
-            $set[] = 'logged_at = ?';
-            $values[] = self::moment($this->clock, $input['logged_at']);
-        }
-        if (array_key_exists('bristol_type', $input)) {
-            $set[] = 'bristol_type = ?';
-            $values[] = self::type($input['bristol_type']);
-        }
-        if (array_key_exists('tags', $input)) {
-            $set[] = 'tags = ?::jsonb';
-            $values[] = self::tags($input['tags']);
-        }
-        if (array_key_exists('notes', $input)) {
-            $set[] = 'notes = ?';
-            $values[] = self::notes($input['notes']);
-        }
-        if ($set === []) {
-            throw ValidationException::withFields(['bristol_type' => 'Send a field to change.']);
-        }
-        $this->db->execute(
-            'UPDATE bowel_movements SET ' . implode(', ', $set) . ", updated_at = now() AT TIME ZONE 'UTC' WHERE id = ? AND user_id = ?",
-            [...$values, $id, $userId]
-        );
-
-        return ['entry' => $this->get($userId, $id)];
-    }
-
-    /** @return array{removed: bool} */
-    public function delete(int $userId, int $id): array
-    {
-        $this->get($userId, $id);
-        $this->db->execute('DELETE FROM bowel_movements WHERE id = ? AND user_id = ?', [$id, $userId]);
-
-        return ['removed' => true];
-    }
-
-    /**
-     * Take back a phone tap by the id the phone gave it.
-     *
-     * @param array<string, mixed> $input
-     * @return array{removed: bool}
-     */
-    public function undo(int $userId, array $input): array
-    {
-        $client = DrinkLog::clientId($input['client_id'] ?? null, true);
-
-        return ['removed' => $this->db->execute('DELETE FROM bowel_movements WHERE user_id = ? AND client_id = ?', [$userId, $client]) > 0];
+        return self::type($value);
     }
 
     /**
@@ -130,16 +47,8 @@ final class BowelLog
     public function list(int $userId, ?string $from = null, ?string $to = null): array
     {
         $today = $this->clock->today();
-        $to = min(self::day($to, 'to') ?? $today, $today);
-        $from = self::day($from, 'from') ?? Clock::shiftDate($to, 29);
-        if ($from > $to) {
-            throw ValidationException::withFields(['from' => 'from has to be on or before to.']);
-        }
-        $rows = $this->db->fetchAll(
-            'SELECT ' . self::COLUMNS . ' FROM bowel_movements WHERE user_id = ? AND logged_at >= ? AND logged_at < ? ORDER BY logged_at DESC, id DESC',
-            [$userId, $this->startOf($from), $this->startOf(Clock::shiftDate($to, -1))]
-        );
-        $entries = array_map($this->entry(...), $rows);
+        [$from, $to] = $this->span($from, $to);
+        $entries = $this->between($userId, $from, $to);
         $before = $this->db->fetchScalar('SELECT MAX(logged_at) FROM bowel_movements WHERE user_id = ? AND logged_at < ?', [$userId, $this->startOf($from)]);
         $days = array_values(array_unique(array_column(array_reverse($entries), 'date')));
         if (is_string($before)) {
@@ -186,7 +95,7 @@ final class BowelLog
      */
     public function latest(int $userId): array
     {
-        $row = $this->db->fetchOne('SELECT ' . self::COLUMNS . ' FROM bowel_movements WHERE user_id = ? ORDER BY logged_at DESC, id DESC LIMIT 1', [$userId]);
+        $row = $this->db->fetchOne('SELECT ' . self::columns() . ' FROM bowel_movements WHERE user_id = ? ORDER BY logged_at DESC, id DESC LIMIT 1', [$userId]);
         if ($row === null) {
             return ['last' => null, 'days_since_last' => null];
         }
@@ -247,85 +156,15 @@ final class BowelLog
         return $gaps;
     }
 
-    /** @return array<string, mixed> */
-    private function get(int $userId, int $id): array
-    {
-        $row = $this->db->fetchOne('SELECT ' . self::COLUMNS . ' FROM bowel_movements WHERE id = ? AND user_id = ?', [$id, $userId]);
-        if ($row === null) {
-            throw new NotFoundException('Bowel movement not found.');
-        }
-
-        return $this->entry($row);
-    }
-
     /**
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
-    private function entry(array $row): array
+    protected function entry(array $row): array
     {
-        $local = $this->local((string) $row['logged_at']);
         $type = (int) $row['bristol_type'];
 
-        return [
-            'id' => (int) $row['id'],
-            'logged_at' => $local->format('Y-m-d\TH:i:sP'),
-            'date' => $local->format('Y-m-d'),
-            'time' => $local->format('g:i A'),
-            'bristol_type' => $type,
-            'type_label' => self::TYPES[$type],
-            'tags' => json_decode((string) $row['tags'], true) ?: [],
-            'notes' => $row['notes'] !== null ? (string) $row['notes'] : null,
-            'source' => (string) $row['source'],
-        ];
-    }
-
-    private function local(string $utc): DateTimeImmutable
-    {
-        return self::utc($utc)->setTimezone($this->clock->timezone());
-    }
-
-    private static function utc(string $value): DateTimeImmutable
-    {
-        return new DateTimeImmutable($value, new DateTimeZone('UTC'));
-    }
-
-    /** UTC moment a local day starts. */
-    private function startOf(string $day): string
-    {
-        return $this->clock->utcString(new DateTimeImmutable($day . ' 00:00:00', $this->clock->timezone()));
-    }
-
-    /** Now when it is empty. Never in the future. */
-    public static function moment(Clock $clock, mixed $value): string
-    {
-        $now = $clock->now();
-        if ($value === null || $value === '') {
-            return $clock->utcString($now);
-        }
-        try {
-            $when = $clock->parse(is_string($value) ? $value : '');
-        } catch (\InvalidArgumentException $e) {
-            throw ValidationException::withFields(['logged_at' => $e->getMessage()]);
-        }
-        // A phone's clock can run a little ahead.
-        if ($when > $now->modify('+5 minutes')) {
-            throw ValidationException::withFields(['logged_at' => 'The time cannot be in the future.']);
-        }
-
-        return $clock->utcString(min($when, $now));
-    }
-
-    private static function day(?string $value, string $field): ?string
-    {
-        if ($value === null || $value === '') {
-            return null;
-        }
-        try {
-            return Clock::normalizeDate($value);
-        } catch (\InvalidArgumentException $e) {
-            throw ValidationException::withFields([$field => $e->getMessage()]);
-        }
+        return ['bristol_type' => $type, 'type_label' => self::TYPES[$type]] + $this->base($row);
     }
 
     private static function type(mixed $value): int
@@ -336,30 +175,5 @@ final class BowelLog
         }
 
         return $type;
-    }
-
-    private static function tags(mixed $value): string
-    {
-        $tags = is_array($value) ? array_values(array_unique($value, SORT_REGULAR)) : ($value === null || $value === '' ? [] : [$value]);
-        foreach ($tags as $tag) {
-            if (!in_array($tag, self::TAGS, true)) {
-                throw ValidationException::withFields(['tags' => 'Tags are ' . implode(', ', self::TAGS) . '.']);
-            }
-        }
-
-        return json_encode($tags, JSON_THROW_ON_ERROR);
-    }
-
-    private static function notes(mixed $value): ?string
-    {
-        if ($value !== null && !is_string($value)) {
-            throw ValidationException::withFields(['notes' => 'Notes must be text.']);
-        }
-        $notes = trim((string) $value);
-        if (mb_strlen($notes) > self::NOTES_MAX) {
-            throw ValidationException::withFields(['notes' => 'Notes can be up to ' . number_format(self::NOTES_MAX) . ' characters.']);
-        }
-
-        return $notes === '' ? null : $notes;
     }
 }

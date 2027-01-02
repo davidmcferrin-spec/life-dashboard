@@ -124,7 +124,7 @@ final class HabitsHealthTest extends PgsqlTestCase
         $this->svc->habits->create($this->user, ['name' => 'Lunch', 'key' => 'lunch']);
         $this->svc->habits->create($this->user, ['name' => 'Meal prep', 'key' => 'meal_prep']);
 
-        $out = $this->svc->healthLog->logMeal($this->user, [
+        $out = $this->svc->mealLog->add($this->user, [
             'meal_type' => 'lunch',
             'description' => 'Soup at the cafe',
             'eaten_out' => true,
@@ -138,7 +138,7 @@ final class HabitsHealthTest extends PgsqlTestCase
         self::assertTrue($out['meal']['eaten_out']);
         self::assertSame(12.5, $out['meal']['cost']);
 
-        $home = $this->svc->healthLog->logMeal($this->user, [
+        $home = $this->svc->mealLog->add($this->user, [
             'meal_type' => 'breakfast',
             'description' => 'Eggs',
             'items' => ['eggs', ['name' => 'toast', 'quantity' => '2']],
@@ -149,9 +149,9 @@ final class HabitsHealthTest extends PgsqlTestCase
         self::assertSame(['breakfast', 'eat_at_home'], $homeKeys);
         self::assertNotContains('meal_prep', $homeKeys);
 
-        $listed = $this->svc->healthLog->listMeals($this->user, '2026-11-22', '2026-11-22');
+        $listed = $this->svc->mealLog->list($this->user, '2026-11-22', '2026-11-22');
         self::assertCount(2, $listed['meals']);
-        self::assertSame([], $this->svc->healthLog->listMeals($this->other, '2026-11-22', '2026-11-22')['meals']);
+        self::assertSame([], $this->svc->mealLog->list($this->other, '2026-11-22', '2026-11-22')['meals']);
 
         $summary = $this->svc->habits->summary($this->user);
         $byKey = [];

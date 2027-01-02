@@ -18,6 +18,7 @@ object Widgets {
     const val TIMER_ACT = "com.lifedash.healthbridge.TIMER_ACT"
     const val ADD_DRINK = "com.lifedash.healthbridge.ADD_DRINK"
     const val ADD_BOWEL = "com.lifedash.healthbridge.ADD_BOWEL"
+    const val ADD_PEE = "com.lifedash.healthbridge.ADD_PEE"
     const val UNDO = "com.lifedash.healthbridge.UNDO"
     const val AMOUNT = "amount"
 
@@ -35,6 +36,8 @@ object Widgets {
             ?.let { manager.updateAppWidget(it, timer(context)) }
         manager.getAppWidgetIds(ComponentName(context, BowelWidget::class.java)).takeIf { it.isNotEmpty() }
             ?.let { manager.updateAppWidget(it, bowel(context)) }
+        manager.getAppWidgetIds(ComponentName(context, PeeWidget::class.java)).takeIf { it.isNotEmpty() }
+            ?.let { manager.updateAppWidget(it, pee(context)) }
         manager.getAppWidgetIds(ComponentName(context, ListWidget::class.java)).takeIf { it.isNotEmpty() }?.let {
             manager.updateAppWidget(it, ListWidget.draw(context))
             manager.notifyAppWidgetViewDataChanged(it, R.id.lines)
@@ -81,6 +84,17 @@ object Widgets {
             }
             setViewVisibility(R.id.bowel_undo, if (state.lastTap?.getString("kind") == Outbox.BOWEL) View.VISIBLE else View.GONE)
             setOnClickPendingIntent(R.id.bowel_undo, tap(context, BowelWidget::class.java, UNDO, 0))
+            setOnClickPendingIntent(R.id.widget_root, open(context))
+        }
+    }
+
+    fun pee(context: Context): RemoteViews {
+        val state = PhoneState(context)
+        return RemoteViews(context.packageName, R.layout.widget_pee).apply {
+            setTextViewText(R.id.pee_last, state.pee().said(System.currentTimeMillis()))
+            setOnClickPendingIntent(R.id.pee_add, tap(context, PeeWidget::class.java, ADD_PEE, 0))
+            setViewVisibility(R.id.pee_undo, if (state.lastWas(Pee.KIND)) View.VISIBLE else View.GONE)
+            setOnClickPendingIntent(R.id.pee_undo, tap(context, PeeWidget::class.java, UNDO, 1))
             setOnClickPendingIntent(R.id.widget_root, open(context))
         }
     }
@@ -167,6 +181,19 @@ class BowelWidget : AppWidgetProvider() {
         val type = intent.getLongExtra(Widgets.AMOUNT, 0).toInt()
         if (intent.action == Widgets.ADD_BOWEL && type in 1..7) Dash.addBowel(context, type)
         if (intent.action == Widgets.UNDO && PhoneState(context).lastTap?.getString("kind") == Outbox.BOWEL) Dash.undo(context)
+    }
+}
+
+class PeeWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        manager.updateAppWidget(ids, Widgets.pee(context))
+        Dash.watch(context)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == Widgets.ADD_PEE) Dash.addPee(context)
+        if (intent.action == Widgets.UNDO && PhoneState(context).lastWas(Pee.KIND)) Dash.undo(context)
     }
 }
 

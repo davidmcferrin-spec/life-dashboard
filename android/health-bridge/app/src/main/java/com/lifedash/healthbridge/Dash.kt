@@ -31,7 +31,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Timers, water, drinks, the bowel log, and the lists on this phone. A tap shows at once, waits in the outbox, and is sent
+ * Timers, water, drinks, the bowel and pee logs, meals, and the lists on this phone. A tap shows at once, waits in the outbox, and is sent
  * by whichever comes first: the open app or a background worker.
  */
 object Dash {
@@ -295,6 +295,18 @@ object Dash {
         push(context, state, row) { state.lastTap = row }
     }
 
+    fun addPee(context: Context) {
+        val state = PhoneState(context)
+        val row = Tap.pee(System.currentTimeMillis(), state.today())
+        push(context, state, row) { state.lastTap = row }
+    }
+
+    fun addMeal(context: Context, meal: Line) {
+        val state = PhoneState(context)
+        val row = Tap.meal(meal, System.currentTimeMillis(), state.today())
+        push(context, state, row) { state.lastTap = row }
+    }
+
     fun addBowel(context: Context, type: Int, at: Long = System.currentTimeMillis(), tags: List<String> = emptyList(), notes: String = "") {
         val state = PhoneState(context)
         val row = JSONObject().put("kind", Outbox.BOWEL).put("type", type).put("logged", at).put("tags", JSONArray(tags)).put("notes", notes)
@@ -302,7 +314,7 @@ object Dash {
     }
 
     /**
-     * Take back the last drink or bowel tap. The dashboard is told even when the tap still waits here,
+     * Take back the last drink, bowel, pee, or meal tap. The dashboard is told even when the tap still waits here,
      * because it may be on its way out. An id the dashboard never saw removes nothing.
      */
     fun undo(context: Context) {
@@ -310,7 +322,7 @@ object Dash {
         val tap = state.lastTap ?: return
         val uid = tap.getString("uid")
         val waits = state.outbox.items().any { it.getString("uid") == uid }
-        val row = JSONObject().put("kind", Outbox.UNDO).put("tap", uid).put("drink", tap.optString("drink")).put("sent", !waits)
+        val row = if (tap.getString("kind") == Outbox.TAP) Tap.undo(tap, waits) else JSONObject().put("kind", Outbox.UNDO).put("tap", uid).put("drink", tap.optString("drink")).put("sent", !waits)
             .put("date", tap.optString("date")).put("ml", if (waits) 0 else -tap.optInt("ml"))
         push(context, state, row) {
             state.outbox = state.outbox.without(uid)

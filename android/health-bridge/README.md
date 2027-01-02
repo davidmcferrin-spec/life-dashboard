@@ -1,15 +1,15 @@
 # Health bridge
 
-The Life Dashboard phone app. It sends Health Connect readings to the dashboard, logs water, AG1, coffee, and bowel movements, starts, shows, and rings timers, shows your todos and shopping list, runs automations you picked, saves what you share from other apps, and shows alerts and other notifications from the dashboard. It can also report where the phone is, when you turn that on.
+The Life Dashboard phone app. It sends Health Connect readings to the dashboard, logs water, AG1, coffee, meals, pee, and bowel movements, starts, shows, and rings timers, shows your todos and shopping list, runs automations you picked, saves what you share from other apps, and shows alerts and other notifications from the dashboard. It can also report where the phone is, when you turn that on.
 
 The dashboard address and the token are typed into the app. Neither is in this repo. The folder and the application id keep the old name, so an update installs over the old app.
 
 ## What is where
 
-- The main screen has water with AG1 and coffee, todos and shopping, the bowel log, timers, the last health sync with **Sync now** and **Load older data**. **Details** under the last sync opens how many of each kind were sent. **Open dashboard** opens the web app in the browser.
+- The main screen has water with AG1 and coffee, todos and shopping, meals, the pee and bowel logs, timers, the last health sync with **Sync now** and **Load older data**. **Details** under the last sync opens how many of each kind were sent. **Open dashboard** opens the web app in the browser.
 - The settings button at the top right opens the address, token, Cloudflare Access fields, sync interval, Health Connect access, notifications, and location.
 - **Automations** opens the page with the automations picked for the phone.
-- There are five widgets. **Water** shows today's total and has two quick add buttons, AG1, and Coffee. **Bowel log** has one button for each Bristol type, 1 (hard) to 7 (watery), and says when the last one was. **Timers** shows the next timer to finish with pause and stop, or three quick starts. **Todos and shopping** shows either list to check off, with Undo for 5 minutes and a plus that opens the app. **Automations** is one 1x1 button for one automation, or for the page with all of them. Add them from the Home screen's widget list, under Life dashboard.
+- There are six widgets. **Water** shows today's total and has two quick add buttons, AG1, and Coffee. **Bowel log** has one button for each Bristol type, 1 (hard) to 7 (watery), and says when the last one was. **Pee log** has one button, and shows how many today and when the last one was. **Timers** shows the next timer to finish with pause and stop, or three quick starts. **Todos and shopping** shows either list to check off, with Undo for 5 minutes and a plus that opens the app. **Automations** is one 1x1 button for one automation, or for the page with all of them. Add them from the Home screen's widget list, under Life dashboard.
 
 ## Sideload
 
@@ -69,7 +69,11 @@ Water shows in the unit picked on the dashboard under Settings → Health. The a
 
 AG1 is logged once a day. It and the first two coffees of a day are added to water, at the serving sizes set under Settings → Health. Later coffees are logged and add nothing.
 
-A tap on a type in the bowel widget logs it now. In the app the same tap opens a form for the time, tags, and notes. **Undo** takes back the last drink or bowel tap for 30 minutes. Older entries are changed on the dashboard, under Health → Bowel log.
+A tap on a type in the bowel widget logs it now. In the app the same tap opens a form for the time, tags, and notes. **Undo** takes back the last drink, meal, pee, or bowel tap for 30 minutes. Older entries are changed on the dashboard, under Health → Bathroom and Health → Food log.
+
+**I peed** saves the time now. **Log a meal** takes a few words, or one tap on something you ate before, and saves the time now. Nutrition is added on the dashboard. Both go through `/api/v1/phone`, so they need no new path in Cloudflare Access. Update the dashboard before the app: one from before migration 0114 refuses these taps, and the app says so in a notification.
+
+From 2.8.0 each reading carries the name of the app that wrote it. The first sync after the update reads the last 30 days again for that.
 
 A dashboard without the bowel log (before migration 0097) keeps those taps waiting on the phone, and water and timers still work.
 

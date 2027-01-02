@@ -39,6 +39,7 @@ final class HealthDays
                 'unit' => (string) $row['unit'] !== '' ? (string) $row['unit'] : HealthKinds::unitForMetric($metric),
                 'day' => (string) $row['day'],
                 'authority' => (string) $row['authority'],
+                'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
             ];
         }
         foreach ($this->dailyLatest($userId, $today) as $row) {
@@ -179,7 +180,7 @@ final class HealthDays
         $wakeSql = $this->localDaySql('COALESCE(ended_at, started_at)', 'zone_offset_minutes');
         $hidden = $includeHidden ? '' : ' AND hidden_at IS NULL';
         $rows = $this->db->fetchAll(
-            'SELECT id, kind, source, origin_pkg, started_at, ended_at, value, detail, hidden_at, hidden_reason
+            'SELECT id, kind, source, origin_pkg, started_at, ended_at, zone_offset_minutes, value, value_min, detail, hidden_at, hidden_reason
              FROM health_samples
              WHERE user_id = ?' . $hidden . '
                AND (
@@ -198,8 +199,11 @@ final class HealthDays
                 'kind' => (string) $row['kind'],
                 'source' => (string) ($row['source'] ?? ''),
                 'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
+                'from' => HealthSources::name($row['source'] ?? null, $row['origin_pkg'] ?? null),
                 'started_at' => (string) $row['started_at'],
+                'zone_offset_minutes' => (int) $row['zone_offset_minutes'],
                 'value' => $row['value'] !== null ? (float) $row['value'] : null,
+                'value_min' => $row['value_min'] !== null ? (float) $row['value_min'] : null,
                 'context' => isset($detail['context']) ? (string) $detail['context'] : null,
                 'hidden' => $row['hidden_at'] !== null,
                 'hidden_reason' => isset($row['hidden_reason']) && $row['hidden_reason'] !== null ? (string) $row['hidden_reason'] : null,
@@ -235,7 +239,7 @@ final class HealthDays
         $live = $includeSuperseded ? '' : ' AND superseded_by IS NULL';
         $rows = $this->db->fetchAll(
             'SELECT id, title, started_at, ended_at, minutes, authority, sport, distance_m, elevation_m, avg_hr,
-                    superseded_by, superseded_reason, origin_pkg
+                    superseded_by, superseded_reason, origin_pkg, provenance->>\'provider\' AS provider
              FROM health_workouts
              WHERE user_id = ? AND hidden_at IS NULL
                AND ' . $localDay . ' = ?::date' . $live . '
@@ -256,6 +260,7 @@ final class HealthDays
                 'elevation_m' => isset($row['elevation_m']) && $row['elevation_m'] !== null ? (float) $row['elevation_m'] : null,
                 'avg_hr' => isset($row['avg_hr']) && $row['avg_hr'] !== null ? (float) $row['avg_hr'] : null,
                 'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
+                'from' => HealthSources::name($row['authority'] ?? null, $row['origin_pkg'] ?? null) ?? HealthSources::name($row['provider'] ?? null),
                 'superseded_by' => isset($row['superseded_by']) && $row['superseded_by'] !== null ? (int) $row['superseded_by'] : null,
             ];
         }

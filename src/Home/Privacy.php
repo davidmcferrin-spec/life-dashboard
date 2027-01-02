@@ -59,7 +59,7 @@ final class Privacy
             '/calls' => 'calls',
             '/trips', '/flights' => 'trips',
             '/homelab' => 'homelab',
-            '/health', '/health/bowel', '/fitness' => 'health',
+            '/health', '/health/meals', '/health/bathroom', '/health/bowel', '/fitness' => 'health',
             '/shopping', '/pantry' => 'shopping',
             '/brain', '/documents' => 'notes',
             default => '',

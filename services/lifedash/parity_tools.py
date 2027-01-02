@@ -45,6 +45,10 @@ ALERT = {
 
 TAGS = {"type": "array", "items": {"type": "string", "enum": ["strained", "urgent", "incomplete", "smelly", "blood"]}}
 BRISTOL = {"type": "integer", "minimum": 1, "maximum": 7}
+PEE = {"logged_at": STR, "color": INT, "amount": {"type": "string", "enum": ["small", "medium", "large"]},
+       "tags": {"type": "array", "items": {"type": "string", "enum": ["urgent", "pain", "blood"]}}, "notes": STR}
+MEAL_TYPE = {"type": "string", "enum": ["breakfast", "lunch", "dinner", "snack", "other"]}
+NUTRITION = {"type": "object", "properties": {"kcal": NUM, "protein_g": NUM, "carb_g": NUM, "fat_g": NUM, "fiber_g": NUM, "estimated": BOOL}}
 BOWEL = {"logged_at": STR, "bristol_type": BRISTOL, "tags": TAGS, "notes": STR}
 
 
@@ -499,6 +503,36 @@ ENTRIES: tuple[Entry, ...] = (
           {"entry_id": INT, **BOWEL}, sample={"entry_id": 1, "tags": ["strained"]}),
     Entry("delete_bowel_movement", "POST", "/api/v1/health/bowel/{entry_id}/delete",
           "Remove one bowel movement logged by mistake. Requires health:write.", {"entry_id": INT}, sample={"entry_id": 1}),
+    Entry("log_pee", "POST", "/api/v1/health/pee",
+          "Log a trip to pee. Only the time matters, and it defaults to now. A time with no offset is the person's local time. color: 1 clear, 2 pale yellow, 3 yellow, 4 dark yellow, "
+          "5 brown, 6 pink or red. Leave out what the person did not say. Requires health:write.",
+          PEE, sample={"color": 3}),
+    Entry("list_pees", "GET", "/api/v1/health/pee",
+          "Trips to pee between two local days (YYYY-MM-DD), newest first, and a row for each day with the count, trips at night, the longest wait in hours, and water in ml. "
+          "The default is the last 30 days. Requires health:read.",
+          {"from": STR, "to": STR}, sample={"from": "2026-01-01"}),
+    Entry("pee_summary", "GET", "/api/v1/health/pee/summary",
+          "Hours since the last trip to pee, today's count, last night's, the average for a full day and night, and the longest wait over the last days (1 to 365, default 7). "
+          "flags holds a note when blood, pain, or three dark ones in a row were logged. Pass a note on calmly and do not diagnose. Requires health:read.",
+          {"days": INT}, sample={"days": 7}),
+    Entry("update_pee", "POST", "/api/v1/health/pee/{entry_id}/update",
+          "Change one trip to pee. Fields left out stay. tags replaces the whole list. Requires health:write.",
+          {"entry_id": INT, **PEE}, sample={"entry_id": 1, "tags": ["urgent"]}),
+    Entry("delete_pee", "POST", "/api/v1/health/pee/{entry_id}/delete",
+          "Remove one trip to pee logged by mistake. Requires health:write.", {"entry_id": INT}, sample={"entry_id": 1}),
+    Entry("update_meal", "POST", "/api/v1/health/meal-log/{meal_id}/update",
+          "Change one logged meal. Fields left out stay. nutrition replaces all of its numbers. confirmed true says the person agreed with the estimate, and only then does it count "
+          "toward the day, so never send it on your own. Requires health:write.",
+          {"meal_id": INT, "description": STR, "eaten_at": STR, "meal_type": MEAL_TYPE, "items": {"type": "array"}, "eaten_out": BOOL, "place": STR, "cost": NUM, "nutrition": NUTRITION, "confirmed": BOOL},
+          sample={"meal_id": 1, "confirmed": True}),
+    Entry("delete_meal", "POST", "/api/v1/health/meal-log/{meal_id}/delete",
+          "Remove one meal logged by mistake. A habit it checked stays checked. Requires health:write.", {"meal_id": INT}, sample={"meal_id": 1}),
+    Entry("recent_meals", "GET", "/api/v1/health/meal-log/recent",
+          "Meals eaten most in the last 90 days, each once, with the numbers they had. Log one again with log_meal and repeat_id. Requires health:read.",
+          {"limit": INT}, sample={"limit": 5}),
+    Entry("estimate_meal", "POST", "/api/v1/health/meal-log/estimate",
+          "Ask the model on the dashboard's own server for the nutrition of a described meal. It stores nothing. Requires health:write.",
+          {"description": STR}, ("description",), sample={"description": "Two eggs and toast"}),
     Entry("rename_shopping_list", "POST", "/api/v1/shopping/lists/{list_id}", "Rename a shopping list. Requires shopping:write.",
           {"list_id": INT, "name": STR}, ("list_id", "name"), sample={"list_id": 3, "name": "Costco"}),
     Entry("delete_shopping_list", "POST", "/api/v1/shopping/lists/{list_id}/delete",

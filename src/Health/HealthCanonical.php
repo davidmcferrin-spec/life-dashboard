@@ -135,7 +135,7 @@ final class HealthCanonical
     public function winner(int $userId, string $metric, string $day): ?array
     {
         $rows = $this->db->fetchAll(
-            'SELECT id, metric, day, value, unit, authority, provenance, note, dedupe_key
+            'SELECT id, metric, day, value, unit, authority, origin_pkg, provenance, note, dedupe_key
              FROM health_points
              WHERE user_id = ? AND metric = ? AND day = ? AND value IS NOT NULL
              ORDER BY id',
@@ -333,7 +333,7 @@ final class HealthCanonical
     public function point(int $userId, int $id): ?array
     {
         return $this->db->fetchOne(
-            'SELECT id, metric, day, value, unit, authority, provenance, note, dedupe_key
+            'SELECT id, metric, day, value, unit, authority, origin_pkg, provenance, note, dedupe_key
              FROM health_points
              WHERE id = ? AND user_id = ?',
             [$id, $userId]
