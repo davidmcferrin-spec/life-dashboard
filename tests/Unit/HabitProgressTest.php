@@ -86,6 +86,8 @@ final class HabitProgressTest extends TestCase
         self::assertSame('medication_dose', ApiRunner::entityFromPath('/api/v1/health/medications/4/doses'));
         self::assertSame('meal_log', ApiRunner::entityFromPath('/api/v1/health/meal-log'));
         self::assertSame('blood_pressure', ApiRunner::entityFromPath('/api/v1/health/blood-pressure'));
+        self::assertSame('health:write', Scope::forPath('/api/v1/health/blood-pressure/4/update', true));
+        self::assertSame('blood_pressure', ApiRunner::entityFromPath('/api/v1/health/blood-pressure/4/update'));
         self::assertSame('appointment', ApiRunner::entityFromPath('/api/v1/health/appointments/9/update'));
         self::assertSame('health_point', ApiRunner::entityFromPath('/api/v1/health/meals'));
         self::assertSame(4, ApiRunner::entityIdFromPath('/api/v1/health/medications/4/update'));

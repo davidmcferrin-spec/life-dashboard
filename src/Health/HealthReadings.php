@@ -239,12 +239,19 @@ final class HealthReadings
         foreach ($cut['rows'] as $row) {
             $detail = is_string($row['detail'] ?? null) ? json_decode((string) $row['detail'], true) : ($row['detail'] ?? []);
             $detail = is_array($detail) ? $detail : [];
-            $readings[] = HealthHide::view($row) + [
+            $sample = HealthHide::view($row) + [
                 'ended_at' => $row['ended_at'] !== null ? (string) $row['ended_at'] : null,
                 'value_max' => $row['value_max'] !== null ? (float) $row['value_max'] : null,
                 'context' => isset($detail['context']) ? (string) $detail['context'] : null,
                 'detail' => $detail,
             ];
+            if (($row['kind'] ?? '') === 'blood_pressure') {
+                $pulse = HealthLogService::pulseOf($row);
+                $sample['pulse'] = $pulse;
+                $sample['value_max'] = $pulse !== null ? (float) $pulse : null;
+                $sample['detail']['pulse'] = $pulse;
+            }
+            $readings[] = $sample;
         }
 
         return [

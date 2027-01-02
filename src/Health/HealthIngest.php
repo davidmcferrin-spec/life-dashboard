@@ -707,11 +707,28 @@ final class HealthIngest
         if ($dia >= $sys) {
             throw ValidationException::withFields(['records' => 'Record ' . $index . ' diastolic must be below systolic.']);
         }
+        $pulse = self::bloodPressurePulse($record, $index);
 
-        return self::row($source, 'blood_pressure', $externalId, $when, null, $offset, $sys, $dia, $sys, [
+        return self::row($source, 'blood_pressure', $externalId, $when, null, $offset, $sys, $dia, $pulse, [
             'systolic' => $sys,
             'diastolic' => $dia,
+            'pulse' => $pulse,
         ], 'upsert');
+    }
+
+    /**
+     * Pulse comes only from the source pulse or heart-rate field. Systolic is never a stand-in.
+     *
+     * @param array<string, mixed> $record
+     */
+    private static function bloodPressurePulse(array $record, int $index): ?float
+    {
+        $raw = $record['pulse'] ?? $record['heart_rate'] ?? $record['hr'] ?? $record['bpm'] ?? null;
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+
+        return self::number($raw, 20, 250, $index, 'pulse');
     }
 
     /**

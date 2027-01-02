@@ -20,6 +20,32 @@ final class HealthLogRulesTest extends TestCase
             ['systolic' => 125.0, 'diastolic' => 82.5, 'pulse' => 70.0, 'count' => 2],
             HealthLogService::averages(['systolic' => 125, 'diastolic' => 82.5, 'pulse' => 70, 'n' => 2])
         );
+        self::assertSame(
+            ['systolic' => 148.0, 'diastolic' => 95.0, 'pulse' => null, 'count' => 1],
+            HealthLogService::averages(['systolic' => 148, 'diastolic' => 95, 'pulse' => null, 'n' => 1])
+        );
+    }
+
+    public function testPulseIgnoresACopiedSystolicAndKeepsARealPulse(): void
+    {
+        self::assertNull(HealthLogService::pulseOf([
+            'source' => 'health_connect',
+            'value' => 148,
+            'value_max' => 148,
+            'detail' => ['systolic' => 148, 'diastolic' => 95],
+        ]));
+        self::assertSame(74, HealthLogService::pulseOf([
+            'source' => 'health_connect',
+            'value' => 156,
+            'value_max' => 74,
+            'detail' => ['systolic' => 156, 'diastolic' => 108, 'pulse' => 74],
+        ]));
+        self::assertSame(148, HealthLogService::pulseOf([
+            'source' => 'manual',
+            'value' => 148,
+            'value_max' => 148,
+            'detail' => ['systolic' => 148, 'diastolic' => 95, 'pulse' => 148],
+        ]));
     }
 
     public function testItemsAcceptNamesAndObjects(): void

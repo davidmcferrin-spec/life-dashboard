@@ -69,6 +69,7 @@ final class Actions
         'shopping' => ['label' => 'Add to shopping', 'scope' => 'shopping:write', 'fields' => [['title', 'What to buy', 'text', true]]],
         'note' => ['label' => 'Write in the vault', 'scope' => 'pages:write', 'fields' => [['page', 'Page', 'text', true], ['text', 'Text to add', 'long', true], ['changelog', 'Also add a changelog line', 'off', false]]],
         'water' => ['label' => 'Log water', 'scope' => 'health:write', 'fields' => [['ml', 'Milliliters', 'number', true]]],
+        'blood_pressure_update' => ['label' => 'Update a blood pressure reading', 'scope' => 'health:write', 'fields' => [['id', 'Reading id', 'number', true], ['pulse', 'Pulse', 'number', false], ['clear_pulse', 'Clear the pulse', 'off', false], ['arm', 'Arm', ['left' => 'Left', 'right' => 'Right'], false], ['position', 'Position', ['sitting' => 'Sitting', 'standing' => 'Standing', 'lying' => 'Lying'], false], ['notes', 'Notes', 'text', false], ['dry_run', 'Preview only', 'on', false]]],
         'stay' => ['label' => 'Log a hotel stay', 'scope' => 'location:write', 'fields' => [['name', 'Hotel', 'text', true], ['check_in', 'Check in', 'text', true], ['check_out', 'Check out', 'text', true], ['chain', 'Chain', 'text', false], ['confirmation', 'Confirmation', 'text', false]]],
         'pantry_order' => ['label' => 'Import a grocery order', 'scope' => 'pantry:write', 'fields' => [['text', 'Order text, CSV, or JSON', 'long', true], ['order_ref', 'Order number', 'text', false], ['store', 'Store', 'text', false]]],
         'mark_bills_paid' => ['label' => 'Mark bills paid', 'scope' => 'money:write', 'fields' => [['items', 'Bills as JSON', 'long', true], ['dry_run', 'Dry run only', 'on', false]]],
@@ -365,6 +366,7 @@ final class Actions
             'shopping' => 'add "' . $step['title'] . '" to shopping',
             'note' => 'write in the vault page ' . $step['page'],
             'water' => 'log ' . $step['ml'] . ' ml of water',
+            'blood_pressure_update' => (self::bulkDryRun($step) ? 'preview updating' : 'update') . ' blood pressure reading ' . $step['id'],
             'stay' => 'log the hotel ' . $step['name'],
             'pantry_order' => 'import a grocery order',
             'mark_bills_paid' => self::bulkDryRun($step) ? 'preview marking bills paid' : 'mark bills paid',
@@ -546,6 +548,21 @@ final class Actions
                 (new WaterLog($this->services()))->add($userId, ['ml' => (int) round(self::number($step['ml'], 'Milliliters'))]);
 
                 return null;
+            case 'blood_pressure_update':
+                $body = ['dry_run' => self::bulkDryRun($step)];
+                if (!empty($step['clear_pulse'])) {
+                    $body['pulse'] = null;
+                } elseif (isset($step['pulse'])) {
+                    $body['pulse'] = $step['pulse'];
+                }
+                foreach (['arm', 'position', 'notes'] as $key) {
+                    if (isset($step[$key])) {
+                        $body[$key] = $step[$key];
+                    }
+                }
+
+                return (new \Dashboard\Health\HealthLogService($this->db, $this->clock))
+                    ->updateBloodPressure($userId, (int) $step['id'], $body);
             case 'stay':
                 (new \Dashboard\Location\TravelMap($this->db, $this->clock))->saveStay($userId, null, [
                     'name' => $step['name'],
