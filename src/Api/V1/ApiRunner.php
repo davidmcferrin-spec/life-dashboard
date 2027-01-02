@@ -768,6 +768,9 @@ final class ApiRunner
         if (preg_match('#/wakehub/devices/(\d+)\b#', $path, $m) === 1) {
             return (int) $m[1];
         }
+        if (preg_match('#/health/blood-pressure/(\d+)\b#', $path, $m) === 1) {
+            return (int) $m[1];
+        }
         if (preg_match('#/(?:debts|accounts|transactions|sinking-funds|bills|envelopes|payments|inflows|benefit-pots|plaid/items|plaid/accounts|items|categories|habits|lists|calls|contacts|lots|products|recipes|components|playlists|prompts|medications|appointments|handoffs|trips|videos|findings|timers|alerts|notifications|digests|projects|calendar/sources|documents|location/places|location/stays|location/flown|automations)/(\d+)\b#', $path, $m) === 1) {
             return (int) $m[1];
         }

@@ -46,6 +46,12 @@ final class HealthLogRulesTest extends TestCase
             'value_max' => 148,
             'detail' => ['systolic' => 148, 'diastolic' => 95, 'pulse' => 148],
         ]));
+        self::assertSame(148, HealthLogService::pulseOf([
+            'source' => 'withings',
+            'value' => 148,
+            'value_max' => 148,
+            'detail' => ['systolic' => 148, 'diastolic' => 95, 'pulse' => 148],
+        ]));
     }
 
     public function testItemsAcceptNamesAndObjects(): void

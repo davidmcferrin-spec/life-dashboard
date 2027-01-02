@@ -91,6 +91,8 @@ def test_health_log_tools_resolve_onto_health_routes():
     assert (method, path, body) == ("POST", "/api/v1/health/blood-pressure/38656/update", {"pulse": 74, "dry_run": True})
     method, path, body = resolve("update_blood_pressure", {"id": 38656, "pulse": None, "dry_run": False})
     assert (method, path, body["pulse"], body["dry_run"]) == ("POST", "/api/v1/health/blood-pressure/38656/update", None, False)
+    method, path, body = resolve("update_blood_pressure", {"id": 38656, "arm": None, "position": None, "notes": None, "dry_run": False})
+    assert (method, path, body["arm"], body["position"], body["notes"]) == ("POST", "/api/v1/health/blood-pressure/38656/update", None, None, None)
     method, path, body = resolve("add_medication", {"name": "Lisinopril", "dose": "10 mg", "active": True})
     assert (method, path) == ("POST", "/api/v1/health/medications")
     assert body["name"] == "Lisinopril"

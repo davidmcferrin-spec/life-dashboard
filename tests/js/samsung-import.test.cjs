@@ -75,6 +75,9 @@ const files = Object.fromEntries([
     table('health.hrv', ['binning_data', 'end_time', 'time_offset'], ['h.binning_data.json', '2020-01-01 13:00:00.000', 'UTC-0600'], ['gone.json', '2020-01-01 13:00:00.000', 'UTC-0600']),
     ['Samsung Health/x/jsons/com.samsung.health.hrv/h/h.binning_data.json', JSON.stringify([{ rmssd: 30 }, { rmssd: 40 }, { rmssd: 0 }])],
     table('shealth.stress', ['score'], ['5']),
+    table('shealth.blood_pressure', ['systolic', 'diastolic', 'pulse', 'start_time', 'time_offset', 'datauuid'],
+        ['140', '90', '', '2020-01-01 13:00:00.000', 'UTC-0600', 'bp-none'],
+        ['138', '88', '71', '2020-01-01 14:00:00.000', 'UTC-0600', 'bp-pulse']),
 ]);
 
 for (const wide of [false, true]) {
@@ -92,6 +95,9 @@ for (const wide of [false, true]) {
         assert.deepEqual(by('heart_rate').map((one) => [one.id, one.mean, one.min, one.max, one.samples]), [['heart-2020-01-01', 70, 55, 120, 2]]);
         assert.deepEqual(by('exercise').map((one) => [one.id, one.title]), [['long', 'Walking'], ['odd', 'Other workout']]);
         assert.deepEqual([by('weight').length, by('body_fat')[0].percent, by('hrv')[0].ms], [1, 20, 35]);
+        assert.deepEqual(by('blood_pressure').map((one) => [one.id, one.systolic, one.diastolic, one.pulse ?? null]), [
+            ['bp-none', 140, 90, null], ['bp-pulse', 138, 88, 71],
+        ]);
         assert.deepEqual([got.from, got.to], ['2020-01-01', '2020-01-02']);
         assert.deepEqual(got.found[0], { name: 'Steps', count: 2, from: '2020-01-01' });
     });

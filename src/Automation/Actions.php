@@ -562,7 +562,7 @@ final class Actions
                 }
 
                 return (new \Dashboard\Health\HealthLogService($this->db, $this->clock))
-                    ->updateBloodPressure($userId, (int) $step['id'], $body);
+                    ->updateBloodPressure($userId, (int) $step['id'], $body, 'system', 'automation');
             case 'stay':
                 (new \Dashboard\Location\TravelMap($this->db, $this->clock))->saveStay($userId, null, [
                     'name' => $step['name'],
