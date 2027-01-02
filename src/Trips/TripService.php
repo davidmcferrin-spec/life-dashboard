@@ -264,17 +264,13 @@ final class TripService
             }
         }
         $flightGroups = [];
+        $flightsSkipped = !$flightsWrite;
         if ($flightsWrite) {
             $flights = \Dashboard\Flight\FlightWatchService::fromDatabase($this->db)->dedupe($userId, $dryRun, $confirm);
             $flightGroups = $flights['groups'];
-        } elseif (!$dryRun) {
-            $peek = \Dashboard\Flight\FlightWatchService::fromDatabase($this->db)->dedupe($userId, true, false);
-            if ($peek['groups'] !== []) {
-                throw new \Dashboard\Support\ForbiddenException('Hiding extra flight watches needs flights:write.');
-            }
         }
 
-        return ['dry_run' => $dryRun, 'trips' => $tripGroups, 'flights' => $flightGroups];
+        return ['dry_run' => $dryRun, 'trips' => $tripGroups, 'flights' => $flightGroups, 'flights_skipped' => $flightsSkipped];
     }
 
     /**

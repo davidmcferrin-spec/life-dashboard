@@ -23,9 +23,9 @@
         errorEl.classList.add('hidden');
     }
 
-    function refresh() {
-        if (tab === 'duplicates') load();
-        else paintLists();
+    function refresh(background) {
+        if (tab === 'duplicates') load(background);
+        else paintLists(background);
     }
 
     function dayLabel(value) {
@@ -51,10 +51,10 @@
         return '<dt>' + label + '</dt><dd class="' + (cls || '') + '">' + esc(value) + '</dd>';
     }
 
-    function load() {
+    function load(background) {
         api.post('/trips/dedupe', { dry_run: true }).then(function (data) {
             plan = data;
-            clearError();
+            if (!background) clearError();
             paint();
         }).catch(showError);
     }
@@ -136,7 +136,7 @@
             + '</div></div>';
     }
 
-    function paintLists() {
+    function paintLists(background) {
         const q = tab === 'hidden' ? '?include_hidden=1' : (tab === 'upcoming' ? '?upcoming=1' : '');
         api.get('/trips' + q).then(function (data) {
             let trips = data.trips || [];
@@ -153,7 +153,7 @@
                             : '<button type="button" class="g-btn" data-remove="' + trip.id + '" data-name="' + esc(trip.name) + '">Remove</button>')
                         + '</span></div>';
                 }).join('') + '</section>' : '<p class="rv-empty">No trips in this list.</p>');
-            clearError();
+            if (!background) clearError();
             bind();
         }).catch(showError);
     }
@@ -252,11 +252,15 @@
         }).catch(function (err) { Review.fail(document.getElementById('trip-remove-error'), err); });
     };
 
-    window.addEventListener('lifedash:poll', refresh);
-    window.addEventListener('lifedash:resync', refresh);
+    let tripTimer = null;
+    function refreshSoon() {
+        clearTimeout(tripTimer);
+        tripTimer = setTimeout(function () { refresh(true); }, 250);
+    }
+    window.addEventListener('lifedash:poll', refreshSoon);
     window.addEventListener('lifedash:event', function (event) {
         const table = event.detail && event.detail.table;
-        if (table === 'trips' || table === 'travel_stays' || table === 'user_flight_watches') refresh();
+        if (table === 'trips' || table === 'travel_stays' || table === 'user_flight_watches') refreshSoon();
     });
 
     load();

@@ -58,11 +58,12 @@
     let plan = null;
     let filter = 'all';
 
-    function loadDupes() {
+    function loadDupes(background) {
         api.post('/health/workouts/dedupe', { dry_run: true }).then(function (data) {
-            clearError();
+            if (!background) clearError();
             paintDupes(data);
         }).catch(showError);
+        if (background) return;
         api.get('/health/workouts/dedupe-settings').then(function (row) {
             const box = document.getElementById('health-set-dedupe');
             if (box) box.checked = !!row.auto;
@@ -192,12 +193,12 @@
 
     const hiddenState = { source: '', run: '', selected: {}, page: 0, sources: [] };
 
-    function loadHidden() {
+    function loadHidden(background) {
         const q = [];
         if (hiddenState.source) q.push('source=' + encodeURIComponent(hiddenState.source));
         if (hiddenState.run) q.push('run=' + encodeURIComponent(hiddenState.run));
         api.get('/health/workouts/hidden' + (q.length ? '?' + q.join('&') : '')).then(function (data) {
-            clearError();
+            if (!background) clearError();
             paintHidden(data);
         }).catch(showError);
     }
@@ -395,14 +396,18 @@
     if (applyGo) applyGo.onclick = applyDupes;
 
     function refreshHealth() {
-        if (dupRoot) loadDupes();
-        if (hidRoot) loadHidden();
+        if (dupRoot) loadDupes(true);
+        if (hidRoot) loadHidden(true);
     }
-    window.addEventListener('lifedash:poll', refreshHealth);
-    window.addEventListener('lifedash:resync', refreshHealth);
+    let healthTimer = null;
+    function refreshHealthSoon() {
+        clearTimeout(healthTimer);
+        healthTimer = setTimeout(refreshHealth, 250);
+    }
+    window.addEventListener('lifedash:poll', refreshHealthSoon);
     window.addEventListener('lifedash:event', function (event) {
         const table = event.detail && event.detail.table;
-        if (table === 'health_workouts' || table === 'health_points') refreshHealth();
+        if (table === 'health_workouts' || table === 'health_points') refreshHealthSoon();
     });
 
     if (dupRoot) loadDupes();

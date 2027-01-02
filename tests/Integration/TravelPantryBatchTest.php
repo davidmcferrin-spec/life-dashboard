@@ -299,15 +299,29 @@ final class TravelPantryBatchTest extends PgsqlTestCase
             [$this->user, $row['departure_at']]
         );
         $actions = new \Dashboard\Automation\Actions($this->db, new Clock('America/Chicago'));
-        try {
-            $actions->run($this->user, ['do' => 'trip_dedupe', 'dry_run' => false], 'test');
-            self::fail('hiding extra flight watches needs flights:write');
-        } catch (\Dashboard\Support\ForbiddenException) {
-        }
+        $actions->run($this->user, ['do' => 'trip_dedupe', 'dry_run' => false], 'test');
         self::assertSame(2, (int) $this->db->fetchScalar(
             "SELECT COUNT(*) FROM user_flight_watches WHERE user_id = ? AND confirmation = 'AUTO1' AND is_active = 1",
             [$this->user]
         ));
+    }
+
+    public function testReviewTablesAnnounceChangesToOpenPages(): void
+    {
+        foreach ([
+            'trips' => 'trg_trips_notify',
+            'travel_stays' => 'trg_travel_stays_notify',
+            'user_flight_watches' => 'trg_user_flight_watches_notify',
+            'health_workouts' => 'trg_health_workouts_notify',
+            'health_points' => 'trg_health_points_notify',
+            'pantry_orders' => 'trg_pantry_orders_notify',
+            'pantry_order_lines' => 'trg_pantry_order_lines_notify',
+        ] as $table => $trigger) {
+            self::assertSame(1, (int) $this->db->fetchScalar(
+                'SELECT COUNT(*) FROM pg_trigger WHERE tgname = ? AND tgrelid = ?::regclass',
+                [$trigger, $table]
+            ), $trigger);
+        }
     }
 
     public function testHiddenTripStaysHiddenAndDedupeKeepsTheVisibleRow(): void
@@ -430,11 +444,13 @@ final class TravelPantryBatchTest extends PgsqlTestCase
              VALUES (?, 'UA9', ?, 'SFO', 'ORD', 1, 'FD1')",
             [$this->user, $row['departure_at']]
         );
-        try {
-            $this->svc->trips->dedupe($this->user, false, true, false);
-            self::fail('applying flight extras needs flights:write');
-        } catch (\Dashboard\Support\ForbiddenException) {
-        }
+        $skipped = $this->svc->trips->dedupe($this->user, false, true, false);
+        self::assertTrue($skipped['flights_skipped']);
+        self::assertSame([], $skipped['flights']);
+        self::assertSame(2, (int) $this->db->fetchScalar(
+            "SELECT COUNT(*) FROM user_flight_watches WHERE user_id = ? AND confirmation = 'FD1' AND is_active = 1",
+            [$this->user]
+        ));
         $applied = $flights->dedupe($this->user, false, true);
         self::assertSame(1, $applied['hidden']);
         self::assertSame(1, (int) $this->db->fetchScalar(
