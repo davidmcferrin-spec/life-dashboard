@@ -29,7 +29,9 @@ final class BoardApi
             $scopes = $this->runner->grantedScopes();
             $flightsWrite = $scopes === null || Scope::allows($scopes, 'flights:write');
 
-            return $this->svc->trips->dedupe($u, $dry, ($body['confirm'] ?? false) === true, $flightsWrite);
+            $skip = isset($body['skip']) && is_array($body['skip']) ? $body['skip'] : [];
+
+            return $this->svc->trips->dedupe($u, $dry, ($body['confirm'] ?? false) === true, $flightsWrite, $skip);
         }, 200, true));
         $r->get('/api/v1/trips/travel', fn () => $this->run(function (int $u): array {
             $scopes = $this->runner->grantedScopes();

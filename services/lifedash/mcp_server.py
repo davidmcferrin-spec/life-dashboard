@@ -1216,7 +1216,9 @@ TOOLS: list[dict[str, Any]] = [
         "description": (
             "One money read: net worth from account balances (credit balances subtract), cash, debts, "
             "credit utilization, upcoming scheduled or pending payments, expected inflows, benefit pots, "
-            "and the Sunday–Saturday food week. Accounts, debts, pots, and cards include last_synced_at and stale. "
+            "and the Sunday–Saturday food week. stale, last_balance_at, and stale_accounts say whether balances are fresh. "
+            "safe_to_spend is balance minus bills before payday minus the floor, with that breakdown. "
+            "Accounts, debts, pots, and cards include last_synced_at and stale. "
             "range true, or from and to, returns spending and net worth for that date range. "
             "Requires money:read."
         ),
@@ -1519,7 +1521,8 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "save_money_options",
         "description": (
-            "Set stale_hours (default 24), groceries_weekly (default 150), and eating_out_weekly (default 125). "
+            "Set stale_hours (default 24), groceries_weekly (default 150), eating_out_weekly (default 125), "
+            "floor_amount, and floor_account_id. Until the floor is saved, it is 250 on a Citi checking account when one matches. "
             "These are per-user settings, not environment variables. Requires money:write."
         ),
         "inputSchema": {
@@ -1528,6 +1531,8 @@ TOOLS: list[dict[str, Any]] = [
                 "stale_hours": {"type": "integer"},
                 "groceries_weekly": {"type": "number"},
                 "eating_out_weekly": {"type": "number"},
+                "floor_amount": {"type": ["number", "null"]},
+                "floor_account_id": {"type": ["integer", "null"]},
             },
             "additionalProperties": False,
         },
@@ -2899,7 +2904,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "import_order",
-        "description": "Create lots from an order. Each line needs a name, a known UPC, or both. Lines that cannot be matched exactly are returned as unmatched and are not guessed. At most 200 lines per call. text, csv, or json may be a Walmart order from the order page or email; substitutions are kept as original item, substituted item, and approved. The same store and order_ref updates that order instead of adding a second copy. A product with a pack size expands a line that omits unit, or uses pkg, box, bag, or each, into piece units. A line that already uses the piece unit is not expanded." + PANTRY_UNIT_NOTE,
+        "description": "Create lots from an order. Each line needs a name, a known UPC, or both. Lines that cannot be matched exactly are returned as unmatched and are not guessed. At most 200 lines per call. text, csv, or json may be a Walmart order from the order page or email; substitutions are kept as original item, substituted item, and approved. dry_run true parses and compares with the stored order and writes nothing. A declined substitution is recorded and not added to the pantry. The same store and order_ref updates that order instead of adding a second copy. A product with a pack size expands a line that omits unit, or uses pkg, box, bag, or each, into piece units. A line that already uses the piece unit is not expanded." + PANTRY_UNIT_NOTE,
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2910,6 +2915,7 @@ TOOLS: list[dict[str, Any]] = [
                 "text": {"type": "string"},
                 "csv": {"type": "string"},
                 "json": {},
+                "dry_run": {"type": "boolean"},
             },
             "additionalProperties": False,
         },
@@ -4271,7 +4277,7 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if name == "get_money_options":
         return "GET", "/api/v1/money/options", None
     if name == "save_money_options":
-        return "POST", "/api/v1/money/options", _pick(args, ("stale_hours", "groceries_weekly", "eating_out_weekly"))
+        return "POST", "/api/v1/money/options", _pick(args, ("stale_hours", "groceries_weekly", "eating_out_weekly", "floor_amount", "floor_account_id"))
     if name == "list_accounts":
         return "GET", "/api/v1/money/accounts", None
     if name == "save_account":
@@ -4605,7 +4611,7 @@ def resolve(name: str, arguments: dict[str, Any] | None) -> tuple[str, str, dict
     if name == "pantry_stats":
         return "GET", "/api/v1/pantry/stats" + _query(args, ("from", "to")), None
     if name == "import_order":
-        return "POST", "/api/v1/pantry/import-order", _pick(args, ("store", "order_ref", "purchased_at", "items", "text", "csv", "json"))
+        return "POST", "/api/v1/pantry/import-order", _pick(args, ("store", "order_ref", "purchased_at", "items", "text", "csv", "json", "dry_run"))
     if name == "list_recipes":
         unknown = set(args) - {"meal_prep"}
         if unknown:

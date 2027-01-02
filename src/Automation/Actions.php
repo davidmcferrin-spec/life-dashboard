@@ -71,6 +71,10 @@ final class Actions
         'water' => ['label' => 'Log water', 'scope' => 'health:write', 'fields' => [['ml', 'Milliliters', 'number', true]]],
         'stay' => ['label' => 'Log a hotel stay', 'scope' => 'location:write', 'fields' => [['name', 'Hotel', 'text', true], ['check_in', 'Check in', 'text', true], ['check_out', 'Check out', 'text', true], ['chain', 'Chain', 'text', false], ['confirmation', 'Confirmation', 'text', false]]],
         'pantry_order' => ['label' => 'Import a grocery order', 'scope' => 'pantry:write', 'fields' => [['text', 'Order text, CSV, or JSON', 'long', true], ['order_ref', 'Order number', 'text', false], ['store', 'Store', 'text', false]]],
+        'mark_bills_paid' => ['label' => 'Mark bills paid', 'scope' => 'money:write', 'fields' => [['items', 'Bills as JSON', 'long', true], ['dry_run', 'Dry run only', 'on', false]]],
+        'set_account_balances' => ['label' => 'Set account balances', 'scope' => 'money:write', 'fields' => [['items', 'Balances as JSON', 'long', true], ['dry_run', 'Dry run only', 'on', false]]],
+        'trip_dedupe' => ['label' => 'Merge duplicate trips', 'scope' => 'trips:write', 'fields' => [['dry_run', 'Preview only', 'on', false], ['skip', 'Confirmations to leave', 'text', false]]],
+        'trip_hide' => ['label' => 'Hide a trip', 'scope' => 'trips:write', 'fields' => [['trip_id', 'Trip id', 'text', true]]],
         'ai' => ['label' => 'Ask the assistant', 'scope' => 'assist:write', 'fields' => [['ask', 'Question', 'long', true], ['save_as', 'Name for the answer', 'name', false]]],
         'docker' => ['label' => 'Unraid container', 'scope' => 'unraid:write', 'admin' => true, 'fields' => [['id', 'Container', 'container', true], ['action', 'Do', ['start' => 'Start', 'stop' => 'Stop', 'restart' => 'Restart'], true]]],
         'vm' => ['label' => 'Unraid VM', 'scope' => 'unraid:write', 'admin' => true, 'fields' => [['id', 'VM', 'vm', true], ['action', 'Do', ['start' => 'Start', 'stop' => 'Stop'], true]]],
@@ -363,6 +367,10 @@ final class Actions
             'water' => 'log ' . $step['ml'] . ' ml of water',
             'stay' => 'log the hotel ' . $step['name'],
             'pantry_order' => 'import a grocery order',
+            'mark_bills_paid' => self::bulkDryRun($step) ? 'preview marking bills paid' : 'mark bills paid',
+            'set_account_balances' => self::bulkDryRun($step) ? 'preview account balances' : 'set account balances',
+            'trip_dedupe' => (($step['dry_run'] ?? true) ? 'preview duplicate trips' : 'merge duplicate trips'),
+            'trip_hide' => 'hide trip ' . $step['trip_id'],
             'ai' => 'ask the assistant "' . mb_strimwidth($step['ask'], 0, 80, '…') . '"',
             'api' => ($step['method'] === 'GET' ? 'read ' : 'call ') . strtok($step['path'], '?'),
             default => 'unknown step "' . $do . '"',
@@ -556,6 +564,41 @@ final class Actions
                 ], 'automation');
 
                 return null;
+            case 'mark_bills_paid':
+                $items = json_decode((string) $step['items'], true);
+                if (!is_array($items)) {
+                    throw new \RuntimeException('Bills must be a JSON list.');
+                }
+
+                return $this->services()->bills->markPaidBulk($userId, [
+                    'items' => $items,
+                    'dry_run' => self::bulkDryRun($step),
+                ], 'ai', 'automation');
+            case 'set_account_balances':
+                $items = json_decode((string) $step['items'], true);
+                if (!is_array($items)) {
+                    throw new \RuntimeException('Balances must be a JSON list.');
+                }
+
+                return $this->services()->money->setBalances($userId, [
+                    'items' => $items,
+                    'dry_run' => self::bulkDryRun($step),
+                ], 'ai', 'automation');
+            case 'trip_dedupe':
+                $dry = ($step['dry_run'] ?? true) !== false;
+                $skip = [];
+                if (isset($step['skip']) && is_string($step['skip']) && trim($step['skip']) !== '') {
+                    $skip = array_map('trim', explode(',', $step['skip']));
+                } elseif (isset($step['skip']) && is_array($step['skip'])) {
+                    $skip = $step['skip'];
+                }
+                $this->services()->trips->dedupe($userId, $dry, !$dry, false, $skip);
+
+                return null;
+            case 'trip_hide':
+                $this->services()->trips->delete($userId, (int) $step['trip_id'], ['confirm' => true]);
+
+                return null;
             case 'ai':
                 // It gets no facts of its own. What it may know is what the question says.
                 $answer = (new AssistService($this->db))->ask($userId, $step['ask'], 'command', FactAccess::token(['assist:write']), false);
@@ -747,6 +790,17 @@ final class Actions
     private function services(): Services
     {
         return new Services($this->db, $this->clock);
+    }
+
+    /** Bulk money writes stay a preview unless the step turns dry run off. */
+    private static function bulkDryRun(array $step): bool
+    {
+        if (!array_key_exists('dry_run', $step)) {
+            return true;
+        }
+        $value = $step['dry_run'];
+
+        return $value !== false && $value !== 0 && $value !== '0' && $value !== 'false';
     }
 
     private static function number(mixed $value, string $label): float

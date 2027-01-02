@@ -581,6 +581,11 @@ final class ExtendedApi
         $r->post('/api/v1/money/accounts', fn () => $this->run(fn (int $u) => [
             'account' => $this->svc->money->createAccount($u, $this->runner->body()),
         ], 201, true));
+        $r->post('/api/v1/money/accounts/balances', fn () => $this->run(function (int $u): array {
+            $actor = $this->runner->actor();
+
+            return $this->svc->money->setBalances($u, $this->runner->body(), $actor->kind, $actor->tool);
+        }, 200, true));
         $r->post('/api/v1/money/accounts/{id}/update', fn (array $p) => $this->run(fn (int $u) => [
             'account' => $this->svc->money->updateAccount($u, self::id($p), $this->runner->body()),
         ], 200, true));
@@ -684,6 +689,11 @@ final class ExtendedApi
             'sinking_fund' => $this->svc->plan->updateSinkingFund($u, self::id($p), $this->runner->body()),
         ], 200, true));
         $r->get('/api/v1/money/bills', fn () => $this->run(fn (int $u) => $this->svc->bills->bills($u)));
+        $r->post('/api/v1/money/bills/paid-bulk', fn () => $this->run(function (int $u): array {
+            $actor = $this->runner->actor();
+
+            return $this->svc->bills->markPaidBulk($u, $this->runner->body(), $actor->kind, $actor->tool);
+        }, 200, true));
         $r->get('/api/v1/money/bills/{id}', fn (array $p) => $this->run(fn (int $u) => [
             'bill' => $this->svc->bills->bill($u, self::id($p)),
         ]));
@@ -1728,7 +1738,11 @@ final class ExtendedApi
         $r->post('/api/v1/pantry/lots/{id}/open', fn (array $p) => $this->run(fn (int $u) => $this->svc->pantry->openLot($u, self::id($p), $this->actorLabel()), 200, true));
         $r->post('/api/v1/pantry/lots/{id}/toss', fn (array $p) => $this->run(fn (int $u) => $this->svc->pantry->toss($u, [self::id($p)], $this->actorLabel()), 200, true));
         $r->post('/api/v1/pantry/import-order', fn () => $this->run(fn (int $u) => $this->svc->pantry->importOrder($u, $this->runner->body(), $this->actorLabel()), 200, true));
-        $r->get('/api/v1/pantry/orders', fn () => $this->run(fn (int $u) => $this->svc->pantry->listOrders($u, isset($_GET['store']) && is_string($_GET['store']) ? $_GET['store'] : null)));
+        $r->get('/api/v1/pantry/orders', fn () => $this->run(fn (int $u) => $this->svc->pantry->listOrders(
+            $u,
+            isset($_GET['store']) && is_string($_GET['store']) ? $_GET['store'] : null,
+            $_GET['days'] ?? null
+        )));
         $r->get('/api/v1/pantry/categories', fn () => $this->run(fn (int $u) => ['categories' => $this->svc->pantry->categories($u)]));
         $r->post('/api/v1/pantry/categories', fn () => $this->run(function (int $u): array {
             $body = $this->runner->body();

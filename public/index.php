@@ -263,6 +263,16 @@ $router->get('/health/meals', function () use ($auth): void {
     require VIEWS_DIR . '/food-log.php';
 });
 
+$router->get('/health/duplicates', function () use ($auth): void {
+    $user = $auth->requireAdmin();
+    require VIEWS_DIR . '/health-duplicates.php';
+});
+
+$router->get('/health/hidden', function () use ($auth): void {
+    $user = $auth->requireAdmin();
+    require VIEWS_DIR . '/health-hidden.php';
+});
+
 $router->get('/fitness', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/fitness.php';
@@ -331,6 +341,11 @@ $router->get('/documents', function () use ($auth): void {
 $router->get('/trips/map', function () use ($auth): void {
     $user = $auth->requireAuth();
     require VIEWS_DIR . '/travel-map.php';
+});
+
+$router->get('/trips/duplicates', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/trips-duplicates.php';
 });
 
 $router->get('/automations', function () use ($auth): void {

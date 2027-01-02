@@ -96,6 +96,143 @@ final class MoneyService
         return $this->account($userId, $id);
     }
 
+    /**
+     * Set several balances. dry_run defaults to true. The same account, balance,
+     * and as-of is a no-op. An older as-of does not replace a newer confirmation.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function setBalances(int $userId, array $input, string $actor, ?string $tool): array
+    {
+        $items = $input['items'] ?? $input['accounts'] ?? null;
+        if (!is_array($items) || $items === [] || !array_is_list($items)) {
+            throw ValidationException::withFields(['items' => 'Give a list of account balances.']);
+        }
+        if (count($items) > 100) {
+            throw ValidationException::withFields(['items' => 'Set at most 100 balances in one call.']);
+        }
+        $dry = !array_key_exists('dry_run', $input) || $input['dry_run'] !== false && $input['dry_run'] !== 0 && $input['dry_run'] !== '0' && $input['dry_run'] !== 'false';
+        $results = [];
+        $audit = new \Dashboard\Audit\AuditLog($this->db);
+        $touched = false;
+        foreach ($items as $index => $item) {
+            if (!is_array($item)) {
+                $results[] = ['index' => $index, 'ok' => false, 'error' => 'Each item must be an account.'];
+                continue;
+            }
+            try {
+                $account = $this->resolveBalanceAccount($userId, $item);
+                if (($account['sync_provider'] ?? null) === 'plaid') {
+                    throw ValidationException::withFields(['account_id' => 'That account syncs from Plaid.']);
+                }
+                if (!array_key_exists('balance', $item)) {
+                    throw ValidationException::withFields(['balance' => 'Enter a balance.']);
+                }
+                $balance = $this->cleanAmount($item['balance'], 'balance');
+                $asOf = $this->balanceAsOf($item['as_of'] ?? $item['asOf'] ?? null);
+                $current = $this->account($userId, (int) $account['id']);
+                $storedAt = MoneyFreshness::normalize($current['last_synced_at'] ?? null);
+                $sameBalance = abs((float) $current['balance'] - $balance) < 0.001;
+                $sameAsOf = $storedAt === $asOf;
+                $older = $storedAt !== null && $asOf < $storedAt;
+                $unchanged = ($sameBalance && $sameAsOf) || $older;
+                if (!$dry && !$unchanged) {
+                    $this->db->execute(
+                        "UPDATE money_accounts SET balance = ?, last_synced_at = ?, updated_at = (now() AT TIME ZONE 'UTC') WHERE id = ? AND user_id = ?",
+                        [$balance, $asOf, (int) $account['id'], $userId]
+                    );
+                    $touched = true;
+                    $audit->record($userId, $actor, $tool, 'POST', '/api/v1/money/accounts/' . (int) $account['id'] . '/update', [
+                        'entity' => 'account',
+                        'entity_id' => (int) $account['id'],
+                        'balance' => $balance,
+                        'as_of' => $asOf,
+                        'bulk' => true,
+                    ]);
+                }
+                $after = $dry || $unchanged ? $current : $this->account($userId, (int) $account['id']);
+                if ($dry && !$unchanged) {
+                    $fresh = MoneyFreshness::describe($asOf, MoneyOptions::read($this->db, $userId)['stale_hours'], $this->clock->now());
+                    $after['balance'] = $balance;
+                    $after['last_synced_at'] = $fresh['last_synced_at'];
+                    $after['stale'] = $fresh['stale'];
+                }
+                $results[] = [
+                    'index' => $index,
+                    'ok' => true,
+                    'account_id' => (int) $account['id'],
+                    'name' => (string) $account['name'],
+                    'balance' => $balance,
+                    'as_of' => $asOf,
+                    'unchanged' => $unchanged,
+                    'skipped_older' => $older,
+                    'applied' => !$dry && !$unchanged,
+                    'stale' => (bool) $after['stale'],
+                    'last_synced_at' => $after['last_synced_at'],
+                ];
+            } catch (NotFoundException $e) {
+                $results[] = ['index' => $index, 'ok' => false, 'error' => $e->getMessage()];
+            } catch (ValidationException $e) {
+                $results[] = ['index' => $index, 'ok' => false, 'error' => $e->getMessage(), 'fields' => $e->fields()];
+            }
+        }
+        if ($touched) {
+            $this->touchSnapshot($userId);
+        }
+
+        return ['dry_run' => $dry, 'results' => $results];
+    }
+
+    /**
+     * @param array<string, mixed> $item
+     * @return array<string, mixed>
+     */
+    private function resolveBalanceAccount(int $userId, array $item): array
+    {
+        if (isset($item['account_id']) && is_numeric($item['account_id']) && (int) $item['account_id'] > 0) {
+            $account = $this->account($userId, (int) $item['account_id']);
+            if (!empty($account['archived'])) {
+                throw ValidationException::withFields(['account_id' => 'That account is archived.']);
+            }
+
+            return $account;
+        }
+        $name = trim((string) ($item['name'] ?? $item['account'] ?? ''));
+        if ($name === '') {
+            throw ValidationException::withFields(['account_id' => 'Give an account id or name.']);
+        }
+        $account = $this->accountByName($userId, $name);
+        if ($account === null || !empty($account['archived'])) {
+            throw new NotFoundException('Account not found.');
+        }
+
+        return $account;
+    }
+
+    private function balanceAsOf(mixed $value): string
+    {
+        if ($value === null || $value === '') {
+            throw ValidationException::withFields(['as_of' => 'Give the as-of time for this balance.']);
+        }
+        $text = trim((string) $value);
+        $normalized = MoneyFreshness::normalize($text);
+        if ($normalized === null) {
+            try {
+                $parsed = new \DateTimeImmutable($text);
+                $normalized = $parsed->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+            } catch (\Exception) {
+                throw ValidationException::withFields(['as_of' => 'Use a date or a UTC time.']);
+            }
+        }
+        $now = $this->clock->utcString($this->clock->now());
+        if ($normalized > $now) {
+            throw ValidationException::withFields(['as_of' => 'The as-of time cannot be in the future.']);
+        }
+
+        return $normalized;
+    }
+
     public function accountByName(int $userId, string $name): ?array
     {
         $row = $this->db->fetchOne(

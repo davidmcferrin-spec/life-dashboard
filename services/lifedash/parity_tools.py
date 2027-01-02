@@ -71,14 +71,14 @@ class Entry:
 ENTRIES: tuple[Entry, ...] = (
     # Travel
     Entry("delete_trip", "POST", "/api/v1/trips/{trip_id}/delete",
-          "Hide a trip. The row stays. purge true and confirm true delete it for good. confirm must be true. Requires trips:write.",
-          {"trip_id": INT, "purge": BOOL}, ("trip_id",), confirm=True, sample={"trip_id": 1}),
+          "Hide a trip. The row stays. purge true and confirm true delete it for good, and confirm_name must match the trip name exactly. confirm must be true. Requires trips:write.",
+          {"trip_id": INT, "purge": BOOL, "confirm_name": STR}, ("trip_id",), confirm=True, sample={"trip_id": 1}),
     Entry("dedupe_trips", "POST", "/api/v1/trips/dedupe",
-          "Find trips and flight legs that share a confirmation number. dry_run true (the default) lists them and changes nothing. dry_run false hides the extra trips and extra flight watches, and needs confirm true. Applying flight changes also needs flights:write. Requires trips:write.",
-          {"dry_run": BOOL, "confirm": BOOL}, sample={"dry_run": True}),
+          "Find trips and flight legs that share a confirmation number. A shared confirmation is a duplicate even when destination or dates differ. dry_run true (the default) lists them, including fields that differ, and changes nothing. dry_run false copies empty lodging, stays, and tags onto the kept trip, hides the extra trips, hides extra flight watches, and needs confirm true. skip is confirmation numbers to leave unchanged. Applying flight changes also needs flights:write. Requires trips:write.",
+          {"dry_run": BOOL, "confirm": BOOL, "skip": STRS}, sample={"dry_run": True}),
     Entry("list_pantry_orders", "GET", "/api/v1/pantry/orders",
-          "Imported grocery orders, with lines, prices, and substitutions. store keeps one store. Requires pantry:read.",
-          {"store": STR}, sample={"store": "Walmart"}),
+          "Imported grocery orders, with lines, prices, and substitutions. store keeps one store. days keeps orders purchased in that many days, or all when omitted. Requires pantry:read.",
+          {"store": STR, "days": INT}, sample={"store": "Walmart"}),
     Entry("get_travel_board", "GET", "/api/v1/trips/travel",
           "The Travel page: the next trip with its days until, flights, leave-by times and packing list, then later trips, ideas and past trips. "
           "Flights are left out without flights:read. Requires trips:read."),
@@ -452,10 +452,13 @@ ENTRIES: tuple[Entry, ...] = (
           "since and until are YYYY-MM-DD. The answer lists kept and superseded ids for each cluster, and per day and in total: "
           "workouts_before, workouts_after, superseded_count, minutes_recorded, minutes_unique, exercise_min_before, exercise_min_after. "
           "The caller must be an admin. Requires health:write.",
-          {"dry_run": BOOL, "since": STR, "until": STR, "confirm": BOOL}, sample={"dry_run": True}),
+          {"dry_run": BOOL, "since": STR, "until": STR, "confirm": BOOL, "skip": INTS}, sample={"dry_run": True}),
     Entry("health_workouts_restore", "POST", "/api/v1/health/workouts/restore",
-          "Clear superseded on one workout id, or on every workout marked in one dedupe run. The caller must be an admin. Requires health:write.",
-          {"id": INT, "run": STR}, sample={"id": 1}),
+          "Clear superseded on one workout id, on a list of ids, or on every workout marked in one dedupe run. The caller must be an admin. Requires health:write.",
+          {"id": INT, "ids": INTS, "run": STR}, sample={"id": 1}),
+    Entry("list_hidden_workouts", "GET", "/api/v1/health/workouts/hidden",
+          "Workouts hidden by dedupe, newest first, with the workout kept instead and the run that hid them. source and run narrow the list. The caller must be an admin. Requires health:read.",
+          {"source": STR, "run": STR}),
     Entry("health_workouts_dedupe_settings", "GET", "/api/v1/health/workouts/dedupe-settings",
           "Whether a Health Connect sync may supersede overlapping workouts on its own. auto is false until it is turned on. "
           "The caller must be an admin. Requires health:read."),
@@ -586,6 +589,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("health_sleep_nights", "GET", "/api/v1/health/sleep-nights",
           "Snoring and sleep-apnea readings per night, with source. Hidden readings stay out unless include_hidden is true. Requires health:read.",
           {"from": STR, "to": STR, "limit": INT, "offset": INT, "cursor": STR, "include_hidden": BOOL}),
+    Entry("mark_bills_paid", "POST", "/api/v1/money/bills/paid-bulk",
+          "Mark several bill cycles paid or skipped. dry_run defaults to true and writes nothing. Each item needs bill_id, and may set cycle_due_on, status, paid_on, amount, note, and transaction_id. Does not move money. Applying a row is audited. Requires money:write.",
+          {"items": OBJS, "dry_run": BOOL}, ("items",), sample={"items": [{"bill_id": 1}], "dry_run": True}),
+    Entry("set_account_balances", "POST", "/api/v1/money/accounts/balances",
+          "Set several account balances with as-of times. dry_run defaults to true. The same account, balance, and as-of is a no-op. An older as-of does not replace a newer confirmation. A fresh as-of clears stale on that account. Applying a row is audited. Requires money:write.",
+          {"items": OBJS, "dry_run": BOOL}, ("items",), sample={"items": [{"account_id": 1, "balance": 100, "as_of": "2026-11-22 18:00:00"}], "dry_run": True}),
 )
 
 _BY_NAME = {entry.name: entry for entry in ENTRIES}

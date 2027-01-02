@@ -145,11 +145,28 @@ final class WalmartOrder
         if (($day === null || $day === '') && preg_match('/\b(20\d{2}-\d{2}-\d{2})\b/', $text, $m) === 1) {
             $day = $m[1];
         }
+        if (($day === null || $day === '') && preg_match('/\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+20\d{2})\b/i', $text, $m) === 1) {
+            $day = $m[1];
+        }
         $items = [];
         $pendingOriginal = '';
+        $openSub = null;
         foreach (preg_split("/\r\n|\n|\r/", $text) ?: [] as $line) {
             $line = trim($line);
             if ($line === '') {
+                continue;
+            }
+            if (preg_match('/^substituted\s+with\s+(.+)$/i', $line, $m) === 1 && $items !== []) {
+                $openSub = count($items) - 1;
+                $got = trim($m[1]);
+                $items[$openSub] = self::line([
+                    'name' => self::withoutApproval($got),
+                    'quantity' => $items[$openSub]['quantity'] ?? 1,
+                    'unit_price' => $items[$openSub]['unit_price'] ?? null,
+                    'original_name' => (string) ($items[$openSub]['name'] ?? ''),
+                    'substituted' => true,
+                    'approved' => self::approvalIn($got),
+                ]);
                 continue;
             }
             if (preg_match('/substitut(?:ed|ion)\s*:?\s*(.+?)\s*(?:->|→|with)\s*(.+)$/i', $line, $m) === 1) {
@@ -162,8 +179,43 @@ final class WalmartOrder
                     'approved' => self::approvalIn($got),
                 ]);
                 $pendingOriginal = '';
+                $openSub = null;
                 continue;
             }
+            if (preg_match('/^(?:sub:|substituted\s+with)\s*(.+)$/i', $line, $m) === 1 && $items !== []) {
+                $openSub = count($items) - 1;
+                $got = trim($m[1]);
+                $original = (string) ($items[$openSub]['name'] ?? '');
+                $items[$openSub] = self::line([
+                    'name' => self::withoutApproval($got),
+                    'quantity' => $items[$openSub]['quantity'] ?? 1,
+                    'unit_price' => $items[$openSub]['unit_price'] ?? null,
+                    'original_name' => $original,
+                    'substituted' => true,
+                    'approved' => self::approvalIn($got),
+                ]);
+                continue;
+            }
+            $looksLikeItem = preg_match('/^(?:qty|quantity)?\s*(\d+(?:\.\d+)?)\s*[x×]?\s+(.+?)(?:\s+\$(\d+(?:\.\d{2})?))?$/i', $line) === 1
+                || preg_match('/^(.+?)\s+qty\s*(\d+(?:\.\d+)?)(?:\s+\$(\d+(?:\.\d{2})?))?$/i', $line) === 1
+                || preg_match('/^(.+?)\s+(\d+(?:\.\d+)?)\s+\$(\d+(?:\.\d{2})?)$/', $line) === 1;
+            if ($openSub !== null && !$looksLikeItem && !preg_match('/^(order|delivered|walmart)\b/i', $line)) {
+                $got = trim((string) $items[$openSub]['name'] . ' ' . $line);
+                $approved = $items[$openSub]['approved'] ?? null;
+                if ($approved === null) {
+                    $approved = self::approvalIn($got);
+                }
+                $items[$openSub] = self::line([
+                    'name' => self::withoutApproval($got),
+                    'quantity' => $items[$openSub]['quantity'] ?? 1,
+                    'unit_price' => $items[$openSub]['unit_price'] ?? null,
+                    'original_name' => $items[$openSub]['original_name'] ?? '',
+                    'substituted' => true,
+                    'approved' => $approved,
+                ]);
+                continue;
+            }
+            $openSub = null;
             if (preg_match('/^(?:qty|quantity)?\s*(\d+(?:\.\d+)?)\s*[x×]?\s+(.+?)(?:\s+\$(\d+(?:\.\d{2})?))?$/i', $line, $m) === 1
                 || preg_match('/^(.+?)\s+qty\s*(\d+(?:\.\d+)?)(?:\s+\$(\d+(?:\.\d{2})?))?$/i', $line, $m) === 1
             ) {
@@ -172,6 +224,14 @@ final class WalmartOrder
                     'name' => $nameFirst ? $m[1] : $m[2],
                     'quantity' => $nameFirst ? $m[2] : $m[1],
                     'unit_price' => $m[3] ?? null,
+                ]);
+                continue;
+            }
+            if (preg_match('/^(.+?)\s+(\d+(?:\.\d+)?)\s+\$(\d+(?:\.\d{2})?)$/', $line, $m) === 1) {
+                $items[] = self::line([
+                    'name' => $m[1],
+                    'quantity' => $m[2],
+                    'unit_price' => $m[3],
                 ]);
             }
         }
@@ -290,6 +350,7 @@ final class WalmartOrder
     private static function withoutApproval(string $name): string
     {
         $clean = preg_replace('/\b(declined|rejected|not approved|approved|accepted)\b/i', '', $name) ?? $name;
+        $clean = preg_replace('/\(\s*\)/', '', $clean) ?? $clean;
 
         return trim(preg_replace('/\s+/', ' ', $clean) ?? $clean);
     }

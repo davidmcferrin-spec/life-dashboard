@@ -80,7 +80,10 @@ final class WorkoutDedupe
             $this->lockDays($userId, $days);
             $rows = $this->load($userId, $since, $until);
             $plan = WorkoutOverlap::plan($rows, $offset);
+            $plan = $this->withoutSkipped($plan, $input['skip'] ?? []);
             $report = $this->report($userId, $rows, $plan, $since, $until);
+            $report['clusters'] = $this->clusterCards($rows, $plan);
+            $report['manual_kept'] = $this->manualKept($rows);
             $report['dry_run'] = $dry;
             $report['run'] = null;
             if ($dry) {
@@ -163,11 +166,32 @@ final class WorkoutDedupe
     {
         $id = isset($input['id']) ? (int) $input['id'] : 0;
         $run = isset($input['run']) ? trim((string) $input['run']) : '';
-        if ($id < 1 && $run === '') {
-            throw ValidationException::withFields(['id' => 'Give a workout id or a run.']);
+        $ids = [];
+        if (isset($input['ids']) && is_array($input['ids'])) {
+            foreach ($input['ids'] as $one) {
+                $n = (int) $one;
+                if ($n > 0) {
+                    $ids[] = $n;
+                }
+            }
+            $ids = array_values(array_unique($ids));
         }
-        if ($id > 0 && $run !== '') {
-            throw ValidationException::withFields(['id' => 'Give a workout id or a run, not both.']);
+        if ($id < 1 && $run === '' && $ids === []) {
+            throw ValidationException::withFields(['id' => 'Give a workout id, ids, or a run.']);
+        }
+        if (($id > 0 ? 1 : 0) + ($run !== '' ? 1 : 0) + ($ids !== [] ? 1 : 0) > 1) {
+            throw ValidationException::withFields(['id' => 'Give a workout id, ids, or a run, not more than one.']);
+        }
+        if ($ids !== []) {
+            $cleared = [];
+            foreach ($ids as $one) {
+                $part = $this->restore($userId, ['id' => $one], $actor, $tool);
+                foreach ($part['restored'] as $rid) {
+                    $cleared[] = $rid;
+                }
+            }
+
+            return ['restored' => $cleared, 'run' => null];
         }
 
         return $this->db->transaction(function () use ($userId, $id, $run, $actor, $tool): array {
@@ -219,7 +243,7 @@ final class WorkoutDedupe
             if ($this->audit !== null) {
                 $this->audit->record($userId, $actor, $tool, 'health.workouts.restore', 'health_workout', [
                     'ids' => $cleared,
-                    'run' => $run !== '' ? $run : null,
+                    'run' => $priorRun !== '' ? $priorRun : null,
                 ]);
             }
 
@@ -482,6 +506,303 @@ final class WorkoutDedupe
 
             return true;
         });
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function hidden(int $userId, array $filters = []): array
+    {
+        $source = isset($filters['source']) ? trim((string) $filters['source']) : '';
+        $run = isset($filters['run']) ? trim((string) $filters['run']) : '';
+        $rows = $this->db->fetchAll(
+            'SELECT w.id, w.title, w.started_at, w.ended_at, w.minutes, w.authority, w.distance_m, w.origin_pkg,
+                    w.superseded_by, w.superseded_reason, w.superseded_at, w.superseded_run,
+                    k.title AS kept_title, k.authority AS kept_authority, k.origin_pkg AS kept_origin
+             FROM health_workouts w
+             LEFT JOIN health_workouts k ON k.id = w.superseded_by AND k.user_id = w.user_id
+             WHERE w.user_id = ? AND w.superseded_by IS NOT NULL AND w.hidden_at IS NULL
+             ORDER BY w.superseded_at DESC NULLS LAST, w.started_at DESC, w.id DESC',
+            [$userId]
+        );
+        $workouts = [];
+        $hiddenTotal = 0;
+        foreach ($rows as $row) {
+            $hiddenTotal++;
+            $authority = (string) $row['authority'];
+            if ($source !== '' && strcasecmp($authority, $source) !== 0 && strcasecmp(self::sourceLabel($authority), $source) !== 0) {
+                continue;
+            }
+            if ($run !== '' && (string) ($row['superseded_run'] ?? '') !== $run) {
+                continue;
+            }
+            $workouts[] = [
+                'id' => (int) $row['id'],
+                'title' => (string) $row['title'],
+                'started_at' => (string) $row['started_at'],
+                'ended_at' => $row['ended_at'] !== null ? (string) $row['ended_at'] : null,
+                'minutes' => $row['minutes'] !== null ? (float) $row['minutes'] : null,
+                'authority' => $authority,
+                'from' => HealthSources::name($authority, $row['origin_pkg']),
+                'distance_m' => $row['distance_m'] !== null ? (float) $row['distance_m'] : null,
+                'origin_pkg' => $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
+                'kept_id' => (int) $row['superseded_by'],
+                'kept_title' => $row['kept_title'] !== null ? (string) $row['kept_title'] : '',
+                'kept_authority' => $row['kept_authority'] !== null ? (string) $row['kept_authority'] : '',
+                'kept_from' => HealthSources::name($row['kept_authority'], $row['kept_origin']),
+                'reason' => $row['superseded_reason'] !== null ? (string) $row['superseded_reason'] : '',
+                'hidden_at' => $row['superseded_at'] !== null ? (string) $row['superseded_at'] : null,
+                'run' => $row['superseded_run'] !== null ? (string) $row['superseded_run'] : '',
+            ];
+        }
+        $runs = $this->db->fetchAll(
+            "SELECT detail->>'run' AS run, MIN(created_at) AS started_at, MAX(actor) AS actor
+             FROM audit_events
+             WHERE user_id = ? AND action = 'health.workouts.dedupe' AND detail->>'run' IS NOT NULL
+             GROUP BY detail->>'run'
+             ORDER BY MIN(created_at) DESC",
+            [$userId]
+        );
+        if ($runs === []) {
+            $runs = $this->db->fetchAll(
+                'SELECT superseded_run AS run, MIN(superseded_at) AS started_at, NULL AS actor
+                 FROM health_workouts
+                 WHERE user_id = ? AND superseded_run IS NOT NULL
+                 GROUP BY superseded_run
+                 ORDER BY MIN(superseded_at) DESC NULLS LAST',
+                [$userId]
+            );
+        }
+        $runCards = [];
+        foreach ($runs as $row) {
+            $runId = (string) $row['run'];
+            $still = (int) $this->db->fetchScalar(
+                'SELECT COUNT(*) FROM health_workouts WHERE user_id = ? AND superseded_run = ? AND superseded_by IS NOT NULL',
+                [$userId, $runId]
+            );
+            $restoredInRun = 0;
+            foreach ($this->db->fetchAll(
+                "SELECT detail FROM audit_events WHERE user_id = ? AND action = 'health.workouts.restore'",
+                [$userId]
+            ) as $event) {
+                $detail = is_string($event['detail']) ? json_decode($event['detail'], true) : $event['detail'];
+                if (is_array($detail) && (string) ($detail['run'] ?? '') === $runId && isset($detail['ids']) && is_array($detail['ids'])) {
+                    $restoredInRun += count($detail['ids']);
+                }
+            }
+            $runCards[] = [
+                'run' => $runId,
+                'started_at' => $row['started_at'] !== null ? (string) $row['started_at'] : null,
+                'actor' => (string) ($row['actor'] ?? ''),
+                'hidden' => $still,
+                'restored' => $restoredInRun,
+            ];
+        }
+        $restored = 0;
+        foreach ($this->db->fetchAll(
+            "SELECT detail FROM audit_events WHERE user_id = ? AND action = 'health.workouts.restore'",
+            [$userId]
+        ) as $event) {
+            $detail = is_string($event['detail']) ? json_decode($event['detail'], true) : $event['detail'];
+            if (is_array($detail) && isset($detail['ids']) && is_array($detail['ids'])) {
+                $restored += count($detail['ids']);
+            }
+        }
+
+        return [
+            'workouts' => $workouts,
+            'runs' => $runCards,
+            'hidden' => $hiddenTotal,
+            'shown' => count($workouts),
+            'run_count' => count($runCards),
+            'restored' => $restored,
+            'last_run' => $runCards[0] ?? null,
+        ];
+    }
+
+    private static function sourceLabel(string $authority): string
+    {
+        $key = strtolower($authority);
+        if ($key === 'manual') {
+            return 'Manual';
+        }
+        if (str_contains($key, 'samsung')) {
+            return 'Samsung Health';
+        }
+        if (str_contains($key, 'withings')) {
+            return 'Withings';
+        }
+        if (str_contains($key, 'strava')) {
+            return 'Strava';
+        }
+        if ($key === '' || str_contains($key, 'health')) {
+            return 'Health Connect';
+        }
+
+        return $authority;
+    }
+
+    /**
+     * @param array{keep: list<int>, drop: array<int, array{by: int, reason: string}>, clusters: list<array{kept: list<int>, superseded: list<int>}>} $plan
+     * @return array{keep: list<int>, drop: array<int, array{by: int, reason: string}>, clusters: list<array{kept: list<int>, superseded: list<int>}>}
+     */
+    private function withoutSkipped(array $plan, mixed $skip): array
+    {
+        if (!is_array($skip) || $skip === []) {
+            return $plan;
+        }
+        $ids = [];
+        foreach ($skip as $one) {
+            $ids[(int) $one] = true;
+        }
+        $drop = [];
+        foreach ($plan['drop'] as $id => $info) {
+            $root = $info['by'];
+            while (isset($plan['drop'][$root])) {
+                $root = $plan['drop'][$root]['by'];
+            }
+            if (isset($ids[$root]) || isset($ids[$id])) {
+                continue;
+            }
+            $drop[$id] = $info;
+        }
+        $keep = $plan['keep'];
+        foreach ($plan['drop'] as $id => $info) {
+            if (!isset($drop[$id])) {
+                $keep[] = (int) $id;
+            }
+        }
+        $keep = array_values(array_unique($keep));
+        sort($keep);
+        $clusters = [];
+        foreach ($plan['clusters'] as $cluster) {
+            $left = array_values(array_filter($cluster['superseded'], static fn (int $id): bool => isset($drop[$id])));
+            if ($left === []) {
+                continue;
+            }
+            $clusters[] = ['kept' => $cluster['kept'], 'superseded' => $left];
+        }
+
+        return ['keep' => $keep, 'drop' => $drop, 'clusters' => $clusters];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     * @param array{keep: list<int>, drop: array<int, array{by: int, reason: string}>, clusters: list<array{kept: list<int>, superseded: list<int>}>} $plan
+     * @return list<array<string, mixed>>
+     */
+    private function clusterCards(array $rows, array $plan): array
+    {
+        $byId = [];
+        foreach ($rows as $row) {
+            $byId[(int) $row['id']] = $row;
+        }
+        $out = [];
+        foreach ($plan['clusters'] as $cluster) {
+            $kept = [];
+            $seen = [];
+            foreach ($cluster['kept'] as $id) {
+                if (isset($byId[$id])) {
+                    $kept[] = $this->workoutCard($byId[$id], true, $plan);
+                    $seen[$id] = true;
+                }
+            }
+            $hide = [];
+            foreach ($cluster['superseded'] as $id) {
+                if (isset($byId[$id])) {
+                    $hide[] = $this->workoutCard($byId[$id], false, $plan);
+                    $seen[$id] = true;
+                }
+            }
+            foreach ($byId as $id => $row) {
+                if (isset($seen[$id]) || isset($plan['drop'][$id])) {
+                    continue;
+                }
+                if ($this->overlapsCluster($row, $cluster, $byId)) {
+                    $kept[] = $this->workoutCard($row, true, $plan);
+                }
+            }
+            $out[] = ['kept' => $kept, 'hide' => $hide, 'kept_ids' => $cluster['kept']];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array{kept: list<int>, superseded: list<int>} $cluster
+     * @param array<int, array<string, mixed>> $byId
+     */
+    private function overlapsCluster(array $row, array $cluster, array $byId): bool
+    {
+        $span = WorkoutOverlap::span($row);
+        if ($span === null) {
+            return false;
+        }
+        $offset = (int) ($this->clock->now()->getOffset() / 60);
+        $day = WorkoutOverlap::localDay($row, $offset);
+        $type = strtolower(trim((string) (($row['sport'] ?? '') !== '' ? $row['sport'] : ($row['title'] ?? ''))));
+        foreach (array_merge($cluster['kept'], $cluster['superseded']) as $id) {
+            if (!isset($byId[$id])) {
+                continue;
+            }
+            $other = $byId[$id];
+            $otherSpan = WorkoutOverlap::span($other);
+            if ($otherSpan === null) {
+                continue;
+            }
+            $otherType = strtolower(trim((string) (($other['sport'] ?? '') !== '' ? $other['sport'] : ($other['title'] ?? ''))));
+            if ($otherType !== $type || WorkoutOverlap::localDay($other, $offset) !== $day) {
+                continue;
+            }
+            if ($span[0] < $otherSpan[1] && $otherSpan[0] < $span[1]) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array{keep: list<int>, drop: array<int, array{by: int, reason: string}>, clusters: list<array{kept: list<int>, superseded: list<int>}>} $plan
+     * @return array<string, mixed>
+     */
+    private function workoutCard(array $row, bool $kept, array $plan): array
+    {
+        $id = (int) $row['id'];
+        $authority = (string) ($row['authority'] ?? '');
+        $manual = $authority === 'manual';
+
+        return [
+            'id' => $id,
+            'title' => (string) ($row['title'] ?? ''),
+            'started_at' => (string) ($row['started_at'] ?? ''),
+            'ended_at' => isset($row['ended_at']) && $row['ended_at'] !== null ? (string) $row['ended_at'] : null,
+            'minutes' => isset($row['minutes']) && $row['minutes'] !== null ? (float) $row['minutes'] : null,
+            'distance_m' => isset($row['distance_m']) && $row['distance_m'] !== null ? (float) $row['distance_m'] : null,
+            'authority' => $authority,
+            'from' => HealthSources::name($authority, $row['origin_pkg'] ?? null),
+            'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
+            'manual' => $manual,
+            'kept' => $kept,
+            'reason' => $kept ? ($manual ? 'Manual, always kept' : '') : (string) ($plan['drop'][$id]['reason'] ?? ''),
+        ];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     */
+    private function manualKept(array $rows): int
+    {
+        $n = 0;
+        foreach ($rows as $row) {
+            if ((string) ($row['authority'] ?? '') === 'manual') {
+                $n++;
+            }
+        }
+
+        return $n;
     }
 
     private function autoOn(int $userId): bool

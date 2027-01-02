@@ -79,8 +79,8 @@ def test_saved_mcp_limits_are_applied_and_clamped():
 def test_tool_count_is_the_non_alias_registry():
     names = [tool["name"] for tool in TOOLS]
     assert len(ALIASES) == 25
-    assert len([name for name in names if name not in ALIASES]) == 759
-    assert len(TOOLS) == 784
+    assert len([name for name in names if name not in ALIASES]) == 762
+    assert len(TOOLS) == 787
 
 
 def test_empty_dashboard_body_is_an_error():

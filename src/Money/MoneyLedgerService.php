@@ -505,9 +505,11 @@ final class MoneyLedgerService
         $rows = $this->db->fetchAll(
             'SELECT COALESCE(t.eaten_on, t.posted_on) AS spent_on,
                     COALESCE(o.category, t.category) AS category,
+                    c.name AS category_name,
                     t.amount
              FROM money_transactions t
              LEFT JOIN money_category_overrides o ON o.transaction_id = t.id AND o.user_id = t.user_id
+             LEFT JOIN money_categories c ON c.id = COALESCE(o.category_id, t.category_id) AND c.user_id = t.user_id
              WHERE t.user_id = ? AND t.amount < 0
                AND t.replaced_by_id IS NULL AND t.dropped_at IS NULL
                AND COALESCE(t.eaten_on, t.posted_on) >= ? AND COALESCE(t.eaten_on, t.posted_on) <= ?',
@@ -516,7 +518,10 @@ final class MoneyLedgerService
         $current = ['groceries' => 0.0, 'eating_out' => 0.0, 'food' => 0.0];
         $previous = ['groceries' => 0.0, 'eating_out' => 0.0, 'food' => 0.0];
         foreach ($rows as $row) {
-            $bucket = FoodWeek::bucket((string) $row['category']);
+            $named = isset($row['category_name']) && $row['category_name'] !== null && $row['category_name'] !== ''
+                ? (string) $row['category_name']
+                : null;
+            $bucket = FoodWeek::bucketFromNames((string) $row['category'], $named);
             if ($bucket === null) {
                 continue;
             }
@@ -542,20 +547,27 @@ final class MoneyLedgerService
     }
 
     /**
-     * @return array{stale_hours: int, groceries_weekly: float, eating_out_weekly: float}
+     * @return array<string, mixed>
      */
     public function options(int $userId): array
     {
-        return MoneyOptions::read($this->db, $userId);
+        $options = MoneyOptions::read($this->db, $userId);
+        $floor = MoneyOptions::floor($this->db, $userId, $this->money->accounts($userId));
+        $options['floor_amount'] = $floor['amount'];
+        $options['floor_account_id'] = $floor['account_id'];
+
+        return $options;
     }
 
     /**
      * @param array<string, mixed> $input
-     * @return array{stale_hours: int, groceries_weekly: float, eating_out_weekly: float}
+     * @return array<string, mixed>
      */
     public function saveOptions(int $userId, array $input): array
     {
-        return MoneyOptions::save($this->db, $userId, $input);
+        MoneyOptions::save($this->db, $userId, $input);
+
+        return $this->options($userId);
     }
 
     /**
@@ -570,45 +582,36 @@ final class MoneyLedgerService
         $accounts = $this->money->accounts($userId);
         $net = 0.0;
         $cash = 0.0;
-        $stale = false;
         foreach ($accounts as $account) {
             $balance = (float) $account['balance'];
             $net += $account['kind'] === 'credit' ? -$balance : $balance;
             if (in_array($account['kind'], ['checking', 'savings', 'cash'], true)) {
                 $cash += $balance;
             }
-            if (!empty($account['stale'])) {
-                $stale = true;
-            }
         }
         $debts = $this->plan->debts($userId);
         $debtTotal = 0.0;
         foreach ($debts as $debt) {
             $debtTotal += (float) $debt['balance'];
-            if (!empty($debt['stale'])) {
-                $stale = true;
-            }
         }
         $pots = $this->benefitPots($userId);
-        foreach ($pots as $pot) {
-            if (!empty($pot['stale'])) {
-                $stale = true;
-            }
-        }
-        $options = $this->options($userId);
+        $options = MoneyOptions::read($this->db, $userId);
         $syncErrors = $this->plaid !== null ? $this->plaid->syncErrors($userId) : [];
-        if ($syncErrors !== []) {
-            $stale = true;
-        }
+        $freshness = MoneyFreshness::summary($accounts, $debts, $pots, $syncErrors, $options['stale_hours']);
         $upcoming = array_values(array_filter(
             $this->payments($userId),
             static fn (array $row): bool => in_array($row['status'], ['scheduled', 'pending'], true)
         ));
 
         $foodWeek = $this->foodWeekTotals($userId, null);
+        $pressure = (new BillsService($this->db, $this->clock, $this->money))->pressure($userId);
 
         return [
             'as_of'              => $this->clock->today(),
+            'stale'              => $freshness['stale'],
+            'last_balance_at'    => $freshness['last_balance_at'],
+            'stale_accounts'     => $freshness['stale_accounts'],
+            'safe_to_spend'      => $pressure['safe_to_spend'],
             'net_worth'          => round($net, 2),
             'cash'               => round($cash, 2),
             'debts'              => ['total' => round($debtTotal, 2), 'items' => $debts],
@@ -619,11 +622,7 @@ final class MoneyLedgerService
             'food_week'          => $foodWeek,
             'weekly_limits'      => $this->weeklyLimits($userId, $foodWeek),
             'accounts'           => $accounts,
-            'freshness'          => [
-                'threshold_hours' => $options['stale_hours'],
-                'stale'           => $stale,
-                'sync_errors'     => $syncErrors,
-            ],
+            'freshness'          => $freshness,
         ];
     }
 

@@ -71,7 +71,7 @@ AG1 is logged once a day. It and the first two coffees of a day are added to wat
 
 A tap on a type in the bowel widget logs it now. In the app the same tap opens a form for the time, tags, and notes. **Undo** takes back the last drink, meal, pee, or bowel tap for 30 minutes. Older entries are changed on the dashboard, under Health → Bathroom and Health → Food log.
 
-**I peed** saves the time now. **Log a meal** takes a few words, or one tap on something you ate before, and saves the time now. Nutrition is added on the dashboard. Both go through `/api/v1/phone`, so they need no new path in Cloudflare Access. Update the dashboard before the app: one from before migration 0114 refuses these taps, and the app says so in a notification.
+**I peed** saves the time now. **Log a meal** takes a few words, or one tap on something you ate before, and saves the time now. Nutrition is added on the dashboard. Both go through `/api/v1/phone`, so they need no new path in Cloudflare Access. Update the dashboard before the app: one from before migration 0116 refuses these taps, and the app says so in a notification.
 
 From 2.8.0 each reading carries the name of the app that wrote it. The first sync after the update reads the last 30 days again for that.
 

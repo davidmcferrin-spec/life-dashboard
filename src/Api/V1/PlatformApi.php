@@ -60,6 +60,12 @@ final class PlatformApi
             self::str('offset'),
             self::str('cursor')
         )));
+        $r->get('/api/v1/health/workouts/hidden', fn () => $this->run(function (int $u): array {
+            $this->requireAdmin($u, 'Hidden workouts require an admin.');
+
+            return (new \Dashboard\Health\WorkoutDedupe($this->svc->db, $this->svc->clock, $this->svc->health, $this->svc->audit))
+                ->hidden($u, ['source' => self::str('source'), 'run' => self::str('run')]);
+        }));
         $r->get('/api/v1/health/workouts', fn () => $this->run(fn (int $u) => $this->svc->health->workouts(
             $u,
             self::str('from') ?? '',
