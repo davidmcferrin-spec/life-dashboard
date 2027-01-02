@@ -184,7 +184,7 @@ final class LocationApi
 
     private function phone(): PhoneService
     {
-        return new PhoneService($this->svc->db, $this->svc->clock, $this->svc->todos, $this->svc->shopping, $this->svc->pages);
+        return new PhoneService($this->svc->db, $this->svc->clock, $this->svc->todos, $this->svc->shopping, $this->svc->pages, $this->svc->mealLog);
     }
 
     private function location(): LocationService

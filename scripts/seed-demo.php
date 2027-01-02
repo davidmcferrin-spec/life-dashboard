@@ -28,6 +28,7 @@ use Dashboard\DB\Database;
 use Dashboard\DB\Schema;
 use Dashboard\Flight\FlightWatchService;
 use Dashboard\Health\BowelLog;
+use Dashboard\Health\PeeLog;
 use Dashboard\Health\DrinkLog;
 use Dashboard\Health\HealthCanonical;
 use Dashboard\Health\HealthDisplay;
@@ -159,6 +160,26 @@ foreach ([
         'logged_at' => day($today, $offset) . ' 08:20:00',
         'tags' => $tags,
     ]);
+}
+
+$pee = new PeeLog($db, $clock);
+for ($back = 9; $back >= 0; $back--) {
+    foreach ([['03:20', null, null], ['07:05', 4, 'large'], ['10:30', 3, null], ['13:15', null, 'medium'], ['16:40', 2, null], ['21:10', null, null]] as $i => [$time, $color, $amount]) {
+        // Some nights have no trip, and today is not over.
+        if (($i === 0 && $back % 3 !== 0) || ($i === 4 && $back % 4 === 1) || ($back === 0 && $clock->now()->setTimezone($clock->timezone())->format('H:i') < $time)) {
+            continue;
+        }
+        $pee->add($userId, ['logged_at' => day($today, -$back) . ' ' . $time . ':00', 'color' => $color, 'amount' => $amount]);
+    }
+}
+
+foreach ([
+    [-2, '12:20', 'Turkey sandwich and an apple', ['kcal' => 540, 'protein_g' => 32, 'carb_g' => 62, 'fat_g' => 17]],
+    [-1, '07:40', 'Oatmeal with blueberries', ['kcal' => 320, 'protein_g' => 11, 'carb_g' => 58, 'fat_g' => 6, 'fiber_g' => 8]],
+    [-1, '12:30', 'Chicken and rice bowl', ['kcal' => 610, 'protein_g' => 42, 'carb_g' => 66, 'fat_g' => 18]],
+    [-1, '18:45', 'Salmon, potatoes, and green beans', ['kcal' => 680, 'protein_g' => 44, 'from' => 'ai']],
+] as [$offset, $time, $what, $nutrition]) {
+    $svc->mealLog->add($userId, ['description' => $what, 'eaten_at' => day($today, $offset) . ' ' . $time . ':00', 'nutrition' => $nutrition]);
 }
 
 $svc->todos->ensureDefaults($userId);

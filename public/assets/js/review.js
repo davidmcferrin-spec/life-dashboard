@@ -37,7 +37,7 @@
 
     function sourceClass(authority) {
         const key = String(authority || '').toLowerCase();
-        if (key === 'manual') return 'mn';
+        if (key === 'manual' || key === 'typed in') return 'mn';
         if (key.indexOf('samsung') !== -1) return 'sh';
         if (key.indexOf('withings') !== -1) return 'wi';
         if (key.indexOf('strava') !== -1) return 'st';
@@ -46,7 +46,7 @@
 
     function sourceName(authority) {
         const key = String(authority || '').toLowerCase();
-        if (key === 'manual') return 'Manual';
+        if (key === 'manual') return 'Typed in';
         if (key.indexOf('samsung') !== -1) return 'Samsung Health';
         if (key.indexOf('withings') !== -1) return 'Withings';
         if (key.indexOf('strava') !== -1) return 'Strava';

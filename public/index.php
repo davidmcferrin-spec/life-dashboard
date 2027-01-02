@@ -247,9 +247,20 @@ $router->get('/health', function () use ($auth): void {
     require VIEWS_DIR . '/health.php';
 });
 
-$router->get('/health/bowel', function () use ($auth): void {
+$router->get('/health/bathroom', function () use ($auth): void {
     $user = $auth->requireAuth();
-    require VIEWS_DIR . '/bowel.php';
+    $log = ($_GET['log'] ?? '') === 'bowel' ? 'bowel' : 'pee';
+    require VIEWS_DIR . '/bathroom.php';
+});
+
+$router->get('/health/bowel', function () use ($auth): void {
+    $auth->requireAuth();
+    redirect('/health/bathroom?log=bowel');
+});
+
+$router->get('/health/meals', function () use ($auth): void {
+    $user = $auth->requireAuth();
+    require VIEWS_DIR . '/food-log.php';
 });
 
 $router->get('/health/duplicates', function () use ($auth): void {
@@ -2031,6 +2042,7 @@ $router->get('/settings/health', function () use ($auth, $db): void {
     $bridgePlain = $_SESSION['health_bridge_token'] ?? null;
     unset($_SESSION['health_bridge_token']);
     $display = (new \Dashboard\Health\HealthBoard($db, \Dashboard\Support\Clock::fromConfig()))->display($userId);
+    $sourceApps = \Dashboard\Health\HealthSources::seen($db, $userId);
     require VIEWS_DIR . '/settings/health.php';
 });
 

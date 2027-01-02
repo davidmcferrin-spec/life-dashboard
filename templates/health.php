@@ -102,7 +102,7 @@ $glassIcon = static function (string $name, string $class = '') : void {
                     <button class="g-btn primary" type="submit">Save night</button>
                 </form>
                 <form id="health-meal-form" class="g-panel health-log-form">
-                    <p>Log meal</p>
+                    <p>Log meal <a href="/health/meals">Open the food log</a></p>
                     <select name="meal_type" aria-label="Meal" required>
                         <option value="breakfast">Breakfast</option>
                         <option value="lunch">Lunch</option>

@@ -88,9 +88,9 @@ body.glass-shell .m-day { display: none; }
   body.glass-shell .g-modal { width: 100%; max-width: 100%; }
 }
 
-/* Bowel log */
+/* Bathroom: the pee log and the bowel log */
 body.glass-shell .bowel { display: flex; flex-direction: column; gap: 14px; }
-body.glass-shell .bowel .g-panel-head #bowel-done { margin-left: auto; margin-right: 8px; }
+body.glass-shell .bowel .g-panel-head #bowel-done, body.glass-shell .bowel .g-panel-head #pee-done { margin-left: auto; margin-right: 8px; }
 body.glass-shell .bowel-types { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 body.glass-shell .bowel-types button {
   display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 104px; padding: 12px 4px; cursor: pointer; font: inherit;
@@ -105,7 +105,7 @@ body.glass-shell .bowel-types svg, body.glass-shell .bowel-row svg { width: 40px
 body.glass-shell .bowel svg .cut { fill: none; stroke: var(--solid); stroke-width: 1.6; stroke-linecap: round; }
 body.glass-shell .bowel svg .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
 body.glass-shell #bowel-details { margin-top: 14px; }
-body.glass-shell #bowel-details[hidden] { display: none; }
+body.glass-shell #bowel-details[hidden], body.glass-shell #pee-details[hidden] { display: none; }
 body.glass-shell .bowel-saved { margin: 0 0 10px; font-size: 13px; color: var(--text-2); }
 body.glass-shell .bowel-saved::first-letter { text-transform: capitalize; }
 body.glass-shell .bowel-fields { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 10px; margin: 12px 0; }
@@ -113,7 +113,7 @@ body.glass-shell .bowel-fields label { display: flex; flex-direction: column; ga
 body.glass-shell .bowel-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 0; }
 body.glass-shell .bowel-tiles dd { margin: 0; }
 body.glass-shell .bowel-flag { margin: 0 0 10px; padding: 12px 14px; border-radius: var(--radius-card); background: var(--warn-bg); font-size: 13px; line-height: 1.5; }
-body.glass-shell #bowel-flags:empty { display: none; }
+body.glass-shell #bowel-flags:empty, body.glass-shell #pee-flags:empty { display: none; }
 body.glass-shell .bowel-flag:last-child { margin: 0; }
 body.glass-shell .bowel-chart { position: relative; min-height: 230px; }
 body.glass-shell .bowel-chart > svg { display: block; }
@@ -156,6 +156,52 @@ body.glass-shell .bowel-row time { color: var(--text-2); }
   body.glass-shell .bowel-row .g-tags { grid-column: 2 / -1; grid-row: 2; }
   body.glass-shell .bowel-row .g-tags:empty { display: none; }
 }
+
+body.glass-shell .bowel-tiles.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+body.glass-shell .pee-now { min-height: 52px; padding: 0 28px; font-size: 16px; }
+body.glass-shell .pee-now[hidden] { display: none; }
+body.glass-shell .pee-colors { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+body.glass-shell .pee-colors button {
+  display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; cursor: pointer; font: inherit; font-size: 13px;
+  border: 1px solid var(--glass-border); background: rgb(var(--tint) / .05); color: var(--text);
+}
+body.glass-shell .pee-colors button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+body.glass-shell #pee-amounts { margin-bottom: 10px; }
+/* These are the colors being logged, so they are the same in every theme. */
+body.glass-shell .pee-dot { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 1px solid rgb(var(--tint) / .3); justify-self: center; }
+body.glass-shell .pee-dot.c1 { background: #f4f6f2; }
+body.glass-shell .pee-dot.c2 { background: #f5ecae; }
+body.glass-shell .pee-dot.c3 { background: #f0d24a; }
+body.glass-shell .pee-dot.c4 { background: #d99a1c; }
+body.glass-shell .pee-dot.c5 { background: #7a4a1e; }
+body.glass-shell .pee-dot.c6 { background: #d9535f; }
+body.glass-shell #pee-chart .bar { outline: none; }
+body.glass-shell #pee-chart .hit { fill: transparent; }
+body.glass-shell #pee-chart .bar:hover .hit, body.glass-shell #pee-chart .bar:focus-visible .hit { fill: rgb(var(--tint) / .06); }
+body.glass-shell #pee-chart .day { fill: var(--accent); }
+body.glass-shell #pee-chart .night { fill: var(--warn); }
+body.glass-shell #pee-chart .water { fill: rgb(var(--tint) / .35); }
+body.glass-shell .bowel-legend .day { background: var(--accent); }
+body.glass-shell .bowel-legend .night { background: var(--warn); }
+body.glass-shell .bowel-legend .water { background: rgb(var(--tint) / .35); }
+@media (max-width: 900px) { body.glass-shell .bowel-tiles.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Food log */
+body.glass-shell .food, body.glass-shell #food-days { display: flex; flex-direction: column; gap: 14px; }
+body.glass-shell #food-said:empty { display: none; }
+body.glass-shell .food-goal { margin-left: auto; font-size: 13px; color: var(--text-2); }
+body.glass-shell .food-total { margin: 0; padding: 12px 14px; font-size: 15px; color: var(--text); border-bottom: 1px solid rgb(var(--tint) / .06); }
+body.glass-shell .food-total small, body.glass-shell .food-row small { display: block; font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
+body.glass-shell .food .g-row.food-row { align-items: flex-start; justify-content: flex-start; gap: 14px; padding: 10px 14px; }
+body.glass-shell .food .food-row .when { flex: none; width: 82px; min-width: 0; }
+body.glass-shell .food-what { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+body.glass-shell .food-what b { font-weight: 500; overflow-wrap: anywhere; }
+body.glass-shell .food-what:hover b { text-decoration: underline; }
+body.glass-shell .food-numbers { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 0; border: 0; }
+body.glass-shell .food-numbers legend { padding: 0 0 6px; font-size: 13px; color: var(--text); }
+body.glass-shell .food-estimate { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+body.glass-shell #food-form label[hidden] { display: none; }
+@media (max-width: 700px) { body.glass-shell .food-numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* AG1 and coffee */
 body.glass-shell .drinks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }

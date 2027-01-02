@@ -119,6 +119,7 @@ final class HealthBoard
                 'range_status' => $card['range_status'],
                 'range_source' => $card['range_source'],
                 'as_of' => $card['as_of'],
+                'from' => $card['from'],
                 'stale' => $card['stale'],
             ];
         }
@@ -252,7 +253,7 @@ final class HealthBoard
             'workouts' => $workouts,
             'exercise' => $exercise,
             'mindfulness' => $payload['mindfulness'],
-            'readings' => $payload['readings'] ?? [],
+            'readings' => array_map(static fn (array $row): array => $row + ['text' => self::readingText($row, $display)], $payload['readings'] ?? []),
             'recorded_metrics' => array_keys($recorded),
             'last_known_metrics' => array_values(array_map(
                 static fn (array $row): string => (string) $row['metric'],
@@ -392,6 +393,7 @@ final class HealthBoard
                 'stale' => $stale,
                 'delta' => $dayModal ? ($asOf === $today ? 'Recorded this day' : 'Last known') : 'Only reading stored',
                 'series' => $series['bp_sys'] ?? [],
+                'from' => HealthSources::name($sys['authority'] ?? null, $sys['origin_pkg'] ?? null),
                 'bar' => [
                     'kind' => 'range',
                     'min' => 80,
@@ -511,7 +513,28 @@ final class HealthBoard
             'series' => $points,
             'bar' => $bar,
             'authority' => (string) ($row['authority'] ?? ''),
+            'from' => HealthSources::name($row['authority'] ?? null, $row['origin_pkg'] ?? null),
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $display
+     */
+    private static function readingText(array $row, array $display): ?string
+    {
+        if ($row['value'] === null) {
+            return null;
+        }
+        if ($row['kind'] === 'weight') {
+            $shown = self::convert('body', (float) $row['value'], 'kg', $display);
+
+            return $shown['display'] . ' ' . $shown['unit'];
+        }
+
+        return $row['kind'] === 'blood_pressure' && $row['value_min'] !== null
+            ? (int) round((float) $row['value']) . '/' . (int) round((float) $row['value_min']) . ' mmHg'
+            : null;
     }
 
     /**
@@ -894,6 +917,7 @@ final class HealthBoard
             'count' => $count,
             'source' => (string) ($latest['bp_sys']['authority'] ?? ''),
             'origin_pkg' => isset($latest['bp_sys']['origin_pkg']) && $latest['bp_sys']['origin_pkg'] !== null ? (string) $latest['bp_sys']['origin_pkg'] : null,
+            'from' => HealthSources::name($latest['bp_sys']['authority'] ?? null, $latest['bp_sys']['origin_pkg'] ?? null),
             'sys_bar' => ['min' => 80, 'max' => 180, 'value' => $sys],
             'dia_bar' => ['min' => 50, 'max' => 120, 'value' => $dia],
         ];

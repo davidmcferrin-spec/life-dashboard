@@ -176,6 +176,8 @@ final class WorkoutDedupeTest extends PgsqlTestCase
         self::assertNotNull($kept['origin_pkg']);
         self::assertNull($kept['superseded_by']);
         self::assertSame(1, (int) $this->db->fetchScalar('SELECT count(*) FROM health_workouts WHERE user_id = ? AND superseded_by IS NOT NULL', [$this->admin]));
+        $row = (new WorkoutDedupe($this->db, $this->clock, new HealthService($this->db, $this->clock), $this->svc->audit))->hidden($this->admin)['workouts'][0];
+        self::assertEqualsCanonicalizing(['Samsung Health', 'Withings'], [$row['from'], $row['kept_from']]);
     }
 
     public function testManualExerciseMinIsLeftAlone(): void

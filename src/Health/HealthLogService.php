@@ -8,16 +8,13 @@ use Dashboard\DB\Database;
 use Dashboard\Support\Clock;
 use Dashboard\Support\NotFoundException;
 use Dashboard\Support\ValidationException;
-use Dashboard\Tracking\HabitService;
 
 /**
- * Meals, blood pressure, medicines, and appointments for one user.
+ * Blood pressure, medicines, and appointments for one user. Meals are in MealLog.
  * Device samples stay in HealthService. These rows are what a person logs.
  */
 final class HealthLogService
 {
-    private const MEAL_TYPES = ['breakfast', 'lunch', 'dinner', 'snack', 'other'];
-
     private const ARMS = ['left', 'right'];
 
     private const POSITIONS = ['sitting', 'standing', 'lying'];
@@ -27,94 +24,7 @@ final class HealthLogService
     public function __construct(
         private readonly Database $db,
         private readonly Clock $clock,
-        private readonly HabitService $habits,
     ) {}
-
-    /**
-     * @param array<string, mixed> $input
-     * @return array<string, mixed>
-     */
-    public function logMeal(int $userId, array $input, string $source = 'api'): array
-    {
-        $date = $this->day($input['date'] ?? $input['day'] ?? null, 'date', true);
-        if ($date > $this->clock->today()) {
-            throw ValidationException::withFields(['date' => 'Date cannot be in the future.']);
-        }
-        $type = $this->mealType($input['meal_type'] ?? null);
-        $description = $this->requiredText($input['description'] ?? $input['note'] ?? null, 500, 'description');
-        $items = self::normalizeItems($input['items'] ?? []);
-        $eatenOut = self::flag($input['eaten_out'] ?? false, 'eaten_out');
-        $place = $this->optionalText($input['place'] ?? null, 160, 'place');
-        $cost = $this->cost($input['cost'] ?? null);
-        $created = $this->clock->utcString($this->clock->now());
-        $id = $this->db->fetchScalar(
-            'INSERT INTO health_samples (user_id, kind, source, started_at, detail, dedupe_key)
-             VALUES (?, \'meal\', \'manual\', ?, ?::jsonb, ?)
-             RETURNING id',
-            [
-                $userId,
-                $date . ' 12:00:00',
-                json_encode([
-                    'eaten_on' => $date,
-                    'meal_type' => $type,
-                    'description' => $description,
-                    'items' => $items,
-                    'eaten_out' => $eatenOut,
-                    'place' => $place,
-                    'cost' => $cost,
-                    'created_at' => $created,
-                ], JSON_THROW_ON_ERROR),
-                'manual:meal-log:' . $userId . ':' . $created . ':' . bin2hex(random_bytes(4)),
-            ]
-        );
-        $this->db->execute(
-            'INSERT INTO health_points (user_id, metric, day, value, unit, authority, provenance, note, dedupe_key)
-             VALUES (?, \'meal\', ?, NULL, \'note\', \'manual\', ?::jsonb, ?, ?)
-             ON CONFLICT (user_id, dedupe_key) DO NOTHING',
-            [
-                $userId,
-                $date,
-                json_encode(['provider' => 'manual', 'source' => 'health_samples', 'sample_id' => (int) $id, 'meal_type' => $type], JSON_THROW_ON_ERROR),
-                $description,
-                'manual:meal-sample:' . (int) $id,
-            ]
-        );
-        $marked = $this->habits->markForMeal($userId, $date, $type, $eatenOut, $source);
-
-        return [
-            'meal'   => $this->meal($this->mustMeal($userId, (int) $id)),
-            'habits' => $marked,
-        ];
-    }
-
-    /**
-     * @return array{from: string, to: string, meals: list<array<string, mixed>>}
-     */
-    public function listMeals(int $userId, ?string $from, ?string $to, mixed $limit = null, mixed $offset = null, mixed $cursor = null): array
-    {
-        [$from, $to] = $this->range($from, $to, 13);
-        $page = HealthPage::parse($limit, $offset, $cursor, 100, 100);
-        $rows = $this->db->fetchAll(
-            'SELECT id, detail, started_at
-             FROM health_samples
-             WHERE user_id = ? AND kind = \'meal\' AND hidden_at IS NULL
-               AND COALESCE(detail->>\'eaten_on\', started_at::date::text) >= ?
-               AND COALESCE(detail->>\'eaten_on\', started_at::date::text) <= ?
-             ORDER BY COALESCE(detail->>\'eaten_on\', started_at::date::text) DESC, id DESC
-             LIMIT ? OFFSET ?',
-            [$userId, $from, $to, $page['limit'] + 1, $page['offset']]
-        );
-        $cut = HealthPage::slice($rows, $page['limit'], $page['offset']);
-
-        return [
-            'from'  => $from,
-            'to'    => $to,
-            'meals' => array_map(fn (array $row): array => $this->meal($row), $cut['rows']),
-            'limit' => $cut['limit'],
-            'offset' => $cut['offset'],
-            'next_cursor' => $cut['next_cursor'],
-        ];
-    }
 
     /**
      * @param array<string, mixed> $input
@@ -532,31 +442,6 @@ final class HealthLogService
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
-    private function meal(array $row): array
-    {
-        $detail = $this->detail($row);
-        $items = $detail['items'] ?? [];
-        if (is_string($items)) {
-            $items = json_decode($items, true);
-        }
-
-        return [
-            'id'          => (int) $row['id'],
-            'date'        => (string) ($detail['eaten_on'] ?? substr((string) ($row['started_at'] ?? ''), 0, 10)),
-            'meal_type'   => (string) ($detail['meal_type'] ?? 'other'),
-            'description' => (string) ($detail['description'] ?? ''),
-            'items'       => is_array($items) ? $items : [],
-            'eaten_out'   => self::flag($detail['eaten_out'] ?? false, 'eaten_out'),
-            'place'       => isset($detail['place']) && $detail['place'] !== null ? (string) $detail['place'] : null,
-            'cost'        => isset($detail['cost']) && $detail['cost'] !== null ? round((float) $detail['cost'], 2) : null,
-            'created_at'  => (string) ($detail['created_at'] ?? $row['started_at'] ?? ''),
-        ];
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     * @return array<string, mixed>
-     */
     private function reading(array $row): array
     {
         $detail = $this->detail($row);
@@ -573,6 +458,7 @@ final class HealthLogService
             'created_at' => (string) ($detail['created_at'] ?? $row['started_at'] ?? ''),
             'source'     => (string) ($row['source'] ?? 'manual'),
             'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
+            'from'       => HealthSources::name($row['source'] ?? null, $row['origin_pkg'] ?? null),
             'hidden'     => ($row['hidden_at'] ?? null) !== null,
             'revised_at' => isset($row['revised_at']) && $row['revised_at'] !== null ? (string) $row['revised_at'] : null,
             'previous_systolic' => isset($row['previous_value']) && $row['previous_value'] !== null ? (float) $row['previous_value'] : null,
@@ -633,23 +519,6 @@ final class HealthLogService
             'created_at' => isset($row['created_at']) ? (string) $row['created_at'] : null,
             'updated_at' => isset($row['updated_at']) ? (string) $row['updated_at'] : null,
         ];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function mustMeal(int $userId, int $id): array
-    {
-        $row = $this->db->fetchOne(
-            'SELECT id, detail, started_at
-             FROM health_samples WHERE id = ? AND user_id = ? AND kind = \'meal\'',
-            [$id, $userId]
-        );
-        if ($row === null) {
-            throw new NotFoundException('Meal not found.');
-        }
-
-        return $row;
     }
 
     /**
@@ -734,16 +603,6 @@ final class HealthLogService
         return is_array($detail) ? $detail : [];
     }
 
-    private function mealType(mixed $value): string
-    {
-        $type = strtolower(trim((string) $value));
-        if (!in_array($type, self::MEAL_TYPES, true)) {
-            throw ValidationException::withFields(['meal_type' => 'Meal type must be breakfast, lunch, dinner, snack, or other.']);
-        }
-
-        return $type;
-    }
-
     private function requiredText(mixed $value, int $max, string $field): string
     {
         $text = trim((string) ($value ?? ''));
@@ -768,18 +627,6 @@ final class HealthLogService
         }
 
         return $text;
-    }
-
-    private function cost(mixed $value): ?float
-    {
-        if ($value === null || $value === '') {
-            return null;
-        }
-        if (!is_numeric($value) || (float) $value < 0 || (float) $value > 100000) {
-            throw ValidationException::withFields(['cost' => 'Cost must be from 0 to 100000, or empty.']);
-        }
-
-        return round((float) $value, 2);
     }
 
     private function whole(mixed $value, int $min, int $max, string $field): int

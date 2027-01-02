@@ -1,5 +1,6 @@
 <?php
 
+use Dashboard\Health\HealthSources;
 use Dashboard\Health\WaterUnit;
 
 /**
@@ -69,7 +70,7 @@ require __DIR__ . '/_shell-top.php';
                 <p class="platform-lead">AG1 and the first <?= \Dashboard\Health\DrinkLog::COFFEES_THAT_COUNT ?> coffees of a day count as water. A change here is for drinks logged from now on.</p>
                 <label class="platform-meta"><input type="checkbox" name="show_stale" value="1"<?= !empty($display['show_stale']) ? ' checked' : '' ?>> Show stale readings</label>
                 <h2 class="settings-label">Preferred sources</h2>
-                <p class="platform-lead">When two apps write the same metric on one day, the daily value uses this origin package, such as com.renpho.health. Leave a field blank to keep every origin.</p>
+                <p class="platform-lead">When two apps write the same metric on one day, the daily value uses the one you pick here. An app is listed once it has sent that reading.</p>
                 <?php
                 $preferred = is_array($display['preferred_sources'] ?? null) ? $display['preferred_sources'] : [];
                 $preferredLabels = [
@@ -79,9 +80,22 @@ require __DIR__ . '/_shell-top.php';
                 ];
                 foreach ($preferredLabels as $metric => $label):
                 ?>
+                <?php
+                $chosen = (string) ($preferred[$metric] ?? '');
+                $apps = array_column($sourceApps[$metric] ?? [], 'name', 'package');
+                // A saved choice stays in the list after its app is gone.
+                if ($chosen !== '' && !isset($apps[$chosen])) {
+                    $apps[$chosen] = HealthSources::name(null, $chosen) ?? $chosen;
+                }
+                ?>
                 <div class="settings-field">
                     <label class="settings-label" for="health-preferred-<?= e($metric) ?>"><?= e($label) ?></label>
-                    <input class="input" id="health-preferred-<?= e($metric) ?>" name="preferred_<?= e($metric) ?>" type="text" maxlength="120" autocomplete="off" spellcheck="false" value="<?= e((string) ($preferred[$metric] ?? '')) ?>">
+                    <select class="input" id="health-preferred-<?= e($metric) ?>" name="preferred_<?= e($metric) ?>"<?= $apps === [] ? ' disabled' : '' ?>>
+                        <option value=""><?= $apps === [] ? 'No app has sent this yet' : 'Any app' ?></option>
+                        <?php foreach ($apps as $package => $name): ?>
+                        <option value="<?= e((string) $package) ?>"<?= $chosen === $package ? ' selected' : '' ?>><?= e($name) ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
                 <?php endforeach; ?>
                 <button class="btn-primary" type="submit">Save display</button>

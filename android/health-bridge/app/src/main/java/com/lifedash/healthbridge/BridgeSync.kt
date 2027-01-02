@@ -108,7 +108,8 @@ class BridgeSync(private val context: Context) {
         val granted = link.granted
         val types = link.types
         val today = LocalDate.now(zone)
-        val typeKey = types.map { it.simpleName ?: it.toString() }.sorted().joinToString(",")
+        // A new word in front reads the last 30 days again, once. "apps" sends the app behind each reading that was sent without it.
+        val typeKey = "apps," + types.map { it.simpleName ?: it.toString() }.sorted().joinToString(",")
         val saved = if (store.changesTypes == typeKey) store.changesToken else null
         val days: Set<LocalDate>
         val nextToken: String

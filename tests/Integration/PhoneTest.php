@@ -45,7 +45,7 @@ final class PhoneTest extends PgsqlTestCase
 
     private function phone(): PhoneService
     {
-        return new PhoneService($this->db, $this->svc->clock, $this->svc->todos, $this->svc->shopping, $this->svc->pages);
+        return new PhoneService($this->db, $this->svc->clock, $this->svc->todos, $this->svc->shopping, $this->svc->pages, $this->svc->mealLog);
     }
 
     /** @param array<string, mixed> $input */
@@ -82,6 +82,33 @@ final class PhoneTest extends PgsqlTestCase
         // One deleted meanwhile must not stay in the phone's queue for good.
         self::assertFalse($this->tap('tap-00000006', 'todo_done', ['id' => 999999]));
         self::assertFalse($this->tap('tap-00000007', 'shopping_check', ['id' => 999999]));
+    }
+
+    public function testAPeeAndAMealAreOneTapAndCanBeTakenBack(): void
+    {
+        $this->tap('tap-00000001', 'pee', ['logged_at' => '2027-01-04T19:00:00Z']);
+        $this->tap('tap-00000001', 'pee', ['logged_at' => '2027-01-04T19:00:00Z']);
+        $this->tap('tap-00000002', 'meal', ['text' => 'Turkey chili', 'logged_at' => '2027-01-04T18:30:00Z']);
+        $lists = $this->phone()->lists($this->user);
+        self::assertSame(['today' => 1, 'last' => '2027-01-04T13:00:00-06:00'], $lists['pee']);
+        self::assertSame(['Turkey chili'], array_column($lists['meals'], 'title'));
+
+        $this->tap('tap-00000003', 'meal', ['id' => $lists['meals'][0]['id']]);
+        $meals = $this->svc->mealLog->list($this->user, null, null)['meals'];
+        self::assertSame(['Turkey chili', 'Turkey chili'], array_column($meals, 'description'));
+        self::assertSame(['2:05 PM', '12:30 PM'], array_column($meals, 'time'));
+
+        $this->tap('tap-00000004', 'undo', ['tap' => 'tap-00000003']);
+        $this->tap('tap-00000005', 'undo', ['tap' => 'tap-00000001']);
+        self::assertCount(1, $this->svc->mealLog->list($this->user, null, null)['meals']);
+        self::assertSame(0, $this->phone()->lists($this->user)['pee']['today']);
+        // One taken back before it got here stays out.
+        $this->tap('tap-00000006', 'undo', ['tap' => 'tap-00000007']);
+        self::assertTrue($this->tap('tap-00000007', 'pee', []));
+        self::assertSame(0, $this->phone()->lists($this->user)['pee']['today']);
+
+        $this->expectException(ValidationException::class);
+        $this->tap('tap-00000008', 'meal', ['id' => 999999]);
     }
 
     public function testASharedNoteAndPhotoLandOnOneVaultPage(): void

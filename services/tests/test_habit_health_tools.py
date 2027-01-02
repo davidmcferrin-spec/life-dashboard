@@ -126,3 +126,13 @@ def test_habit_and_health_tools_reject_bad_arguments():
         resolve("log_meal", {"meal_type": "lunch", "description": "Soup", "provider": "samsung"})
     with pytest.raises(ValueError):
         resolve("add_appointment", {"provider": "Dr Lee"})
+
+
+def test_log_meal_takes_a_time_numbers_and_a_repeat() -> None:
+    from lifedash.platform_tools import _meal_log_body
+
+    assert _meal_log_body({"repeat_id": 4}) == {"repeat_id": 4}
+    body = _meal_log_body({"description": "Soup", "eaten_at": "2026-11-27T12:15", "nutrition": {"kcal": 300}})
+    assert body == {"description": "Soup", "eaten_at": "2026-11-27T12:15", "nutrition": {"kcal": 300}}
+    with pytest.raises(ValueError, match="description is required"):
+        _meal_log_body({"meal_type": "lunch"})

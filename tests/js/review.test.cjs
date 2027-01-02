@@ -21,7 +21,7 @@ test('purge stays off until the trip name matches exactly', () => {
 });
 
 test('manual workouts keep the always-kept label source', () => {
-    assert.equal(Review.sourceName('manual'), 'Manual');
+    assert.equal(Review.sourceName('manual'), 'Typed in');
     assert.equal(Review.sourceClass('manual'), 'mn');
 });
 

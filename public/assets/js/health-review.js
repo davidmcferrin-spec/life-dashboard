@@ -151,7 +151,7 @@
 
     function workoutRow(kept, row) {
         return '<div class="rv-wk ' + (kept ? 'keep' : 'hide') + '"><span class="role">' + (kept ? 'Keep' : 'Hide') + '</span><div>'
-            + '<div class="title">' + esc(row.title) + ' <span class="rv-src ' + Review.sourceClass(row.authority) + '">' + esc(Review.sourceName(row.authority)) + '</span>'
+            + '<div class="title">' + esc(row.title) + ' <span class="rv-src ' + Review.sourceClass(row.from || row.authority) + '">' + esc(row.from || Review.sourceName(row.authority)) + '</span>'
             + (row.manual ? '<span class="g-chip warn rv-plain">Manual, always kept</span>' : '') + '</div>'
             + '<div class="meta">' + esc(when(row.started_at, row.ended_at)) + '</div>'
             + (row.reason && !row.manual ? '<div class="why">' + esc(why(row.reason)) + '</div>' : '')
@@ -244,11 +244,11 @@
                 const on = !!hiddenState.selected[row.id];
                 return '<tr class="' + (on ? 'sel' : '') + '"><td><button type="button" class="rv-check' + (on ? ' on' : '') + '" data-pick="' + row.id + '"></button></td>'
                     + '<td><span class="rv-item">' + esc(row.title) + '</span></td>'
-                    + '<td><span class="rv-src ' + Review.sourceClass(row.authority) + '">' + esc(Review.sourceName(row.authority)) + '</span></td>'
+                    + '<td><span class="rv-src ' + Review.sourceClass(row.from || row.authority) + '">' + esc(row.from || Review.sourceName(row.authority)) + '</span></td>'
                     + '<td>' + esc(dayOf(row.started_at)) + '<div class="rv-muted">' + esc(when(row.started_at, row.ended_at)) + '</div></td>'
                     + '<td class="num">' + (row.minutes != null ? Math.round(row.minutes) + ' min' : '') + '</td>'
                     + '<td class="num">' + esc(row.distance_m ? miles(row.distance_m) : '-') + '</td>'
-                    + '<td class="rv-2">' + esc(row.kept_title) + ', ' + esc(Review.sourceName(row.kept_authority)) + '</td>'
+                    + '<td class="rv-2">' + esc(row.kept_title) + ', ' + esc(row.kept_from || Review.sourceName(row.kept_authority)) + '</td>'
                     + '<td class="rv-muted">' + esc(row.run || '') + '</td>'
                     + '<td><button type="button" class="g-btn" data-restore="' + row.id + '">' + icon('rotate-ccw') + ' Restore</button></td></tr>';
             }).join('') + '</tbody></table><div class="rv-mcards">' + rows.map(function (row) {
@@ -256,12 +256,12 @@
                 return '<div class="rv-mcard' + (on ? ' sel' : '') + '"><div class="rv-between"><span class="rv-chips">'
                     + '<button type="button" class="rv-check' + (on ? ' on' : '') + '" data-pick="' + row.id + '"></button>'
                     + '<span class="rv-item">' + esc(row.title) + '</span>'
-                    + '<span class="rv-src ' + Review.sourceClass(row.authority) + '">' + esc(Review.sourceName(row.authority)) + '</span></span>'
+                    + '<span class="rv-src ' + Review.sourceClass(row.from || row.authority) + '">' + esc(row.from || Review.sourceName(row.authority)) + '</span></span>'
                     + '<button type="button" class="g-btn" data-restore="' + row.id + '">' + icon('rotate-ccw') + ' Restore</button></div>'
                     + '<div class="rv-muted">' + esc(dayOf(row.started_at)) + ', ' + esc(when(row.started_at, row.ended_at))
                     + (row.minutes != null ? ', ' + Math.round(row.minutes) + ' min' : '')
                     + (row.distance_m ? ', ' + esc(miles(row.distance_m)) : '') + '</div>'
-                    + '<div class="rv-muted">Kept instead: ' + esc(row.kept_title) + ', ' + esc(Review.sourceName(row.kept_authority)) + '</div></div>';
+                    + '<div class="rv-muted">Kept instead: ' + esc(row.kept_title) + ', ' + esc(row.kept_from || Review.sourceName(row.kept_authority)) + '</div></div>';
             }).join('') + '</div>';
     }
 

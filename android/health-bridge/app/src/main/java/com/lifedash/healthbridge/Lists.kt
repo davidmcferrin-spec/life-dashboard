@@ -17,6 +17,9 @@ object Lists {
     const val SHOPPING = "shopping"
     const val NOTE = "note"
 
+    /** Recent meals, to log again. */
+    const val MEALS = "meals"
+
     /** What the dashboard's phone API calls a check on each list. */
     private val CHECKS = mapOf(TODO to "todo_done", SHOPPING to "shopping_check")
 
@@ -26,6 +29,8 @@ object Lists {
         return JSONObject()
             .put(TODO, lines(answer.getJSONArray("todos")) { due(if (it.isNull("due")) "" else it.optString("due"), today) })
             .put(SHOPPING, lines(answer.getJSONArray("shopping")) { it.optString("list") })
+            .put(MEALS, lines(answer.optJSONArray("meals") ?: JSONArray()) { "" })
+            .put(Pee.KIND, Pee.fromAnswer(answer))
     }
 
     private fun lines(rows: JSONArray, extra: (JSONObject) -> String): JSONArray = JSONArray(
@@ -40,7 +45,14 @@ object Lists {
 
     /** The saved lists once the dashboard has taken this tap, until the next read. */
     fun taken(saved: JSONObject?, row: JSONObject): JSONObject? = saved?.let { old ->
-        JSONObject().also { new -> CHECKS.keys.forEach { new.put(it, JSONArray(of(old, listOf(row), it).map(Line::toJson))) } }
+        JSONObject(old.toString()).also { new ->
+            CHECKS.keys.forEach { new.put(it, JSONArray(of(old, listOf(row), it).map(Line::toJson))) }
+            val day = row.optString("date")
+            if (Tap.kind(row) == Pee.KIND || row.optString("of") == Pee.KIND) {
+                val pee = Pee.of(old.optJSONObject(Pee.KIND), listOf(row), day)
+                new.put(Pee.KIND, JSONObject().put("day", day).put("today", pee.today).put("last", pee.last ?: 0))
+            }
+        }
     }
 
     private fun after(lines: List<Line>, row: JSONObject, which: String): List<Line> {

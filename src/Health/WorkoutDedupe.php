@@ -518,7 +518,7 @@ final class WorkoutDedupe
         $rows = $this->db->fetchAll(
             'SELECT w.id, w.title, w.started_at, w.ended_at, w.minutes, w.authority, w.distance_m, w.origin_pkg,
                     w.superseded_by, w.superseded_reason, w.superseded_at, w.superseded_run,
-                    k.title AS kept_title, k.authority AS kept_authority
+                    k.title AS kept_title, k.authority AS kept_authority, k.origin_pkg AS kept_origin
              FROM health_workouts w
              LEFT JOIN health_workouts k ON k.id = w.superseded_by AND k.user_id = w.user_id
              WHERE w.user_id = ? AND w.superseded_by IS NOT NULL AND w.hidden_at IS NULL
@@ -543,11 +543,13 @@ final class WorkoutDedupe
                 'ended_at' => $row['ended_at'] !== null ? (string) $row['ended_at'] : null,
                 'minutes' => $row['minutes'] !== null ? (float) $row['minutes'] : null,
                 'authority' => $authority,
+                'from' => HealthSources::name($authority, $row['origin_pkg']),
                 'distance_m' => $row['distance_m'] !== null ? (float) $row['distance_m'] : null,
                 'origin_pkg' => $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
                 'kept_id' => (int) $row['superseded_by'],
                 'kept_title' => $row['kept_title'] !== null ? (string) $row['kept_title'] : '',
                 'kept_authority' => $row['kept_authority'] !== null ? (string) $row['kept_authority'] : '',
+                'kept_from' => HealthSources::name($row['kept_authority'], $row['kept_origin']),
                 'reason' => $row['superseded_reason'] !== null ? (string) $row['superseded_reason'] : '',
                 'hidden_at' => $row['superseded_at'] !== null ? (string) $row['superseded_at'] : null,
                 'run' => $row['superseded_run'] !== null ? (string) $row['superseded_run'] : '',
@@ -780,6 +782,7 @@ final class WorkoutDedupe
             'minutes' => isset($row['minutes']) && $row['minutes'] !== null ? (float) $row['minutes'] : null,
             'distance_m' => isset($row['distance_m']) && $row['distance_m'] !== null ? (float) $row['distance_m'] : null,
             'authority' => $authority,
+            'from' => HealthSources::name($authority, $row['origin_pkg'] ?? null),
             'origin_pkg' => isset($row['origin_pkg']) && $row['origin_pkg'] !== null ? (string) $row['origin_pkg'] : null,
             'manual' => $manual,
             'kept' => $kept,

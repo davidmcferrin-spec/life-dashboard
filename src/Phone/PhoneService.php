@@ -6,6 +6,9 @@ namespace Dashboard\Phone;
 
 use Dashboard\Audit\AuditLog;
 use Dashboard\DB\Database;
+use Dashboard\Health\DrinkLog;
+use Dashboard\Health\MealLog;
+use Dashboard\Health\PeeLog;
 use Dashboard\Knowledge\PageImageService;
 use Dashboard\Knowledge\PageService;
 use Dashboard\Shopping\ShoppingService;
@@ -15,7 +18,7 @@ use Dashboard\Support\ValidationException;
 use Dashboard\Todo\TodoService;
 
 /**
- * What the phone app may do with todos, shopping, and the vault: read the open rows, add one, and check one off.
+ * What the phone app may do with todos, shopping, the vault, the pee log, and meals: read a few rows, add one, and check one off.
  * Its token has phone:write for this and nothing wider, so a lost phone cannot rewrite the vault.
  */
 final class PhoneService
@@ -23,7 +26,7 @@ final class PhoneService
     /** Notes and photos shared from the phone land on this vault page, under the day. */
     public const PAGE = 'Shared from phone';
 
-    private const KINDS = ['todo', 'todo_done', 'shopping', 'shopping_check', 'note'];
+    private const KINDS = ['todo', 'todo_done', 'shopping', 'shopping_check', 'note', 'pee', 'meal', 'undo'];
 
     private const SHOW = 40;
 
@@ -33,9 +36,10 @@ final class PhoneService
         private readonly TodoService $todos,
         private readonly ShoppingService $shopping,
         private readonly PageService $pages,
+        private readonly MealLog $meals,
     ) {}
 
-    /** @return array{todos: list<array{id: int, title: string, due: ?string}>, shopping: list<array{id: int, title: string, list: string}>, today: string} */
+    /** @return array{todos: list<array{id: int, title: string, due: ?string}>, shopping: list<array{id: int, title: string, list: string}>, pee: array{today: int, last: ?string}, meals: list<array{id: int, title: string}>, today: string} */
     public function lists(int $userId): array
     {
         $names = array_column($this->shopping->lists($userId), 'name', 'id');
@@ -48,6 +52,8 @@ final class PhoneService
             'shopping' => array_map(static fn (array $one): array => [
                 'id' => (int) $one['id'], 'title' => (string) $one['name'], 'list' => (string) ($names[(int) $one['list_id']] ?? ''),
             ], array_slice($this->shopping->items($userId, null, false, 24, ['include_deferred' => false]), 0, self::SHOW)),
+            'pee' => $this->pee($userId),
+            'meals' => array_map(static fn (array $one): array => ['id' => $one['id'], 'title' => $one['description']], $this->meals->recent($userId, 6)['meals']),
         ];
     }
 
@@ -79,10 +85,48 @@ final class PhoneService
                 'shopping' => $this->buy($userId, mb_substr(self::text($input, 'text', 200), 0, 200)),
                 'shopping_check' => $this->check($userId, self::id($input), ($input['done'] ?? true) !== false),
                 'note' => $this->note($userId, $input, $actor, $tool),
+                'pee' => (new PeeLog($this->db, $this->clock))->add($userId, array_intersect_key($input, array_flip(['client_id', 'logged_at', 'color', 'amount', 'tags', 'notes']))),
+                'meal' => $this->meal($userId, $input),
+                'undo' => $this->undo($userId, $input),
             };
 
             return ['ok' => true, 'again' => false];
         });
+    }
+
+    /** @return array{today: int, last: ?string} */
+    private function pee(int $userId): array
+    {
+        $latest = (new PeeLog($this->db, $this->clock))->latest($userId);
+
+        return ['today' => $latest['today'], 'last' => $latest['last']['logged_at'] ?? null];
+    }
+
+    /**
+     * A recent meal again, or a few words about a new one.
+     *
+     * @param array<string, mixed> $input
+     */
+    private function meal(int $userId, array $input): void
+    {
+        $meal = ['client_id' => $input['client_id'], 'eaten_at' => $input['logged_at'] ?? null];
+        $meal += isset($input['id']) ? ['repeat_id' => self::id($input)] : ['description' => self::text($input, 'text', 500)];
+        try {
+            $this->meals->add($userId, $meal);
+        } catch (NotFoundException) {
+            // Not a 404. The phone takes that for an older dashboard and would keep the tap.
+            throw ValidationException::withFields(['id' => 'That meal was deleted on the dashboard. Log it by name.']);
+        }
+    }
+
+    /** @param array<string, mixed> $input tap is the client_id of the pee or meal to take back */
+    private function undo(int $userId, array $input): void
+    {
+        $tap = (string) DrinkLog::clientId($input['tap'] ?? null, true);
+        (new PeeLog($this->db, $this->clock))->undo($userId, ['client_id' => $tap]);
+        $this->meals->undo($userId, $tap);
+        // A tap that is still on its way here comes too late.
+        $this->db->execute('INSERT INTO phone_taps (user_id, client_id) VALUES (?, ?) ON CONFLICT DO NOTHING', [$userId, $tap]);
     }
 
     /** One that is gone was finished or deleted somewhere else. That is what the tap wanted. */

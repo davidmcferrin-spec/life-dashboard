@@ -71,7 +71,7 @@
             + '<div class="mc-top"><span class="mc-ico">' + icon(card.icon || 'activity') + '</span><span class="mc-label">' + esc(card.label) + '</span>' + chip(card.status_label, card.tone) + '</div>'
             + '<div class="mc-val"><b>' + esc(card.display) + '</b>' + (card.unit ? '<small>' + esc(card.unit) + '</small>' : '') + '</div>'
             + '<div class="mc-mid"><div class="left">' + bar(card.bar) + '<div class="mc-note">' + esc(card.note || '') + '</div></div>' + spark(card.series) + '</div>'
-            + '<div class="mc-foot"><span>' + esc(card.delta || '') + '</span><span>' + esc(card.as_of_label || '') + '</span></div>'
+            + '<div class="mc-foot"><span>' + esc(card.delta || '') + '</span><span>' + esc([card.from, card.as_of_label].filter(Boolean).join(' · ')) + '</span></div>'
             + '</article>';
     }
 
@@ -175,7 +175,7 @@
         }
         return '<div class="g-panel">' + panelHead('heart-pulse', 'Blood pressure', bp.as_of_label)
             + '<div class="g-panel-body"><div class="bp-read"><b>' + esc(bp.display) + '</b><small>mmHg</small>' + chip(bp.status_label, bp.tone) + '</div>'
-            + '<p class="mc-note">' + esc(bp.note || '') + (bp.origin_pkg || bp.source ? ' · ' + esc(bp.origin_pkg || bp.source) : '') + '</p>'
+            + '<p class="mc-note">' + esc(bp.note || '') + (bp.from ? ' · ' + esc(bp.from) : '') + '</p>'
             + '<div class="bp-scale"><div class="bp-line"><span>Sys</span>' + bpTrack(80, 180, bp.systolic, [
                 { from: 80, to: 120, color: 'rgba(61,220,151,.75)' },
                 { from: 120, to: 130, color: 'rgba(245,196,81,.75)' },
@@ -402,7 +402,7 @@
         if (!box) return;
         box.innerHTML = list.length
             ? list.map(function (item) {
-                return '<div class="g-row"><span>' + esc(item.title) + '</span><span>' + esc(item.minutes) + ' min · ' + esc(item.authority) + '</span></div>';
+                return '<div class="g-row"><span>' + esc(item.title) + '</span><span>' + esc([item.minutes + ' min', item.from].filter(Boolean).join(' · ')) + '</span></div>';
             }).join('')
             : '<p class="mc-note">No workouts stored.</p>';
     }
@@ -485,8 +485,17 @@
         return '<button type="button" class="g-iconbtn" data-hide="' + esc(row.id) + '" aria-label="Hide">' + icon('eye-off') + '</button>';
     }
 
+    /** The readings a day lists one by one. Two apps that sent the same one show here as two rows. */
+    const READING_ICONS = { glucose: 'droplet', weight: 'scale', blood_pressure: 'heart-pulse', snore: 'moon', apnea: 'moon' };
+
+    function readingTime(row) {
+        const at = Date.parse(String(row.started_at).replace(' ', 'T') + 'Z') + (row.zone_offset_minutes || 0) * 60000;
+        return Number.isNaN(at) ? '' : new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+    }
+
     function readingLabel(row) {
         const kind = row.kind || '';
+        if (row.text) return row.text;
         if (kind === 'glucose') {
             return (row.value != null ? row.value + ' mg/dL' : 'Glucose') + (row.context ? ' · ' + String(row.context).replace(/_/g, ' ') : '');
         }
@@ -505,7 +514,7 @@
         });
         const workouts = (payload.workouts || []).map(function (row) {
             const sample = exerciseByStart[row.started_at] || {};
-            return '<div class="g-row">' + icon('timer') + '<span>' + esc(row.title || row.exercise_type || 'Workout') + '</span><span>' + esc(row.minutes || row.duration_min || '') + ' min</span>' + hideButton(sample) + '</div>';
+            return '<div class="g-row">' + icon('timer') + '<span>' + esc(row.title || row.exercise_type || 'Workout') + '</span><span>' + esc([(row.minutes || row.duration_min || '') + ' min', row.from].filter(Boolean).join(' · ')) + '</span>' + hideButton(sample) + '</div>';
         }).join('');
         const hiddenExercise = (payload.exercise || []).filter(function (row) { return row.hidden; }).map(function (row) {
             return '<div class="g-row">' + icon('timer') + '<span>' + esc(row.title || row.exercise_type || 'Workout') + ' · hidden</span><span>' + esc(row.duration_min || '') + ' min</span>' + hideButton(row) + '</div>';
@@ -515,10 +524,9 @@
             return '<div class="g-row">' + icon('moon') + '<span>' + esc(row.title || 'Mindfulness') + (row.hidden ? ' · hidden' : '') + '</span><span>' + esc(row.duration_min || '') + '</span>' + hideButton(row) + '</div>';
         }).join('') || '<p class="mc-note">No mindfulness sessions</p>';
         const extras = (payload.readings || []).filter(function (row) {
-            return row.kind === 'glucose' || row.kind === 'snore' || row.kind === 'apnea';
+            return Object.prototype.hasOwnProperty.call(READING_ICONS, row.kind);
         }).map(function (row) {
-            const ic = row.kind === 'glucose' ? 'droplet' : 'moon';
-            return '<div class="g-row">' + icon(ic) + '<span>' + esc(readingLabel(row)) + (row.hidden ? ' · hidden' : '') + '</span>' + hideButton(row) + '</div>';
+            return '<div class="g-row">' + icon(READING_ICONS[row.kind]) + '<span>' + esc(readingLabel(row)) + (row.hidden ? ' · hidden' : '') + '</span><span>' + esc([readingTime(row), row.from].filter(Boolean).join(' · ')) + '</span>' + hideButton(row) + '</div>';
         }).join('');
         document.getElementById('health-day-body').innerHTML =
             '<div class="health-metrics">' + cards + '</div>'

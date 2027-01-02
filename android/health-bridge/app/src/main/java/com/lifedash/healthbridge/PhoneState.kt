@@ -207,10 +207,14 @@ class PhoneState(context: Context) {
 
     fun bowelLast(): Bowel.Last? = Bowel.last(bowelEntry, outbox.items())
 
-    /** The newest drink or bowel tap on this phone, so it can be taken back for a while. */
+    fun pee(): Pee = Pee.of(lists?.optJSONObject(Pee.KIND), outbox.items(), today())
+
+    /** The newest drink, bowel, pee, or meal tap on this phone, so it can be taken back for a while. */
     var lastTap: JSONObject?
         get() = saved("last_tap")?.takeIf { System.currentTimeMillis() - it.getLong("at") in 0 until UNDO_MS }
         set(value) = prefs.edit().putString("last_tap", value?.toString()).apply()
+
+    fun lastWas(kind: String): Boolean = lastTap?.let { Tap.kind(it) == kind } == true
 
     /** Each finish rings once, however many times it is read. */
     fun claimRing(key: String, finish: Long): Boolean {

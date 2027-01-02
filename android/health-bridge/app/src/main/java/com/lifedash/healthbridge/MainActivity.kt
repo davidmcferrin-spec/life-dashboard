@@ -99,6 +99,13 @@ class MainActivity : AppCompatActivity() {
         click(R.id.drink_coffee) { drink(Drinks.COFFEE) }
         click(R.id.drink_undo) { undo() }
         click(R.id.bowel_undo) { undo() }
+        click(R.id.pee_undo) { undo() }
+        click(R.id.meal_undo) { undo() }
+        click(R.id.pee_add) {
+            Dash.addPee(this)
+            paintBowel()
+        }
+        click(R.id.meal_add) { askMeal() }
         Widgets.BOWEL_CELLS.forEachIndexed { index, id -> click(id) { askBowel(index + 1) } }
         click(R.id.new_timer) { askTimer() }
         click(R.id.quick_focus) { startTimer(getString(R.string.focus_name), 25 * 60) }
@@ -158,6 +165,7 @@ class MainActivity : AppCompatActivity() {
         show(R.id.open_automations, ready && state.automations != null)
         show(R.id.list_card, ready && state.lists != null)
         show(R.id.bowel_card, ready)
+        show(R.id.meal_card, ready)
         show(R.id.timer_card, ready)
         show(R.id.health_card, ready)
         show(R.id.open_dashboard, ready)
@@ -422,6 +430,43 @@ class MainActivity : AppCompatActivity() {
     private fun paintBowel() {
         text(R.id.bowel_last, state.bowelLast()?.let { Bowel.said(it, System.currentTimeMillis()) } ?: getString(R.string.bowel_none))
         show(R.id.bowel_undo, state.lastTap?.getString("kind") == Outbox.BOWEL)
+        text(R.id.pee_last, state.pee().said(System.currentTimeMillis()))
+        show(R.id.pee_undo, state.lastWas(Pee.KIND))
+        val meal = state.lastTap?.takeIf { state.lastWas(Tap.MEAL) }
+        text(R.id.meal_last, meal?.let { getString(R.string.meal_logged, it.getString("title"), Drinks.clock(it.getLong("logged"), ZoneId.systemDefault())) } ?: getString(R.string.meal_none))
+        show(R.id.meal_undo, meal != null)
+    }
+
+    /** A few words, or a tap on something eaten before. The numbers are added on the dashboard. */
+    private fun askMeal() {
+        val view = layoutInflater.inflate(R.layout.dialog_meal, null)
+        val words = view.findViewById<EditText>(R.id.meal_text)
+        val again = view.findViewById<LinearLayout>(R.id.meal_again)
+        var open: AlertDialog? = null
+        fun log(meal: Line) {
+            Dash.addMeal(this, meal)
+            paintBowel()
+        }
+        val recent = state.lines(Lists.MEALS)
+        view.findViewById<View>(R.id.meal_again_title).visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
+        for (meal in recent) {
+            val row = layoutInflater.inflate(R.layout.item_meal, again, false) as Button
+            row.text = meal.title
+            row.setOnClickListener {
+                log(meal)
+                open?.dismiss()
+            }
+            again.addView(row)
+        }
+        open = form(getString(R.string.meal_title), R.string.save, view) {
+            val text = words.text.toString().trim()
+            if (text.isEmpty()) {
+                words.error = getString(R.string.meal_empty)
+                return@form false
+            }
+            log(Line(0, text, ""))
+            true
+        }
     }
 
     private fun drink(kind: String) {
@@ -567,13 +612,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** A dialog that stays open until what was typed is usable. */
-    private fun form(title: String, button: Int, view: View, save: () -> Boolean) {
+    private fun form(title: String, button: Int, view: View, save: () -> Boolean): AlertDialog {
         val dialog = MaterialAlertDialogBuilder(this).setTitle(title).setView(view)
             .setNegativeButton(R.string.cancel, null).setPositiveButton(button, null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { if (save()) dialog.dismiss() }
         }
         dialog.show()
+        return dialog
     }
 
     private fun sync() {
