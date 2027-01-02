@@ -35,6 +35,30 @@ final class MoneyLedgerRulesTest extends TestCase
 
         $tight = MoneyFreshness::describe('2026-11-22 16:00:00', 1, $now);
         self::assertTrue($tight['stale']);
+
+        self::assertSame('2026-11-22 18:00:00', MoneyFreshness::normalize('2026-11-22 18:00:00'));
+        self::assertSame('2026-11-22 18:00:00', MoneyFreshness::normalize('2026-11-22T18:00:00Z'));
+        self::assertSame('2026-11-22 18:00:00', MoneyFreshness::normalize('2026-11-22T18:00:00.123+00:00'));
+        self::assertNull(MoneyFreshness::normalize('2027-01-01T18:00:00-06:00'));
+    }
+
+    public function testCitiFloorMatchesOneCheckingAccountAndIgnoresCitizens(): void
+    {
+        self::assertSame(4, MoneyOptions::citiChecking([
+            ['id' => 4, 'name' => 'Citi Checking', 'kind' => 'checking', 'institution' => 'Citibank'],
+            ['id' => 5, 'name' => 'Citizens Checking', 'kind' => 'checking', 'institution' => 'Citizens Bank'],
+            ['id' => 6, 'name' => 'First Citizens', 'kind' => 'checking', 'institution' => 'First Citizens'],
+        ]));
+        self::assertNull(MoneyOptions::citiChecking([
+            ['id' => 7, 'name' => 'Citizens Checking', 'kind' => 'checking', 'institution' => 'Citizens Bank'],
+        ]));
+        self::assertNull(MoneyOptions::citiChecking([
+            ['id' => 8, 'name' => 'Citi Checking', 'kind' => 'checking'],
+            ['id' => 9, 'name' => 'Citi Savings companion', 'kind' => 'checking', 'institution' => 'Citi'],
+        ]));
+        self::assertNull(MoneyOptions::citiChecking([
+            ['id' => 10, 'name' => 'Citi Checking', 'kind' => 'checking', 'archived' => true],
+        ]));
     }
 
     public function testComponentSumsSubtractUnappliedFundsAndFlagAMismatch(): void

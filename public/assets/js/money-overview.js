@@ -57,7 +57,9 @@
         if (s && s.result != null) {
             const left = Number(s.result);
             safe.innerHTML = '<p class="g-big' + (left < 0 ? ' neg' : '') + '">' + esc(fmt.money(left)) + '</p>'
-                + '<p class="g-cap">' + (left < 0 ? 'short before payday ' : 'after bills and the floor, until payday ') + esc(dayLabel(p.next_payday, p.today)) + '</p>'
+                + '<p class="g-cap">' + (p.next_payday
+                    ? (left < 0 ? 'short before payday ' : 'after bills and the floor, until payday ') + esc(dayLabel(p.next_payday, p.today))
+                    : (left < 0 ? 'short before the end of the month' : 'after bills and the floor, until end of month')) + '</p>'
                 + '<details class="g-sum"><summary>See the sum</summary>'
                 + sumRow('Balance', s.balance, '')
                 + sumRow('Bills before payday', s.bills_before_payday || 0, '−')
@@ -70,7 +72,9 @@
         } else {
             const left = Number(p.unassigned);
             safe.innerHTML = '<p class="g-big' + (left < 0 ? ' neg' : '') + '">' + esc(fmt.money(left)) + '</p>'
-                + '<p class="g-cap">' + (left < 0 ? 'short before payday ' : 'after bills, until payday ') + esc(dayLabel(p.next_payday, p.today)) + '</p>'
+                + '<p class="g-cap">' + (p.next_payday
+                    ? (left < 0 ? 'short before payday ' : 'after bills, until payday ') + esc(dayLabel(p.next_payday, p.today))
+                    : (left < 0 ? 'short before the end of the month' : 'after bills, until end of month')) + '</p>'
                 + '<details class="g-sum"><summary>See the sum</summary>'
                 + sumRow('Paycheck', p.paycheck_amount, '')
                 + sumRow('Bills before payday', p.pulls_total || 0, '−')

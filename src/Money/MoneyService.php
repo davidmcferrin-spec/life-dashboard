@@ -123,6 +123,9 @@ final class MoneyService
             }
             try {
                 $account = $this->resolveBalanceAccount($userId, $item);
+                if (($account['sync_provider'] ?? null) === 'plaid') {
+                    throw ValidationException::withFields(['account_id' => 'That account syncs from Plaid.']);
+                }
                 if (!array_key_exists('balance', $item)) {
                     throw ValidationException::withFields(['balance' => 'Enter a balance.']);
                 }

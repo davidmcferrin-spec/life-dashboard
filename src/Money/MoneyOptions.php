@@ -115,17 +115,18 @@ final class MoneyOptions
      */
     public static function citiChecking(array $accounts): ?int
     {
+        $matches = [];
         foreach ($accounts as $account) {
             if (!empty($account['archived']) || (string) ($account['kind'] ?? '') !== 'checking') {
                 continue;
             }
-            $hay = strtolower((string) ($account['name'] ?? '') . ' ' . (string) ($account['institution'] ?? ''));
-            if (str_contains($hay, 'citi')) {
-                return (int) $account['id'];
+            $hay = (string) ($account['name'] ?? '') . ' ' . (string) ($account['institution'] ?? '');
+            if (preg_match('/\bciti(?:bank)?\b/i', $hay) === 1) {
+                $matches[] = (int) $account['id'];
             }
         }
 
-        return null;
+        return count($matches) === 1 ? $matches[0] : null;
     }
 
     /**

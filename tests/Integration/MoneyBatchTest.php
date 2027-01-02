@@ -8,6 +8,8 @@ use Dashboard\Automation\Actions;
 use Dashboard\Automation\Known;
 use Dashboard\Settings\ToolSettings;
 use Dashboard\Support\Clock;
+use Dashboard\Support\ForbiddenException;
+use Dashboard\Support\ValidationException;
 use Dashboard\Tracking\Services;
 
 final class MoneyBatchTest extends PgsqlTestCase
@@ -252,5 +254,215 @@ final class MoneyBatchTest extends PgsqlTestCase
         self::assertSame('money|safe_to_spend|amount', $safe['key']);
         $late = $known->reading(['key' => 'money|bills|past_due_count'], 'triggers');
         self::assertSame('money|bills|past_due_count', $late['key']);
+    }
+
+    public function testSetBalancesSkipsAPlaidAccount(): void
+    {
+        $account = $this->svc->money->createAccount($this->user, [
+            'name' => 'Linked checking', 'kind' => 'checking', 'balance' => 400,
+        ]);
+        $this->db->execute(
+            "UPDATE money_accounts SET sync_provider = 'plaid', last_synced_at = ? WHERE id = ?",
+            ['2026-11-22 12:00:00', $account['id']]
+        );
+        $result = $this->svc->money->setBalances($this->user, [
+            'items' => [[
+                'account_id' => $account['id'],
+                'balance' => 10,
+                'as_of' => '2026-11-22 18:00:00',
+            ]],
+            'dry_run' => false,
+        ], 'user', 'set_account_balances');
+        self::assertFalse($result['results'][0]['ok']);
+        self::assertNotSame('', (string) ($result['results'][0]['error'] ?? ''));
+        $fresh = $this->svc->money->account($this->user, (int) $account['id']);
+        self::assertEqualsWithDelta(400.0, (float) $fresh['balance'], 0.001);
+        self::assertSame('2026-11-22 12:00:00', $fresh['last_synced_at']);
+        self::assertSame('plaid', $fresh['sync_provider']);
+    }
+
+    public function testBalanceAsOfWithAnOffsetIsStoredInUtc(): void
+    {
+        $account = $this->svc->money->createAccount($this->user, [
+            'name' => 'Cash', 'kind' => 'cash', 'balance' => 50,
+        ]);
+        $this->db->execute(
+            'UPDATE money_accounts SET last_synced_at = ? WHERE id = ?',
+            ['2026-11-21 18:00:00', $account['id']]
+        );
+        $applied = $this->svc->money->setBalances($this->user, [
+            'items' => [[
+                'account_id' => $account['id'],
+                'balance' => 75,
+                'as_of' => '2026-11-22T11:00:00-06:00',
+            ]],
+            'dry_run' => false,
+        ], 'user', 'set_account_balances');
+        self::assertTrue($applied['results'][0]['ok']);
+        self::assertTrue($applied['results'][0]['applied']);
+        self::assertSame('2026-11-22 17:00:00', $applied['results'][0]['as_of']);
+        self::assertSame('2026-11-22 17:00:00', $this->svc->money->account($this->user, (int) $account['id'])['last_synced_at']);
+    }
+
+    public function testCitiFloorIgnoresCitizensAndSeveralCitiAccounts(): void
+    {
+        $this->svc->money->createAccount($this->user, [
+            'name' => 'Citizens Checking', 'kind' => 'checking', 'institution' => 'Citizens Bank', 'balance' => 900,
+        ]);
+        $none = $this->svc->bills->pressure($this->user)['safe_to_spend'];
+        self::assertNull($none['floor']);
+        self::assertNull($none['floor_account_id']);
+
+        $this->svc->money->createAccount($this->user, [
+            'name' => 'Citi Checking', 'kind' => 'checking', 'institution' => 'Citibank', 'balance' => 800,
+        ]);
+        $one = $this->svc->bills->pressure($this->user)['safe_to_spend'];
+        self::assertEqualsWithDelta(250.0, $one['floor'], 0.001);
+        self::assertNotNull($one['floor_account_id']);
+
+        $this->svc->money->createAccount($this->user, [
+            'name' => 'Citi bills', 'kind' => 'checking', 'institution' => 'Citi', 'balance' => 200,
+        ]);
+        $many = $this->svc->bills->pressure($this->user)['safe_to_spend'];
+        self::assertNull($many['floor']);
+        self::assertNull($many['floor_account_id']);
+    }
+
+    public function testBulkMoneyWritesStayOnTheCallersOwnRows(): void
+    {
+        $this->db->execute(
+            'INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)',
+            ['bea', 'bea@x', 'h']
+        );
+        $other = (int) $this->db->lastInsertId();
+        $theirs = $this->svc->money->createAccount($other, [
+            'name' => 'Bea checking', 'kind' => 'checking', 'balance' => 300,
+        ]);
+        $theirBill = $this->svc->bills->saveBill($other, [
+            'name' => 'Bea power', 'amount' => 40, 'cadence' => 'monthly', 'due_day' => 3,
+        ]);
+
+        $paid = $this->svc->bills->markPaidBulk($this->user, [
+            'items' => [['bill_id' => $theirBill['id'], 'cycle_due_on' => '2026-11-03']],
+            'dry_run' => false,
+        ], 'user', 'mark_bills_paid');
+        self::assertFalse($paid['results'][0]['ok']);
+        self::assertSame(0, (int) $this->db->fetchScalar(
+            'SELECT COUNT(*) FROM money_bill_cycles WHERE bill_id = ?',
+            [$theirBill['id']]
+        ));
+
+        $balances = $this->svc->money->setBalances($this->user, [
+            'items' => [[
+                'account_id' => $theirs['id'],
+                'balance' => 1,
+                'as_of' => '2026-11-22 18:00:00',
+            ]],
+            'dry_run' => false,
+        ], 'user', 'set_account_balances');
+        self::assertFalse($balances['results'][0]['ok']);
+        self::assertEqualsWithDelta(300.0, (float) $this->svc->money->account($other, (int) $theirs['id'])['balance'], 0.001);
+
+        try {
+            $this->svc->ledger->saveOptions($this->user, ['floor_account_id' => $theirs['id']]);
+            self::fail('A floor account from another user must be refused.');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('floor_account_id', $e->fields());
+        }
+    }
+
+    public function testOlderAsOfIsSkippedAndAPaidCycleCanBeMarkedAgain(): void
+    {
+        $account = $this->svc->money->createAccount($this->user, [
+            'name' => 'Wallet', 'kind' => 'cash', 'balance' => 20,
+        ]);
+        $this->svc->money->setBalances($this->user, [
+            'items' => [[
+                'account_id' => $account['id'],
+                'balance' => 40,
+                'as_of' => '2026-11-22 18:00:00',
+            ]],
+            'dry_run' => false,
+        ], 'user', 'set_account_balances');
+        $older = $this->svc->money->setBalances($this->user, [
+            'items' => [[
+                'account_id' => $account['id'],
+                'balance' => 5,
+                'as_of' => '2026-11-21 18:00:00',
+            ]],
+            'dry_run' => false,
+        ], 'user', 'set_account_balances');
+        self::assertTrue($older['results'][0]['skipped_older']);
+        self::assertFalse($older['results'][0]['applied']);
+        self::assertEqualsWithDelta(40.0, (float) $this->svc->money->account($this->user, (int) $account['id'])['balance'], 0.001);
+
+        $bill = $this->svc->bills->saveBill($this->user, [
+            'name' => 'Water', 'amount' => 30, 'cadence' => 'monthly', 'due_day' => 3,
+        ]);
+        $this->svc->bills->markPaidBulk($this->user, [
+            'items' => [['bill_id' => $bill['id'], 'cycle_due_on' => '2026-11-03']],
+            'dry_run' => false,
+        ], 'user', 'mark_bills_paid');
+        $again = $this->svc->bills->markPaidBulk($this->user, [
+            'items' => [['bill_id' => $bill['id'], 'cycle_due_on' => '2026-11-03']],
+            'dry_run' => false,
+        ], 'user', 'mark_bills_paid');
+        self::assertTrue($again['results'][0]['unchanged']);
+        self::assertFalse($again['results'][0]['applied']);
+        self::assertSame(1, (int) $this->db->fetchScalar(
+            'SELECT COUNT(*) FROM money_bill_cycles WHERE bill_id = ?',
+            [$bill['id']]
+        ));
+    }
+
+    public function testSafeToSpendCanBeNegativeAndAPaidCycleSurvivesADueDayChange(): void
+    {
+        $this->svc->money->createAccount($this->user, [
+            'name' => 'Wallet', 'kind' => 'cash', 'balance' => 20,
+        ]);
+        $this->svc->bills->saveBill($this->user, [
+            'name' => 'Rent', 'amount' => 80, 'cadence' => 'monthly', 'due_day' => 25,
+        ]);
+        $safe = $this->svc->bills->pressure($this->user)['safe_to_spend'];
+        self::assertLessThan(0, $safe['result']);
+
+        $bill = $this->svc->bills->saveBill($this->user, [
+            'name' => 'Internet', 'amount' => 80, 'cadence' => 'monthly', 'due_day' => 15,
+        ]);
+        $this->svc->bills->markCycle($this->user, (int) $bill['id'], [
+            'cycle_due_on' => '2026-11-15',
+            'status' => 'paid',
+        ]);
+        $this->svc->bills->updateBill($this->user, (int) $bill['id'], ['due_day' => 1]);
+        self::assertSame('paid', (string) $this->db->fetchScalar(
+            'SELECT status FROM money_bill_cycles WHERE bill_id = ? AND cycle_due_on = ?',
+            [$bill['id'], '2026-11-15']
+        ));
+        $history = $this->svc->bills->bill($this->user, (int) $bill['id']);
+        self::assertSame('2026-11-15', $history['cycles'][0]['cycle_due_on']);
+        self::assertSame('paid', $history['cycles'][0]['status']);
+    }
+
+    public function testMoneyAutomationStepsNeedMoneyWrite(): void
+    {
+        $known = new Known($this->db, $this->user, null, static fn (string $scope): bool => $scope !== 'money:write');
+        try {
+            Actions::clean([
+                'do' => 'mark_bills_paid',
+                'items' => '[{"bill_id":1}]',
+            ], $known);
+            self::fail('mark_bills_paid must need money:write.');
+        } catch (ForbiddenException $e) {
+            self::assertStringContainsString('money:write', $e->getMessage());
+        }
+        try {
+            Actions::clean([
+                'do' => 'set_account_balances',
+                'items' => '[{"account_id":1,"balance":1,"as_of":"2026-11-22 18:00:00"}]',
+            ], $known);
+            self::fail('set_account_balances must need money:write.');
+        } catch (ForbiddenException $e) {
+            self::assertStringContainsString('money:write', $e->getMessage());
+        }
     }
 }
